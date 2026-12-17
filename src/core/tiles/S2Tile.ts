@@ -54,6 +54,7 @@ export class S2Tile {
   private abortController: AbortController | null = null;
   private lastShowNormals: boolean = false;
   private lastShowOcc: boolean = false;
+  private lastColorByLevel: boolean = false;
 
   constructor(
     tileset: S2Tileset,
@@ -139,7 +140,7 @@ export class S2Tile {
         const myMeta = this.subtreeParser.getTileMetadata(0);
         if (myMeta) {
           if (myMeta.minHeight !== undefined) {
-            const radii = new THREE.Vector3(1737400, 1737400, 1737400); // Moon Radius
+            const radii = new THREE.Vector3(1738140, 1735970, 1738140); // Moon Ellipsoid (synchronized)
             const hMin = myMeta.minHeight;
             const hMax = myMeta.maxHeight;
 
@@ -470,9 +471,11 @@ export class S2Tile {
                 THREE.RedFormat,
                 THREE.FloatType
               );
-              heightMap.needsUpdate = true;
+              heightMap.wrapS = THREE.ClampToEdgeWrapping;
+              heightMap.wrapT = THREE.ClampToEdgeWrapping;
               heightMap.minFilter = THREE.LinearFilter;
               heightMap.magFilter = THREE.LinearFilter;
+              heightMap.needsUpdate = true;
 
               isProprietary = true;
               break; // Found it
@@ -523,7 +526,7 @@ export class S2Tile {
     let albedoMap: THREE.Texture | null = null;
     const allTex = gltf.parser?.json?.textures;
     if (allTex && Array.isArray(allTex)) {
-      if (this.zoom === 0 || this.zoom === 1) {
+      if (this.tileset.debug.consoleOutput && (this.zoom === 0 || this.zoom === 1)) {
         console.log(
           `[S2Tile] Inspecting Textures for ${this.id}:`,
           allTex.map((t: any) => t.name)
@@ -533,7 +536,7 @@ export class S2Tile {
       // 1. Try Name Match (Prioritize 'albedo' over 'color')
       let albedoIndex = -1;
 
-      if (this.zoom === 0) {
+      if (this.tileset.debug.consoleOutput && this.zoom === 0) {
         console.groupCollapsed(`[S2Tile] Deep Debug ${this.id}`);
         console.log('Textures:', gltf.parser?.json?.textures);
         console.log('Images:', gltf.parser?.json?.images);
@@ -609,7 +612,7 @@ export class S2Tile {
           albedoMap = await gltf.parser.getDependency('texture', albedoIndex);
 
           // Detailed Inspection
-          if (this.zoom === 0 || this.zoom === 1) {
+          if (this.tileset.debug.consoleOutput && (this.zoom === 0 || this.zoom === 1)) {
             const img = albedoMap?.image;
             console.log(`[S2Tile] Loaded ALBEDO (Index ${albedoIndex}) for ${this.id}`, {
               valid: !!albedoMap,
@@ -627,8 +630,20 @@ export class S2Tile {
     }
 
     if (isProprietary && this.tileset.templateGeometry) {
-      if (albedoMap && (this.zoom === 0 || this.zoom === 1)) {
+      if (this.tileset.debug.consoleOutput && albedoMap && (this.zoom === 0 || this.zoom === 1)) {
         console.log(`[S2Tile] Assigning uHasAlbedo=TRUE to shader for ${this.id}`);
+      }
+
+      // Enforce ClampToEdge on tile surface textures to prevent edge-wrap seams
+      // (especially when GLB retention materials default to REPEAT wrapping).
+      for (const tex of [colorMap, albedoMap]) {
+        if (tex) {
+          tex.wrapS = THREE.ClampToEdgeWrapping;
+          tex.wrapT = THREE.ClampToEdgeWrapping;
+          tex.minFilter = THREE.LinearFilter;
+          tex.magFilter = THREE.LinearFilter;
+          tex.needsUpdate = true;
+        }
       }
       // console.log(`[S2Tile] Applying Proprietary Heightmap to ${this.id}`);
 
@@ -724,9 +739,15 @@ export class S2Tile {
     this.updateDebugVisuals(true);
   }
 
+  private static getLevelHexColor(zoom: number): number {
+    const palette = [0xff4444, 0x44ff44, 0x4488ff, 0xffff44, 0xff44ff, 0x44ffff];
+    return palette[zoom] ?? 0xffffff;
+  }
+
   public updateDebugVisuals(force: boolean = false) {
     const showNormals = this.tileset.debug.showNormals;
     const showOcc = this.tileset.debug.showOccPoints;
+    const colorByLevel = this.tileset.debug.colorByLevel;
 
     // Debug for Level 0 to 2
     if (this.zoom <= 2 && showOcc) {
@@ -735,10 +756,18 @@ export class S2Tile {
       );
     }
 
-    if (!force && showNormals === this.lastShowNormals && showOcc === this.lastShowOcc) return;
+    if (
+      !force &&
+      showNormals === this.lastShowNormals &&
+      showOcc === this.lastShowOcc &&
+      colorByLevel === this.lastColorByLevel
+    ) {
+      return;
+    }
 
     this.lastShowNormals = showNormals;
     this.lastShowOcc = showOcc;
+    this.lastColorByLevel = colorByLevel;
 
     if (this.sceneObject) {
       const hitBox = (this.sceneObject as any).userData?.hitBox;
@@ -752,8 +781,14 @@ export class S2Tile {
           // Check if this is a proprietary S2HeightmapMaterial (has shader uniforms)
           const mat = child.material;
           if (mat.uniforms && mat.uniforms.uShowNormals !== undefined) {
-            // Proprietary mode: toggle the uniform instead of swapping materials
+            // Proprietary mode: toggle uniforms instead of swapping materials
             mat.uniforms.uShowNormals.value = showNormals;
+            if (mat.uniforms.uColorByLevel !== undefined) {
+              mat.uniforms.uColorByLevel.value = colorByLevel;
+            }
+            if (mat.uniforms.uLevelColor !== undefined) {
+              mat.uniforms.uLevelColor.value.setHex(S2Tile.getLevelHexColor(this.zoom));
+            }
             // Update polar UV mode for face-specific texture corrections
             if (mat.uniforms.uPolarUvMode !== undefined) {
               mat.uniforms.uPolarUvMode.value = this.tileset.debug.polarUvMode;
@@ -775,6 +810,21 @@ export class S2Tile {
               child.material = child.userData.normalMaterial;
             } else {
               child.material = child.userData.originalMaterial;
+            }
+
+            // Apply Color by Level safely to standard materials that expose .color
+            const activeMats = Array.isArray(child.material) ? child.material : [child.material];
+            for (const m of activeMats) {
+              if (m && m.color && typeof m.color.setHex === 'function') {
+                if (!m.userData.originalColor) {
+                  m.userData.originalColor = m.color.clone();
+                }
+                if (colorByLevel) {
+                  m.color.setHex(S2Tile.getLevelHexColor(this.zoom));
+                } else {
+                  m.color.copy(m.userData.originalColor);
+                }
+              }
             }
           }
         }
@@ -821,15 +871,21 @@ export class S2Tile {
   public dispose(): void {
     this.abortLoad(); // Ensure no pending loads finish after disposal
     if (this.sceneObject) {
-      // Clean up Three.js resources
+      // Clean up Three.js resources (never dispose the shared templateGeometry!)
       this.sceneObject.traverse((obj: any) => {
-        if (obj.geometry) obj.geometry.dispose();
+        if (obj.geometry && obj.geometry !== this.tileset.templateGeometry) {
+          obj.geometry.dispose();
+        }
         if (obj.material) {
-          if (Array.isArray(obj.material))
-            obj.material.forEach((m: any) => {
-              m.dispose();
-            });
-          else obj.material.dispose();
+          const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+          mats.forEach((m: any) => {
+            if (m.uniforms) {
+              m.uniforms.uHeightMap?.value?.dispose?.();
+              m.uniforms.uColorMap?.value?.dispose?.();
+              m.uniforms.uAlbedoMap?.value?.dispose?.();
+            }
+            m.dispose();
+          });
         }
       });
       if (this.sceneObject.parent) {
@@ -879,9 +935,8 @@ export class S2Tile {
   }
 
   private getContentUrl(): string {
-    // Construct URL based on pattern
-    // Assumes standard pattern: content/{face}/{level}_{x}_{y}.glb
-    // Force cache bust to handle rapid development changes (avoids stuck old tiles)
-    return `${this.tileset.baseUrl}/content/${this.face}/${this.zoom}_${this.x}_${this.y}.glb?t=${Date.now()}`;
+    // Construct URL based on pattern: content/{face}/{level}_{x}_{y}.glb
+    // Cache-busting is applied centrally in S2Tileset.loadTileContent when debug.cacheBust is enabled.
+    return `${this.tileset.baseUrl}/content/${this.face}/${this.zoom}_${this.x}_${this.y}.glb`;
   }
 }

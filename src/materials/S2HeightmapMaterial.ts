@@ -16,6 +16,8 @@ export interface S2HeightmapMaterialUniforms {
   uDisableHeightmap: { value: boolean };
   uHeightEncoding: { value: number };
   uShowNormals: { value: boolean };
+  uColorByLevel: { value: boolean };
+  uLevelColor: { value: THREE.Color };
   uEnablePanSharpening: { value: boolean };
   uPolarUvMode: { value: number };
 }
@@ -40,6 +42,8 @@ export class S2HeightmapMaterial extends THREE.ShaderMaterial {
       uDisableHeightmap: { value: params.uDisableHeightmap?.value ?? false },
       uHeightEncoding: { value: params.uHeightEncoding?.value ?? 0 },
       uShowNormals: { value: params.uShowNormals?.value ?? false },
+      uColorByLevel: { value: params.uColorByLevel?.value ?? false },
+      uLevelColor: { value: params.uLevelColor?.value ?? new THREE.Color(1, 1, 1) },
       uEnablePanSharpening: { value: params.uEnablePanSharpening?.value ?? true }, // Default to true
       uPolarUvMode: { value: params.uPolarUvMode?.value ?? 0 },
     };
@@ -62,26 +66,61 @@ export class S2HeightmapMaterial extends THREE.ShaderMaterial {
         varying vec3 vViewSunDir;
         varying vec3 vViewPosition;
 
-        // Quadratic S2 Warping
+        // Quadratic S2 Warping & analytical derivative d(s2StToUv)/ds
         float s2StToUv(float s) {
           if (s >= 0.5) return (1.0 / 3.0) * (4.0 * s * s - 1.0);
           return (1.0 / 3.0) * (1.0 - 4.0 * (1.0 - s) * (1.0 - s));
         }
 
-        vec3 faceUvToXyz(int face, float u, float v) {
+        float s2StToUvDeriv(float s) {
+          if (s >= 0.5) return (8.0 / 3.0) * s;
+          return (8.0 / 3.0) * (1.0 - s);
+        }
+
+        void faceUvToXyzAndDerivs(int face, float u, float v, out vec3 sOut, out vec3 dsDuOut, out vec3 dsDvOut) {
           float su = s2StToUv(u);
           float sv = s2StToUv(v);
-          
+          float dsu = s2StToUvDeriv(u);
+          float dsv = s2StToUvDeriv(v);
+
           vec3 xyz;
-          if (face == 0)      { xyz = vec3(1.0, su, sv); }
-          else if (face == 1) { xyz = vec3(-su, 1.0, sv); }
-          else if (face == 2) { xyz = vec3(-su, -sv, 1.0); }
-          else if (face == 3) { xyz = vec3(-1.0, -sv, -su); }
-          else if (face == 4) { xyz = vec3(sv, -1.0, -su); }
-          else if (face == 5) { xyz = vec3(sv, su, -1.0); }
-          
+          vec3 dxyzDu;
+          vec3 dxyzDv;
+          if (face == 0) {
+            xyz = vec3(1.0, su, sv);
+            dxyzDu = vec3(0.0, dsu, 0.0);
+            dxyzDv = vec3(0.0, 0.0, dsv);
+          } else if (face == 1) {
+            xyz = vec3(-su, 1.0, sv);
+            dxyzDu = vec3(-dsu, 0.0, 0.0);
+            dxyzDv = vec3(0.0, 0.0, dsv);
+          } else if (face == 2) {
+            xyz = vec3(-su, -sv, 1.0);
+            dxyzDu = vec3(-dsu, 0.0, 0.0);
+            dxyzDv = vec3(0.0, -dsv, 0.0);
+          } else if (face == 3) {
+            xyz = vec3(-1.0, -sv, -su);
+            dxyzDu = vec3(0.0, 0.0, -dsu);
+            dxyzDv = vec3(0.0, -dsv, 0.0);
+          } else if (face == 4) {
+            xyz = vec3(sv, -1.0, -su);
+            dxyzDu = vec3(0.0, 0.0, -dsu);
+            dxyzDv = vec3(dsv, 0.0, 0.0);
+          } else {
+            xyz = vec3(sv, su, -1.0);
+            dxyzDu = vec3(0.0, dsu, 0.0);
+            dxyzDv = vec3(dsv, 0.0, 0.0);
+          }
+
           float r = length(xyz);
-          return vec3(xyz.x / r, xyz.z / r, -xyz.y / r);
+          vec3 n = xyz / r;
+          vec3 dnDu = (dxyzDu - n * dot(dxyzDu, n)) / r;
+          vec3 dnDv = (dxyzDv - n * dot(dxyzDv, n)) / r;
+
+          // Proper-rotation swizzle ECEF(x, y, z) -> GLTF(x, z, -y)
+          sOut = vec3(n.x, n.z, -n.y);
+          dsDuOut = vec3(dnDu.x, dnDu.z, -dnDu.y);
+          dsDvOut = vec3(dnDv.x, dnDv.z, -dnDv.y);
         }
 
         float unpackHeight(vec4 color) {
@@ -115,8 +154,11 @@ export class S2HeightmapMaterial extends THREE.ShaderMaterial {
           
           // 1. DISPLACEMENT
           float u = tx * tileUVSize + uv.x * tileUVSize;
-          float v = ty * tileUVSize + uv.y * tileUVSize; // REVERTED: Orientation was correct originally.
-          vec3 spherePos = faceUvToXyz(face, u, v);
+          float v = ty * tileUVSize + uv.y * tileUVSize;
+          vec3 spherePos;
+          vec3 dsDu;
+          vec3 dsDv;
+          faceUvToXyzAndDerivs(face, u, v, spherePos, dsDu, dsDv);
 
           float h = 0.0;
           if (!uDisableHeightmap) {
@@ -132,15 +174,16 @@ export class S2HeightmapMaterial extends THREE.ShaderMaterial {
           vViewPosition = -vPosition.xyz;
           gl_Position = projectionMatrix * vPosition;
 
-          // 2. NORMALS: Robust Plane-based TBN
-          vec3 baseNormal = normalize(normalMatrix * spherePos);
-          
+          // 2. NORMALS: Exact analytical displaced-surface cross product
+          // Handles non-orthogonal S2 tangents and ellipsoidal radii without precision loss at high zoom.
           if (uDisableHeightmap) {
-            vNormalWorld = baseNormal;
+            vec3 ellipNormal = normalize(spherePos / uRadii);
+            vNormalWorld = normalize(normalMatrix * ellipNormal);
           } else {
             float stStep = 1.0 / 256.0;
+            float uStep = tileUVSize * stStep;
             
-            // Sample neighbors
+            // Sample padded neighbors
             vec2 hUv_u0 = (vec2(vUv.x - stStep, 1.0 - vUv.y) * 256.0 + 1.5) / 259.0;
             vec2 hUv_u2 = (vec2(vUv.x + stStep, 1.0 - vUv.y) * 256.0 + 1.5) / 259.0;
             vec2 hUv_v0 = (vec2(vUv.x, 1.0 - (vUv.y - stStep)) * 256.0 + 1.5) / 259.0;
@@ -151,22 +194,15 @@ export class S2HeightmapMaterial extends THREE.ShaderMaterial {
             float h_v0 = uMinHeight + unpackHeight(texture2D(uHeightMap, hUv_v0)) * hRange;
             float h_v2 = uMinHeight + unpackHeight(texture2D(uHeightMap, hUv_v2)) * hRange;
 
-            float du = (h_u2 - h_u0) * 0.5; 
-            float dv = (h_v2 - h_v0) * 0.5; 
+            float du = (h_u2 - h_u0) * 0.5;
+            float dv = (h_v2 - h_v0) * 0.5;
 
-            float eps = 0.001;
-            vec3 T_ws = (faceUvToXyz(face, tx * tileUVSize + (vUv.x + eps) * tileUVSize, v) - spherePos);
-            vec3 B_ws = (faceUvToXyz(face, u, ty * tileUVSize + (vUv.y + eps) * tileUVSize) - spherePos);
-            
-            float R_avg = (uRadii.x + uRadii.y + uRadii.z) / 3.0;
-            float mptX = length(T_ws) * (stStep / eps) * R_avg; 
-            float mptY = length(B_ws) * (stStep / eps) * R_avg;
+            vec3 rEff = uRadii + h;
+            vec3 dPu = (dsDu * uStep) * rEff + spherePos * du;
+            vec3 dPv = (dsDv * uStep) * rEff + spherePos * dv;
 
-            vec3 localNormal = normalize(vec3(du / mptX, -dv / mptY, 1.0));
-            
-            vec3 T = normalize(normalMatrix * T_ws);
-            vec3 B = normalize(normalMatrix * B_ws);
-            vNormalWorld = normalize(T * localNormal.x + B * localNormal.y + baseNormal * localNormal.z);
+            vec3 surfNormal = normalize(cross(dPu, dPv));
+            vNormalWorld = normalize(normalMatrix * surfNormal);
           }
           
           vViewSunDir = (viewMatrix * vec4(uSunDirWorld, 0.0)).xyz;
@@ -183,6 +219,8 @@ export class S2HeightmapMaterial extends THREE.ShaderMaterial {
         uniform float uAmbientIntensity;
         uniform float uOpacity;
         uniform bool uShowNormals;
+        uniform bool uColorByLevel;
+        uniform vec3 uLevelColor;
         uniform bool uEnablePanSharpening;
         varying vec3 vViewSunDir;
         varying vec2 vUv;
@@ -236,22 +274,28 @@ export class S2HeightmapMaterial extends THREE.ShaderMaterial {
             float lumC = dot(finalColor, W);
             float lumA = dot(albedo.rgb, W);
 
-            // 1. Gamma Boost for high-res detail. 
-            // Most NAC imagery is linear and very dark; this brings out detail in midtones.
-            float detailedLuma = pow(max(lumA, 0.0), 0.75);
+            // 1. Gamma Correction for linear Albedo
+            // A stronger gamma (0.35 instead of 0.45) pushes the dark albedo map into brighter midtones, lighting up the moon.
+            float detailedLuma = pow(max(lumA, 0.0), 0.35);
             
             // 2. Pan-Sharpening Ratio
-            // We want to adopt the detail from the albedo, but anchor it to the color map's brightness.
+            // We want to adopt the high-res details, anchored to the color map's brightness.
             float ratio = detailedLuma / max(lumC, 0.001);
             
-            // 3. Stabilization Clamp
-            // Prevents the moon from becoming a "black hole" if the albedo map is pure black.
-            // Also prevents extreme blowouts.
-            ratio = clamp(ratio, 0.4, 4.0);
+            // 3. Blend Strength
+            // Lowered to 45% (from 70%) to let the base color's rich saturation and brightness dominate!
+            ratio = mix(1.0, ratio, 0.45);
+            
+            // 4. Stabilization Clamp
+            // Raised the lower bound to 0.75 so the image cannot be darkened by more than 25%.
+            ratio = clamp(ratio, 0.75, 2.5);
             
             finalColor *= ratio;
           }
           vec4 color = vec4(finalColor, texColor.a);
+          if (uColorByLevel) {
+            color.rgb = mix(color.rgb, uLevelColor, 0.65);
+          }
           vec3 lightDir = normalize(vViewSunDir);
           
           float diffuse = max(dot(normal, lightDir), 0.0) * uSunIntensity;

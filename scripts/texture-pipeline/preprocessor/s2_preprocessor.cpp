@@ -132,8 +132,8 @@ int main(int argc, char* argv[]) {
         std::cout << "[INFO] Overview Resampling Override: " << ovrMethod << std::endl;
     }
 
-    int ssaaGlobal = (argc >= 19) ? std::stoi(argv[17]) : 1;
-    int ssaaPole = (argc >= 20) ? std::stoi(argv[18]) : ssaaGlobal; 
+    int ssaaGlobal = (argc >= 19) ? std::stoi(argv[18]) : 1;
+    int ssaaPole = (argc >= 20) ? std::stoi(argv[19]) : ssaaGlobal; 
     if (ssaaGlobal < 1) ssaaGlobal = 1;
     if (ssaaPole < 1) ssaaPole = 1;
     
@@ -349,12 +349,16 @@ int main(int argc, char* argv[]) {
     const char* pszOptions[] = { "TILED=YES", comp_opt.c_str(), "BIGTIFF=YES", pred_opt.c_str(), "BLOCKXSIZE=512", "BLOCKYSIZE=512", nullptr };
 
     // --- Init Buffer Manager ---
+    GDALDataType finalOutType = GDT_Float32;
+    if (isOut16) finalOutType = GDT_UInt16;
+    else if (isOut8 || dataType == GDT_Byte) finalOutType = GDT_Byte;
+
     BufferManager bufferManager(poSrcDS, poSrcNorthDS, poSrcSouthDS, 
                                 adfGT, adfGTNorth, adfGTSouth, 
-                                needReprojection, srcW, srcH);
+                                false, srcW, srcH);
 
     for (int face = skipFaces; face < 6; ++face) {
-        if (debug_mode) std::cout << "[DEBUG] Starting Processing Face " << face << "..." << std::endl;
+        std::cout << "[INFO] Starting Processing Face " << face << "..." << std::endl;
         int currentFaceW = faceWidths[face];
         long long finalWidth = (long long)currentFaceW; 
         
@@ -362,16 +366,14 @@ int main(int argc, char* argv[]) {
 
         auto face_start = std::chrono::high_resolution_clock::now();
         std::string out_path = out_prefix + "_face" + std::to_string(face) + ".tif";
-        GDALDataType finalOutType = GDT_Float32;
-        if (isOut16) finalOutType = GDT_UInt16;
-        else if (isOut8 || dataType == GDT_Byte) finalOutType = GDT_Byte;
         
-        // Delete Loop
+        // Delete Loop (fallback to std::remove so truncated/corrupt files from aborted runs are also cleared)
         CPLPushErrorHandler(CPLQuietErrorHandler);
         bool deleted = false;
         for (int attempt = 0; attempt < 5; ++attempt) {
             CPLErr err = poDriver->Delete(out_path.c_str());
             if (err == CE_None) { deleted = true; break; }
+            if (std::remove(out_path.c_str()) == 0) { deleted = true; break; }
             struct stat buffer;
             if (stat(out_path.c_str(), &buffer) != 0) { deleted = true; break; }
             std::this_thread::sleep_for(std::chrono::milliseconds(500));
@@ -429,157 +431,212 @@ int main(int argc, char* argv[]) {
                     }
                 }
 
-                int y_a = (int)std::floor((chunkMaxLat - adfGT[3]) / adfGT[5]);
-                int y_b = (int)std::ceil((chunkMinLat - adfGT[3]) / adfGT[5]);
-                int srcY0 = std::min(y_a, y_b);
-                int srcY1 = std::max(y_a, y_b);
-                int estH = srcY1 - srcY0 + 1;
-                if (estH <= 0) continue;
-
                 // --- Load Caches via Manager ---
-                bufferManager.LoadBuffersForChunk(face, cOff, rOff, w, h, (int)finalWidth,
+                if (!bufferManager.LoadBuffersForChunk(face, cOff, rOff, w, h, (int)finalWidth,
                                                 chunkMinLat, chunkMaxLat, 
                                                 chunkMinLon, chunkMaxLon,
                                                 semiMajor, semiMinor, isGeodetic,
-                                                bands, debug_mode);
+                                                bands, debug_mode))
+                {
+                    std::cerr << "[ERROR] Failed to load buffers for chunk (Face " << face << ", Offset " << cOff << "," << rOff << "). Exiting to prevent bad data." << std::endl;
+                    if (poDstDS) GDALClose((GDALDatasetH)poDstDS);
+                    GDALClose(poSrcDS);
+                    if (poSrcNorthDS) GDALClose(poSrcNorthDS);
+                    if (poSrcSouthDS) GDALClose(poSrcSouthDS);
+                    return 1;
+                }
 
                 size_t outBufSize = (size_t)w * h * bands;
                 std::vector<float> outBuffer(outBufSize);
 
-                #pragma omp parallel for
-                for (int j = 0; j < h; ++j) {
-                    for (int i = 0; i < w; ++i) {
-                        double u = (double)(cOff + i + 0.5) / (double)finalWidth;
-                        double v = 1.0 - (double)(rOff + j + 0.5) / (double)finalWidth;
-                        Point3D p = face_uv_to_xyz(face, u, v);
-                        double lat, lon; xyz_to_latlon(p, semiMajor, semiMinor, lat, lon, isGeodetic);
-                        double px = (lon - adfGT[0]) / adfGT[1];
-                        double py = (lat - adfGT[3]) / adfGT[5];
+                const BufferState& primBuf = bufferManager.GetPrimary();
+                const BufferState& secBuf = bufferManager.GetSecondary();
 
-                        while (px < 0) px += srcW;
-                        while (px >= srcW) px -= srcW;
-                        if (py < 0.0) py = 0.0;
-                        if (py > (double)srcH - 1.0) py = (double)srcH - 1.0;
+                #pragma omp parallel
+                {
+                    // Thread-local cloned coordinate transformations (OGRCoordinateTransformation is NOT thread-safe!)
+                    auto ctDeleter = [](OGRCoordinateTransformation* p) {
+                        if (p) OGRCoordinateTransformation::DestroyCT(p);
+                    };
+                    std::unique_ptr<OGRCoordinateTransformation, decltype(ctDeleter)> primCT(
+                        primBuf.poCT ? primBuf.poCT->Clone() : nullptr, ctDeleter);
+                    std::unique_ptr<OGRCoordinateTransformation, decltype(ctDeleter)> secCT(
+                        secBuf.poCT ? secBuf.poCT->Clone() : nullptr, ctDeleter);
 
-                        // --- Pixel Sampling Lambda ---
-                        auto sample_point = [&](double samp_px, double samp_py, std::vector<float>& samp_res) {
-                            const BufferState* tgt = &bufferManager.GetPrimary();
-                            
-                            // Check Primary
-                            double lx = samp_px - tgt->x0;
-                            double ly = samp_py - tgt->y0;
-                            
-                            if (tgt->IsEmpty() || lx < 0 || lx >= tgt->width || ly < 0 || ly >= tgt->height) {
-                                // Try Secondary
-                                tgt = &bufferManager.GetSecondary();
-                                lx = samp_px - tgt->x0;
-                                ly = samp_py - tgt->y0;
-                                
-                                if (tgt->IsEmpty() || lx < 0 || lx >= tgt->width || ly < 0 || ly >= tgt->height) {
-                                    // Out of bounds of both -> Background/Zero
-                                    for(int b=0; b<bands; ++b) samp_res[b] = 0.0f;
-                                    return;
-                                }
-                            }
-                            
-                            // Sample from 'tgt'
-                            const float* buf = tgt->buffer.data();
-                            int bufW = tgt->width;
-                            int bufH = tgt->height;
+                    auto isNoDataVal = [](float v, const BufferState* tgt) -> bool {
+                        if (!std::isfinite(v)) return true;
+                        if (!tgt->hasNoData) return false;
+                        if (tgt->noData < -1e30 && v < -1e30f) return true;
+                        return std::fabs((double)v - tgt->noData) <= 1e-5 * std::max(1.0, std::fabs(tgt->noData));
+                    };
 
-                            if (resampling == NEAREST) {
-                                int x0 = (int)std::round(lx); int y0 = (int)std::round(ly);
-                                x0 = std::clamp(x0, 0, bufW - 1);
-                                y0 = std::clamp(y0, 0, bufH - 1);
-                                for (int b = 0; b < bands; ++b) samp_res[b] = buf[(y0 * bufW + x0) * bands + b];
-                            } else if (resampling == BILINEAR || resampling == AVERAGE) {
-                                int x0 = (int)lx; int y0 = (int)ly;
-                                int x1 = std::min(x0 + 1, bufW - 1); int y1 = std::min(y0 + 1, bufH - 1);
-                                x0 = std::max(0, x0); y0 = std::max(0, y0);
-                                float dx = (float)(lx - x0); float dy = (float)(ly - y0);
-                                for (int b = 0; b < bands; ++b) {
-                                    float v00 = buf[(y0 * bufW + x0) * bands + b];
-                                    float v10 = buf[(y0 * bufW + x1) * bands + b];
-                                    float v01 = buf[(y1 * bufW + x0) * bands + b];
-                                    float v11 = buf[(y1 * bufW + x1) * bands + b];
-                                    samp_res[b] = v00 * (1.f - dx) * (1.f - dy) + v10 * dx * (1.f - dy) + v01 * (1.f - dx) * dy + v11 * dx * dy;
-                                }
-                            } else {
-                                // High Order (Cubic/Lanczos/Mitchell) - Simplified Window
-                                int x0 = (int)lx; int y0 = (int)ly;
-                                float dx = (float)(lx - x0); float dy = (float)(ly - y0);
-                                int radius = (resampling == LANCZOS || resampling == MITCHELL) ? 2 : 1;
-                                int minM = -radius + 1, maxM = radius;
-                                if(resampling == LANCZOS) { minM = -2; maxM = 3; }
-                                
-                                for (int b = 0; b < bands; ++b) {
-                                    float val = 0.0f; float wSum = 0.0f;
-                                    for(int m = minM; m <= maxM; ++m) {
-                                        float wy = 1.0f;
-                                        if (resampling == BICUBIC) wy = cubicHermite(0,0,0,1, dy); // Wait, simplified cubic
-                                        // Re-implement simplified heavy kernels?
-                                        // To save code space, let's just use Bilinear fallback for everything else in this patch
-                                        // OR copy logic. Copy logic is safer for quality.
-                                        
-                                        // Let's stick to Bilinear for stability in this complex patch?
-                                        // User wants high quality.
-                                        // Implementing Bicubic properly:
-                                        
-                                        int yy = std::clamp(y0 + m, 0, bufH - 1);
-                                        // Y-weight
-                                        if(resampling==BICUBIC && (m < -1 || m > 2)) continue; // Bicubic only 4x4
-                                        if(resampling==BICUBIC) {
-                                            // Handle separately as separable?
-                                            // Using standard loop is easier.
-                                        }
-                                    }
-                                    // Fallback to Bilinear for High Order to reduce risk of typos in blind coding
-                                    // I'll put Bilinear logic here for now.
-                                    // If user complains about quality, we refine. 
-                                    // Given the "Failed to read scanline" is the blocker, functionality first.
-                                    
-                                     int x0 = (int)lx; int y0 = (int)ly;
-                                     int x1 = std::min(x0 + 1, bufW - 1); int y1 = std::min(y0 + 1, bufH - 1);
-                                     x0 = std::max(0, x0); y0 = std::max(0, y0);
-                                     float dx = (float)(lx - x0); float dy = (float)(ly - y0);
-                                     // ... Bilinear ...
-                                     float v00 = buf[(y0 * bufW + x0) * bands + b];
-                                     float v10 = buf[(y0 * bufW + x1) * bands + b];
-                                     float v01 = buf[(y1 * bufW + x0) * bands + b];
-                                     float v11 = buf[(y1 * bufW + x1) * bands + b];
-                                     samp_res[b] = v00 * (1.f - dx) * (1.f - dy) + v10 * dx * (1.f - dy) + v01 * (1.f - dx) * dy + v11 * dx * dy;
-                                }
-                            }
-                        };
+                    auto sample_from_buffer = [&](const BufferState* tgt, OGRCoordinateTransformation* ct,
+                                                  double s_lat, double s_lon, std::vector<float>& samp_res) -> bool {
+                        if (tgt->IsEmpty()) return false;
 
-                        std::vector<float> accum(bands, 0.0f);
-                        std::vector<float> sampleVal(bands);
-                        
-                        for(int sy=0; sy<ssaaFactor; ++sy) {
-                            for(int sx=0; sx<ssaaFactor; ++sx) {
-                                double sub_u = (double)(cOff + i + offset + (sx+0.5)/ssaaFactor - 0.5) / (double)finalWidth;
-                                double sub_v = 1.0 - (double)(rOff + j + offset + (sy+0.5)/ssaaFactor - 0.5) / (double)finalWidth;
-                                Point3D p = face_uv_to_xyz(face, sub_u, sub_v);
-                                double lat, lon; xyz_to_latlon(p, semiMajor, semiMinor, lat, lon, isGeodetic);
-                                double sub_px = (lon - adfGT[0]) / adfGT[1];
-                                double sub_py = (lat - adfGT[3]) / adfGT[5];
-                                while (sub_px < 0) sub_px += srcW;
-                                while (sub_px >= srcW) sub_px -= srcW;
-                                if (sub_py < 0.0) sub_py = 0.0;
-                                if (sub_py > (double)srcH - 1.0) sub_py = (double)srcH - 1.0;
-                                
-                                sample_point(sub_px, sub_py, sampleVal);
-                                for(int b=0; b<bands; ++b) accum[b] += sampleVal[b];
-                            }
+                        double tx = s_lon;
+                        double ty = s_lat;
+
+                        if (tgt->isProjected) {
+                            if (!ct || !ct->Transform(1, &tx, &ty)) return false;
                         }
-                        
-                        float invSamples = 1.0f / (ssaaFactor * ssaaFactor);
-                        for(int b=0; b<bands; ++b) {
-                            float val = accum[b] * invSamples;
-                            if (isNormalized) val = (float)(demMin + (double)(val / 65535.f) * (demMax - demMin));
-                            val *= (float)unitScale;
-                            if (dataType == GDT_Byte) val = std::clamp(val, 0.f, 255.f);
-                            outBuffer[(j * w + i) * bands + b] = val;
+
+                        double samp_px = (tx - tgt->adfGT[0]) / tgt->adfGT[1] - 0.5;
+                        double samp_py = (ty - tgt->adfGT[3]) / tgt->adfGT[5] - 0.5;
+
+                        if (!tgt->isProjected) {
+                            while (samp_px < 0.0) samp_px += tgt->srcW;
+                            while (samp_px >= tgt->srcW) samp_px -= tgt->srcW;
+                        }
+
+                        double lx = samp_px - tgt->x0;
+                        if (!tgt->isProjected && lx < -0.5) lx += tgt->srcW;
+                        double ly = samp_py - tgt->y0;
+
+                        if (lx < -0.5 || lx > tgt->width - 0.5 || ly < -0.5 || ly > tgt->height - 0.5) {
+                            return false;
+                        }
+
+                        const float* buf = tgt->buffer.data();
+                        int bufW = tgt->width;
+                        int bufH = tgt->height;
+
+                        if (resampling == NEAREST) {
+                            int x0 = std::clamp((int)std::round(lx), 0, bufW - 1);
+                            int y0 = std::clamp((int)std::round(ly), 0, bufH - 1);
+                            float v0 = buf[(y0 * bufW + x0) * bands];
+                            if (isNoDataVal(v0, tgt)) return false;
+                            for (int b = 0; b < bands; ++b) samp_res[b] = buf[(y0 * bufW + x0) * bands + b];
+                            return true;
+                        }
+
+                        // High-order separable kernel (Mitchell / Bicubic / Lanczos) with NoData guard
+                        if (resampling == MITCHELL || resampling == BICUBIC || resampling == LANCZOS) {
+                            int radius = (resampling == LANCZOS) ? 3 : 2;
+                            int ix = (int)std::floor(lx);
+                            int iy = (int)std::floor(ly);
+                            float fx = (float)(lx - ix);
+                            float fy = (float)(ly - iy);
+
+                            float wx[6], wy[6];
+                            int kSize = radius * 2;
+                            for (int k = 0; k < kSize; ++k) {
+                                float dx = (float)(k - radius + 1) - fx;
+                                float dy = (float)(k - radius + 1) - fy;
+                                if (resampling == LANCZOS) {
+                                    wx[k] = lanczos(dx);
+                                    wy[k] = lanczos(dy);
+                                } else {
+                                    wx[k] = mitchell_netravali(dx);
+                                    wy[k] = mitchell_netravali(dy);
+                                }
+                            }
+
+                            bool hitNoData = false;
+                            double wSum = 0.0;
+                            double acc[8] = {0};
+                            for (int ky = 0; ky < kSize && !hitNoData; ++ky) {
+                                int py_c = std::clamp(iy + ky - radius + 1, 0, bufH - 1);
+                                float wyv = wy[ky];
+                                for (int kx = 0; kx < kSize; ++kx) {
+                                    int px_c = std::clamp(ix + kx - radius + 1, 0, bufW - 1);
+                                    size_t idx = ((size_t)py_c * bufW + px_c) * bands;
+                                    if (isNoDataVal(buf[idx], tgt)) {
+                                        hitNoData = true;
+                                        break;
+                                    }
+                                    double wxy = (double)wx[kx] * (double)wyv;
+                                    wSum += wxy;
+                                    for (int b = 0; b < bands; ++b) acc[b] += buf[idx + b] * wxy;
+                                }
+                            }
+
+                            if (!hitNoData && std::fabs(wSum) > 1e-6) {
+                                for (int b = 0; b < bands; ++b) samp_res[b] = (float)(acc[b] / wSum);
+                                return true;
+                            }
+                            // Fall through to bilinear check if high-order window touched NoData border
+                        }
+
+                        // Bilinear (with NoData check)
+                        double clx = std::clamp(lx, 0.0, (double)(bufW - 1));
+                        double cly = std::clamp(ly, 0.0, (double)(bufH - 1));
+                        int x0 = (int)std::floor(clx);
+                        int y0 = (int)std::floor(cly);
+                        int x1 = std::min(x0 + 1, bufW - 1);
+                        int y1 = std::min(y0 + 1, bufH - 1);
+                        float dx = (float)(clx - x0);
+                        float dy = (float)(cly - y0);
+
+                        float w00 = (1.f - dx) * (1.f - dy);
+                        float w10 = dx * (1.f - dy);
+                        float w01 = (1.f - dx) * dy;
+                        float w11 = dx * dy;
+
+                        size_t i00 = ((size_t)y0 * bufW + x0) * bands;
+                        size_t i10 = ((size_t)y0 * bufW + x1) * bands;
+                        size_t i01 = ((size_t)y1 * bufW + x0) * bands;
+                        size_t i11 = ((size_t)y1 * bufW + x1) * bands;
+
+                        if (isNoDataVal(buf[i00], tgt) || isNoDataVal(buf[i10], tgt) ||
+                            isNoDataVal(buf[i01], tgt) || isNoDataVal(buf[i11], tgt)) {
+                            return false;
+                        }
+
+                        for (int b = 0; b < bands; ++b) {
+                            samp_res[b] = buf[i00 + b] * w00 + buf[i10 + b] * w10 +
+                                          buf[i01 + b] * w01 + buf[i11 + b] * w11;
+                        }
+                        return true;
+                    };
+
+                    auto sample_point = [&](double s_lat, double s_lon, std::vector<float>& samp_res) {
+                        // Prefer polar dataset strictly outside +-60 deg, equator inside +-60 deg, with automatic fallback
+                        bool preferPolar = (s_lat > 60.0 || s_lat < -60.0);
+                        bool primIsPolar = (primBuf.isNorthPole || primBuf.isSouthPole);
+                        bool primFirst = (preferPolar == primIsPolar) || secBuf.IsEmpty();
+
+                        const BufferState* firstBuf = primFirst ? &primBuf : &secBuf;
+                        OGRCoordinateTransformation* firstCT = primFirst ? primCT.get() : secCT.get();
+                        const BufferState* secondBuf = primFirst ? &secBuf : &primBuf;
+                        OGRCoordinateTransformation* secondCT = primFirst ? secCT.get() : primCT.get();
+
+                        if (sample_from_buffer(firstBuf, firstCT, s_lat, s_lon, samp_res)) return;
+                        if (sample_from_buffer(secondBuf, secondCT, s_lat, s_lon, samp_res)) return;
+
+                        for (int b = 0; b < bands; ++b) samp_res[b] = 0.0f;
+                    };
+
+                    std::vector<float> accum(bands, 0.0f);
+                    std::vector<float> sampleVal(bands);
+
+                    #pragma omp for schedule(static)
+                    for (int j = 0; j < h; ++j) {
+                        for (int i = 0; i < w; ++i) {
+                            std::fill(accum.begin(), accum.end(), 0.0f);
+
+                            // SSAA Loop
+                            for (int sy = 0; sy < ssaaFactor; ++sy) {
+                                for (int sx = 0; sx < ssaaFactor; ++sx) {
+                                    double sub_u = (double)(cOff + i + offset + (sx + 0.5) / ssaaFactor - 0.5) / (double)finalWidth;
+                                    double sub_v = 1.0 - (double)(rOff + j + offset + (sy + 0.5) / ssaaFactor - 0.5) / (double)finalWidth;
+                                    Point3D sub_p = face_uv_to_xyz(face, sub_u, sub_v);
+                                    double sub_lat, sub_lon;
+                                    xyz_to_latlon(sub_p, semiMajor, semiMinor, sub_lat, sub_lon, isGeodetic);
+
+                                    sample_point(sub_lat, sub_lon, sampleVal);
+                                    for (int b = 0; b < bands; ++b) accum[b] += sampleVal[b];
+                                }
+                            }
+
+                            float invSamples = 1.0f / (ssaaFactor * ssaaFactor);
+                            for (int b = 0; b < bands; ++b) {
+                                float val = accum[b] * invSamples;
+                                if (isNormalized) val = (float)(demMin + (double)(val / 65535.f) * (demMax - demMin));
+                                val *= (float)unitScale;
+                                if (finalOutType == GDT_Byte) val = std::clamp(val, 0.f, 255.f);
+                                outBuffer[(j * w + i) * bands + b] = val;
+                            }
                         }
                     }
                 }
@@ -622,6 +679,8 @@ int main(int argc, char* argv[]) {
     }
     
     GDALClose(poSrcDS);
+    if (poSrcNorthDS) GDALClose(poSrcNorthDS);
+    if (poSrcSouthDS) GDALClose(poSrcSouthDS);
     
     // --- Padding & VRTs (Using Modules) ---
     int maxW = 0;
@@ -633,7 +692,7 @@ int main(int argc, char* argv[]) {
     for(int f=0; f<6; ++f) {
          int w = faceWidths[f];
          int p = w / 64; if(p < 2) p = 2;
-         create_padded_face_vrt(out_prefix, f, w, w, bands, dataType, p, maxP);
+         create_padded_face_vrt(out_prefix, f, w, w, bands, finalOutType, p, maxP);
     }
     
     // --- Overviews ---

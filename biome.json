@@ -14,7 +14,8 @@
       "!build",
       "!*.min.js",
       "!public",
-      "!scripts/**/*.json"
+      "!scripts/**/*.json",
+      "!scripts/cesium-inspect"
     ]
   },
   "formatter": {

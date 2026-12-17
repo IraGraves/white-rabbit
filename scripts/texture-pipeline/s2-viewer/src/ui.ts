@@ -1,7 +1,7 @@
 import GUI from 'lil-gui';
 import * as THREE from 'three';
-import type { S2Tile } from '../../core/tiles/S2Tile';
-import type { S2Tileset } from '../../core/tiles/S2Tileset';
+import type { S2Tile } from '../../../../src/core/tiles/S2Tile';
+import type { S2Tileset } from '../../../../src/core/tiles/S2Tileset';
 import type { Viewer } from './Viewer';
 
 export class Interface {
@@ -283,10 +283,10 @@ export class Interface {
       isRefined: false,
     };
 
-    inspectorFolder.add(inspector, 'face', 0, 5, 1);
-    inspectorFolder.add(inspector, 'zoom', 0, 20, 1);
-    inspectorFolder.add(inspector, 'x', 0, 1000000, 1);
-    inspectorFolder.add(inspector, 'y', 0, 1000000, 1);
+    inspectorFolder.add(inspector, 'face', 0, 5, 1).listen();
+    inspectorFolder.add(inspector, 'zoom', 0, 20, 1).listen();
+    inspectorFolder.add(inspector, 'x', 0, 1000000, 1).listen();
+    inspectorFolder.add(inspector, 'y', 0, 1000000, 1).listen();
 
     inspectorFolder.add(inspector, 'reason').name('Status/Reason').listen().disable();
     inspectorFolder.add(inspector, 'frustumCulled').name('Frustum Culled').listen().disable();
@@ -323,6 +323,12 @@ export class Interface {
     // Update Inspector
     const inspector = (this as any).inspector;
     if (inspector) {
+      if (this.viewer.hoveredTile) {
+        inspector.face = this.mouseInfo.face;
+        inspector.zoom = this.mouseInfo.zoom;
+        inspector.x = this.mouseInfo.x;
+        inspector.y = this.mouseInfo.y;
+      }
       const res = this.tileset.findTile(inspector.face, inspector.zoom, inspector.x, inspector.y);
       const displayTile = res.tile || res.closest;
 
@@ -401,31 +407,7 @@ export class Interface {
   private updateColorRecursive(tiles: S2Tile[]) {
     for (const tile of tiles) {
       if (tile.sceneObject) {
-        tile.sceneObject.traverse((obj: THREE.Object3D) => {
-          if ((obj as THREE.Mesh).isMesh && (obj as THREE.Mesh).material) {
-            const mesh = obj as THREE.Mesh;
-            const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
-
-            materials.forEach((m: THREE.Material) => {
-              const mat = m as THREE.MeshStandardMaterial;
-              if (!mat.userData.originalColor) {
-                mat.userData.originalColor = mat.color
-                  ? mat.color.clone()
-                  : new THREE.Color(1, 1, 1);
-              }
-              const level = tile.zoom;
-              if (this.tileset.debug.colorByLevel) {
-                if (level === 0) mat.color.setHex(0xff0000);
-                else if (level === 1) mat.color.setHex(0x00ff00);
-                else if (level === 2) mat.color.setHex(0x0000ff);
-                else if (level === 3) mat.color.setHex(0xffff00);
-                else mat.color.setHex(0xffffff);
-              } else {
-                mat.color.copy(mat.userData.originalColor);
-              }
-            });
-          }
-        });
+        tile.updateDebugVisuals(true);
       }
       if (tile.children.length > 0) {
         this.updateColorRecursive(tile.children);

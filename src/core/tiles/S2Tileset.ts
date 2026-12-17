@@ -896,8 +896,12 @@ export class S2Tileset {
       if (signal?.aborted) return onAbort();
       signal?.addEventListener('abort', onAbort);
 
+      const requestUrl = this.debug.cacheBust
+        ? `${url}${url.includes('?') ? '&' : '?'}t=${Date.now()}`
+        : url;
+
       this.gltfLoader.load(
-        this.debug.cacheBust ? `${url}?t=${Date.now()}` : url,
+        requestUrl,
         (gltf) => {
           signal?.removeEventListener('abort', onAbort);
 

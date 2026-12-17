@@ -267,6 +267,8 @@ def run_batch_mode(args):
             if not filename:
                 filename = f"file_{hash(url)}"
             
+            out_path = os.path.join(args.output, filename)
+            
             headers = {}
             downloaded = 0
             total_size = 0

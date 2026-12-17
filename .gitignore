@@ -31,7 +31,8 @@ scripts/texture-pipeline/archive/
 scripts/texture-pipeline/__pycache__/
 scripts/texture-pipeline/tiles_out*/
 scripts/texture-pipeline/temp/
-scripts/texture-pipeline/*.obj
+scripts/texture-pipeline/**/*.obj
+scripts/texture-pipeline/preprocessor/compile_log.txt
 
 # Debug scripts (contain local paths)
 scripts/debug/

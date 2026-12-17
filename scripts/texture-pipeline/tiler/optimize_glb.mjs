@@ -179,11 +179,23 @@ async function optimize() {
       );
 
       if (!isReferenced && name.toLowerCase() !== 'heightmap') {
-        if (pinnedCount === 0) retentionMat.setBaseColorTexture(texture);
-        else if (pinnedCount === 1) retentionMat.setEmissiveTexture(texture);
-        else retentionMat.setOcclusionTexture(texture);
+        let texInfo = null;
+        if (pinnedCount === 0) {
+          retentionMat.setBaseColorTexture(texture);
+          texInfo = retentionMat.getBaseColorTextureInfo();
+        } else if (pinnedCount === 1) {
+          retentionMat.setEmissiveTexture(texture);
+          texInfo = retentionMat.getEmissiveTextureInfo();
+        } else {
+          retentionMat.setOcclusionTexture(texture);
+          texInfo = retentionMat.getOcclusionTextureInfo();
+        }
+        // Prevent REPEAT wrapping seams on pinned S2 tile textures (CLAMP_TO_EDGE = 33071, LINEAR = 9729)
+        if (texInfo) {
+          texInfo.setWrapS(33071).setWrapT(33071).setMinFilter(9729).setMagFilter(9729);
+        }
         pinnedCount++;
-        console.log(`Pinned orphan texture: ${name}`);
+        console.log(`Pinned orphan texture: ${name} (CLAMP_TO_EDGE)`);
       }
     });
 
