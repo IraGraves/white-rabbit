@@ -634,8 +634,8 @@ export class S2Tile {
         console.log(`[S2Tile] Assigning uHasAlbedo=TRUE to shader for ${this.id}`);
       }
 
-      // Enforce ClampToEdge on tile surface textures to prevent edge-wrap seams
-      // (especially when GLB retention materials default to REPEAT wrapping).
+      // Enforce ClampToEdge on tile surface textures to prevent edge-wrap seams.
+      // Treat albedo as linear reflectance data (NoColorSpace) so dark lunar regolith isn't double-darkened by sRGB decode.
       for (const tex of [colorMap, albedoMap]) {
         if (tex) {
           tex.wrapS = THREE.ClampToEdgeWrapping;
@@ -645,11 +645,34 @@ export class S2Tile {
           tex.needsUpdate = true;
         }
       }
+      if (albedoMap) {
+        albedoMap.colorSpace = THREE.NoColorSpace;
+        albedoMap.needsUpdate = true;
+      }
       // console.log(`[S2Tile] Applying Proprietary Heightmap to ${this.id}`);
 
       // const encoding = this.userData.extras?.height_encoding === 'rg16' ? 1 : 0;
       // Force 0 for Float Texture (or Legacy)
       const encoding = 0;
+
+      // Compute inner UV remap [scale, offset] when GLB embeds padded texture gutters (e.g. 4px KTX2 block border)
+      const texPadding = Number(parserExtras?.texturePadding ?? 0);
+      const getTexSize = (tex: THREE.Texture | null, fallbackSize: number): number => {
+        const img = tex?.image as { width?: number } | undefined;
+        const mip0 = (tex as unknown as { mipmaps?: Array<{ width?: number }> })?.mipmaps?.[0];
+        return img?.width || mip0?.width || fallbackSize;
+      };
+      const getUvTransform = (tex: THREE.Texture | null, fallbackSize: number): THREE.Vector2 => {
+        if (!texPadding || texPadding <= 0) return new THREE.Vector2(1.0, 0.0);
+        const size = getTexSize(tex, fallbackSize);
+        if (size <= 2 * texPadding) return new THREE.Vector2(1.0, 0.0);
+        return new THREE.Vector2((size - 2 * texPadding) / size, texPadding / size);
+      };
+
+      const colorMapSize = getTexSize(colorMap, 256);
+      const albedoMapSize = getTexSize(albedoMap, 1024);
+      const colorUvTransform = getUvTransform(colorMap, 256);
+      const albedoUvTransform = getUvTransform(albedoMap, 1024);
 
       const material = new S2HeightmapMaterial({
         uHeightMap: { value: heightMap },
@@ -659,6 +682,15 @@ export class S2Tile {
         uMinHeight: { value: minH ?? -10000 },
         uMaxHeight: { value: maxH ?? 10000 },
         uHeightEncoding: { value: encoding },
+        uColorUvTransform: { value: colorUvTransform },
+        uAlbedoUvTransform: { value: albedoUvTransform },
+        uColorMapSize: { value: colorMapSize },
+        uAlbedoMapSize: { value: albedoMapSize },
+        uColorSmoothness: { value: this.tileset.debug.colorSmoothness },
+        uRoughness: { value: this.tileset.shading.roughness },
+        uRegolithFactor: { value: this.tileset.shading.regolithFactor },
+        uReliefStrength: { value: this.tileset.shading.reliefStrength },
+        uMicroBumpStrength: { value: this.tileset.shading.microBumpStrength },
         // Swizzle Radii for GLTF Y-up scene (X=Eq, Y=Polar, Z=Eq in GLTF space? NO.)
         // ECEF(X, Y, Z) -> GLTF(X, Z, -Y).
         // Radius X (Eq) matches GLTF X.
@@ -924,6 +956,21 @@ export class S2Tile {
         }
         if (mat.uniforms.uDisableHeightmap) {
           mat.uniforms.uDisableHeightmap.value = this.tileset.debug.disableHeightmap;
+        }
+        if (mat.uniforms.uColorSmoothness) {
+          mat.uniforms.uColorSmoothness.value = this.tileset.debug.colorSmoothness;
+        }
+        if (mat.uniforms.uRoughness) {
+          mat.uniforms.uRoughness.value = this.tileset.shading.roughness;
+        }
+        if (mat.uniforms.uRegolithFactor) {
+          mat.uniforms.uRegolithFactor.value = this.tileset.shading.regolithFactor;
+        }
+        if (mat.uniforms.uReliefStrength) {
+          mat.uniforms.uReliefStrength.value = this.tileset.shading.reliefStrength;
+        }
+        if (mat.uniforms.uMicroBumpStrength) {
+          mat.uniforms.uMicroBumpStrength.value = this.tileset.shading.microBumpStrength;
         }
         if (mat.uniforms.uHeightEncoding) {
           // Check userData from GLTF extras

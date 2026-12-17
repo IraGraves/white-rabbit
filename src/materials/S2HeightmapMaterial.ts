@@ -20,6 +20,15 @@ export interface S2HeightmapMaterialUniforms {
   uLevelColor: { value: THREE.Color };
   uEnablePanSharpening: { value: boolean };
   uPolarUvMode: { value: number };
+  uColorUvTransform: { value: THREE.Vector2 }; // [scale, offset] for padded texture gutter
+  uAlbedoUvTransform: { value: THREE.Vector2 }; // [scale, offset] for padded texture gutter
+  uColorMapSize: { value: number }; // Color texture width in pixels (for bicubic smoothing)
+  uAlbedoMapSize: { value: number }; // Albedo texture width in pixels (for micro-bump)
+  uColorSmoothness: { value: number }; // 0 = raw bilinear, 1 = cubic B-spline, 2 = ETC1S de-block smooth
+  uRoughness: { value: number }; // Oren-Nayar surface roughness (0..1, Moon ~0.95)
+  uRegolithFactor: { value: number }; // Lommel-Seeliger regolith backscatter mix (0..1, Moon ~0.35)
+  uReliefStrength: { value: number }; // Heightmap normal strength multiplier (1.0 = physically accurate)
+  uMicroBumpStrength: { value: number }; // Subtle high-frequency micro-bump from albedo (0..0.6)
 }
 
 export class S2HeightmapMaterial extends THREE.ShaderMaterial {
@@ -36,22 +45,34 @@ export class S2HeightmapMaterial extends THREE.ShaderMaterial {
       uSunDirWorld: {
         value: params.uSunDirWorld?.value ?? new THREE.Vector3(1, 1, 1).normalize(),
       },
-      uSunIntensity: { value: params.uSunIntensity?.value ?? 1.0 },
-      uAmbientIntensity: { value: params.uAmbientIntensity?.value ?? 0.0 },
+      uSunIntensity: { value: params.uSunIntensity?.value ?? 2.2 },
+      uAmbientIntensity: { value: params.uAmbientIntensity?.value ?? 0.008 },
       uOpacity: { value: params.uOpacity?.value ?? 1.0 },
       uDisableHeightmap: { value: params.uDisableHeightmap?.value ?? false },
       uHeightEncoding: { value: params.uHeightEncoding?.value ?? 0 },
       uShowNormals: { value: params.uShowNormals?.value ?? false },
       uColorByLevel: { value: params.uColorByLevel?.value ?? false },
       uLevelColor: { value: params.uLevelColor?.value ?? new THREE.Color(1, 1, 1) },
-      uEnablePanSharpening: { value: params.uEnablePanSharpening?.value ?? true }, // Default to true
+      uEnablePanSharpening: { value: params.uEnablePanSharpening?.value ?? true },
       uPolarUvMode: { value: params.uPolarUvMode?.value ?? 0 },
+      uColorUvTransform: { value: params.uColorUvTransform?.value ?? new THREE.Vector2(1.0, 0.0) },
+      uAlbedoUvTransform: { value: params.uAlbedoUvTransform?.value ?? new THREE.Vector2(1.0, 0.0) },
+      uColorMapSize: { value: params.uColorMapSize?.value ?? 256.0 },
+      uAlbedoMapSize: { value: params.uAlbedoMapSize?.value ?? 1024.0 },
+      uColorSmoothness: { value: params.uColorSmoothness?.value ?? 2.0 },
+      uRoughness: { value: params.uRoughness?.value ?? 0.95 },
+      uRegolithFactor: { value: params.uRegolithFactor?.value ?? 0.35 },
+      uReliefStrength: { value: params.uReliefStrength?.value ?? 1.0 },
+      uMicroBumpStrength: { value: params.uMicroBumpStrength?.value ?? 0.12 },
     };
 
     super({
       uniforms: uniforms as any,
       vertexShader: `
         precision highp float;
+        #include <common>
+        #include <logdepthbuf_pars_vertex>
+        attribute float aSkirt;
         uniform sampler2D uHeightMap;
         uniform vec4 uTileParams; // [face, zoom, tx, ty]
         uniform float uMinHeight;
@@ -59,10 +80,12 @@ export class S2HeightmapMaterial extends THREE.ShaderMaterial {
         uniform vec3 uRadii;
         uniform vec3 uSunDirWorld;
         uniform bool uDisableHeightmap;
-        uniform int uHeightEncoding; // 0=Legacy (8-bit), 1=RG16 (16-bit)
+        uniform int uHeightEncoding; // 0=Float/8-bit, 1=RG16
 
         varying vec2 vUv;
-        varying vec3 vNormalWorld;
+        varying vec3 vTangentU;
+        varying vec3 vTangentV;
+        varying vec3 vRadialDir;
         varying vec3 vViewSunDir;
         varying vec3 vViewPosition;
 
@@ -125,33 +148,21 @@ export class S2HeightmapMaterial extends THREE.ShaderMaterial {
 
         float unpackHeight(vec4 color) {
           if (uHeightEncoding == 1) {
-            // RG16 Packing: R=High, G=Low
-            // Value = (R * 255 * 256 + G * 255) / 65535
-            // But texture normalized [0,1]:
-            // R_byte = R * 255
-            // Val = (R * 255 * 256 + G * 255)
-            // Normalized = (R * 256 + G) * 255 / 65535 ??
-            // Simpler: Val = R + G/256.0 -> 0..1 range approx?
-            // Correct Formula for 16-bit spread across R (high) and G (low):
-            // val = (color.r * 255.0 * 256.0 + color.g * 255.0) / 65535.0;
             return (color.r * 65280.0 + color.g * 255.0) / 65535.0;
-          } else {
-            // Legacy 8-bit grayscale (just Red channel)
-            return color.r;
           }
+          return color.r;
         }
 
         void main() {
           vUv = uv;
-          // SAFEGUARD: Add 0.5 to ensure correct rounding from float to int
-          int face = int(uTileParams.x + 0.5); 
+          int face = int(uTileParams.x + 0.5);
           float zoom = uTileParams.y;
           float tx = uTileParams.z;
           float ty = uTileParams.w;
-          
+
           float tileUVSize = 1.0 / pow(2.0, zoom);
           float hRange = uMaxHeight - uMinHeight;
-          
+
           // 1. DISPLACEMENT
           float u = tx * tileUVSize + uv.x * tileUVSize;
           float v = ty * tileUVSize + uv.y * tileUVSize;
@@ -162,59 +173,43 @@ export class S2HeightmapMaterial extends THREE.ShaderMaterial {
 
           float h = 0.0;
           if (!uDisableHeightmap) {
-            // FLIP Y LOOKUP
             vec2 hUv = (vec2(vUv.x, 1.0 - vUv.y) * 256.0 + 1.5) / 259.0;
-            vec4 hColor = texture2D(uHeightMap, hUv);
-            h = uMinHeight + unpackHeight(hColor) * hRange;
+            h = uMinHeight + unpackHeight(texture2D(uHeightMap, hUv)) * hRange;
           }
-          
-          // PRECISION FIX: Use viewMatrix directly with World Coordinates
-          vec4 worldPos = vec4(spherePos * (uRadii + h), 1.0);
+
+          // Skirt vertices drop radially inward by 0.4% of tile arc width to seal any hairline crack
+          float rAvg = (uRadii.x + uRadii.y + uRadii.z) / 3.0;
+          float skirtDrop = aSkirt * (tileUVSize * rAvg * 0.004);
+          vec4 worldPos = vec4(spherePos * (uRadii + h - skirtDrop), 1.0);
           vec4 vPosition = viewMatrix * worldPos;
           vViewPosition = -vPosition.xyz;
           gl_Position = projectionMatrix * vPosition;
+          #include <logdepthbuf_vertex>
 
-          // 2. NORMALS: Exact analytical displaced-surface cross product
-          // Handles non-orthogonal S2 tangents and ellipsoidal radii without precision loss at high zoom.
-          if (uDisableHeightmap) {
-            vec3 ellipNormal = normalize(spherePos / uRadii);
-            vNormalWorld = normalize(normalMatrix * ellipNormal);
-          } else {
-            float stStep = 1.0 / 256.0;
-            float uStep = tileUVSize * stStep;
-            
-            // Sample padded neighbors
-            vec2 hUv_u0 = (vec2(vUv.x - stStep, 1.0 - vUv.y) * 256.0 + 1.5) / 259.0;
-            vec2 hUv_u2 = (vec2(vUv.x + stStep, 1.0 - vUv.y) * 256.0 + 1.5) / 259.0;
-            vec2 hUv_v0 = (vec2(vUv.x, 1.0 - (vUv.y - stStep)) * 256.0 + 1.5) / 259.0;
-            vec2 hUv_v2 = (vec2(vUv.x, 1.0 - (vUv.y + stStep)) * 256.0 + 1.5) / 259.0;
+          // 2. PASS EXACT ANALYTICAL S2 TANGENT BASIS TO FRAGMENT SHADER (meters per heightmap texel)
+          float uStep = tileUVSize / 256.0;
+          vec3 rEff = uRadii + h;
+          vTangentU = normalMatrix * ((dsDu * uStep) * rEff);
+          vTangentV = normalMatrix * ((dsDv * uStep) * rEff);
+          vRadialDir = normalMatrix * spherePos;
 
-            float h_u0 = uMinHeight + unpackHeight(texture2D(uHeightMap, hUv_u0)) * hRange;
-            float h_u2 = uMinHeight + unpackHeight(texture2D(uHeightMap, hUv_u2)) * hRange;
-            float h_v0 = uMinHeight + unpackHeight(texture2D(uHeightMap, hUv_v0)) * hRange;
-            float h_v2 = uMinHeight + unpackHeight(texture2D(uHeightMap, hUv_v2)) * hRange;
-
-            float du = (h_u2 - h_u0) * 0.5;
-            float dv = (h_v2 - h_v0) * 0.5;
-
-            vec3 rEff = uRadii + h;
-            vec3 dPu = (dsDu * uStep) * rEff + spherePos * du;
-            vec3 dPv = (dsDv * uStep) * rEff + spherePos * dv;
-
-            vec3 surfNormal = normalize(cross(dPu, dPv));
-            vNormalWorld = normalize(normalMatrix * surfNormal);
-          }
-          
           vViewSunDir = (viewMatrix * vec4(uSunDirWorld, 0.0)).xyz;
         }
       `,
       fragmentShader: `
         precision highp float;
+        #include <common>
+        #include <logdepthbuf_pars_fragment>
+        uniform sampler2D uHeightMap;
         uniform sampler2D uColorMap;
         uniform sampler2D uAlbedoMap;
         uniform bool uHasAlbedo;
-        uniform vec4 uTileParams; // [face, zoom, tx, ty] - for face-specific UV handling
-        uniform float uPolarUvMode; // 0-7: different UV transformations for polar faces
+        uniform float uMinHeight;
+        uniform float uMaxHeight;
+        uniform bool uDisableHeightmap;
+        uniform int uHeightEncoding;
+        uniform vec4 uTileParams; // [face, zoom, tx, ty]
+        uniform float uPolarUvMode; // 0-8: UV transformations for polar faces
         uniform float uSunIntensity;
         uniform float uAmbientIntensity;
         uniform float uOpacity;
@@ -222,98 +217,235 @@ export class S2HeightmapMaterial extends THREE.ShaderMaterial {
         uniform bool uColorByLevel;
         uniform vec3 uLevelColor;
         uniform bool uEnablePanSharpening;
+        uniform vec2 uColorUvTransform;
+        uniform vec2 uAlbedoUvTransform;
+        uniform float uColorMapSize;
+        uniform float uAlbedoMapSize;
+        uniform float uColorSmoothness;
+        uniform float uRoughness;
+        uniform float uRegolithFactor;
+        uniform float uReliefStrength;
+        uniform float uMicroBumpStrength;
+
         varying vec3 vViewSunDir;
         varying vec2 vUv;
-        varying vec3 vNormalWorld;
+        varying vec3 vTangentU;
+        varying vec3 vTangentV;
+        varying vec3 vRadialDir;
         varying vec3 vViewPosition;
 
+        float unpackHeight(vec4 color) {
+          if (uHeightEncoding == 1) {
+            return (color.r * 65280.0 + color.g * 255.0) / 65535.0;
+          }
+          return color.r;
+        }
+
+        // Fast 4-tap GPU Cubic B-Spline texture filter (Sigg & Hadwiger 2005)
+        vec4 sampleBicubicBSpline(sampler2D tex, vec2 uv, float texSize) {
+          vec2 tc = uv * texSize - 0.5;
+          vec2 f = fract(tc);
+          vec2 tcBase = tc - f;
+
+          vec2 f2 = f * f;
+          vec2 f3 = f2 * f;
+
+          vec2 w0 = (1.0 / 6.0) * (1.0 - f) * (1.0 - f) * (1.0 - f);
+          vec2 w1 = (1.0 / 6.0) * (3.0 * f3 - 6.0 * f2 + 4.0);
+          vec2 w2 = (1.0 / 6.0) * (-3.0 * f3 + 3.0 * f2 + 3.0 * f + 1.0);
+          vec2 w3 = (1.0 / 6.0) * f3;
+
+          vec2 s0 = w0 + w1;
+          vec2 s1 = w2 + w3;
+          vec2 t0 = -1.0 + w1 / s0;
+          vec2 t1 =  1.0 + w3 / s1;
+
+          vec2 uv0 = (tcBase + 0.5 + t0) / texSize;
+          vec2 uv1 = (tcBase + 0.5 + t1) / texSize;
+
+          vec4 c00 = texture2D(tex, vec2(uv0.x, uv0.y));
+          vec4 c10 = texture2D(tex, vec2(uv1.x, uv0.y));
+          vec4 c01 = texture2D(tex, vec2(uv0.x, uv1.y));
+          vec4 c11 = texture2D(tex, vec2(uv1.x, uv1.y));
+
+          return (c00 * s0.x + c10 * s1.x) * s0.y + (c01 * s0.x + c11 * s1.x) * s1.y;
+        }
+
+        // Smooth color sampling:
+        // 0.0      -> standard hardware bilinear
+        // 0.0..1.0 -> blend toward C2 Cubic B-Spline
+        // 1.0..3.0 -> wider shift-invariant de-blocking filter (melts 4x4 ETC1S blocks inside 4px gutter)
+        vec4 sampleColorSmooth(sampler2D tex, vec2 uv, float texSize, float smoothness) {
+          if (smoothness <= 0.001) {
+            return texture2D(tex, uv);
+          }
+          vec4 cubic = sampleBicubicBSpline(tex, uv, texSize);
+          if (smoothness < 1.0) {
+            return mix(texture2D(tex, uv), cubic, smoothness);
+          }
+          float extra = min(smoothness - 1.0, 2.0);
+          float r = extra * 1.25 / texSize;
+          vec4 ring = (
+            texture2D(tex, uv + vec2( r,  r)) +
+            texture2D(tex, uv + vec2(-r,  r)) +
+            texture2D(tex, uv + vec2( r, -r)) +
+            texture2D(tex, uv + vec2(-r, -r)) +
+            texture2D(tex, uv + vec2( r * 1.414, 0.0)) +
+            texture2D(tex, uv + vec2(-r * 1.414, 0.0)) +
+            texture2D(tex, uv + vec2(0.0,  r * 1.414)) +
+            texture2D(tex, uv + vec2(0.0, -r * 1.414))
+          ) * 0.125;
+          return mix(cubic, ring, min(extra * 0.65, 0.8));
+        }
+
         void main() {
-          vec3 normal = normalize(vNormalWorld);
-          
-          // Show Normals Debug Mode: output normals as RGB colors
+          #include <logdepthbuf_fragment>
+
+          // 1. PER-FRAGMENT 3x3 SCHARR NORMALS ON EXACT ANALYTICAL S2 TANGENTS
+          vec3 normal;
+          if (uDisableHeightmap) {
+            normal = normalize(cross(vTangentU, vTangentV));
+          } else {
+            vec2 hUv = (vec2(vUv.x, 1.0 - vUv.y) * 256.0 + 1.5) / 259.0;
+            float ts = 1.0 / 259.0;
+            float hRange = uMaxHeight - uMinHeight;
+
+            // Note: +u is +ts in hUv.x; +v (higher vUv.y) is -ts in hUv.y
+            float h_mu_pv = unpackHeight(texture2D(uHeightMap, hUv + vec2(-ts, -ts)));
+            float h_0_pv  = unpackHeight(texture2D(uHeightMap, hUv + vec2(0.0, -ts)));
+            float h_pu_pv = unpackHeight(texture2D(uHeightMap, hUv + vec2( ts, -ts)));
+
+            float h_mu_0  = unpackHeight(texture2D(uHeightMap, hUv + vec2(-ts, 0.0)));
+            float h_pu_0  = unpackHeight(texture2D(uHeightMap, hUv + vec2( ts, 0.0)));
+
+            float h_mu_mv = unpackHeight(texture2D(uHeightMap, hUv + vec2(-ts,  ts)));
+            float h_0_mv  = unpackHeight(texture2D(uHeightMap, hUv + vec2(0.0,  ts)));
+            float h_pu_mv = unpackHeight(texture2D(uHeightMap, hUv + vec2( ts,  ts)));
+
+            float du = ((3.0 * h_pu_mv + 10.0 * h_pu_0 + 3.0 * h_pu_pv) -
+                        (3.0 * h_mu_mv + 10.0 * h_mu_0 + 3.0 * h_mu_pv)) * (hRange / 32.0);
+            float dv = ((3.0 * h_mu_pv + 10.0 * h_0_pv + 3.0 * h_pu_pv) -
+                        (3.0 * h_mu_mv + 10.0 * h_0_mv + 3.0 * h_pu_mv)) * (hRange / 32.0);
+
+            vec3 dPu = vTangentU + vRadialDir * (du * uReliefStrength);
+            vec3 dPv = vTangentV + vRadialDir * (dv * uReliefStrength);
+            normal = normalize(cross(dPu, dPv));
+          }
+
+          // Face-specific UV transformation for polar faces
+          int face = int(uTileParams.x + 0.5);
+          int polarMode = int(uPolarUvMode + 0.5);
+          vec2 texUv = vec2(vUv.x, 1.0 - vUv.y);
+
+          if (face == 2 || face == 5) {
+            if (polarMode == 0) texUv = vec2(vUv.x, 1.0 - vUv.y);
+            else if (polarMode == 1) texUv = vec2(vUv.x, vUv.y);
+            else if (polarMode == 2) texUv = vec2(1.0 - vUv.x, vUv.y);
+            else if (polarMode == 3) texUv = vec2(1.0 - vUv.x, 1.0 - vUv.y);
+            else if (polarMode == 4) texUv = vec2(vUv.y, vUv.x);
+            else if (polarMode == 5) texUv = vec2(1.0 - vUv.y, vUv.x);
+            else if (polarMode == 6) texUv = vec2(vUv.y, 1.0 - vUv.x);
+            else if (polarMode == 7) texUv = vec2(1.0 - vUv.y, 1.0 - vUv.x);
+            else if (polarMode == 8) {
+              gl_FragColor = vec4(vUv.x, vUv.y, 0.0, 1.0);
+              return;
+            }
+          }
+
+          // 2. COLOR & ALBEDO PAN-SHARPENING (+ OPTIONAL ALBEDO MICRO-BUMP)
+          vec2 colorUv = texUv * uColorUvTransform.x + uColorUvTransform.y;
+          vec4 texColor = sampleColorSmooth(uColorMap, colorUv, uColorMapSize, uColorSmoothness);
+          vec3 finalColor = texColor.rgb;
+
+          if (uHasAlbedo) {
+            vec2 albedoUv = texUv * uAlbedoUvTransform.x + uAlbedoUvTransform.y;
+            const vec3 W = vec3(0.299, 0.587, 0.114);
+
+            if (uEnablePanSharpening) {
+              vec4 albedo = texture2D(uAlbedoMap, albedoUv);
+              float lumC = dot(finalColor, W);
+              float lumA = dot(albedo.rgb, W);
+
+              // Albedo is linear reflectance (0..1); compress dynamic range gently and transfer detail to color
+              float detailedLuma = pow(max(lumA, 0.0), 0.55);
+              float ratio = detailedLuma / max(lumC, 0.002);
+              ratio = mix(1.0, ratio, 0.65);
+              ratio = clamp(ratio, 0.5, 2.2);
+              finalColor *= ratio;
+            }
+
+            // Subtle high-frequency micro-bump from high-res albedo gradient
+            if (uMicroBumpStrength > 0.001) {
+              float aStep = 1.0 / max(uAlbedoMapSize, 64.0);
+              float a_pu = dot(texture2D(uAlbedoMap, albedoUv + vec2( aStep, 0.0)).rgb, W);
+              float a_mu = dot(texture2D(uAlbedoMap, albedoUv + vec2(-aStep, 0.0)).rgb, W);
+              float a_pv = dot(texture2D(uAlbedoMap, albedoUv + vec2(0.0, -aStep)).rgb, W);
+              float a_mv = dot(texture2D(uAlbedoMap, albedoUv + vec2(0.0,  aStep)).rgb, W);
+
+              float dAu = (a_pu - a_mu) * uMicroBumpStrength;
+              float dAv = (a_pv - a_mv) * uMicroBumpStrength;
+              normal = normalize(normal - normalize(vTangentU) * dAu - normalize(vTangentV) * dAv);
+            }
+          }
+
+          // Show Normals Debug Mode (after micro-bump so debug reflects exact shading normal)
           if (uShowNormals) {
             gl_FragColor = vec4(normal * 0.5 + 0.5, 1.0);
             return;
           }
-          
-          // Face-specific UV transformation for polar faces
-          int face = int(uTileParams.x + 0.5);
-          int polarMode = int(uPolarUvMode + 0.5);
-          vec2 texUv = vec2(vUv.x, 1.0 - vUv.y); // Default V-flip for equatorial faces
-          
-          // Face 2 (North Pole) and Face 5 (South Pole) have different UV orientations
-          // UV Debug showed:
-          // Face 2: Red(U=1) bottom-right, Green(V=1) upper-left - standard orientation
-          // Face 5: Red(U=1) bottom-left, Green(V=1) upper-right - U is horizontally flipped
-          
-          if (face == 2 || face == 5) {
-            // Face 2 (North) and Face 5 (South)
-            // Default Mode 0: Standard V-flip (matches equatorial)
-            if (polarMode == 0) texUv = vec2(vUv.x, 1.0 - vUv.y);
-            else if (polarMode == 1) texUv = vec2(vUv.x, vUv.y);        // No flip
-            else if (polarMode == 2) texUv = vec2(1.0 - vUv.x, vUv.y);  // H-flip
-            else if (polarMode == 3) texUv = vec2(1.0 - vUv.x, 1.0 - vUv.y); // 180
-            else if (polarMode == 4) texUv = vec2(vUv.y, vUv.x);        // Transpose
-            else if (polarMode == 5) texUv = vec2(1.0 - vUv.y, vUv.x);  // 90 CW
-            else if (polarMode == 6) texUv = vec2(vUv.y, 1.0 - vUv.x);  // 90 CCW
-            else if (polarMode == 7) texUv = vec2(1.0 - vUv.y, 1.0 - vUv.x);
-            else if (polarMode == 8) {
-               gl_FragColor = vec4(vUv.x, vUv.y, 0.0, 1.0);
-               return;
-            }
-          }
-          
-          vec4 texColor = texture2D(uColorMap, texUv);
-          vec3 finalColor = texColor.rgb;
-          
-          if (uHasAlbedo && uEnablePanSharpening) {
-            vec4 albedo = texture2D(uAlbedoMap, texUv);
-            
-            // Luminance weights (Rec. 601)
-            const vec3 W = vec3(0.299, 0.587, 0.114);
-            float lumC = dot(finalColor, W);
-            float lumA = dot(albedo.rgb, W);
 
-            // 1. Gamma Correction for linear Albedo
-            // A stronger gamma (0.35 instead of 0.45) pushes the dark albedo map into brighter midtones, lighting up the moon.
-            float detailedLuma = pow(max(lumA, 0.0), 0.35);
-            
-            // 2. Pan-Sharpening Ratio
-            // We want to adopt the high-res details, anchored to the color map's brightness.
-            float ratio = detailedLuma / max(lumC, 0.001);
-            
-            // 3. Blend Strength
-            // Lowered to 45% (from 70%) to let the base color's rich saturation and brightness dominate!
-            ratio = mix(1.0, ratio, 0.45);
-            
-            // 4. Stabilization Clamp
-            // Raised the lower bound to 0.75 so the image cannot be darkened by more than 25%.
-            ratio = clamp(ratio, 0.75, 2.5);
-            
-            finalColor *= ratio;
-          }
           vec4 color = vec4(finalColor, texColor.a);
           if (uColorByLevel) {
             color.rgb = mix(color.rgb, uLevelColor, 0.65);
           }
+
+          // 3. PHYSICAL LUNAR REGOLITH LIGHTING (Oren-Nayar + Lommel-Seeliger backscatter)
           vec3 lightDir = normalize(vViewSunDir);
-          
-          float diffuse = max(dot(normal, lightDir), 0.0) * uSunIntensity;
-          float ambient = uAmbientIntensity;
-          
           vec3 viewDir = normalize(vViewPosition);
-          vec3 reflectDir = reflect(-lightDir, normal);
-          float spec = pow(max(dot(reflectDir, viewDir), 0.0), 16.0) * 0.1 * uSunIntensity;
-          
-          gl_FragColor = vec4(color.rgb * (diffuse + ambient) + spec, uOpacity);
+
+          float NdotL = max(dot(normal, lightDir), 0.0);
+          float NdotV = max(dot(normal, viewDir), 0.0);
+
+          // Oren-Nayar rough diffuse (dusty regolith / rocky planets)
+          float sigma2 = uRoughness * uRoughness;
+          float A = 1.0 - 0.5 * (sigma2 / (sigma2 + 0.33));
+          float B = 0.45 * (sigma2 / (sigma2 + 0.09));
+
+          vec3 L_perp = lightDir - normal * NdotL;
+          vec3 V_perp = viewDir - normal * NdotV;
+          float lenL2 = dot(L_perp, L_perp);
+          float lenV2 = dot(V_perp, V_perp);
+          float cosPhi = (lenL2 > 1e-6 && lenV2 > 1e-6)
+            ? max(0.0, dot(L_perp * inversesqrt(lenL2), V_perp * inversesqrt(lenV2)))
+            : 0.0;
+
+          float minDot = min(NdotL, NdotV);
+          float maxDot = max(NdotL, NdotV);
+          float sinAlpha = sqrt(max(0.0, 1.0 - minDot * minDot));
+          float tanBeta = sqrt(max(0.0, 1.0 - maxDot * maxDot)) / max(maxDot, 0.001);
+          float orenNayar = NdotL * (A + B * cosPhi * sinAlpha * tanBeta);
+
+          // Lommel-Seeliger backscatter (authentic bright full-disk lunar regolith + sharp terminator)
+          float lommelSeeliger = (NdotL > 0.0) ? (2.0 * NdotL / max(NdotL + NdotV, 0.08)) : 0.0;
+
+          // Smooth horizon self-shadow attenuation using geometric sphere normal so steep craters on the night side stay dark
+          float geomNdotL = dot(normalize(vRadialDir), lightDir);
+          float terminatorMask = smoothstep(-0.08, 0.04, geomNdotL);
+
+          float diffuse = mix(orenNayar, lommelSeeliger, uRegolithFactor) * terminatorMask * uSunIntensity;
+          float ambient = uAmbientIntensity;
+
+          gl_FragColor = vec4(color.rgb * (diffuse + ambient), uOpacity);
+
+          #include <tonemapping_fragment>
+          #include <colorspace_fragment>
         }
       `,
-      // Revert to FrontSide to avoid z-fighting ("simmering")
       side: THREE.FrontSide,
-
       transparent: false,
       depthWrite: true,
       depthTest: true,
     });
   }
 }
+

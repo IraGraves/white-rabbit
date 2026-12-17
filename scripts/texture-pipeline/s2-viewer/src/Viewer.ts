@@ -8,7 +8,7 @@ export class Viewer {
   private container: HTMLElement;
   private scene: THREE.Scene;
   private camera: THREE.PerspectiveCamera;
-  private renderer: THREE.WebGLRenderer;
+  public renderer: THREE.WebGLRenderer;
   private controls: OrbitControls;
   private animationFrameId: number | null = null;
 
@@ -45,6 +45,9 @@ export class Viewer {
     this.renderer = new THREE.WebGLRenderer({ antialias: true, logarithmicDepthBuffer: true });
     this.renderer.setSize(width, height);
     this.renderer.setPixelRatio(window.devicePixelRatio);
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.0;
     container.appendChild(this.renderer.domElement);
 
     // Controls
@@ -54,12 +57,11 @@ export class Viewer {
     this.controls.screenSpacePanning = false;
 
     // Lights
-    // Lights
-    this.ambLight = new THREE.AmbientLight(0xffffff, 0.02); // Very dim ambient for space contrast
+    this.ambLight = new THREE.AmbientLight(0xffffff, 0.008); // Subtle space ambient
     this.scene.add(this.ambLight);
 
     // Sunlight
-    this.dirLight = new THREE.DirectionalLight(0xffffff, 1.0);
+    this.dirLight = new THREE.DirectionalLight(0xffffff, 2.2);
     this.dirLight.position.set(100, 10, 50); // Initial Sun position
     this.scene.add(this.dirLight);
 

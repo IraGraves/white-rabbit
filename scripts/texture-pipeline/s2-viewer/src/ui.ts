@@ -106,6 +106,10 @@ export class Interface {
       });
 
     debugFolder
+      .add(this.tileset.debug, 'colorSmoothness', 0, 3, 0.1)
+      .name('Color Smoothness');
+
+    debugFolder
       .add(this.tileset.debug, 'polarUvMode', 0, 8, 1)
       .name('Polar UV Mode (0-8)')
       .onChange((v: number) => {
@@ -231,17 +235,27 @@ export class Interface {
       .add(this.tileset.performance, 'unloadTimeFrames', 60, 3600, 60)
       .name('Unload Time (Frames)');
 
-    // --- Lighting ---
+    // --- Lighting & Shading ---
     if (this.viewer.dirLight) {
-      const lightFolder = this.gui.addFolder('Lighting').close();
+      const lightFolder = this.gui.addFolder('Lighting');
       const sun = this.viewer.dirLight;
 
-      // Intensity
+      // Intensity & Exposure
       lightFolder.add(sun, 'intensity', 0, 10, 0.1).name('Sun Intensity');
 
       if (this.viewer.ambLight) {
-        lightFolder.add(this.viewer.ambLight, 'intensity', 0, 5, 0.01).name('Ambient Intensity');
+        lightFolder.add(this.viewer.ambLight, 'intensity', 0, 1, 0.002).name('Ambient Intensity');
       }
+
+      lightFolder.add(this.viewer.renderer, 'toneMappingExposure', 0.2, 3.0, 0.05).name('Exposure');
+
+      // Lunar Regolith & Relief Shading
+      lightFolder.add(this.tileset.shading, 'roughness', 0, 1, 0.01).name('Roughness (Oren-Nayar)');
+      lightFolder
+        .add(this.tileset.shading, 'regolithFactor', 0, 1, 0.01)
+        .name('Regolith Backscatter');
+      lightFolder.add(this.tileset.shading, 'reliefStrength', 0, 3, 0.05).name('Relief Strength');
+      lightFolder.add(this.tileset.shading, 'microBumpStrength', 0, 0.6, 0.01).name('Albedo Micro-Bump');
 
       // Position (Direction)
       lightFolder.add(sun.position, 'x', -100, 100, 1).name('Sun X');

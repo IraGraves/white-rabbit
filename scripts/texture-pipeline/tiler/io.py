@@ -320,7 +320,38 @@ def sample_s2_atlas(face_datasets, face, u0, v0, u1, v1, out_w, out_h, alg=gdal.
         if nbands >= 3: return np.zeros((out_h, out_w, nbands), dtype=np.float32), {}
         else: return np.zeros((out_h, out_w), dtype=np.float32), {}
 
-    data = ref_ds.ReadAsArray(ix, iy, iw, ih, buf_xsize=out_w, buf_ysize=out_h, resample_alg=alg)
+    # Check if the requested window aligns cleanly to integer VRT pixels
+    is_exact_int = (
+        abs(px_u0 - ix) < 1e-4
+        and abs(px_v0 - iy) < 1e-4
+        and abs((px_u0 + src_w) - (ix + iw)) < 1e-4
+        and abs((px_v0 + src_h) - (iy + ih)) < 1e-4
+    )
+
+    if is_exact_int or (nbands == 1 and ref_ds.GetRasterBand(1).DataType != gdal.GDT_Byte):
+        data = ref_ds.ReadAsArray(ix, iy, iw, ih, buf_xsize=out_w, buf_ysize=out_h, resample_alg=alg)
+    else:
+        # Sub-pixel accurate resample for fractional gutter windows (e.g. 4px KTX2 gutter)
+        # Works for both RGB/RGBA and 1-band Byte grayscale albedo textures.
+        from PIL import Image
+        scale_x = out_w / src_w
+        scale_y = out_h / src_h
+        mid_w = max(out_w + 2, min(iw, int(math.ceil(iw * scale_x)) + 2))
+        mid_h = max(out_h + 2, min(ih, int(math.ceil(ih * scale_y)) + 2))
+        raw = ref_ds.ReadAsArray(ix, iy, iw, ih, buf_xsize=mid_w, buf_ysize=mid_h, resample_alg=alg)
+        if raw is None:
+            if nbands >= 3: return np.zeros((out_h, out_w, nbands), dtype=np.float32), {}
+            else: return np.zeros((out_h, out_w), dtype=np.float32), {}
+        if raw.ndim == 3 and raw.shape[0] == nbands:
+            raw = np.transpose(raw, (1, 2, 0))
+        img = Image.fromarray(np.clip(raw, 0, 255).astype(np.uint8))
+        fx0 = max(0.0, (px_u0 - ix) * (mid_w / iw))
+        fy0 = max(0.0, (px_v0 - iy) * (mid_h / ih))
+        fx1 = min(float(mid_w), (px_u0 + src_w - ix) * (mid_w / iw))
+        fy1 = min(float(mid_h), (px_v0 + src_h - iy) * (mid_h / ih))
+        pil_alg = Image.LANCZOS if alg == gdal.GRA_Lanczos else Image.BILINEAR
+        img_out = img.resize((out_w, out_h), resample=pil_alg, box=(fx0, fy0, fx1, fy1))
+        return np.array(img_out, dtype=np.float32), {}
     
     if data is None:
         if nbands >= 3: return np.zeros((out_h, out_w, nbands), dtype=np.float32), {}

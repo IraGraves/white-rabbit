@@ -13,8 +13,14 @@ export class S2Tileset {
   public scene: THREE.Scene;
   public camera: THREE.Camera;
   public sunDirection: THREE.Vector3 = new THREE.Vector3(1, 1, 1).normalize();
-  public sunIntensity: number = 1.0;
-  public ambientIntensity: number = 0.02;
+  public sunIntensity: number = 2.2;
+  public ambientIntensity: number = 0.008;
+  public shading = {
+    roughness: 0.95,
+    regolithFactor: 0.35,
+    reliefStrength: 1.0,
+    microBumpStrength: 0.12,
+  };
 
   public scheduler: RequestScheduler;
 
@@ -56,6 +62,7 @@ export class S2Tileset {
     horizonCullSafetyFactor: 1.05,
     disableHeightmap: false,
     enablePanSharpening: true,
+    colorSmoothness: 2.0, // 0 = raw bilinear, 1 = cubic B-spline, 2 = smooth ETC1S de-blocking
     polarUvMode: 0, // 0-7: Different UV transformations for polar faces
     cacheBust: true,
   };
@@ -144,13 +151,8 @@ export class S2Tileset {
       // Check for proprietary format in extras
       if (json.asset?.extras?.tileFormat === 'proprietary_heightmap') {
         this.tileFormat = 'proprietary_heightmap';
-        // console.log('[S2Tileset] Proprietary Heightmap mode detected.');
-
-        // Initialize shared template geometry (256x256 quads)
-        // Note: 256x256 gives us 1 texel per vertex for a 256x256 heightmap
-        this.templateGeometry = new THREE.PlaneGeometry(1, 1, 256, 256);
-        // We use UVs for tile-relative sampling, and position is ignored
-        // as vertex displacement is calculated from S2 math in the shader.
+        // Initialize shared template geometry (256x256 quads + lightweight outer edge skirts)
+        this.templateGeometry = S2Tileset.createTemplateGeometryWithSkirts(256);
       }
 
       const children = json.root.children as any[];
@@ -209,6 +211,89 @@ export class S2Tileset {
       // So assuming JSON is the source of truth.
       this.initRootsFallback();
     }
+  }
+
+  /**
+   * Builds a shared (segments x segments) unit plane with outward-facing edge skirts.
+   * Each vertex carries `aSkirt` (0 for surface vertices, 1 for skirt rim vertices)
+   * so S2HeightmapMaterial can drop skirt vertices radially inward to seal LOD/corner cracks.
+   */
+  private static createTemplateGeometryWithSkirts(segments: number): THREE.BufferGeometry {
+    const base = new THREE.PlaneGeometry(1, 1, segments, segments);
+    const gridW = segments + 1;
+    const baseVertCount = gridW * gridW;
+    const skirtVertCount = 4 * gridW;
+    const totalVerts = baseVertCount + skirtVertCount;
+
+    const srcPos = base.attributes.position.array as Float32Array;
+    const srcUv = base.attributes.uv.array as Float32Array;
+    const srcIndex = base.index!.array;
+
+    const positions = new Float32Array(totalVerts * 3);
+    const uvs = new Float32Array(totalVerts * 2);
+    const skirts = new Float32Array(totalVerts); // 0.0 for surface, 1.0 for skirt rim
+
+    positions.set(srcPos, 0);
+    uvs.set(srcUv, 0);
+
+    const skirtTriIndices: number[] = [];
+    let nextVert = baseVertCount;
+
+    const addEdgeSkirt = (edgeIndices: number[], flipWinding: boolean) => {
+      const startSkirt = nextVert;
+      for (let i = 0; i < edgeIndices.length; i++) {
+        const srcIdx = edgeIndices[i];
+        positions[nextVert * 3] = srcPos[srcIdx * 3];
+        positions[nextVert * 3 + 1] = srcPos[srcIdx * 3 + 1];
+        positions[nextVert * 3 + 2] = srcPos[srcIdx * 3 + 2];
+        uvs[nextVert * 2] = srcUv[srcIdx * 2];
+        uvs[nextVert * 2 + 1] = srcUv[srcIdx * 2 + 1];
+        skirts[nextVert] = 1.0;
+        nextVert++;
+      }
+
+      for (let i = 0; i < edgeIndices.length - 1; i++) {
+        const a = edgeIndices[i];
+        const b = edgeIndices[i + 1];
+        const sa = startSkirt + i;
+        const sb = startSkirt + i + 1;
+        if (!flipWinding) {
+          skirtTriIndices.push(a, b, sa, b, sb, sa);
+        } else {
+          skirtTriIndices.push(a, sa, b, b, sa, sb);
+        }
+      }
+    };
+
+    const topEdge: number[] = [];
+    const bottomEdge: number[] = [];
+    const leftEdge: number[] = [];
+    const rightEdge: number[] = [];
+
+    for (let i = 0; i < gridW; i++) {
+      topEdge.push(i); // iy = 0, ix = 0..segments
+      bottomEdge.push(segments * gridW + i); // iy = segments, ix = 0..segments
+      leftEdge.push(i * gridW); // ix = 0, iy = 0..segments
+      rightEdge.push(i * gridW + segments); // ix = segments, iy = 0..segments
+    }
+
+    // Verified outward CCW windings for FrontSide rendering
+    addEdgeSkirt(topEdge, false);
+    addEdgeSkirt(bottomEdge, true);
+    addEdgeSkirt(leftEdge, true);
+    addEdgeSkirt(rightEdge, false);
+
+    const indices = new Uint32Array(srcIndex.length + skirtTriIndices.length);
+    indices.set(srcIndex, 0);
+    indices.set(skirtTriIndices, srcIndex.length);
+
+    const geom = new THREE.BufferGeometry();
+    geom.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    geom.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+    geom.setAttribute('aSkirt', new THREE.BufferAttribute(skirts, 1));
+    geom.setIndex(new THREE.BufferAttribute(indices, 1));
+    base.dispose();
+    return geom;
   }
 
   public handleContextRestore() {

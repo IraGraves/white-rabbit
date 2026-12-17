@@ -371,16 +371,22 @@ def create_glb_s2(face, tx, ty, zoom, ds_dem_list, resolved_texture_datasets, re
     lat_grid_exp, lon_grid_exp = s2_xyz_to_latlon_vec(ux_map_exp, uy_map_exp, uz_map_exp)
     
     # 2. Fetch Elevation Data (Atlas Sampling)
+    # Use GRA_Bilinear so rotated cube-face boundaries (rot=90/270) sample symmetrically
+    # across the shared seam instead of shifting +0.5 px into each face.
     half_step = 0.5 * eps
     u_min, u_max = u0 - eps - half_step, u1 + eps + half_step
     v_min, v_max = v0 - eps - half_step, v1 + eps + half_step
     
-    dem_data_exp, _ = sample_s2_atlas(ds_dem_list, face, u_min, v_min, u_max, v_max, v_count_exp, v_count_exp, alg=gdal.GRA_NearestNeighbour)
+    dem_data_exp, _ = sample_s2_atlas(ds_dem_list, face, u_min, v_min, u_max, v_max, v_count_exp, v_count_exp, alg=gdal.GRA_Bilinear)
     
     h_map_exp = np.nan_to_num(dem_data_exp, nan=0.0) * height_scale
     timer.mark('IO_DEM')
 
     # 3. Fetch Texture Data (Multiple Textures)
+    # In proprietary heightmap mode, embed a 4-pixel gutter (1 full 4x4 KTX2 block per side)
+    # sampled from the padded S2 VRT so bilinear filtering interpolates seamlessly across tile edges
+    # and KTX2/ETC1S block compression edges fall outside the visible tile boundary.
+    tex_padding = 4 if heightmap_mode else 0
     texture_png_bytes_list = []
     
     # Iterate over all provided textures
@@ -388,7 +394,18 @@ def create_glb_s2(face, tx, ty, zoom, ds_dem_list, resolved_texture_datasets, re
         tex_size = meta['size']
         tex_n = meta['name']
         
-        col_data, _ = sample_s2_atlas(ds_list, face, u0, v0, u1, v1, tex_size, tex_size, alg=gdal.GRA_Lanczos)
+        if tex_padding > 0 and tex_size >= 64:
+            inner_tex = tex_size - 2 * tex_padding
+            pad_uv = (tex_padding / inner_tex) * tile_uv_size
+            col_data, _ = sample_s2_atlas(
+                ds_list, face,
+                u0 - pad_uv, v0 - pad_uv,
+                u1 + pad_uv, v1 + pad_uv,
+                tex_size, tex_size,
+                alg=gdal.GRA_Lanczos
+            )
+        else:
+            col_data, _ = sample_s2_atlas(ds_list, face, u0, v0, u1, v1, tex_size, tex_size, alg=gdal.GRA_Lanczos)
         
         if len(col_data.shape) == 2: 
             col_data = np.stack((col_data, col_data, col_data), axis=-1)
@@ -673,6 +690,8 @@ def create_glb_s2(face, tx, ty, zoom, ds_dem_list, resolved_texture_datasets, re
         # Update Extras
         gltf.extras["minHeight"] = h_min
         gltf.extras["maxHeight"] = h_max
+        if tex_padding > 0:
+            gltf.extras["texturePadding"] = tex_padding
 
     # Final Buffer Update
     gltf.buffers[0].byteLength = len(full_buffer)
