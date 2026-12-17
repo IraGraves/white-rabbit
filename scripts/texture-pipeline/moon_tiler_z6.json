@@ -1,0 +1,23 @@
+{
+  "dem_file": "E:/Moon/dem_s2/moon_dem_face0.vrt",
+  "color_file": "input/moon/color/moon_color_face0.vrt",
+  "body": "moon",
+  "tile_size": 256,
+  "texture_size": 256,
+  "height_scale": 1.0,
+  "min_zoom": 0,
+  "max_zoom": 6,
+  "max_zoom_pole": 6,
+  "bake_metadata": true,
+  "compress": true,
+  "draco_quant_pos": 12,
+  "draco_compression_level": 7,
+  "ktx2_mode": "etc1s",
+  "ktx2_quality": 128,
+  "ktx2_compression": 1,
+  "ktx2_uastc_quality": 2,
+  "ktx2_zstd": 0,
+  "output": "E:/Moon/tiles_out_z6",
+  "tile_format": "proprietary",
+  "extra_textures": "[{\"name\":\"albedo\",\"path\":\"E:/Moon/albedo_s2/moon_albedo_face0.vrt\",\"size\":512}]"
+}

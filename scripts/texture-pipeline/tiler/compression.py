@@ -7,6 +7,101 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
+import uuid
+
+_TOKTX_CACHE = None
+
+
+def find_toktx():
+    """Locates toktx executable once per process and caches the path."""
+    global _TOKTX_CACHE
+    if _TOKTX_CACHE is not None:
+        return _TOKTX_CACHE if _TOKTX_CACHE else None
+
+    candidates = [
+        r"C:\Program Files\KTX-Software\bin\toktx.exe",
+        r"C:\Program Files (x86)\KTX-Software\bin\toktx.exe",
+        shutil.which("toktx") or "",
+    ]
+    for c in candidates:
+        if c and os.path.exists(c):
+            _TOKTX_CACHE = c
+            return c
+    _TOKTX_CACHE = ""
+    return None
+
+
+def encode_ktx2_bytes(
+    png_bytes,
+    ktx2_mode="etc1s",
+    ktx2_quality=128,
+    ktx2_compression=1,
+    ktx2_uastc_quality=2,
+    ktx2_zstd=0,
+    gen_mipmap=True,
+    is_linear=False,
+    threads=1,
+):
+    """
+    Directly encodes PNG bytes to KTX2 using toktx.exe without Node.js/Draco overhead.
+    Returns compressed KTX2 bytes, or None if toktx is unavailable or ktx2_mode == 'none'.
+    """
+    if not png_bytes or ktx2_mode == "none":
+        return None
+    toktx_exe = find_toktx()
+    if not toktx_exe:
+        return None
+
+    tmp_dir = tempfile.gettempdir()
+    uid = uuid.uuid4().hex
+    in_path = os.path.join(tmp_dir, f"s2_in_{uid}.png")
+    out_path = os.path.join(tmp_dir, f"s2_out_{uid}.ktx2")
+
+    try:
+        with open(in_path, "wb") as f:
+            f.write(png_bytes)
+
+        args = [toktx_exe, "--t2"]
+        if gen_mipmap:
+            args.extend(["--genmipmap", "--filter", "mitchell"])
+        if is_linear:
+            args.extend(["--assign_oetf", "linear"])
+
+        if ktx2_mode == "uastc":
+            args.extend([
+                "--encode", "uastc",
+                "--uastc_quality", str(max(0, min(4, int(ktx2_uastc_quality)))),
+                "--threads", str(max(1, int(threads))),
+            ])
+            if ktx2_zstd and int(ktx2_zstd) > 0:
+                args.extend(["--zcmp", str(max(1, min(22, int(ktx2_zstd))))])
+        else:
+            args.extend([
+                "--encode", "etc1s",
+                "--threads", str(max(1, int(threads))),
+                "--clevel", str(max(0, min(5, int(ktx2_compression)))),
+                "--qlevel", str(max(1, min(255, int(ktx2_quality)))),
+            ])
+
+        args.extend([out_path, in_path])
+        res = subprocess.run(args, capture_output=True, text=True, shell=False)
+        if res.returncode != 0:
+            raise RuntimeError(f"toktx failed ({res.returncode}): {res.stderr.strip()}")
+
+        with open(out_path, "rb") as f:
+            return f.read()
+    finally:
+        if os.path.exists(in_path):
+            try:
+                os.remove(in_path)
+            except OSError:
+                pass
+        if os.path.exists(out_path):
+            try:
+                os.remove(out_path)
+            except OSError:
+                pass
 
 
 def compress_tile(path, draco_level=7, ktx2_quality=128, ktx2_compression=1, draco_quant_pos=12, ktx2_mode="etc1s", ktx2_uastc_quality=2, ktx2_zstd=0):

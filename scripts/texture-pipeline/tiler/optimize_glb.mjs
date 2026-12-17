@@ -29,13 +29,15 @@ const toktxEncoder = {
       try {
         fs.writeFileSync(tempInput, content);
 
-        const args = ['--t2'];
+        const args = ['--t2', '--genmipmap', '--filter', 'mitchell'];
+        if (options.isLinear) {
+          args.push('--assign_oetf', 'linear');
+        }
         if (options.mode === 'uastc') {
-          args.push('--encode', 'uastc');
-          args.push('--uastc_quality', String(options.uastc_quality || 2));
-          if (options.zstd > 0) args.push('--zstd', String(options.zstd));
+          args.push('--encode', 'uastc', '--uastc_quality', String(options.uastc_quality || 2), '--threads', '1');
+          if (options.zstd > 0) args.push('--zcmp', String(options.zstd));
         } else {
-          args.push('--encode', 'etc1s');
+          args.push('--encode', 'etc1s', '--threads', '1');
           args.push('--clevel', String(Math.max(0, Math.min(5, options.effort || 1))));
           args.push('--qlevel', String(Math.max(1, Math.min(255, options.quality || 128))));
         }
@@ -103,12 +105,17 @@ const zstdLevel = parseInt(args[8] || '0');
 
 async function optimize() {
   try {
-    const io = new NodeIO()
-      .registerExtensions([KHRDracoMeshCompression, KHRMeshQuantization, KHRTextureBasisu])
-      .registerDependencies({
+    const io = new NodeIO().registerExtensions([
+      KHRDracoMeshCompression,
+      KHRMeshQuantization,
+      KHRTextureBasisu,
+    ]);
+    if (dracoSpeed >= 0) {
+      io.registerDependencies({
         'draco3d.decoder': await draco3d.createDecoderModule(),
         'draco3d.encoder': await draco3d.createEncoderModule(),
       });
+    }
 
     const doc = await io.read(inputPath);
     const allTextures = doc.getRoot().listTextures();
@@ -135,12 +142,15 @@ async function optimize() {
         if (content && toktxEncoder.test(mimeType)) {
           try {
             console.log(`Compressing texture: ${texture.getName() || 'unnamed'}...`);
+            const tName = (texture.getName() || '').toLowerCase();
+            const isAlbedo = tName === 'albedo';
             const compressed = await toktxEncoder.encode(content, mimeType, {
               mode: ktxMode,
-              quality: ktxQuality,
+              quality: isAlbedo ? Math.max(ktxQuality, 160) : ktxQuality,
               effort: ktxEffort,
               uastc_quality: uastcQuality,
               zstd: zstdLevel,
+              isLinear: isAlbedo,
             });
             if (compressed) {
               texture.setImage(compressed);

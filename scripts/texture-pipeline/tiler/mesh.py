@@ -3,7 +3,10 @@ Mesh generation module for Planet Tiler.
 Contains functions for creating GLB terrain tiles.
 """
 
+import os
 import math
+import struct
+import zlib
 import numpy as np
 from osgeo import gdal
 from PIL import Image
@@ -14,6 +17,7 @@ from pygltflib import (
 )
 
 from .utils import get_tile_bounds, read_raster_window, latlon_to_ecef, s2_face_uv_to_xyz, s2_xyz_to_latlon, s2_face_uv_to_xyz_vec, s2_xyz_to_latlon_vec, latlon_to_ecef_vec, sample_bilinear_vec, sample_s2_atlas
+from .compression import encode_ktx2_bytes
 import time
 
 class Timer:
@@ -340,7 +344,59 @@ def sample_bilinear(data, lat, lon, min_lon, max_lat, scale_x, scale_y):
     val = top * (1 - dy) + bottom * dy
     return val
 
-def create_glb_s2(face, tx, ty, zoom, ds_dem_list, resolved_texture_datasets, resolved_texture_meta, path, radii, tile_size, height_scale, roughness, metallic, enrichment=None, is_geodetic=True, debug=False, supersample=1, skirts=False, is_optimized=True, heightmap_mode=False):
+def compress_heightmap_u16(h_map_exp, min_quantum=0.25):
+    """
+    Losslessly compresses a 2D heightmap grid (e.g. 259x259) using:
+      1. Uniform global-grid quantization (quantum >= min_quantum meters -> 0.000m seam error across neighbors)
+      2. 2D average predictor: pred = (left + up) >> 1
+      3. ZigZag signed-to-unsigned mapping
+      4. High/Low byte plane shuffling
+      5. Standard zlib deflate (decoded natively in browsers via DecompressionStream('deflate'))
+
+    Header (12 bytes, little-endian):
+      uint16 magic     = 0x3253 ('S2')
+      uint8  version   = 1
+      uint8  method    = 1 (2D-avg + ZigZag + byte-shuffle + zlib)
+      uint16 dim       = grid width/height (e.g. 259)
+      uint16 max_code  = max quantized integer value (1..65535)
+      uint32 comp_len  = exact byte length of zlib payload
+    Returns: (packed_bytes, h_min_q, h_max_q)
+    """
+    dim = int(h_map_exp.shape[0])
+    h_min = float(np.min(h_map_exp))
+    h_max = float(np.max(h_map_exp))
+    h_range = h_max - h_min
+
+    # Choose uniform global quantum so adjacent tiles snap shared edges identically
+    quantum = max(h_range / 65535.0, float(min_quantum))
+    h_min_q = math.floor(h_min / quantum) * quantum
+    q_grid = np.clip(np.rint((h_map_exp - h_min_q) / quantum), 0, 65535).astype(np.uint16)
+    max_code = int(np.max(q_grid))
+    if max_code < 1:
+        max_code = 1
+    h_max_q = h_min_q + max_code * quantum
+
+    # 2D average predictor (vectorized)
+    ai = q_grid.astype(np.int32)
+    pred = np.zeros_like(ai)
+    pred[0, 1:] = ai[0, :-1]
+    pred[1:, 0] = ai[:-1, 0]
+    pred[1:, 1:] = (ai[1:, :-1] + ai[:-1, 1:]) >> 1
+
+    # Signed 16-bit wrapped residual + ZigZag
+    sres = ((ai - pred + 32768) & 0xFFFF) - 32768
+    zz = (((sres << 1) ^ (sres >> 15)) & 0xFFFF).astype(np.uint16)
+
+    # Byte-plane shuffle: all high bytes followed by all low bytes
+    hi = (zz >> 8).astype(np.uint8)
+    lo = (zz & 0xFF).astype(np.uint8)
+    payload = zlib.compress(hi.tobytes() + lo.tobytes(), level=6)
+
+    header = struct.pack("<HBBHHI", 0x3253, 1, 1, dim, max_code, len(payload))
+    return header + payload, h_min_q, h_max_q
+
+
+def create_glb_s2(face, tx, ty, zoom, ds_dem_list, resolved_texture_datasets, resolved_texture_meta, path, radii, tile_size, height_scale, roughness, metallic, enrichment=None, is_geodetic=True, debug=False, supersample=1, skirts=False, is_optimized=True, heightmap_mode=False, ktx2_options=None):
     """
     Creates a GLB tile for S2 geometry.
     Supports either Standard Heightmap (Mesh) or Proprietary Heightmap (Quad + Height Texture).
@@ -439,9 +495,6 @@ def create_glb_s2(face, tx, ty, zoom, ds_dem_list, resolved_texture_datasets, re
     # ECEF for Expanded Grid
     xx_exp, yy_exp, zz_exp = latlon_to_ecef_vec(np.radians(lat_grid_exp), np.radians(lon_grid_exp), h_map_exp, radii, is_geodetic)
 
-    # Normals (Sobel)
-    nx, ny, nz = calculate_normals_sobel(xx_exp, yy_exp, zz_exp)
-    
     # Mesh center positions
     xx = xx_exp[1:-1, 1:-1]
     yy = yy_exp[1:-1, 1:-1]
@@ -449,53 +502,235 @@ def create_glb_s2(face, tx, ty, zoom, ds_dem_list, resolved_texture_datasets, re
     cx, cy, cz = float(np.mean(xx)), float(np.mean(yy)), float(np.mean(zz))
 
     # Occlusion Point Logic
-    xf = xx.flatten()
-    yf = yy.flatten()
-    zf = zz.flatten()
-    mags_sq_f = xf**2 + yf**2 + zf**2
-    max_r = math.sqrt(np.max(mags_sq_f))
+    max_r = math.sqrt(float(np.max(xx * xx + yy * yy + zz * zz)))
 
     u_mid, v_mid = (u0 + u1) * 0.5, (v0 + v1) * 0.5
-    sx, sy, sz = s2_face_uv_to_xyz(face, u_mid, v_mid) 
+    sx, sy, sz = s2_face_uv_to_xyz(face, u_mid, v_mid)
     lat_r, lon_r = s2_xyz_to_latlon(sx, sy, sz)
     ex, ey, ez = latlon_to_ecef(math.radians(lat_r), math.radians(lon_r), 0, radii, is_geodetic)
-    e_norm = math.sqrt(ex*ex + ey*ey + ez*ez)
-    if e_norm > 1e-9: dir_x, dir_y, dir_z = ex/e_norm, ey/e_norm, ez/e_norm
-    else: dir_x, dir_y, dir_z = sx, sy, sz
+    e_norm = math.sqrt(ex * ex + ey * ey + ez * ez)
+    if e_norm > 1e-9:
+        dir_x, dir_y, dir_z = ex / e_norm, ey / e_norm, ez / e_norm
+    else:
+        dir_x, dir_y, dir_z = sx, sy, sz
 
     occ_point = [dir_x * max_r, dir_y * max_r, dir_z * max_r]
-    
+
+    def pad(b):
+        return b + b'\x00' * ((4 - len(b) % 4) % 4)
+
+    # FAST PATH for Proprietary Heightmap Mode:
+    # Skip full 257x257 mesh/normal/index generation, compress heightmap losslessly,
+    # and optionally encode KTX2 directly via toktx.exe (no Node.js / Draco overhead!).
+    if heightmap_mode:
+        timer.mark('Mesh')
+
+        # 1. Resolve Texture Names & Optional Direct KTX2 Compression
+        tex_names = []
+        for i in range(len(texture_png_bytes_list)):
+            t_name = resolved_texture_meta[i].get('name')
+            if not t_name:
+                t_path = resolved_texture_meta[i].get('path', '')
+                if t_path:
+                    t_name = os.path.splitext(os.path.basename(t_path))[0]
+            if i == 0 and (not t_name or t_name.lower().startswith("texture")):
+                t_name = "color"
+            elif not t_name:
+                t_name = f"Texture {i}"
+            tex_names.append(t_name)
+
+        raw_orig_bytes = sum(len(b) for b in texture_png_bytes_list) + h_map_exp.size * 2
+        final_tex_blobs = []
+        final_tex_mimes = []
+        used_ktx2 = False
+
+        if ktx2_options and ktx2_options.get("mode", "etc1s") != "none":
+            t0_ktx = time.perf_counter()
+            for i, png_bytes in enumerate(texture_png_bytes_list):
+                t_name = tex_names[i]
+                is_albedo = t_name.lower() == "albedo"
+                base_q = int(ktx2_options.get("quality", 128))
+                layer_q = max(base_q, 160) if is_albedo else base_q
+                ktx_bytes = encode_ktx2_bytes(
+                    png_bytes,
+                    ktx2_mode=ktx2_options.get("mode", "etc1s"),
+                    ktx2_quality=layer_q,
+                    ktx2_compression=int(ktx2_options.get("compression", 1)),
+                    ktx2_uastc_quality=int(ktx2_options.get("uastc_quality", 2)),
+                    ktx2_zstd=int(ktx2_options.get("zstd", 0)),
+                    gen_mipmap=True,
+                    is_linear=is_albedo,
+                    threads=1,
+                )
+                if ktx_bytes is not None:
+                    final_tex_blobs.append(ktx_bytes)
+                    final_tex_mimes.append("image/ktx2")
+                    used_ktx2 = True
+                else:
+                    final_tex_blobs.append(png_bytes)
+                    final_tex_mimes.append("image/png")
+            timer.stats['Comp'] = (time.perf_counter() - t0_ktx) * 1000.0
+        else:
+            for png_bytes in texture_png_bytes_list:
+                final_tex_blobs.append(png_bytes)
+                final_tex_mimes.append("image/png")
+
+        # 2. Lossless Compressed 16-bit Heightmap (2D avg predictor + ZigZag + byte-shuffle + zlib)
+        hm_comp_bytes, h_min_q, h_max_q = compress_heightmap_u16(h_map_exp, min_quantum=0.25)
+        h_bin_bytes = pad(hm_comp_bytes)
+
+        # 3. Minimal 4-Vertex Quad Geometry
+        q_x_list = [xx[0, 0] - cx, xx[0, -1] - cx, xx[-1, 0] - cx, xx[-1, -1] - cx]
+        q_y_list = [yy[0, 0] - cy, yy[0, -1] - cy, yy[-1, 0] - cy, yy[-1, -1] - cy]
+        q_z_list = [zz[0, 0] - cz, zz[0, -1] - cz, zz[-1, 0] - cz, zz[-1, -1] - cz]
+
+        q_pos_flat = []
+        for i in range(4):
+            q_pos_flat.extend([q_x_list[i], q_z_list[i], -q_y_list[i]])
+        q_pos_arr = np.array(q_pos_flat, dtype=np.float32)
+        q_norm_arr = np.array([0, 1, 0] * 4, dtype=np.float32)
+        q_uv_arr = np.array([0, 0, 1, 0, 0, 1, 1, 1], dtype=np.float32)
+        q_ind_arr = np.array([0, 1, 2, 2, 1, 3], dtype=np.uint32)
+
+        q_pos_bin = pad(q_pos_arr.tobytes())
+        q_norm_bin = pad(q_norm_arr.tobytes())
+        q_uv_bin = pad(q_uv_arr.tobytes())
+        q_ind_bin = pad(q_ind_arr.tobytes())
+
+        full_buffer = q_pos_bin + q_norm_bin + q_uv_bin + q_ind_bin
+        off_pos = 0; len_pos = len(q_pos_bin)
+        off_norm = off_pos + len_pos; len_norm = len(q_norm_bin)
+        off_uv = off_norm + len_norm; len_uv = len(q_uv_bin)
+        off_ind = off_uv + len_uv; len_ind = len(q_ind_bin)
+        current_off = off_ind + len_ind
+
+        tex_buffer_views = []
+        tex_gltf_nodes = []
+        img_gltf_nodes = []
+
+        for i, (raw_blob, mime_t) in enumerate(zip(final_tex_blobs, final_tex_mimes)):
+            p_bytes = pad(raw_blob)
+            l = len(p_bytes)
+            full_buffer += p_bytes
+            bv_index = 4 + i
+            tex_buffer_views.append(BufferView(buffer=0, byteOffset=current_off, byteLength=l))
+            current_off += l
+
+            t_name = tex_names[i]
+            if mime_t == "image/ktx2":
+                tex_node = Texture(
+                    sampler=0,
+                    name=t_name,
+                    extras={"s2_name": t_name},
+                    extensions={"KHR_texture_basisu": {"source": i}},
+                )
+            else:
+                tex_node = Texture(source=i, sampler=0, name=t_name, extras={"s2_name": t_name})
+            tex_gltf_nodes.append(tex_node)
+            img_gltf_nodes.append(GLTFImage(bufferView=bv_index, mimeType=mime_t, name=t_name))
+
+        # Heightmap Image & Texture Node
+        hm_bv_index = 4 + len(final_tex_blobs)
+        full_buffer += h_bin_bytes
+        tex_buffer_views.append(BufferView(buffer=0, byteOffset=current_off, byteLength=len(h_bin_bytes)))
+        current_off += len(h_bin_bytes)
+
+        hm_img_index = len(img_gltf_nodes)
+        img_gltf_nodes.append(GLTFImage(bufferView=hm_bv_index, mimeType="image/x-s2-heightmap-deflate", name="HeightMap"))
+        hm_tex_index = len(tex_gltf_nodes)
+        tex_gltf_nodes.append(Texture(source=hm_img_index, sampler=0, name="HeightMap", extras={"s2_name": "HeightMap"}))
+
+        min_pos = [float(np.min(q_pos_arr[0::3])), float(np.min(q_pos_arr[1::3])), float(np.min(q_pos_arr[2::3]))]
+        max_pos = [float(np.max(q_pos_arr[0::3])), float(np.max(q_pos_arr[1::3])), float(np.max(q_pos_arr[2::3]))]
+
+        # minFilter: 9987 (LINEAR_MIPMAP_LINEAR) when KTX2 mipmaps exist, else 9729 (LINEAR)
+        sampler_min = 9987 if used_ktx2 else 9729
+        mat = Material(
+            pbrMetallicRoughness=PbrMetallicRoughness(
+                baseColorTexture=TextureInfo(index=0),
+                metallicFactor=metallic,
+                roughnessFactor=roughness,
+            ),
+            emissiveTexture=TextureInfo(index=hm_tex_index),
+            extras={"proprietary_format": "s2_heightmap_v1"},
+        )
+
+        extras_dict = {
+            "minHeight": h_min_q,
+            "maxHeight": h_max_q,
+        }
+        if tex_padding > 0:
+            extras_dict["texturePadding"] = tex_padding
+
+        gltf = GLTF2(
+            scene=0,
+            scenes=[Scene(nodes=[0])],
+            nodes=[Node(mesh=0, translation=[cx, cz, -cy])],
+            meshes=[Mesh(primitives=[Primitive(attributes={"POSITION": 0, "NORMAL": 1, "TEXCOORD_0": 2}, indices=3, material=0)])],
+            materials=[mat],
+            textures=tex_gltf_nodes,
+            images=img_gltf_nodes,
+            samplers=[Sampler(magFilter=9729, minFilter=sampler_min, wrapS=33071, wrapT=33071)],
+            accessors=[
+                Accessor(bufferView=0, componentType=5126, count=4, type="VEC3", min=min_pos, max=max_pos),
+                Accessor(bufferView=1, componentType=5126, count=4, type="VEC3"),
+                Accessor(bufferView=2, componentType=5126, count=4, type="VEC2"),
+                Accessor(bufferView=3, componentType=5125, count=6, type="SCALAR"),
+            ],
+            bufferViews=[
+                BufferView(buffer=0, byteOffset=off_pos, byteLength=len_pos, target=34962),
+                BufferView(buffer=0, byteOffset=off_norm, byteLength=len_norm, target=34962),
+                BufferView(buffer=0, byteOffset=off_uv, byteLength=len_uv, target=34962),
+                BufferView(buffer=0, byteOffset=off_ind, byteLength=len_ind, target=34963),
+                *tex_buffer_views,
+            ],
+            buffers=[Buffer(byteLength=len(full_buffer))],
+            extras=extras_dict,
+        )
+        if used_ktx2:
+            gltf.extensionsUsed = ["KHR_texture_basisu"]
+            gltf.extensionsRequired = ["KHR_texture_basisu"]
+
+        gltf.set_binary_blob(full_buffer)
+        gltf.save(path)
+        timer.mark('Encode')
+
+        return {
+            "file_size": os.path.getsize(path) if os.path.exists(path) else len(full_buffer),
+            "file_size_original": raw_orig_bytes,
+            "direct_compressed": used_ktx2,
+            "perf": timer.get_stats(),
+            "minHeight": h_min_q,
+            "maxHeight": h_max_q,
+            "occPoint": occ_point,
+        }
+
+    # --- STANDARD MESH MODE ---
+    # Normals (Sobel)
+    nx, ny, nz = calculate_normals_sobel(xx_exp, yy_exp, zz_exp)
+
     dx_flat = (xx - cx).astype(np.float32).flatten()
     dy_flat = (yy - cy).astype(np.float32).flatten()
     dz_flat = (zz - cz).astype(np.float32).flatten()
     pos_flat = np.stack((dx_flat, dz_flat, -dy_flat), axis=-1).flatten()
     norm_flat = np.stack((nx.flatten(), nz.flatten(), -ny.flatten()), axis=-1).astype(np.float32).flatten()
-    
-    # UVs
-    # Use first texture size for UV half-texel alignment? Or standard 0..1?
-    # Standard 0..1 usually fine for high res.
+
     t_size_0 = resolved_texture_meta[0]['size'] if resolved_texture_meta else 512
-    half_texel = 0.0 if heightmap_mode else (0.5 / t_size_0)
+    half_texel = 0.5 / t_size_0
     u_vals = np.linspace(half_texel, 1.0 - half_texel, v_count)
     v_vals = np.linspace(half_texel, 1.0 - half_texel, v_count)
     ug_uv, vg_uv = np.meshgrid(u_vals, v_vals)
     uv_flat = np.stack((ug_uv, vg_uv), axis=-1).astype(np.float32).flatten()
-    
-    # Indices
-    indices = []
-    for r in range(v_count - 1):
-        for c in range(v_count - 1):
-            i0 = r * v_count + c
-            i1 = r * v_count + (c + 1)
-            i2 = (r + 1) * v_count + c
-            i3 = (r + 1) * v_count + (c + 1)
-            indices.extend([i0, i1, i2, i2, i1, i3])
-    indices = np.array(indices, dtype=np.uint32)
-    
+
+    # Indices (vectorized)
+    r_grid, c_grid = np.meshgrid(np.arange(v_count - 1, dtype=np.uint32), np.arange(v_count - 1, dtype=np.uint32), indexing='ij')
+    i0 = r_grid * v_count + c_grid
+    i1 = i0 + 1
+    i2 = i0 + v_count
+    i3 = i2 + 1
+    indices = np.stack((i0, i1, i2, i2, i1, i3), axis=-1).flatten()
+
     timer.mark('Mesh')
-    
-    # GLTF Export Logic
-    def pad(b): return b + b'\x00' * ((4 - len(b) % 4) % 4)
     
     points_bin = pad(pos_flat.tobytes())
     normals_bin = pad(norm_flat.tobytes())

@@ -432,38 +432,97 @@ export class S2Tile {
     if (parserImages && Array.isArray(parserImages)) {
       for (let i = 0; i < parserImages.length; i++) {
         const imgDef = parserImages[i];
-        if (imgDef.mimeType === 'image/x-s2-heightmap' && imgDef.bufferView !== undefined) {
-          // console.log(`[S2Tile] ${this.id} Found Heightmap Image at index ${i}`);
+        if (
+          (imgDef.mimeType === 'image/x-s2-heightmap' ||
+            imgDef.mimeType === 'image/x-s2-heightmap-deflate') &&
+          imgDef.bufferView !== undefined
+        ) {
           try {
-            // Load buffer from bufferView directly
-            const buffer = await gltf.parser.getDependency('bufferView', imgDef.bufferView);
+            const buffer: ArrayBuffer = await gltf.parser.getDependency(
+              'bufferView',
+              imgDef.bufferView
+            );
 
-            // GLB buffers are 4-byte aligned. This might add 2 bytes of padding to our Uint16 buffer.
-            // e.g. 259*259 = 67081 pixels = 134162 bytes.
-            // Aligned to 4 bytes = 134164 bytes (+2 bytes padding).
-            // Uint16Array(buffer).length will be 67082. sqrt(67082) is not integer.
+            let dim = 0;
+            let float32: Float32Array | null = null;
 
-            const totalBytes = buffer.byteLength;
-            const totalShorts = Math.floor(totalBytes / 2);
+            if (imgDef.mimeType === 'image/x-s2-heightmap-deflate') {
+              // 12-byte header: <HBBHHI (magic=0x3253, ver=1, method=1, dim, maxCode, compLen)
+              const view = new DataView(buffer);
+              const magic = view.getUint16(0, true);
+              const version = view.getUint8(2);
+              const method = view.getUint8(3);
+              dim = view.getUint16(4, true);
+              const maxCode = Math.max(1, view.getUint16(6, true));
+              const compLen = view.getUint32(8, true);
 
-            // Estimate dimension (truncate padding)
-            const dim = Math.floor(Math.sqrt(totalShorts));
-            const requiredShorts = dim * dim;
-
-            // Verify validity (allow up to 3 bytes / 1 short padding)
-            if (totalShorts >= requiredShorts && totalShorts <= requiredShorts + 2) {
-              // Create view of EXACTLY the valid data
-              // We use the buffer, offset 0, and length equal to exact pixel count
-              const uint16 = new Uint16Array(buffer, 0, requiredShorts);
-
-              const float32 = new Float32Array(requiredShorts);
-              for (let k = 0; k < requiredShorts; k++) {
-                float32[k] = uint16[k] / 65535.0;
+              if (magic !== 0x3253 || version !== 1 || method !== 1 || dim < 2) {
+                throw new Error(
+                  `Unsupported compressed heightmap header: magic=0x${magic.toString(16)} v=${version} m=${method} dim=${dim}`
+                );
               }
 
-              // console.log(
-              //   `[S2Tile] ${this.id} created DataTexture ${dim}x${dim} (padded from ${totalShorts})`
-              // );
+              const compressedSlice = new Uint8Array(buffer, 12, compLen);
+              const ds = new DecompressionStream('deflate');
+              const writer = ds.writable.getWriter();
+              const writePromise = writer.write(compressedSlice).then(() => writer.close());
+              const decompressedBuf = await new Response(ds.readable).arrayBuffer();
+              await writePromise;
+
+              const n = dim * dim;
+              const raw = new Uint8Array(decompressedBuf);
+              if (raw.byteLength < n * 2) {
+                throw new Error(
+                  `Decompressed heightmap too small: got ${raw.byteLength}, expected ${n * 2}`
+                );
+              }
+
+              // Unshuffle (hi plane + lo plane) -> un-ZigZag -> reverse 2D avg predictor
+              const grid = new Uint16Array(n);
+              const invMax = 1.0 / maxCode;
+              float32 = new Float32Array(n);
+
+              for (let r = 0; r < dim; r++) {
+                const rowOff = r * dim;
+                const upOff = (r - 1) * dim;
+                for (let c = 0; c < dim; c++) {
+                  const k = rowOff + c;
+                  const zz = (raw[k] << 8) | raw[n + k];
+                  const diff = (zz >>> 1) ^ -(zz & 1);
+                  let pred = 0;
+                  if (r === 0) {
+                    pred = c > 0 ? grid[c - 1] : 0;
+                  } else if (c === 0) {
+                    pred = grid[upOff];
+                  } else {
+                    pred = (grid[k - 1] + grid[upOff + c]) >>> 1;
+                  }
+                  const val = (pred + diff) & 0xffff;
+                  grid[k] = val;
+                  float32[k] = val * invMax;
+                }
+              }
+            } else {
+              // Legacy uncompressed Uint16 heightmap
+              const totalBytes = buffer.byteLength;
+              const totalShorts = Math.floor(totalBytes / 2);
+              dim = Math.floor(Math.sqrt(totalShorts));
+              const requiredShorts = dim * dim;
+
+              if (totalShorts >= requiredShorts && totalShorts <= requiredShorts + 2) {
+                const uint16 = new Uint16Array(buffer, 0, requiredShorts);
+                float32 = new Float32Array(requiredShorts);
+                for (let k = 0; k < requiredShorts; k++) {
+                  float32[k] = uint16[k] / 65535.0;
+                }
+              } else {
+                console.error(
+                  `[S2Tile] Non-square height buffer in Image ${i}: ${totalShorts} shorts (Dim=${dim}, Req=${requiredShorts})`
+                );
+              }
+            }
+
+            if (float32 && dim > 0) {
               heightMap = new THREE.DataTexture(
                 float32,
                 dim,
@@ -479,10 +538,6 @@ export class S2Tile {
 
               isProprietary = true;
               break; // Found it
-            } else {
-              console.error(
-                `[S2Tile] Non-square height buffer in Image ${i}: ${totalShorts} shorts (Dim=${dim}, Req=${requiredShorts})`
-              );
             }
           } catch (e) {
             console.error(`[S2Tile] Failed to load height buffer from Image ${i}`, e);
@@ -577,7 +632,11 @@ export class S2Tile {
 
           if (srcIdx !== undefined) {
             const imgDef = gltf.parser?.json?.images?.[srcIdx];
-            if (imgDef && imgDef.mimeType !== 'image/x-s2-heightmap') {
+            if (
+              imgDef &&
+              imgDef.mimeType !== 'image/x-s2-heightmap' &&
+              imgDef.mimeType !== 'image/x-s2-heightmap-deflate'
+            ) {
               candidates.push(i);
             }
           }
@@ -635,13 +694,18 @@ export class S2Tile {
       }
 
       // Enforce ClampToEdge on tile surface textures to prevent edge-wrap seams.
+      // Use trilinear mipmap filtering + anisotropy when embedded KTX2 mipmaps exist.
       // Treat albedo as linear reflectance data (NoColorSpace) so dark lunar regolith isn't double-darkened by sRGB decode.
       for (const tex of [colorMap, albedoMap]) {
         if (tex) {
+          const hasMips = Array.isArray((tex as any).mipmaps) && (tex as any).mipmaps.length > 1;
           tex.wrapS = THREE.ClampToEdgeWrapping;
           tex.wrapT = THREE.ClampToEdgeWrapping;
-          tex.minFilter = THREE.LinearFilter;
+          tex.minFilter = hasMips ? THREE.LinearMipmapLinearFilter : THREE.LinearFilter;
           tex.magFilter = THREE.LinearFilter;
+          if (hasMips) {
+            tex.anisotropy = 4;
+          }
           tex.needsUpdate = true;
         }
       }

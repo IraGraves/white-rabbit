@@ -357,13 +357,10 @@ def sample_s2_atlas(face_datasets, face, u0, v0, u1, v1, out_w, out_h, alg=gdal.
         if nbands >= 3: return np.zeros((out_h, out_w, nbands), dtype=np.float32), {}
         else: return np.zeros((out_h, out_w), dtype=np.float32), {}
 
-    # De-normalize UINT16 if needed
+    # De-normalize UINT16 if needed (check VRT metadata first, then fallback to underlying .tif)
     if data.dtype == np.uint16 and nbands == 1:
-        psz_min = ref_ds.GetMetadataItem("DEM_MIN")
-        psz_max = ref_ds.GetMetadataItem("DEM_MAX")
-        if psz_min and psz_max:
-            d_min = float(psz_min)
-            d_max = float(psz_max)
+        d_min, d_max = _get_dem_min_max(ref_ds)
+        if d_min is not None and d_max is not None:
             data = data.astype(np.float32)
             data = d_min + (data / 65535.0) * (d_max - d_min)
 
@@ -372,3 +369,48 @@ def sample_s2_atlas(face_datasets, face, u0, v0, u1, v1, out_w, out_h, alg=gdal.
         data = np.transpose(data, (1, 2, 0))
         
     return data, {}
+
+
+_DEM_RANGE_CACHE = {}
+
+
+def _get_dem_min_max(ds):
+    """Resolves (DEM_MIN, DEM_MAX) for a VRT or overview VRT by falling back to its source .tif."""
+    desc = ds.GetDescription()
+    if desc in _DEM_RANGE_CACHE:
+        return _DEM_RANGE_CACHE[desc]
+
+    psz_min = ds.GetMetadataItem("DEM_MIN")
+    psz_max = ds.GetMetadataItem("DEM_MAX")
+    if psz_min is not None and psz_max is not None:
+        res = (float(psz_min), float(psz_max))
+        _DEM_RANGE_CACHE[desc] = res
+        return res
+
+    # Traverse VRT file list (handles both base faceX.vrt and faceX_ovrN.vrt -> faceX.vrt -> faceX.tif)
+    visited = set()
+    queue = [desc]
+    while queue:
+        cur = queue.pop(0)
+        if not cur or cur in visited:
+            continue
+        visited.add(cur)
+        try:
+            sub = ds if cur == desc else gdal.Open(cur, gdal.GA_ReadOnly)
+            if not sub:
+                continue
+            s_min = sub.GetMetadataItem("DEM_MIN")
+            s_max = sub.GetMetadataItem("DEM_MAX")
+            if s_min is not None and s_max is not None:
+                res = (float(s_min), float(s_max))
+                _DEM_RANGE_CACHE[desc] = res
+                return res
+            for f in (sub.GetFileList() or []):
+                fl = f.lower()
+                if (fl.endswith('.vrt') or fl.endswith('.tif')) and 'strips' not in fl and f not in visited:
+                    queue.append(f)
+        except Exception:
+            pass
+
+    _DEM_RANGE_CACHE[desc] = (None, None)
+    return (None, None)

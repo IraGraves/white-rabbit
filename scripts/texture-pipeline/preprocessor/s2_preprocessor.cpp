@@ -142,6 +142,7 @@ int main(int argc, char* argv[]) {
     }
 
     GDALAllRegister();
+    CPLSetConfigOption("GDAL_NUM_THREADS", "ALL_CPUS");
     CPLSetConfigOption("GDAL_CACHEMAX", cacheMax.c_str());
     CPLSetConfigOption("GDAL_DISABLE_READDIR_ON_OPEN", "YES");
     CPLSetConfigOption("VSI_CACHE", "YES");
@@ -149,7 +150,38 @@ int main(int argc, char* argv[]) {
     CPLSetConfigOption("COMPRESS_OVERVIEW", "LZW");
     CPLSetConfigOption("TIFF_OVERVIEW_BLOCKSIZE", "512");
     CPLSetConfigOption("INTERLEAVE_OVERVIEW", "PIXEL");
-    GDALDataset* poSrcDS = (GDALDataset*)GDALOpen(input_path, GA_ReadOnly);
+    // Helper: JP2 (OpenJPEG) is ~20x slower for random chunk reads than tiled GeoTIFF.
+    // Automatically convert & cache .jp2 inputs as a sidecar tiled .tif (reused on future runs).
+    auto open_fast_dataset = [&](const std::string& path, const char* label) -> GDALDataset* {
+        if (path.empty()) return nullptr;
+        std::string lower = path;
+        std::transform(lower.begin(), lower.end(), lower.begin(), [](unsigned char c) { return (char)std::tolower(c); });
+        if (lower.size() > 4 && lower.substr(lower.size() - 4) == ".jp2") {
+            std::string tifPath = path.substr(0, path.size() - 4) + ".tif";
+            struct stat st;
+            if (stat(tifPath.c_str(), &st) == 0 && st.st_size > 1024) {
+                std::cout << "[INFO] Using cached tiled GeoTIFF for " << label << ": " << tifPath << std::endl;
+                return (GDALDataset*)GDALOpen(tifPath.c_str(), GA_ReadOnly);
+            }
+            GDALDataset* jp2DS = (GDALDataset*)GDALOpen(path.c_str(), GA_ReadOnly);
+            if (!jp2DS) return nullptr;
+            std::cout << "[INFO] Converting JP2 " << label << " to fast tiled GeoTIFF: " << tifPath << " ..." << std::endl;
+            GDALDriver* gtiffDrv = GetGDALDriverManager()->GetDriverByName("GTiff");
+            const char* copyOpts[] = { "TILED=YES", "BLOCKXSIZE=512", "BLOCKYSIZE=512", "COMPRESS=LZW", "PREDICTOR=2", "NUM_THREADS=ALL_CPUS", "BIGTIFF=IF_NEEDED", nullptr };
+            GDALDataset* tifDS = gtiffDrv ? gtiffDrv->CreateCopy(tifPath.c_str(), jp2DS, FALSE, (char**)copyOpts, nullptr, nullptr) : nullptr;
+            if (tifDS) {
+                GDALClose(tifDS);
+                GDALClose(jp2DS);
+                std::cout << "[SUCCESS] Cached tiled GeoTIFF ready: " << tifPath << std::endl;
+                return (GDALDataset*)GDALOpen(tifPath.c_str(), GA_ReadOnly);
+            }
+            std::cerr << "[WARN] JP2->TIF cache failed for " << label << ", reading JP2 directly." << std::endl;
+            return jp2DS;
+        }
+        return (GDALDataset*)GDALOpen(path.c_str(), GA_ReadOnly);
+    };
+
+    GDALDataset* poSrcDS = open_fast_dataset(input_path, "Primary");
     if (!poSrcDS) {
         std::cerr << "Failed to open " << input_path << std::endl;
         return 1;
@@ -246,7 +278,7 @@ int main(int argc, char* argv[]) {
     GDALDataset* poSrcNorthDS = nullptr;
     double adfGTNorth[6];
     if (!input_north.empty()) {
-        poSrcNorthDS = (GDALDataset*)GDALOpen(input_north.c_str(), GA_ReadOnly);
+        poSrcNorthDS = open_fast_dataset(input_north, "North Polar");
         if (poSrcNorthDS) {
             if (poSrcNorthDS->GetGeoTransform(adfGTNorth) != CE_None) {
                 std::cerr << "[WARN] North input has no GeoTransform. Ignoring." << std::endl;
@@ -260,7 +292,7 @@ int main(int argc, char* argv[]) {
     GDALDataset* poSrcSouthDS = nullptr;
     double adfGTSouth[6];
     if (!input_south.empty()) {
-        poSrcSouthDS = (GDALDataset*)GDALOpen(input_south.c_str(), GA_ReadOnly);
+        poSrcSouthDS = open_fast_dataset(input_south, "South Polar");
         if (poSrcSouthDS) {
              if (poSrcSouthDS->GetGeoTransform(adfGTSouth) != CE_None) {
                 std::cerr << "[WARN] South input has no GeoTransform. Ignoring." << std::endl;
@@ -346,7 +378,7 @@ int main(int argc, char* argv[]) {
     GDALDriver* poDriver = GetGDALDriverManager()->GetDriverByName("GTiff");
     std::string comp_opt = "COMPRESS=" + compression;
     std::string pred_opt = "PREDICTOR=" + predictor;
-    const char* pszOptions[] = { "TILED=YES", comp_opt.c_str(), "BIGTIFF=YES", pred_opt.c_str(), "BLOCKXSIZE=512", "BLOCKYSIZE=512", nullptr };
+    const char* pszOptions[] = { "TILED=YES", comp_opt.c_str(), "BIGTIFF=YES", pred_opt.c_str(), "BLOCKXSIZE=512", "BLOCKYSIZE=512", "NUM_THREADS=ALL_CPUS", nullptr };
 
     // --- Init Buffer Manager ---
     GDALDataType finalOutType = GDT_Float32;
@@ -731,7 +763,7 @@ int main(int argc, char* argv[]) {
         int fullW = w + 2 * p;
         int fullH = w + 2 * p;
         for (int ovr = 1; ovr <= max_zoom; ++ovr) {
-            create_overview_vrt(out_prefix, f, ovr, fullW, fullH, bands, dataType);
+            create_overview_vrt(out_prefix, f, ovr, fullW, fullH, bands, finalOutType);
         }
     }
 
