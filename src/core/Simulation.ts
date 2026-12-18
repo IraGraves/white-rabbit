@@ -384,6 +384,7 @@ export class Simulation {
           relativeOrbitGroup: this.relativeOrbitGroup,
           zodiacSignsGroup,
           universeGroup: this.universeGroup,
+          renderNow: () => this.composition?.render(),
           getFrameCount: () => this.frameCount,
           getFps: () => this.currentFps,
         });

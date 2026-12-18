@@ -1,9 +1,10 @@
 import { defineConfig } from 'vite';
+import mcpBridgePlugin from './vite.plugin.mcp-bridge.js';
 import textureManifestPlugin from './vite.plugin.texture-manifest.js';
 
 export default defineConfig({
   base: '/',
-  plugins: [textureManifestPlugin()],
+  plugins: [textureManifestPlugin(), mcpBridgePlugin()],
   build: {
     rollupOptions: {
       input: {

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { attachMcpClientBridge } from '../../../../src/api/mcpClientBridge';
 import type { S2Tileset } from '../../../../src/core/tiles/S2Tileset';
 import { TILE_STATE, type S2Tile } from '../../../../src/core/tiles/S2Tile';
 import type { Viewer } from './Viewer';
@@ -352,6 +353,96 @@ export function attachS2DebugApi(
   };
 
   window.__s2Debug = api;
+
+  // Dev-only MCP bridge: allows live remote control, tile inspection, benchmarking & WebGL capture without reload
+  attachMcpClientBridge('s2-viewer', {
+    s2_status: () => getTileSummary(),
+    s2_set_camera: async (args) => {
+      if (typeof args.dLatDeg === 'number' || typeof args.dLonDeg === 'number') {
+        panDeg(Number(args.dLatDeg) || 0, Number(args.dLonDeg) || 0);
+      } else if (
+        typeof args.latDeg === 'number' &&
+        typeof args.lonDeg === 'number' &&
+        typeof args.altMeters === 'number'
+      ) {
+        setCameraLatLonAlt(
+          args.latDeg,
+          args.lonDeg,
+          args.altMeters,
+          typeof args.tiltDeg === 'number' ? args.tiltDeg : 0,
+          typeof args.headingDeg === 'number' ? args.headingDeg : 0
+        );
+      } else if (typeof args.altMeters === 'number') {
+        setAltitude(args.altMeters);
+      }
+      if (args.waitForSettle !== false) {
+        const res = await waitUntilSettled(
+          typeof args.timeoutMs === 'number' ? args.timeoutMs : 4000,
+          Boolean(args.onScreenOnly)
+        );
+        return res;
+      }
+      return { settled: false, elapsedMs: 0, summary: getTileSummary() };
+    },
+    s2_set_sun: (args) => {
+      setSunAngles(Number(args.azimuthDeg) || 45, Number(args.elevationDeg) || 20);
+      return { sunDirection: tileset.sunDirection.toArray() };
+    },
+    s2_set_options: (args) => {
+      if (args.debug && typeof args.debug === 'object') {
+        Object.assign(tileset.debug, args.debug);
+      }
+      if (args.shading && typeof args.shading === 'object') {
+        Object.assign(tileset.shading, args.shading);
+      }
+      if (args.virtualLanding && typeof args.virtualLanding === 'object') {
+        Object.assign(tileset.virtualLanding, args.virtualLanding);
+      }
+      if (typeof args.maxScreenSpaceError === 'number') {
+        tileset.maxScreenSpaceError = args.maxScreenSpaceError;
+      }
+      tileset.update();
+      return {
+        debug: { ...tileset.debug },
+        shading: { ...tileset.shading },
+        virtualLanding: { ...tileset.virtualLanding },
+        maxScreenSpaceError: tileset.maxScreenSpaceError,
+      };
+    },
+    s2_inspect_tile: (args) => {
+      const face = Number(args.face);
+      const zoom = Number(args.zoom);
+      const x = Number(args.x);
+      const y = Number(args.y);
+      const found = tileset.findTile(face, zoom, x, y);
+      if (found.tile) {
+        return { found: true, status: tileset.getTileStatus(found.tile) };
+      }
+      return {
+        found: false,
+        reason: found.reason,
+        closest: found.closest ? tileset.getTileStatus(found.closest) : null,
+      };
+    },
+    s2_benchmark_pan: async (args) => {
+      const steps = typeof args.steps === 'number' ? Math.max(1, Math.min(20, args.steps)) : 6;
+      const stepLonDeg = typeof args.stepLonDeg === 'number' ? args.stepLonDeg : 1.5;
+      const timeoutMs = typeof args.timeoutMs === 'number' ? args.timeoutMs : 3000;
+      const rows = await benchmarkPan(steps, stepLonDeg, timeoutMs);
+      return { steps, stepLonDeg, rows };
+    },
+    capture_canvas: () => {
+      viewer.renderNow();
+      const canvas = viewer.renderer.domElement;
+      const dataUrl = canvas.toDataURL('image/png');
+      return {
+        width: canvas.width,
+        height: canvas.height,
+        mimeType: 'image/png',
+        base64: dataUrl.replace(/^data:image\/png;base64,/, ''),
+      };
+    },
+  });
 
   // Optional URL-driven camera/lighting/HUD/benchmark controls for reproducible testing & inspection:
   // Examples:

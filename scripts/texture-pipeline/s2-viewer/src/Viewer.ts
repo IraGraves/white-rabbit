@@ -152,6 +152,10 @@ export class Viewer {
     }
   }
 
+  public renderNow(): void {
+    this.renderer.render(this.scene, this.camera);
+  }
+
   private animate(): void {
     this.animationFrameId = requestAnimationFrame(this.boundAnimate);
 

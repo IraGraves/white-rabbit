@@ -11,6 +11,7 @@ import type {
   PlanetWrapper,
 } from '../types';
 import { updateOrbitColors, updateReferencePlane } from '../ui/modules/visual/sceneUpdates';
+import { attachMcpClientBridge } from './mcpClientBridge';
 
 export interface SimDebugContext {
   renderer: THREE.WebGLRenderer;
@@ -23,6 +24,7 @@ export interface SimDebugContext {
   relativeOrbitGroup: THREE.Group;
   zodiacSignsGroup: THREE.Group;
   universeGroup: THREE.Group;
+  renderNow: () => void;
   getFrameCount: () => number;
   getFps: () => number;
 }
@@ -241,6 +243,71 @@ export function attachSimDebugHarness(ctx: SimDebugContext): SimDebugApi {
     runSelfTest,
   };
   window.__simDebug = api;
+
+  // Dev-only MCP bridge: enables live control, state inspection, self-tests & WebGL snapshots without page reloads
+  attachMcpClientBridge('main-sim', {
+    sim_telemetry: () => getTelemetry(),
+    sim_focus: async (args) => {
+      const name = String(args.body || '');
+      const simCtrl = (window as unknown as CustomWindow).SimulationControl;
+      if (typeof args.planetScale === 'number' && simCtrl) {
+        simCtrl.setPlanetScale(args.planetScale);
+      }
+      const distMul = typeof args.distMul === 'number' ? args.distMul : undefined;
+      const ok = focusBody(name, distMul);
+      if (ok && args.waitMs) {
+        await new Promise((r) => setTimeout(r, Math.min(5000, Number(args.waitMs) || 500)));
+      }
+      return { ok, telemetry: getTelemetry() };
+    },
+    sim_set_state: (args) => {
+      const simCtrl = (window as unknown as CustomWindow).SimulationControl;
+      if (typeof args.date === 'string' && simCtrl) {
+        simCtrl.jumpToDate(args.date, Boolean(args.paused ?? config.stop));
+      }
+      if (typeof args.paused === 'boolean') {
+        config.stop = args.paused;
+      }
+      if (typeof args.simulationSpeed === 'number') {
+        config.simulationSpeed = args.simulationSpeed;
+      }
+      if (typeof args.planetScale === 'number' && simCtrl) {
+        simCtrl.setPlanetScale(args.planetScale);
+      }
+      if (
+        args.coordinateSystem === 'Heliocentric' ||
+        args.coordinateSystem === 'Geocentric' ||
+        args.coordinateSystem === 'Tychonic' ||
+        args.coordinateSystem === 'Barycentric'
+      ) {
+        setCoordinateSystem(args.coordinateSystem);
+      }
+      if (args.referencePlane === 'Ecliptic' || args.referencePlane === 'Equatorial') {
+        config.referencePlane = args.referencePlane;
+        updateReferencePlane(args.referencePlane, ctx.universeGroup);
+      }
+      if (typeof args.enableS2Terrain === 'boolean') {
+        config.enableS2Terrain = args.enableS2Terrain;
+      }
+      if (typeof args.showPlanetColors === 'boolean') {
+        config.showPlanetColors = args.showPlanetColors;
+        updateOrbitColors(ctx.orbitGroup, ctx.relativeOrbitGroup, ctx.planets);
+      }
+      return getTelemetry();
+    },
+    sim_selftest: () => runSelfTest(),
+    capture_canvas: () => {
+      ctx.renderNow();
+      const canvas = ctx.renderer.domElement;
+      const dataUrl = canvas.toDataURL('image/png');
+      return {
+        width: canvas.width,
+        height: canvas.height,
+        mimeType: 'image/png',
+        base64: dataUrl.replace(/^data:image\/png;base64,/, ''),
+      };
+    },
+  });
 
   const params = new URLSearchParams(window.location.search);
   const focusParam = params.get('focus');

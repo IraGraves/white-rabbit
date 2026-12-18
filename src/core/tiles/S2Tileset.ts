@@ -1125,7 +1125,9 @@ export class S2Tileset {
       }
 
       if (available) {
-        const meta = tile.getChildMetadata(x, y, nextZoom);
+        // Child subtree roots (e.g. L5) carry their own metadata in their own .subtree file,
+        // not in the parent's L0..L4 property table (avoids out-of-range PropertyTable warnings).
+        const meta = isNewSubtree ? null : tile.getChildMetadata(x, y, nextZoom);
         let minH = -10000;
         let maxH = 10000;
         let occPoint: THREE.Vector3 | null = null;

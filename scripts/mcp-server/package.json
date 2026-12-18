@@ -1,0 +1,11 @@
+{
+  "name": "white-rabbit-mcp-server",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Local stdio MCP server for controlling and debugging White Rabbit simulation and S2 Viewer",
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.25.0",
+    "zod": "^4.6.7"
+  }
+}
