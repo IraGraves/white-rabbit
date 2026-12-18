@@ -344,11 +344,13 @@ def sample_bilinear(data, lat, lon, min_lon, max_lat, scale_x, scale_y):
     val = top * (1 - dy) + bottom * dy
     return val
 
-def compress_heightmap_u16(h_map_exp, min_quantum=0.25):
+def compress_heightmap_u16(h_map_exp, min_quantum=0.25, predictor="avg"):
     """
-    Losslessly compresses a 2D heightmap grid (e.g. 259x259) using:
+    Compresses a 2D heightmap grid (e.g. 259x259) using:
       1. Uniform global-grid quantization (quantum >= min_quantum meters -> 0.000m seam error across neighbors)
-      2. 2D average predictor: pred = (left + up) >> 1
+      2. 2D predictor:
+         - method=1 ('avg'): 2D average predictor pred = (left + up) >> 1
+         - method=2 ('med'): LOCO-I / Median Edge Detector (MED) predictor + zlib level 9
       3. ZigZag signed-to-unsigned mapping
       4. High/Low byte plane shuffling
       5. Standard zlib deflate (decoded natively in browsers via DecompressionStream('deflate'))
@@ -356,7 +358,7 @@ def compress_heightmap_u16(h_map_exp, min_quantum=0.25):
     Header (12 bytes, little-endian):
       uint16 magic     = 0x3253 ('S2')
       uint8  version   = 1
-      uint8  method    = 1 (2D-avg + ZigZag + byte-shuffle + zlib)
+      uint8  method    = 1 (2D-avg) or 2 (LOCO-I/MED)
       uint16 dim       = grid width/height (e.g. 259)
       uint16 max_code  = max quantized integer value (1..65535)
       uint32 comp_len  = exact byte length of zlib payload
@@ -376,12 +378,25 @@ def compress_heightmap_u16(h_map_exp, min_quantum=0.25):
         max_code = 1
     h_max_q = h_min_q + max_code * quantum
 
-    # 2D average predictor (vectorized)
     ai = q_grid.astype(np.int32)
     pred = np.zeros_like(ai)
     pred[0, 1:] = ai[0, :-1]
     pred[1:, 0] = ai[:-1, 0]
-    pred[1:, 1:] = (ai[1:, :-1] + ai[:-1, 1:]) >> 1
+
+    use_med = str(predictor).lower() == "med"
+    if use_med:
+        a = ai[1:, :-1]   # left
+        b = ai[:-1, 1:]   # up
+        c = ai[:-1, :-1]  # up-left
+        mx = np.maximum(a, b)
+        mn = np.minimum(a, b)
+        pred[1:, 1:] = np.where(c >= mx, mn, np.where(c <= mn, mx, a + b - c))
+        method_id = 2
+        z_level = 9
+    else:
+        pred[1:, 1:] = (ai[1:, :-1] + ai[:-1, 1:]) >> 1
+        method_id = 1
+        z_level = 6
 
     # Signed 16-bit wrapped residual + ZigZag
     sres = ((ai - pred + 32768) & 0xFFFF) - 32768
@@ -390,13 +405,13 @@ def compress_heightmap_u16(h_map_exp, min_quantum=0.25):
     # Byte-plane shuffle: all high bytes followed by all low bytes
     hi = (zz >> 8).astype(np.uint8)
     lo = (zz & 0xFF).astype(np.uint8)
-    payload = zlib.compress(hi.tobytes() + lo.tobytes(), level=6)
+    payload = zlib.compress(hi.tobytes() + lo.tobytes(), level=z_level)
 
-    header = struct.pack("<HBBHHI", 0x3253, 1, 1, dim, max_code, len(payload))
+    header = struct.pack("<HBBHHI", 0x3253, 1, method_id, dim, max_code, len(payload))
     return header + payload, h_min_q, h_max_q
 
 
-def create_glb_s2(face, tx, ty, zoom, ds_dem_list, resolved_texture_datasets, resolved_texture_meta, path, radii, tile_size, height_scale, roughness, metallic, enrichment=None, is_geodetic=True, debug=False, supersample=1, skirts=False, is_optimized=True, heightmap_mode=False, ktx2_options=None):
+def create_glb_s2(face, tx, ty, zoom, ds_dem_list, resolved_texture_datasets, resolved_texture_meta, path, radii, tile_size, height_scale, roughness, metallic, enrichment=None, is_geodetic=True, debug=False, supersample=1, skirts=False, is_optimized=True, heightmap_mode=False, ktx2_options=None, dem_predictor="avg", dem_quant_step=0.25):
     """
     Creates a GLB tile for S2 geometry.
     Supports either Standard Heightmap (Mesh) or Proprietary Heightmap (Quad + Height Texture).
@@ -575,8 +590,10 @@ def create_glb_s2(face, tx, ty, zoom, ds_dem_list, resolved_texture_datasets, re
                 final_tex_blobs.append(png_bytes)
                 final_tex_mimes.append("image/png")
 
-        # 2. Lossless Compressed 16-bit Heightmap (2D avg predictor + ZigZag + byte-shuffle + zlib)
-        hm_comp_bytes, h_min_q, h_max_q = compress_heightmap_u16(h_map_exp, min_quantum=0.25)
+        # 2. Compressed 16-bit Heightmap (2D avg or LOCO-I/MED predictor + ZigZag + byte-shuffle + zlib)
+        hm_comp_bytes, h_min_q, h_max_q = compress_heightmap_u16(
+            h_map_exp, min_quantum=dem_quant_step, predictor=dem_predictor
+        )
         h_bin_bytes = pad(hm_comp_bytes)
 
         # 3. Minimal 4-Vertex Quad Geometry

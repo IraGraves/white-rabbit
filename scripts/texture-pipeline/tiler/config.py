@@ -43,6 +43,8 @@ def get_parser():
     parser.add_argument("--ktx2-mode", default="etc1s", choices=["etc1s", "uastc"], help="KTX2 encoding mode (default: etc1s).")
     parser.add_argument("--ktx2-uastc-quality", type=int, default=2, help="KTX2 uastc quality (0-4, default: 2).")
     parser.add_argument("--ktx2-zstd", type=int, default=0, help="KTX2 ZStandard supercompression level (0-22, default: 0=Disabled).")
+    parser.add_argument("--dem-predictor", default="avg", choices=["avg", "med"], help="Heightmap deflate predictor: 'avg' (fast standard) or 'med' (stronger LOCO-I/MED + zlib9).")
+    parser.add_argument("--dem-quant-step", type=float, default=0.25, help="Global DEM quantization step in meters (default: 0.25; 0.5-1.0 saves ~25-35%% with 0m seam error).")
     parser.add_argument("--debug", action="store_true", help="Enable verbose debug output.")
     parser.add_argument("--skirts", action="store_true", help="Enable skirt generation for S2 tiles to hide gaps.")
     parser.add_argument("--use-shm", action="store_true", help="Enables input file caching in Shared Memory for maximum speed.")

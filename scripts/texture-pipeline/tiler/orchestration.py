@@ -129,7 +129,7 @@ def init_worker(dem_path, texture_defs, shm_info=None, dem_prefix=None, max_zoom
         proc_textures_data.append(t_data)
 
 
-def worker_task(x, y, zoom, dem_path, out_path, radii, tile_size, height_scale, roughness, metallic, do_compress, enrichment=None, is_geodetic=True, face=None, debug=False, supersample=1, draco_level=7, ktx2_quality=128, ktx2_compression=1, draco_quant_pos=12, multithreaded=True, skirts=False, working_dir=None, is_optimized=False, ktx2_mode="etc1s", ktx2_uastc_quality=2, ktx2_zstd=0, heightmap_mode=False):
+def worker_task(x, y, zoom, dem_path, out_path, radii, tile_size, height_scale, roughness, metallic, do_compress, enrichment=None, is_geodetic=True, face=None, debug=False, supersample=1, draco_level=7, ktx2_quality=128, ktx2_compression=1, draco_quant_pos=12, multithreaded=True, skirts=False, working_dir=None, is_optimized=False, ktx2_mode="etc1s", ktx2_uastc_quality=2, ktx2_zstd=0, heightmap_mode=False, dem_predictor="avg", dem_quant_step=0.25):
     """Worker function for parallel tile generation."""
     global proc_ds_dem_faces, proc_ds_dem_overviews, proc_dem_core_w, proc_textures_data
 
@@ -184,7 +184,8 @@ def worker_task(x, y, zoom, dem_path, out_path, radii, tile_size, height_scale, 
             resolved_texture_datasets, resolved_texture_meta,
             actual_out_path, radii, tile_size,
             height_scale, roughness, metallic, enrichment, is_geodetic, debug=debug,
-            is_optimized=True, heightmap_mode=heightmap_mode, ktx2_options=ktx2_opts
+            is_optimized=True, heightmap_mode=heightmap_mode, ktx2_options=ktx2_opts,
+            dem_predictor=dem_predictor, dem_quant_step=dem_quant_step
         )
 
         if meta:
@@ -378,7 +379,9 @@ class TilerOrchestrator:
                                     args.draco_quant_pos, True, args.skirts, args.working_dir,
                                     is_optimized=True,
                                     ktx2_mode=args.ktx2_mode, ktx2_uastc_quality=args.ktx2_uastc_quality,
-                                    ktx2_zstd=args.ktx2_zstd, heightmap_mode=args.heightmap_mode
+                                    ktx2_zstd=args.ktx2_zstd, heightmap_mode=args.heightmap_mode,
+                                    dem_predictor=getattr(args, 'dem_predictor', 'avg'),
+                                    dem_quant_step=getattr(args, 'dem_quant_step', 0.25)
                                 ))
 
 

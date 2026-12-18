@@ -412,7 +412,7 @@ export class S2Tile {
       const maxCode = Math.max(1, view.getUint16(6, true));
       const compLen = view.getUint32(8, true);
 
-      if (magic !== 0x3253 || version !== 1 || method !== 1 || dim < 2) {
+      if (magic !== 0x3253 || version !== 1 || (method !== 1 && method !== 2) || dim < 2) {
         throw new Error(
           `Unsupported compressed heightmap header: magic=0x${magic.toString(16)} v=${version} m=${method} dim=${dim}`
         );
@@ -433,10 +433,11 @@ export class S2Tile {
         );
       }
 
-      // Unshuffle (hi plane + lo plane) -> un-ZigZag -> reverse 2D avg predictor
+      // Unshuffle (hi plane + lo plane) -> un-ZigZag -> reverse 2D avg (method=1) or LOCO-I/MED (method=2)
       const grid = new Uint16Array(n);
       const invMax = 1.0 / maxCode;
       float32 = new Float32Array(n);
+      const useMed = method === 2;
 
       for (let r = 0; r < dim; r++) {
         const rowOff = r * dim;
@@ -450,6 +451,13 @@ export class S2Tile {
             pred = c > 0 ? grid[c - 1] : 0;
           } else if (c === 0) {
             pred = grid[upOff];
+          } else if (useMed) {
+            const left = grid[k - 1];
+            const up = grid[upOff + c];
+            const ul = grid[upOff + c - 1];
+            const mx = left > up ? left : up;
+            const mn = left < up ? left : up;
+            pred = ul >= mx ? mn : ul <= mn ? mx : left + up - ul;
           } else {
             pred = (grid[k - 1] + grid[upOff + c]) >>> 1;
           }
@@ -1020,99 +1028,8 @@ export class S2Tile {
               imgDef.bufferView
             );
 
-            let dim = 0;
-            let float32: Float32Array | null = null;
-
-            if (imgDef.mimeType === 'image/x-s2-heightmap-deflate') {
-              // 12-byte header: <HBBHHI (magic=0x3253, ver=1, method=1, dim, maxCode, compLen)
-              const view = new DataView(buffer);
-              const magic = view.getUint16(0, true);
-              const version = view.getUint8(2);
-              const method = view.getUint8(3);
-              dim = view.getUint16(4, true);
-              const maxCode = Math.max(1, view.getUint16(6, true));
-              const compLen = view.getUint32(8, true);
-
-              if (magic !== 0x3253 || version !== 1 || method !== 1 || dim < 2) {
-                throw new Error(
-                  `Unsupported compressed heightmap header: magic=0x${magic.toString(16)} v=${version} m=${method} dim=${dim}`
-                );
-              }
-
-              const compressedSlice = new Uint8Array(buffer, 12, compLen);
-              const ds = new DecompressionStream('deflate');
-              const writer = ds.writable.getWriter();
-              const writePromise = writer.write(compressedSlice).then(() => writer.close());
-              const decompressedBuf = await new Response(ds.readable).arrayBuffer();
-              await writePromise;
-
-              const n = dim * dim;
-              const raw = new Uint8Array(decompressedBuf);
-              if (raw.byteLength < n * 2) {
-                throw new Error(
-                  `Decompressed heightmap too small: got ${raw.byteLength}, expected ${n * 2}`
-                );
-              }
-
-              // Unshuffle (hi plane + lo plane) -> un-ZigZag -> reverse 2D avg predictor
-              const grid = new Uint16Array(n);
-              const invMax = 1.0 / maxCode;
-              float32 = new Float32Array(n);
-
-              for (let r = 0; r < dim; r++) {
-                const rowOff = r * dim;
-                const upOff = (r - 1) * dim;
-                for (let c = 0; c < dim; c++) {
-                  const k = rowOff + c;
-                  const zz = (raw[k] << 8) | raw[n + k];
-                  const diff = (zz >>> 1) ^ -(zz & 1);
-                  let pred = 0;
-                  if (r === 0) {
-                    pred = c > 0 ? grid[c - 1] : 0;
-                  } else if (c === 0) {
-                    pred = grid[upOff];
-                  } else {
-                    pred = (grid[k - 1] + grid[upOff + c]) >>> 1;
-                  }
-                  const val = (pred + diff) & 0xffff;
-                  grid[k] = val;
-                  float32[k] = val * invMax;
-                }
-              }
-            } else {
-              // Legacy uncompressed Uint16 heightmap
-              const totalBytes = buffer.byteLength;
-              const totalShorts = Math.floor(totalBytes / 2);
-              dim = Math.floor(Math.sqrt(totalShorts));
-              const requiredShorts = dim * dim;
-
-              if (totalShorts >= requiredShorts && totalShorts <= requiredShorts + 2) {
-                const uint16 = new Uint16Array(buffer, 0, requiredShorts);
-                float32 = new Float32Array(requiredShorts);
-                for (let k = 0; k < requiredShorts; k++) {
-                  float32[k] = uint16[k] / 65535.0;
-                }
-              } else {
-                console.error(
-                  `[S2Tile] Non-square height buffer in Image ${i}: ${totalShorts} shorts (Dim=${dim}, Req=${requiredShorts})`
-                );
-              }
-            }
-
-            if (float32 && dim > 0) {
-              heightMap = new THREE.DataTexture(
-                float32,
-                dim,
-                dim,
-                THREE.RedFormat,
-                THREE.FloatType
-              );
-              heightMap.wrapS = THREE.ClampToEdgeWrapping;
-              heightMap.wrapT = THREE.ClampToEdgeWrapping;
-              heightMap.minFilter = THREE.LinearFilter;
-              heightMap.magFilter = THREE.LinearFilter;
-              heightMap.needsUpdate = true;
-
+            heightMap = await this.decodeHeightmapBuffer(buffer, imgDef.mimeType);
+            if (heightMap) {
               isProprietary = true;
               break; // Found it
             }
