@@ -1,14 +1,17 @@
 export interface ISchedulable {
   id: string;
+  zoom?: number;
   loadContent(): Promise<void>;
   abortLoad(): void;
 }
 
 export class RequestScheduler {
   private queue: Map<string, { tile: ISchedulable; priority: number }> = new Map();
-  private activeRequests: Map<string, number> = new Map();
+  private activeRequests: Map<string, { token: number; tile: ISchedulable }> = new Map();
+  private wantedThisFrame: Set<string> = new Set();
   private nextToken: number = 0;
   public maxActiveRequests: number = 16;
+  public cancellationMinZoom: number = 2;
   public debugMode: boolean = false;
   private batching: boolean = false;
 
@@ -18,10 +21,25 @@ export class RequestScheduler {
 
   public beginBatch() {
     this.batching = true;
+    // Drop any queued tiles from previous frames so priorities stay fresh and
+    // superseded intermediate levels (e.g. L3/L5 during fast zoom) never clog the queue.
+    this.queue.clear();
+    this.wantedThisFrame.clear();
   }
 
   public flush() {
     this.batching = false;
+
+    // Abort in-flight downloads for fine tiles (zoom > cancellationMinZoom) that are no longer
+    // requested this frame (e.g. skipped past during fast zoom or moved out of guard frustum),
+    // freeing HTTP sockets and KTX2 workers immediately for the current target level.
+    for (const [id, entry] of Array.from(this.activeRequests.entries())) {
+      if (!this.wantedThisFrame.has(id) && (entry.tile.zoom ?? 99) > this.cancellationMinZoom) {
+        entry.tile.abortLoad();
+        this.activeRequests.delete(id);
+      }
+    }
+
     this.process();
   }
 
@@ -31,8 +49,10 @@ export class RequestScheduler {
   }
 
   public schedule(tile: ISchedulable, priority: number) {
+    this.wantedThisFrame.add(tile.id);
+
     if (this.activeRequests.has(tile.id)) {
-      // Already loading, do nothing
+      // Already loading and still wanted this frame
       return;
     }
 
@@ -100,7 +120,7 @@ export class RequestScheduler {
 
         this.queue.delete(bestId);
         const token = ++this.nextToken;
-        this.activeRequests.set(bestId, token);
+        this.activeRequests.set(bestId, { token, tile: item.tile });
 
         // Start Load
         if (this.debugMode) {
@@ -117,7 +137,7 @@ export class RequestScheduler {
             console.warn(`[Scheduler] Failed ${bestId}:`, err);
           })
           .finally(() => {
-            if (bestId && this.activeRequests.get(bestId) === token) {
+            if (bestId && this.activeRequests.get(bestId)?.token === token) {
               this.activeRequests.delete(bestId);
             }
             this.process(); // Trigger next

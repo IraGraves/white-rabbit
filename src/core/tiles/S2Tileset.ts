@@ -26,6 +26,7 @@ export class S2Tileset {
 
   // Loaders
   private gltfLoader: GLTFLoader;
+  private ktx2Loader: KTX2Loader;
 
   // Config
   // Tuned for high-res curved S2 heightmap (256px) + albedo (512px) tiles:
@@ -83,11 +84,14 @@ export class S2Tileset {
   public onLoaded?: (tileset: S2Tileset) => void;
 
   public performance = {
-    maxActiveDownloads: 16,
+    maxActiveDownloads: 20,
     maxCacheSize: 600,
     unloadTimeFrames: 300, // ~5 seconds @ 60fps
     guardFrustumRatio: 1.2, // 20% wider than screen
   };
+
+  // Per-frame cache of L4 patch priority scores so L6 tiles finish one L4 patch at a time
+  private patchScoreCache: Map<S2Tile, number> = new Map();
 
   constructor(
     scene: THREE.Scene,
@@ -105,15 +109,14 @@ export class S2Tileset {
     this.gltfLoader = new GLTFLoader();
 
     const dracoLoader = new DRACOLoader();
-    dracoLoader.setDecoderPath('https://www.gstatic.com/draco/versioned/decoders/1.5.6/');
+    dracoLoader.setDecoderPath('/draco/');
     this.gltfLoader.setDRACOLoader(dracoLoader);
 
     const ktx2Loader = new KTX2Loader();
-    ktx2Loader.setTranscoderPath(
-      'https://cdn.jsdelivr.net/npm/three@0.157.0/examples/jsm/libs/basis/'
-    );
-    ktx2Loader.setWorkerLimit(Math.min(navigator.hardwareConcurrency || 4, 8));
+    ktx2Loader.setTranscoderPath('/basis/');
+    ktx2Loader.setWorkerLimit(Math.min(navigator.hardwareConcurrency || 4, 12));
     ktx2Loader.detectSupport(renderer);
+    this.ktx2Loader = ktx2Loader;
     this.gltfLoader.setKTX2Loader(ktx2Loader);
 
     // Register custom extension to handle heightmap textures without errors
@@ -370,6 +373,7 @@ export class S2Tileset {
 
   public update() {
     this.frameCount++;
+    this.patchScoreCache.clear();
 
     // Reset frame stats (loaded and memory are persistent)
     this.stats.visible = 0;
@@ -496,6 +500,51 @@ export class S2Tileset {
   }
 
   /**
+   * Computes a per-frame priority bonus for fine leaf tiles (zoom >= 5) grouped by their
+   * Level-4 ancestor patch. This prevents scattering downloads evenly across many L4 patches
+   * (where none can switch until almost all finish):
+   * - Patches closer to screen center finish together first.
+   * - Partially-loaded patches get a strong completion boost so their final 1-2 tiles finish immediately.
+   */
+  private computePatchPriorityBonus(tile: S2Tile): number {
+    if (tile.zoom < 5) return 0;
+
+    let patchRoot: S2Tile | null = tile.parent;
+    while (patchRoot && patchRoot.zoom > 4) {
+      patchRoot = patchRoot.parent;
+    }
+    if (!patchRoot) return 0;
+
+    const cached = this.patchScoreCache.get(patchRoot);
+    if (cached !== undefined) return cached;
+
+    let visibleTotal = 0;
+    let visibleLoaded = 0;
+
+    const countLeaves = (node: S2Tile) => {
+      if (this.isHorizonOccluded(node) || !this.isInFrustum(node, this.frustum)) return;
+      if (node.children.length === 0) {
+        visibleTotal++;
+        if (node.state === TILE_STATE.LOADED && node.sceneObject) {
+          visibleLoaded++;
+        }
+        return;
+      }
+      for (const c of node.children) {
+        countLeaves(c);
+      }
+    };
+    countLeaves(patchRoot);
+
+    const completionRatio = visibleTotal > 0 ? visibleLoaded / visibleTotal : 0;
+    const centerTier = Math.round(this.computeCenterBoost(patchRoot) * 20) * 10_000; // 200k..300k
+    const completionBonus = Math.round(completionRatio * 400_000); // 0..400k
+    const score = centerTier + completionBonus;
+    this.patchScoreCache.set(patchRoot, score);
+    return score;
+  }
+
+  /**
    * Returns true if this tile branch can render seamlessly on screen (zero holes):
    * - Off-screen / horizon-culled tiles never block on-screen refinement!
    * - Skipped intermediate levels report ready as soon as their visible descendants are loaded!
@@ -604,9 +653,14 @@ export class S2Tileset {
       } else {
         // Schedule exact target leaf directly!
         const priority = inFrustum
-          ? (tile.zoom === 0 ? 10_000_000 : 1_000_000) + sse * this.computeCenterBoost(tile)
+          ? (tile.zoom === 0 ? 10_000_000 : 1_000_000) +
+            this.computePatchPriorityBonus(tile) +
+            sse * this.computeCenterBoost(tile)
           : 1.0;
-        if (tile.state === TILE_STATE.UNLOADED && tile.checkContentAvailability()) {
+        if (
+          (tile.state === TILE_STATE.UNLOADED || tile.state === TILE_STATE.LOADING) &&
+          tile.checkContentAvailability()
+        ) {
           this.scheduler.schedule(tile, priority);
         }
         // Only block parent refinement if this unloaded leaf is actually visible on-screen
@@ -619,21 +673,32 @@ export class S2Tileset {
         this.createChildren(tile);
       }
 
-      // Skip-Levels Policy:
+      // Skip-Levels Policy (Even-Level Progressive Bridge: L0 -> L2 -> L4 -> L6):
       // 1. Always load Level 0 roots at top priority (10M+) for instant hole-free coverage of all faces.
-      // 2. Load Level 2 as a fast ~16-tile crisp bridge while only Level 0 covers the screen.
-      // 3. Always load max-zoom leaves (hasSubtreeReady && no children exist in the tileset, e.g. Level 6 close-up!).
-      // 4. Skip all other blurry intermediate levels (L1, L4, L5 when jumping straight to L6) once an ancestor covers the screen!
+      // 2. Load Level 2 as a fast crisp bridge (5M+) while only Level 0 covers the screen.
+      // 3. Load Level 4 as a fast ~4-8 tile close-up bridge (3M+) so high zoom becomes uniformly crisp
+      //    within ~100ms instead of keeping half the screen stuck at blurry Level 2 while 50+ L6 tiles load.
+      // 4. Always load max-zoom leaves (1M+ with L4 patch-coalesced completion priority).
+      // 5. Skip odd blurry intermediates (L1, L3, L5) when jumping past them!
       const isMaxZoomLeaf = hasSubtreeReady && tile.children.length === 0;
-      if (tile.state === TILE_STATE.UNLOADED && tile.checkContentAvailability()) {
+      if (
+        (tile.state === TILE_STATE.UNLOADED || tile.state === TILE_STATE.LOADING) &&
+        tile.checkContentAvailability()
+      ) {
         if (tile.zoom === 0) {
           const p0 = inFrustum ? 10_000_000 + sse * this.computeCenterBoost(tile) : 1.0;
           this.scheduler.schedule(tile, p0);
         } else if (isMaxZoomLeaf) {
-          const pLeaf = inFrustum ? 1_000_000 + sse * this.computeCenterBoost(tile) : 1.0;
+          const pLeaf = inFrustum
+            ? 1_000_000 +
+              this.computePatchPriorityBonus(tile) +
+              sse * this.computeCenterBoost(tile)
+            : 1.0;
           this.scheduler.schedule(tile, pLeaf);
         } else if (tile.zoom === 2 && loadedAncestorZoom < 2 && inFrustum) {
           this.scheduler.schedule(tile, 5_000_000 + sse * this.computeCenterBoost(tile));
+        } else if (tile.zoom === 4 && loadedAncestorZoom < 4 && inFrustum) {
+          this.scheduler.schedule(tile, 3_000_000 + sse * this.computeCenterBoost(tile));
         } else if (!hasSubtreeReady && loadedAncestorZoom < 0 && inFrustum) {
           this.scheduler.schedule(tile, 2_000_000 + sse * this.computeCenterBoost(tile));
         }
@@ -1058,7 +1123,7 @@ export class S2Tileset {
     return sse;
   }
 
-  public async loadTileContent(url: string, signal?: AbortSignal): Promise<GLTF> {
+  public async fetchTileBuffer(url: string, signal?: AbortSignal): Promise<ArrayBuffer> {
     if (signal?.aborted) {
       throw new Error('Aborted');
     }
@@ -1077,7 +1142,10 @@ export class S2Tileset {
     if (signal?.aborted) {
       throw new Error('Aborted');
     }
+    return arrayBuffer;
+  }
 
+  public parseGltfBuffer(arrayBuffer: ArrayBuffer, signal?: AbortSignal): Promise<GLTF> {
     return new Promise((resolve, reject) => {
       const onAbort = () => reject(new Error('Aborted'));
       if (signal?.aborted) return onAbort();
@@ -1096,6 +1164,39 @@ export class S2Tileset {
         }
       );
     });
+  }
+
+  public transcodeKtx2(
+    buffer: ArrayBuffer,
+    signal?: AbortSignal
+  ): Promise<THREE.CompressedTexture> {
+    return new Promise((resolve, reject) => {
+      const onAbort = () => reject(new Error('Aborted'));
+      if (signal?.aborted) return onAbort();
+      signal?.addEventListener('abort', onAbort, { once: true });
+
+      this.ktx2Loader.parse(
+        buffer,
+        (texture: THREE.CompressedTexture) => {
+          signal?.removeEventListener('abort', onAbort);
+          if (signal?.aborted) {
+            texture.dispose();
+            reject(new Error('Aborted'));
+            return;
+          }
+          resolve(texture);
+        },
+        (err: unknown) => {
+          signal?.removeEventListener('abort', onAbort);
+          reject(err);
+        }
+      );
+    });
+  }
+
+  public async loadTileContent(url: string, signal?: AbortSignal): Promise<GLTF> {
+    const arrayBuffer = await this.fetchTileBuffer(url, signal);
+    return this.parseGltfBuffer(arrayBuffer, signal);
   }
 
   public onTileLoaded(tile: S2Tile) {

@@ -15,6 +15,15 @@ export const TILE_STATE = {
 export type TileState = (typeof TILE_STATE)[keyof typeof TILE_STATE];
 
 export class S2Tile {
+  private static readonly HITBOX_GEO = new THREE.BoxGeometry(1, 1, 1);
+  private static readonly HITBOX_MAT = new THREE.MeshBasicMaterial({
+    visible: true,
+    opacity: 0.0,
+    transparent: true,
+    depthWrite: false,
+  });
+  private static readonly TEXT_DECODER = new TextDecoder('utf-8');
+
   public tileset: S2Tileset;
   public parent: S2Tile | null;
 
@@ -322,7 +331,30 @@ export class S2Tile {
 
     try {
       const url = this.getContentUrl();
-      const gltf = await this.tileset.loadTileContent(url, signal);
+      const arrayBuffer = await this.tileset.fetchTileBuffer(url, signal);
+
+      if (signal.aborted || this.abortController !== controller) {
+        if (this.abortController === controller) {
+          this.state = TILE_STATE.UNLOADED;
+        }
+        return;
+      }
+
+      // Fast-path for proprietary heightmap + KTX2 GLBs:
+      // Bypasses GLTFLoader scene/material overhead and transcodes Color KTX2,
+      // Albedo KTX2, and Deflate Heightmap 100% in parallel.
+      if (this.tileset.tileFormat === 'proprietary_heightmap' && this.tileset.templateGeometry) {
+        const handled = await this.tryHandleProprietaryGlbDirect(arrayBuffer, controller);
+        if (handled) return;
+        if (signal.aborted || this.abortController !== controller) {
+          if (this.abortController === controller) {
+            this.state = TILE_STATE.UNLOADED;
+          }
+          return;
+        }
+      }
+
+      const gltf = await this.tileset.parseGltfBuffer(arrayBuffer, signal);
 
       if (signal.aborted || this.abortController !== controller) {
         if (this.abortController === controller) {
@@ -352,6 +384,346 @@ export class S2Tile {
         this.abortController = null;
       }
     }
+  }
+
+  private async decodeHeightmapBuffer(
+    buffer: ArrayBuffer,
+    mimeType: string,
+    byteOffset: number = 0,
+    byteLength: number = buffer.byteLength - byteOffset
+  ): Promise<THREE.DataTexture | null> {
+    let dim = 0;
+    let float32: Float32Array | null = null;
+
+    if (mimeType === 'image/x-s2-heightmap-deflate') {
+      // 12-byte header: <HBBHHI (magic=0x3253, ver=1, method=1, dim, maxCode, compLen)
+      const view = new DataView(buffer, byteOffset, byteLength);
+      const magic = view.getUint16(0, true);
+      const version = view.getUint8(2);
+      const method = view.getUint8(3);
+      dim = view.getUint16(4, true);
+      const maxCode = Math.max(1, view.getUint16(6, true));
+      const compLen = view.getUint32(8, true);
+
+      if (magic !== 0x3253 || version !== 1 || method !== 1 || dim < 2) {
+        throw new Error(
+          `Unsupported compressed heightmap header: magic=0x${magic.toString(16)} v=${version} m=${method} dim=${dim}`
+        );
+      }
+
+      const compressedSlice = new Uint8Array(buffer, byteOffset + 12, compLen);
+      const ds = new DecompressionStream('deflate');
+      const writer = ds.writable.getWriter();
+      const writePromise = writer.write(compressedSlice).then(() => writer.close());
+      const decompressedBuf = await new Response(ds.readable).arrayBuffer();
+      await writePromise;
+
+      const n = dim * dim;
+      const raw = new Uint8Array(decompressedBuf);
+      if (raw.byteLength < n * 2) {
+        throw new Error(
+          `Decompressed heightmap too small: got ${raw.byteLength}, expected ${n * 2}`
+        );
+      }
+
+      // Unshuffle (hi plane + lo plane) -> un-ZigZag -> reverse 2D avg predictor
+      const grid = new Uint16Array(n);
+      const invMax = 1.0 / maxCode;
+      float32 = new Float32Array(n);
+
+      for (let r = 0; r < dim; r++) {
+        const rowOff = r * dim;
+        const upOff = (r - 1) * dim;
+        for (let c = 0; c < dim; c++) {
+          const k = rowOff + c;
+          const zz = (raw[k] << 8) | raw[n + k];
+          const diff = (zz >>> 1) ^ -(zz & 1);
+          let pred = 0;
+          if (r === 0) {
+            pred = c > 0 ? grid[c - 1] : 0;
+          } else if (c === 0) {
+            pred = grid[upOff];
+          } else {
+            pred = (grid[k - 1] + grid[upOff + c]) >>> 1;
+          }
+          const val = (pred + diff) & 0xffff;
+          grid[k] = val;
+          float32[k] = val * invMax;
+        }
+      }
+    } else {
+      // Legacy uncompressed Uint16 heightmap
+      const totalShorts = Math.floor(byteLength / 2);
+      dim = Math.floor(Math.sqrt(totalShorts));
+      const requiredShorts = dim * dim;
+
+      if (totalShorts >= requiredShorts && totalShorts <= requiredShorts + 2) {
+        const uint16 = new Uint16Array(buffer, byteOffset, requiredShorts);
+        float32 = new Float32Array(requiredShorts);
+        for (let k = 0; k < requiredShorts; k++) {
+          float32[k] = uint16[k] / 65535.0;
+        }
+      } else {
+        console.error(
+          `[S2Tile] Non-square height buffer: ${totalShorts} shorts (Dim=${dim}, Req=${requiredShorts})`
+        );
+      }
+    }
+
+    if (!float32 || dim <= 0) return null;
+
+    const heightMap = new THREE.DataTexture(float32, dim, dim, THREE.RedFormat, THREE.FloatType);
+    heightMap.wrapS = THREE.ClampToEdgeWrapping;
+    heightMap.wrapT = THREE.ClampToEdgeWrapping;
+    heightMap.minFilter = THREE.LinearFilter;
+    heightMap.magFilter = THREE.LinearFilter;
+    heightMap.needsUpdate = true;
+    return heightMap;
+  }
+
+  private async tryHandleProprietaryGlbDirect(
+    arrayBuffer: ArrayBuffer,
+    controller: AbortController
+  ): Promise<boolean> {
+    if (arrayBuffer.byteLength < 28) return false;
+    const header = new DataView(arrayBuffer);
+    if (header.getUint32(0, true) !== 0x46546c67 || header.getUint32(4, true) !== 2) {
+      return false;
+    }
+
+    // Chunk 0: JSON
+    const jsonLen = header.getUint32(12, true);
+    const jsonType = header.getUint32(16, true);
+    if (jsonType !== 0x4e4f534a || 20 + jsonLen > arrayBuffer.byteLength) return false;
+
+    const binHeaderOff = 20 + jsonLen;
+    if (binHeaderOff + 8 > arrayBuffer.byteLength) return false;
+    const binLen = header.getUint32(binHeaderOff, true);
+    const binType = header.getUint32(binHeaderOff + 4, true);
+    if (binType !== 0x004e4942) return false;
+    const binStart = binHeaderOff + 8;
+    if (binStart + binLen > arrayBuffer.byteLength) return false;
+
+    const jsonStr = S2Tile.TEXT_DECODER.decode(new Uint8Array(arrayBuffer, 20, jsonLen));
+    const json = JSON.parse(jsonStr);
+    const images: any[] | undefined = json.images;
+    const bufferViews: any[] | undefined = json.bufferViews;
+    if (!Array.isArray(images) || !Array.isArray(bufferViews)) return false;
+
+    let colorImg: any = null;
+    let albedoImg: any = null;
+    let heightImg: any = null;
+    const ktxImages: any[] = [];
+
+    for (const img of images) {
+      if (
+        (img.mimeType === 'image/x-s2-heightmap-deflate' ||
+          img.mimeType === 'image/x-s2-heightmap') &&
+        img.bufferView !== undefined
+      ) {
+        heightImg = img;
+      } else if (img.mimeType === 'image/ktx2' && img.bufferView !== undefined) {
+        ktxImages.push(img);
+        const name = (img.name || '').toLowerCase();
+        if (name === 'color') colorImg = img;
+        else if (name === 'albedo') albedoImg = img;
+      }
+    }
+
+    if (!colorImg && ktxImages.length >= 1) colorImg = ktxImages[0];
+    if (!albedoImg && ktxImages.length >= 2) {
+      albedoImg = ktxImages.find((img) => img !== colorImg) ?? null;
+    }
+
+    // Fall back to GLTFLoader if heightmap or KTX2 color is missing (e.g. PNG/WebP legacy tiles)
+    if (!heightImg || !colorImg) return false;
+
+    const sliceBv = (bvIndex: number): ArrayBuffer | null => {
+      const bv = bufferViews[bvIndex];
+      if (!bv || bv.byteLength === undefined) return null;
+      const off = binStart + (bv.byteOffset ?? 0);
+      return arrayBuffer.slice(off, off + bv.byteLength);
+    };
+
+    const colorBuf = sliceBv(colorImg.bufferView);
+    const albedoBuf = albedoImg ? sliceBv(albedoImg.bufferView) : null;
+    const heightBv = bufferViews[heightImg.bufferView];
+    if (!colorBuf || !heightBv) return false;
+
+    const signal = controller.signal;
+    const heightOff = binStart + (heightBv.byteOffset ?? 0);
+    const heightLen = heightBv.byteLength as number;
+
+    // Transcode Color KTX2, Albedo KTX2, and Deflate Heightmap 100% in parallel!
+    const [colorMap, albedoMap, heightMap] = await Promise.all([
+      this.tileset.transcodeKtx2(colorBuf, signal),
+      albedoBuf ? this.tileset.transcodeKtx2(albedoBuf, signal) : Promise.resolve(null),
+      this.decodeHeightmapBuffer(arrayBuffer, heightImg.mimeType, heightOff, heightLen),
+    ]);
+
+    if (signal.aborted || this.abortController !== controller) {
+      heightMap?.dispose();
+      colorMap?.dispose();
+      albedoMap?.dispose();
+      return true;
+    }
+
+    if (!heightMap) {
+      colorMap?.dispose();
+      albedoMap?.dispose();
+      return false;
+    }
+
+    // Ensure colorMap stays sRGB and albedoMap stays linear reflectance
+    colorMap.colorSpace = THREE.SRGBColorSpace;
+
+    const parserExtras = json.extras;
+    if (parserExtras) {
+      if (!this.userData.extras) this.userData.extras = {};
+      Object.assign(this.userData.extras, parserExtras);
+    }
+
+    this.applyElevationMetadata(parserExtras);
+    this.buildProprietarySceneObject(heightMap, colorMap, albedoMap, parserExtras);
+    return true;
+  }
+
+  private applyElevationMetadata(parserExtras: any): { minH: number; maxH: number } {
+    const parentMeta = this.parent ? this.parent.getChildMetadata(this.x, this.y, this.zoom) : null;
+    let minH = parentMeta?.minHeight;
+    let maxH = parentMeta?.maxHeight;
+
+    if (parserExtras?.minHeight !== undefined) minH = parserExtras.minHeight;
+    if (parserExtras?.maxHeight !== undefined) maxH = parserExtras.maxHeight;
+
+    if (minH !== undefined) this.minHeight = minH;
+    if (maxH !== undefined) this.maxHeight = maxH;
+
+    const planetRadii = this.tileset.ellipsoidRadii;
+    this.boundingBox = S2Geometry.getTileBounds(
+      this.face,
+      this.x,
+      this.y,
+      this.zoom,
+      this.minHeight,
+      this.maxHeight,
+      planetRadii
+    );
+    this.obb = S2Geometry.getTileOBB(
+      this.face,
+      this.x,
+      this.y,
+      this.zoom,
+      this.minHeight,
+      this.maxHeight,
+      planetRadii
+    );
+
+    if (parserExtras?.occPoint !== undefined) {
+      const p = parserExtras.occPoint;
+      if (Array.isArray(p) && p.length === 3) {
+        const gltfOcc = new THREE.Vector3(p[0], p[2], -p[1]);
+        if (this.isFallbackOccPoint && gltfOcc.lengthSq() > 1.0) {
+          this.occPoint = gltfOcc;
+          this.useHorizonCulling = true;
+          this.isFallbackOccPoint = false;
+        }
+      }
+    }
+
+    if (this.isFallbackOccPoint) {
+      const dir = this.obb.center.clone().normalize();
+      const surfacePoint = dir.clone().multiply(planetRadii);
+      this.occPoint = surfacePoint.addScaledVector(dir, Math.max(0, this.maxHeight));
+    }
+
+    return { minH: minH ?? -10000, maxH: maxH ?? 10000 };
+  }
+
+  private buildProprietarySceneObject(
+    heightMap: THREE.Texture | null,
+    colorMap: THREE.Texture | null,
+    albedoMap: THREE.Texture | null,
+    parserExtras: any
+  ) {
+    for (const tex of [colorMap, albedoMap]) {
+      if (tex) {
+        const hasMips = Array.isArray((tex as any).mipmaps) && (tex as any).mipmaps.length > 1;
+        tex.wrapS = THREE.ClampToEdgeWrapping;
+        tex.wrapT = THREE.ClampToEdgeWrapping;
+        tex.minFilter = hasMips ? THREE.LinearMipmapLinearFilter : THREE.LinearFilter;
+        tex.magFilter = THREE.LinearFilter;
+        if (hasMips) {
+          tex.anisotropy = 4;
+        }
+        tex.needsUpdate = true;
+      }
+    }
+    if (albedoMap) {
+      albedoMap.colorSpace = THREE.NoColorSpace;
+      albedoMap.needsUpdate = true;
+    }
+
+    const encoding = 0;
+    const texPadding = Number(parserExtras?.texturePadding ?? 0);
+    const getTexSize = (tex: THREE.Texture | null, fallbackSize: number): number => {
+      const img = tex?.image as { width?: number } | undefined;
+      const mip0 = (tex as unknown as { mipmaps?: Array<{ width?: number }> })?.mipmaps?.[0];
+      return img?.width || mip0?.width || fallbackSize;
+    };
+    const getUvTransform = (tex: THREE.Texture | null, fallbackSize: number): THREE.Vector2 => {
+      if (!texPadding || texPadding <= 0) return new THREE.Vector2(1.0, 0.0);
+      const size = getTexSize(tex, fallbackSize);
+      if (size <= 2 * texPadding) return new THREE.Vector2(1.0, 0.0);
+      return new THREE.Vector2((size - 2 * texPadding) / size, texPadding / size);
+    };
+
+    const colorMapSize = getTexSize(colorMap, 256);
+    const albedoMapSize = getTexSize(albedoMap, 1024);
+    const colorUvTransform = getUvTransform(colorMap, 256);
+    const albedoUvTransform = getUvTransform(albedoMap, 1024);
+
+    const material = new S2HeightmapMaterial({
+      uHeightMap: { value: heightMap },
+      uColorMap: { value: colorMap },
+      uAlbedoMap: { value: albedoMap },
+      uHasAlbedo: { value: !!albedoMap },
+      uMinHeight: { value: this.minHeight },
+      uMaxHeight: { value: this.maxHeight },
+      uHeightEncoding: { value: encoding },
+      uColorUvTransform: { value: colorUvTransform },
+      uAlbedoUvTransform: { value: albedoUvTransform },
+      uColorMapSize: { value: colorMapSize },
+      uAlbedoMapSize: { value: albedoMapSize },
+      uColorSmoothness: { value: this.tileset.debug.colorSmoothness },
+      uRoughness: { value: this.tileset.shading.roughness },
+      uRegolithFactor: { value: this.tileset.shading.regolithFactor },
+      uReliefStrength: { value: this.tileset.shading.reliefStrength },
+      uMicroBumpStrength: { value: this.tileset.shading.microBumpStrength },
+      uRadii: { value: this.tileset.ellipsoidRadii.clone() },
+      uTileParams: { value: new THREE.Vector4(this.face, this.zoom, this.x, this.y) },
+    });
+
+    const mesh = new THREE.Mesh(this.tileset.templateGeometry!, material);
+    mesh.frustumCulled = false;
+    this.sceneObject = mesh;
+
+    if (this.obb) {
+      const hitBox = new THREE.Mesh(S2Tile.HITBOX_GEO, S2Tile.HITBOX_MAT);
+      hitBox.userData.tile = this;
+      hitBox.position.copy(this.obb.center);
+      hitBox.scale.set(this.obb.halfSize.x * 2, this.obb.halfSize.y * 2, this.obb.halfSize.z * 2);
+      const rot4 = new THREE.Matrix4().setFromMatrix3(this.obb.rotation);
+      hitBox.setRotationFromMatrix(rot4);
+      mesh.add(hitBox);
+      mesh.userData.hitBox = hitBox;
+    }
+
+    this.sceneObject.userData.tile = this;
+    this.state = TILE_STATE.LOADED;
+    this.loadedFrame = this.tileset.frameCount;
+    this.tileset.onTileLoaded(this);
+    this.updateDebugVisuals(true);
   }
 
   private async handleLoadedGltf(gltf: any, controller: AbortController) {
@@ -752,15 +1124,7 @@ export class S2Tile {
       // Since the main mesh is displaced in shader, the CPU geometry is only a 1x1 quad at origin.
       // We add a simplified OBB Box mesh for raycasting interactions.
       if (this.obb) {
-        const boxGeo = new THREE.BoxGeometry(1, 1, 1);
-        const boxMat = new THREE.MeshBasicMaterial({
-          visible: true,
-          opacity: 0.0, // Invisible
-          transparent: true,
-          depthWrite: false, // Don't affect depth buffer
-          // depthTest: false // Optional: if we want to hit even if occluded? No, default true is likely safer.
-        });
-        const hitBox = new THREE.Mesh(boxGeo, boxMat);
+        const hitBox = new THREE.Mesh(S2Tile.HITBOX_GEO, S2Tile.HITBOX_MAT);
         hitBox.userData.tile = this;
 
         // Apply OBB Transform
@@ -940,14 +1304,19 @@ export class S2Tile {
   public dispose(): void {
     this.abortLoad(); // Ensure no pending loads finish after disposal
     if (this.sceneObject) {
-      // Clean up Three.js resources (never dispose the shared templateGeometry!)
+      // Clean up Three.js resources (never dispose shared templateGeometry or HITBOX_GEO/HITBOX_MAT!)
       this.sceneObject.traverse((obj: any) => {
-        if (obj.geometry && obj.geometry !== this.tileset.templateGeometry) {
+        if (
+          obj.geometry &&
+          obj.geometry !== this.tileset.templateGeometry &&
+          obj.geometry !== S2Tile.HITBOX_GEO
+        ) {
           obj.geometry.dispose();
         }
         if (obj.material) {
           const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
           mats.forEach((m: any) => {
+            if (m === S2Tile.HITBOX_MAT) return;
             if (m.uniforms) {
               m.uniforms.uHeightMap?.value?.dispose?.();
               m.uniforms.uColorMap?.value?.dispose?.();
