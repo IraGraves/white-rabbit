@@ -22,6 +22,7 @@ import { missionLines } from './state';
 import {
   createSmoothPath,
   densifyMissionPoints,
+  generateBakedTrajectory,
   getAbsoluteMissionWaypointPosition,
   getExitVector,
   getMissionPointType,
@@ -88,7 +89,6 @@ export async function initializeMissions(scene: THREE.Object3D): Promise<Record<
         angleLimit = bakingConfig.exceptions[mission.id] || bakingConfig.defaultAngle;
 
         // Yes, we have velocity! Bake it.
-        const { generateBakedTrajectory } = await import('./trajectory');
         smoothPoints = generateBakedTrajectory(binaryData, angleLimit);
       } else {
         console.warn(

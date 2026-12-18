@@ -110,6 +110,21 @@ export class ModelPreview {
     this.intersectionObserver.observe(this.container);
   }
 
+  private static sharedLoader: GLTFLoader | null = null;
+  private isDisposed = false;
+
+  private static getSharedLoader(): GLTFLoader {
+    if (!ModelPreview.sharedLoader) {
+      const loader = new GLTFLoader();
+      const dracoLoader = new DRACOLoader();
+      dracoLoader.setDecoderPath('/draco/');
+      dracoLoader.setDecoderConfig({ type: 'js' });
+      loader.setDRACOLoader(dracoLoader);
+      ModelPreview.sharedLoader = loader;
+    }
+    return ModelPreview.sharedLoader;
+  }
+
   loadModel(path: string): void {
     // Check Cache
     if (ModelPreview.modelCache.has(path)) {
@@ -118,24 +133,18 @@ export class ModelPreview {
       return;
     }
 
-    const loader = new GLTFLoader();
-
-    // Draco Support
-    const dracoLoader = new DRACOLoader();
-    dracoLoader.setDecoderPath('/draco/'); // Path to decoder scripts
-    dracoLoader.setDecoderConfig({ type: 'js' }); // Optional: force JS fallback if WASM fails
-    loader.setDRACOLoader(dracoLoader);
+    const loader = ModelPreview.getSharedLoader();
 
     loader.load(
       path,
       (gltf: { scene: THREE.Group }) => {
-        // Cache it
         ModelPreview.modelCache.set(path, gltf);
-
+        if (this.isDisposed) return;
         this.displayModel(gltf.scene.clone());
       },
       undefined,
       (error: unknown) => {
+        if (this.isDisposed) return;
         console.error('Error loading 3D model:', error);
         this.renderError();
       }
@@ -198,6 +207,7 @@ export class ModelPreview {
     if (!this.container) return;
     const width = this.container.clientWidth;
     const height = this.container.clientHeight;
+    if (width <= 0 || height <= 0) return;
 
     // Only update if dimensions changed significantly
     if (Math.abs(width - this.width) > 1 || Math.abs(height - this.height) > 1) {
@@ -210,12 +220,14 @@ export class ModelPreview {
   }
 
   dispose() {
+    this.isDisposed = true;
     this.stop();
     this.resizeObserver.disconnect();
     this.intersectionObserver.disconnect();
     this.controls.dispose();
 
     this.renderer.dispose();
+    this.renderer.forceContextLoss();
     if (this.container.contains(this.renderer.domElement)) {
       this.container.removeChild(this.renderer.domElement);
     }

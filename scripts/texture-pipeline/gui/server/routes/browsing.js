@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { join, dirname } from 'node:path';
+import { join, dirname, relative, isAbsolute } from 'node:path';
 import { existsSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { globalState, streamToSse, killProcess } from '../process-manager.js';
@@ -36,10 +36,23 @@ export default function (scriptPath, rootDir, serverDir) {
   });
 
   // 2. Browse File Dialog (PowerShell)
+  const ALLOWED_FILTERS = new Set([
+    'All Files (*.*)|*.*',
+    'GeoTIFF (*.tif;*.tiff)|*.tif;*.tiff|All Files (*.*)|*.*',
+    'GeoTIFF / VRT (*.tif;*.tiff;*.vrt)|*.tif;*.tiff;*.vrt|All Files (*.*)|*.*',
+    'Images (*.png;*.jpg;*.jpeg;*.tif;*.tiff)|*.png;*.jpg;*.jpeg;*.tif;*.tiff|All Files (*.*)|*.*',
+    'JSON (*.json)|*.json|All Files (*.*)|*.*',
+  ]);
+  const isWithinRoot = (base, target) => {
+    const rel = relative(base, target);
+    return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel));
+  };
+
   router.get('/browse', (req, res) => {
-    const filter = req.query.filter || 'All Files (*.*)|*.*';
-    const type = req.query.type || 'file'; // 'file' or 'directory'
-    const scriptDir = dirname(scriptPath);
+    const rawFilter = String(req.query.filter || 'All Files (*.*)|*.*');
+    const filter = ALLOWED_FILTERS.has(rawFilter) ? rawFilter : 'All Files (*.*)|*.*';
+    const type = req.query.type === 'directory' ? 'directory' : 'file';
+    const scriptDir = dirname(scriptPath).replace(/'/g, "''");
 
     let psCommand = '';
     if (type === 'directory') {
@@ -70,14 +83,24 @@ export default function (scriptPath, rootDir, serverDir) {
             `;
     }
 
-    const child = spawn('powershell', ['-Command', psCommand]);
+    const child = spawn('powershell', ['-NoProfile', '-Command', psCommand]);
     let output = '';
+    let responded = false;
+
+    child.on('error', (err) => {
+      if (!responded) {
+        responded = true;
+        res.status(500).json({ error: err.message });
+      }
+    });
 
     child.stdout.on('data', (data) => {
       output += data.toString();
     });
 
     child.on('close', () => {
+      if (responded) return;
+      responded = true;
       const path = output.trim();
       if (path) {
         // Normalize for Windows comparison
@@ -188,7 +211,7 @@ export default function (scriptPath, rootDir, serverDir) {
       // Security check: ensure we don't go above baseDir
       // Actually, user might want to see project root?
       // Use 'rootDir' as the hard limit.
-      if (!fullPath.startsWith(rootDir)) {
+      if (!isWithinRoot(rootDir, fullPath)) {
         return res.status(403).json({ error: 'Access denied: Cannot go above project root.' });
       }
 
@@ -235,7 +258,7 @@ export default function (scriptPath, rootDir, serverDir) {
     const fullPath = resolve(rootDir, filePath);
 
     // Security check
-    if (!fullPath.startsWith(rootDir)) {
+    if (!isWithinRoot(rootDir, fullPath)) {
       return res.status(403).json({ error: 'Access denied' });
     }
 
@@ -317,7 +340,7 @@ export default function (scriptPath, rootDir, serverDir) {
     const fullPath = resolve(rootDir, filePath);
 
     // Security check
-    if (!fullPath.startsWith(rootDir)) {
+    if (!isWithinRoot(rootDir, fullPath)) {
       return res.status(403).json({ error: 'Access denied' });
     }
 

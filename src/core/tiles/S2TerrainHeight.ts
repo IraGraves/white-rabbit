@@ -31,14 +31,17 @@ function mod4096(n: number): number {
 }
 
 function hash21(px: number, py: number): number {
-  const hx = fract(px * 0.1031);
-  const hy = fract(py * 0.103);
-  const hz = fract(px * 0.0973);
-  const dot = hx * (hy + 33.33) + hy * (hz + 33.33) + hz * (hx + 33.33);
-  const ax = hx + dot;
-  const ay = hy + dot;
-  const az = hz + dot;
-  return fract((ax + ay) * az);
+  const f = Math.fround;
+  const hx = f(fract(f(f(px) * f(0.1031))));
+  const hy = f(fract(f(f(py) * f(0.103))));
+  const hz = f(fract(f(f(px) * f(0.0973))));
+  const dot = f(
+    f(hx * f(hy + f(33.33))) + f(hy * f(hz + f(33.33))) + f(hz * f(hx + f(33.33)))
+  );
+  const ax = f(hx + dot);
+  const ay = f(hy + dot);
+  const az = f(hz + dot);
+  return f(fract(f(f(ax + ay) * az)));
 }
 
 function hash22(px: number, py: number): [number, number] {
@@ -92,11 +95,13 @@ function craterOctavePeriodic(
       const cx = cellX + seed;
       const cy = cellY + seed;
 
+      // Fast reject before regional cluster noise (~80%+ cells rejected immediately; exact match since effDensity <= density)
+      const prob = hash21(cx + 19.3, cy + 73.7);
+      if (prob > density) continue;
+
       // Low-frequency regional clustering (smooth plains stay calm, cratered zones cluster naturally)
       const clusterNoise = valueNoisePeriodic(cellX * 0.125, cellY * 0.125, 5.0);
       const effDensity = density * (0.45 + 0.55 * smoothstep(-0.35, 0.55, clusterNoise));
-
-      const prob = hash21(cx + 19.3, cy + 73.7);
       if (prob > effDensity) continue;
 
       const [rx, ry] = hash22(cx, cy);
@@ -218,6 +223,9 @@ export function gltfDirToS2FaceUv(dir: THREE.Vector3): { face: number; u: number
   const ax = Math.abs(ex);
   const ay = Math.abs(ey);
   const az = Math.abs(ez);
+  if (ax === 0 && ay === 0 && az === 0) {
+    return { face: 0, u: 0.5, v: 0.5 };
+  }
 
   let face = 0;
   let su = 0;

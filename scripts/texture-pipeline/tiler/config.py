@@ -135,9 +135,9 @@ def resolve_config():
         print("\nError: 'dem_file' and 'color_file' are required.")
         return None
 
-    # Sanitize paths
+    # Sanitize paths (preserve leading slashes for Unix absolute & Windows UNC paths)
     if args.output:
-        args.output = args.output.replace('\\', '/').lstrip('/')
+        args.output = args.output.replace('\\', '/')
     
     if args.working_dir:
         args.working_dir = args.working_dir.strip().rstrip('\\/')

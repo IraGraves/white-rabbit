@@ -50,6 +50,9 @@ export function createZodiacSigns(scene: THREE.Object3D, textureLoader: THREE.Te
 
         zodiacSignsGroup.add(sprite);
       });
+
+      // Align immediately after sprites are created so async load order relative to starfield never hides them
+      void alignZodiacSigns(zodiacSignsGroup);
     },
     undefined,
     (err) => {

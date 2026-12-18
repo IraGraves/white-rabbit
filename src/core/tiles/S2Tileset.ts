@@ -41,7 +41,12 @@ export class S2Tileset {
   // Loaders
   private renderer: THREE.WebGLRenderer;
   private gltfLoader: GLTFLoader;
+  private dracoLoader: DRACOLoader;
   private ktx2Loader: KTX2Loader;
+  private disposed: boolean = false;
+  // Per-face real max zoom & subtree depth read dynamically from tileset.json (defaults Z0..6, subtree=5)
+  public faceMaxZoom: number[] = [6, 6, 6, 6, 6, 6];
+  public faceSubtreeLevels: number[] = [5, 5, 5, 5, 5, 5];
 
   // Config
   // Tuned for high-res curved S2 heightmap (256px) + albedo (512px) tiles:
@@ -67,6 +72,8 @@ export class S2Tileset {
   private frustum: THREE.Frustum = new THREE.Frustum();
   private guardFrustum: THREE.Frustum = new THREE.Frustum(); // Slightly larger for pre-fetching
   private projScreenMatrix: THREE.Matrix4 = new THREE.Matrix4();
+  private guardProjMatrix: THREE.Matrix4 = new THREE.Matrix4();
+  private guardViewProjMatrix: THREE.Matrix4 = new THREE.Matrix4();
   private invWorldMatrix: THREE.Matrix4 = new THREE.Matrix4();
   private localViewMatrix: THREE.Matrix4 = new THREE.Matrix4();
   private localCamPos: THREE.Vector3 = new THREE.Vector3();
@@ -130,6 +137,7 @@ export class S2Tileset {
 
     const dracoLoader = new DRACOLoader();
     dracoLoader.setDecoderPath('/draco/');
+    this.dracoLoader = dracoLoader;
     this.gltfLoader.setDRACOLoader(dracoLoader);
 
     const ktx2Loader = new KTX2Loader();
@@ -185,6 +193,10 @@ export class S2Tileset {
     loader.load(
       '/assets/textures/regolith_detail.webp',
       (tex) => {
+        if (this.disposed) {
+          tex.dispose();
+          return;
+        }
         tex.wrapS = THREE.RepeatWrapping;
         tex.wrapT = THREE.RepeatWrapping;
         tex.minFilter = THREE.LinearMipmapLinearFilter;
@@ -206,6 +218,7 @@ export class S2Tileset {
     try {
       const response = await fetch(`${this.baseUrl}/tileset.json`);
       const json = await response.json();
+      if (this.disposed) return;
 
       // Read planetary ellipsoid radii from tileset.json (ECEF [Rx, Ry, Rz] -> GLTF Y-up [Rx, Rz, Ry])
       const rawRadii = json.asset?.extras?.ellipsoidRadii;
@@ -236,6 +249,17 @@ export class S2Tileset {
         const faceMatch = uri.match(/content\/(\d)\//);
         if (!faceMatch) continue;
         const face = parseInt(faceMatch[1]);
+
+        // Read per-face real zoom depth & subtreeLevels dynamically so Z4/Z5/Z6/Z7 planets all work seamlessly
+        const implicit = child.implicitTiling;
+        if (implicit) {
+          if (typeof implicit.availableLevels === 'number' && implicit.availableLevels >= 1) {
+            this.faceMaxZoom[face] = implicit.availableLevels - 1;
+          }
+          if (typeof implicit.subtreeLevels === 'number' && implicit.subtreeLevels >= 1) {
+            this.faceSubtreeLevels[face] = implicit.subtreeLevels;
+          }
+        }
 
         const error = child.geometricError;
 
@@ -446,15 +470,15 @@ export class S2Tileset {
     this.projScreenMatrix.multiplyMatrices(this.camera.projectionMatrix, this.localViewMatrix);
     this.frustum.setFromProjectionMatrix(this.projScreenMatrix);
 
-    // Update Guard Frustum (Scaled Projection in planet-local space)
+    // Update Guard Frustum (Scaled Projection in planet-local space, zero per-frame allocations)
     const ratio = this.performance.guardFrustumRatio;
-    const guardProj = this.camera.projectionMatrix.clone();
+    this.guardProjMatrix.copy(this.camera.projectionMatrix);
     if (ratio !== 1.0) {
-      guardProj.elements[0] /= ratio;
-      guardProj.elements[5] /= ratio;
+      this.guardProjMatrix.elements[0] /= ratio;
+      this.guardProjMatrix.elements[5] /= ratio;
     }
-    const guardMatrix = new THREE.Matrix4().multiplyMatrices(guardProj, this.localViewMatrix);
-    this.guardFrustum.setFromProjectionMatrix(guardMatrix);
+    this.guardViewProjMatrix.multiplyMatrices(this.guardProjMatrix, this.localViewMatrix);
+    this.guardFrustum.setFromProjectionMatrix(this.guardViewProjMatrix);
 
     // Traverse all 6 faces before dispatching any downloads so all visible roots
     // and center-of-screen tiles compete fairly from Frame 1 (eliminates missing faces!)
@@ -498,7 +522,8 @@ export class S2Tileset {
       // OR a real Level-6 source tile whose GPU textures are still borrowed by loaded virtual children.
       const isStillVisible = tile.sceneObject && tile.sceneObject.visible;
       if (isStillVisible) continue;
-      if (!tile.isVirtual && tile.zoom === 6 && hasLoadedVirtualDescendants(tile)) continue;
+      const maxRealZ = this.faceMaxZoom[tile.face] ?? 6;
+      if (!tile.isVirtual && tile.zoom === maxRealZ && hasLoadedVirtualDescendants(tile)) continue;
 
       if (tile.lastVisitedFrame < threshold) {
         tilesToRemove.push(tile);
@@ -510,19 +535,22 @@ export class S2Tileset {
     let overLimit = effectiveCacheSize - this.performance.maxCacheSize;
 
     if (overLimit > 0) {
+      const removeSet = new Set(tilesToRemove);
       for (const tile of this.lruCache) {
         if (overLimit <= 0) break;
-        if (tilesToRemove.includes(tile)) continue;
+        if (removeSet.has(tile)) continue;
         if (tile.zoom <= this.persistence.unloadThreshold) continue;
 
         if (tile.sceneObject && tile.sceneObject.visible) continue;
-        if (!tile.isVirtual && tile.zoom === 6 && hasLoadedVirtualDescendants(tile)) continue;
+        const maxRealZ = this.faceMaxZoom[tile.face] ?? 6;
+        if (!tile.isVirtual && tile.zoom === maxRealZ && hasLoadedVirtualDescendants(tile)) continue;
 
         // Protection: Never unload a tile that was visited in the current frame (including guard tiles)
         // as this would cause immediate reloading (thrashing).
         if (tile.lastVisitedFrame >= this.frameCount) continue;
 
         tilesToRemove.push(tile);
+        removeSet.add(tile);
         overLimit--;
       }
     }
@@ -591,19 +619,22 @@ export class S2Tileset {
    */
   public sampleSurfaceHeightMeters(
     localDir: THREE.Vector3,
-    localDistMeters: number = 0
+    localDistMeters: number = 0,
+    camLenMeters?: number,
+    rEllipsoidMeters?: number
   ): number | null {
     if (this.rootTiles.length < 6) return null;
     const { face, u, v } = gltfDirToS2FaceUv(localDir);
     let current: S2Tile | undefined = this.rootTiles.find((r) => r.face === face);
     if (!current) return null;
 
+    const maxRealZ = this.faceMaxZoom[face] ?? 6;
     let bestLoaded: S2Tile | null =
       !current.isVirtual && current.heightData ? current : null;
 
     while (current && current.children.length > 0) {
       const nextZoom = current.zoom + 1;
-      if (nextZoom > 6) break;
+      if (nextZoom > maxRealZ) break;
       const factor = 2 ** nextZoom;
       const targetX = Math.min(factor - 1, Math.floor(u * factor));
       const targetY = Math.min(factor - 1, Math.floor(v * factor));
@@ -625,6 +656,12 @@ export class S2Tileset {
     const baseH = bestLoaded.sampleBaseHeightMeters(uLocal, vLocal);
     if (baseH === null) return null;
 
+    // Match vertex shader `baseLocalDist` against the DEM-displaced vertex (critical on Mars Olympus Mons/Hellas!)
+    const effectiveDist =
+      camLenMeters !== undefined && rEllipsoidMeters !== undefined
+        ? Math.max(0, camLenMeters - (rEllipsoidMeters + baseH))
+        : Math.max(0, localDistMeters - baseH);
+
     const procStrength = this.virtualLanding.enabled
       ? this.virtualLanding.displacementStrength
       : 0.0;
@@ -634,13 +671,14 @@ export class S2Tileset {
       bestLoaded.y,
       uLocal,
       vLocal,
-      localDistMeters,
+      effectiveDist,
       procStrength
     );
     return baseH + procH;
   }
 
   public dispose() {
+    this.disposed = true;
     this.scheduler.clear();
     for (const root of this.rootTiles) {
       this.disposeRecursive(root);
@@ -651,6 +689,12 @@ export class S2Tileset {
       this.detailMap.dispose();
       this.detailMap = null;
     }
+    if (this.templateGeometry) {
+      this.templateGeometry.dispose();
+      this.templateGeometry = null;
+    }
+    this.ktx2Loader.dispose();
+    this.dracoLoader.dispose();
     this.stats.loaded = 0;
     this.stats.visible = 0;
   }
@@ -749,7 +793,8 @@ export class S2Tileset {
     const threshold = tile.isCurrentlyRefined
       ? this.maxScreenSpaceError / this.maxScreenSpaceErrorHysteresis
       : this.maxScreenSpaceError;
-    const shouldRefine = sse > threshold && !(tile.zoom >= 6 && !this.virtualLanding.enabled);
+    const maxRealZ = this.faceMaxZoom[tile.face] ?? 6;
+    const shouldRefine = sse > threshold && !(tile.zoom >= maxRealZ && !this.virtualLanding.enabled);
 
     if (!shouldRefine) {
       return (
@@ -820,7 +865,8 @@ export class S2Tileset {
     const threshold = wasRefined
       ? this.maxScreenSpaceError / this.maxScreenSpaceErrorHysteresis
       : this.maxScreenSpaceError;
-    const shouldRefine = sse > threshold && !(tile.zoom >= 6 && !this.virtualLanding.enabled);
+    const maxRealZ = this.faceMaxZoom[tile.face] ?? 6;
+    const shouldRefine = sse > threshold && !(tile.zoom >= maxRealZ && !this.virtualLanding.enabled);
 
     const tileLoaded = tile.state === TILE_STATE.LOADED && !!tile.sceneObject;
     const nextLoadedAncestorZoom = tileLoaded
@@ -1001,8 +1047,9 @@ export class S2Tileset {
    * before we create child tiles.
    */
   private isSubtreeReady(tile: S2Tile): boolean {
-    // Virtual procedural landing sub-tiles (zoom >= 6) do not use external .subtree files
-    if (tile.zoom >= 6) {
+    const maxRealZ = this.faceMaxZoom[tile.face] ?? 6;
+    // Virtual procedural landing sub-tiles (zoom >= maxRealZ) do not use external .subtree files
+    if (tile.zoom >= maxRealZ) {
       return this.virtualLanding.enabled && this.tileFormat === 'proprietary_heightmap';
     }
     // Walk up to find the subtree root that would contain this tile's children
@@ -1026,8 +1073,9 @@ export class S2Tileset {
     const startY = tile.y * 2;
     const nextErr = tile.geometricError / 2;
 
-    // Virtual procedural landing sub-tiles (L7..L11) descending from a loaded real Level-6 tile
-    if (tile.zoom >= 6) {
+    const maxRealZ = this.faceMaxZoom[tile.face] ?? 6;
+    // Virtual procedural landing sub-tiles descending from a loaded real max-zoom tile
+    if (tile.zoom >= maxRealZ) {
       if (
         !this.virtualLanding.enabled ||
         this.tileFormat !== 'proprietary_heightmap' ||
@@ -1066,7 +1114,7 @@ export class S2Tileset {
     for (let i = 0; i < 4; i++) {
       const x = startX + (i % 2);
       const y = startY + Math.floor(i / 2);
-      const subtreeLevels = 5;
+      const subtreeLevels = this.faceSubtreeLevels[tile.face] ?? 5;
       const isNewSubtree = nextZoom % subtreeLevels === 0;
 
       let available = false;
@@ -1195,6 +1243,7 @@ export class S2Tileset {
     } else {
       if (tile.userData.debugFrame) {
         this.scene.remove(tile.userData.debugFrame);
+        tile.userData.debugFrame.dispose?.();
         tile.userData.debugFrame = undefined;
       }
     }
@@ -1364,19 +1413,18 @@ export class S2Tileset {
     const planes = frustum.planes;
     const center = tile.obb.center;
     const halfSize = tile.obb.halfSize;
-    const rotation = tile.obb.rotation;
-    const e = rotation.elements;
-    const xAxis = new THREE.Vector3(e[0], e[1], e[2]);
-    const yAxis = new THREE.Vector3(e[3], e[4], e[5]);
-    const zAxis = new THREE.Vector3(e[6], e[7], e[8]);
+    const e = tile.obb.rotation.elements;
+    const x0 = e[0], x1 = e[1], x2 = e[2];
+    const y0 = e[3], y1 = e[4], y2 = e[5];
+    const z0 = e[6], z1 = e[7], z2 = e[8];
 
     for (let i = 0; i < 6; i++) {
       const plane = planes[i];
-      const normal = plane.normal;
+      const n = plane.normal;
       const r =
-        Math.abs(normal.dot(xAxis) * halfSize.x) +
-        Math.abs(normal.dot(yAxis) * halfSize.y) +
-        Math.abs(normal.dot(zAxis) * halfSize.z);
+        Math.abs((n.x * x0 + n.y * x1 + n.z * x2) * halfSize.x) +
+        Math.abs((n.x * y0 + n.y * y1 + n.z * y2) * halfSize.y) +
+        Math.abs((n.x * z0 + n.y * z1 + n.z * z2) * halfSize.z);
       const d = plane.distanceToPoint(center);
       if (d + r < 0) return false;
     }
@@ -1389,7 +1437,7 @@ export class S2Tileset {
     if (distance <= 0) return 999999;
     if (!(this.camera instanceof THREE.PerspectiveCamera)) return 0;
 
-    const height = window.innerHeight;
+    const height = this.renderer.domElement.clientHeight || window.innerHeight;
     const sse =
       (tile.geometricError * height) /
       (2 * distance * Math.tan(THREE.MathUtils.degToRad(this.camera.fov) / 2));

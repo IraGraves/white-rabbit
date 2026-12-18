@@ -20,6 +20,11 @@ export class Viewer {
 
   public mouse: THREE.Vector2 = new THREE.Vector2();
   private raycaster: THREE.Raycaster = new THREE.Raycaster();
+  private boundAnimate: () => void;
+  private tempCamDir: THREE.Vector3 = new THREE.Vector3();
+  private tempEllipVec: THREE.Vector3 = new THREE.Vector3();
+  private raycastHitBoxes: THREE.Object3D[] = [];
+  private pointerDirty: boolean = false;
   public hoveredTile: S2Tile | null = null;
   public isFocusMode: boolean = true;
   public adaptiveScalingAltitude: number = 2000000; // Threshold for fine-control
@@ -31,6 +36,7 @@ export class Viewer {
     baseUrl: string = '/scripts/texture-pipeline/output/tiles_out'
   ) {
     this.container = container;
+    this.boundAnimate = this.animate.bind(this);
 
     // Scene
     this.scene = new THREE.Scene();
@@ -147,20 +153,27 @@ export class Viewer {
   }
 
   private animate(): void {
-    this.animationFrameId = requestAnimationFrame(this.animate.bind(this));
+    this.animationFrameId = requestAnimationFrame(this.boundAnimate);
 
     if (this.isFocusMode && this.s2Tileset) {
       // Force Center
       this.controls.target.set(0, 0, 0);
 
-      // Adaptive Zoom Sensitivity & Exact 3D Terrain Landing Clearance
+      // Adaptive Zoom Sensitivity & Exact 3D Terrain Landing Clearance (zero per-frame allocations)
       const dist = this.camera.position.length();
       const R = this.s2Tileset.meanRadius;
 
-      const camDir = this.camera.position.clone().normalize();
-      const localEllipsoidR = camDir.clone().multiply(this.s2Tileset.ellipsoidRadii).length();
-      const approxAlt = Math.max(0, dist - localEllipsoidR);
-      const exactTerrainH = this.s2Tileset.sampleSurfaceHeightMeters(camDir, approxAlt);
+      this.tempCamDir.copy(this.camera.position).normalize();
+      const localEllipsoidR = this.tempEllipVec
+        .copy(this.tempCamDir)
+        .multiply(this.s2Tileset.ellipsoidRadii)
+        .length();
+      const exactTerrainH = this.s2Tileset.sampleSurfaceHeightMeters(
+        this.tempCamDir,
+        Math.max(0, dist - localEllipsoidR),
+        dist,
+        localEllipsoidR
+      );
 
       let surfaceR = localEllipsoidR + 100;
       if (exactTerrainH !== null) {
@@ -221,29 +234,33 @@ export class Viewer {
     const rect = this.renderer.domElement.getBoundingClientRect();
     this.mouse.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
     this.mouse.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
+    this.pointerDirty = true;
   }
 
   private updateRaycasting(): void {
-    if (!this.s2Tileset) return;
+    if (!this.s2Tileset || !this.pointerDirty) return;
+    this.pointerDirty = false;
+
+    // Raycast ONLY against lightweight OBB hitBox proxies (never against 133K-tri undisplaced templateGeometry!)
+    this.raycastHitBoxes.length = 0;
+    for (const child of this.scene.children) {
+      if (child.visible && child.userData.hitBox) {
+        this.raycastHitBoxes.push(child.userData.hitBox);
+      }
+    }
+    if (this.raycastHitBoxes.length === 0) {
+      this.hoveredTile = null;
+      return;
+    }
 
     this.raycaster.setFromCamera(this.mouse, this.camera);
-
-    // We want to intersect with the tileset objects
-    // The tileset adds sceneObjects to the scene
-    const intersects = this.raycaster.intersectObjects(this.scene.children, true);
+    const intersects = this.raycaster.intersectObjects(this.raycastHitBoxes, false);
 
     this.hoveredTile = null;
     if (intersects.length > 0) {
-      // Find the first object that has a tile reference
-      for (const intersect of intersects) {
-        let obj: THREE.Object3D | null = intersect.object;
-        while (obj) {
-          if (obj.userData.tile) {
-            this.hoveredTile = obj.userData.tile;
-            return;
-          }
-          obj = obj.parent;
-        }
+      const hitTile = intersects[0].object.userData.tile as S2Tile | undefined;
+      if (hitTile) {
+        this.hoveredTile = hitTile;
       }
     }
   }

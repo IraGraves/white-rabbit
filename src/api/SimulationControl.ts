@@ -93,7 +93,6 @@ export class SimulationControl {
     });
 
     updateMagneticFieldScales(this.planets);
-    updateMagneticFieldScales(this.planets);
     // First arg is unused scene, passed as type assertion to satisfy signature
     updateMissionTrajectories({} as THREE.Scene, true);
 
@@ -237,22 +236,24 @@ export class SimulationControl {
   }
 
   rotateToDarkSide() {
-    const target = this.controls.target;
-    const camera = this.camera;
-
-    // Sun is at 0,0,0
-    const sunPos = new THREE.Vector3(0, 0, 0);
-    const objPos = target.clone();
+    const objPos = (this.controls.getVirtualTarget?.() ?? this.controls.target).clone();
+    const camPos = (this.controls.getVirtualPosition?.() ?? this.camera.position).clone();
+    const sunPos = new THREE.Vector3();
+    this.sun.getWorldPosition(sunPos);
 
     // Vector from Sun to Object
-    const sunToObj = new THREE.Vector3().subVectors(objPos, sunPos).normalize();
-    const dist = camera.position.distanceTo(objPos);
+    const sunToObj = new THREE.Vector3().subVectors(objPos, sunPos);
+    if (sunToObj.lengthSq() < 1e-12) return;
+    sunToObj.normalize();
+    const dist = camPos.distanceTo(objPos);
 
-    // New position: ObjectPos + SunToObj * dist
-    // This places the camera directly behind the object relative to the Sun
-    const newPos = objPos.clone().add(sunToObj.multiplyScalar(dist));
-
-    camera.position.copy(newPos);
+    // Place camera directly behind the object relative to the Sun in virtual space
+    const newPos = objPos.clone().addScaledVector(sunToObj, dist);
+    if (this.controls.setVirtualPosition) {
+      this.controls.setVirtualPosition(newPos);
+    } else {
+      this.camera.position.copy(newPos);
+    }
     this.controls.update();
   }
 

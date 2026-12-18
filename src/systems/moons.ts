@@ -925,14 +925,26 @@ export function updateMoonPositions(
     }
   }
 
+  // Cache ephemeris once per planet frame (avoids 8x JupiterMoons & 2x GeoVector calls per frame!)
+  let cachedJupiterMoons: ReturnType<typeof Astronomy.JupiterMoons> | null = null;
+  const cachedRealVectors = new Map<MoonWrapper, Astronomy.Vector>();
+  const simpleEpochMs = Date.UTC(2000, 0, 1);
+
   // PASS 1: Collect all moon orbits
   const moonOrbits: number[] = [];
   planet.moons.forEach((m: MoonWrapper) => {
     let orbitDist: number;
 
     if (m.data.type === 'jovian' && m.data.moonIndex !== undefined) {
-      const jm = Astronomy.JupiterMoons(config.date);
-      const moonState = [jm.io, jm.europa, jm.ganymede, jm.callisto][m.data.moonIndex];
+      if (!cachedJupiterMoons) {
+        cachedJupiterMoons = Astronomy.JupiterMoons(config.date);
+      }
+      const moonState = [
+        cachedJupiterMoons.io,
+        cachedJupiterMoons.europa,
+        cachedJupiterMoons.ganymede,
+        cachedJupiterMoons.callisto,
+      ][m.data.moonIndex];
       orbitDist =
         Math.sqrt(moonState.x ** 2 + moonState.y ** 2 + moonState.z ** 2) * AU_TO_SCENE * baseScale;
     } else if (m.data.type === 'real' && m.data.body) {
@@ -940,6 +952,7 @@ export function updateMoonPositions(
         m.data.body in Astronomy.Body ? m.data.body : 'Moon'
       ) as keyof typeof Astronomy.Body;
       const moonVector = Astronomy.GeoVector(Astronomy.Body[bodyKey], config.date, true);
+      cachedRealVectors.set(m, moonVector);
       orbitDist =
         Math.sqrt(moonVector.x ** 2 + moonVector.y ** 2 + moonVector.z ** 2) *
         AU_TO_SCENE *
@@ -981,13 +994,17 @@ export function updateMoonPositions(
     }
   }
 
-  // PASS 2: Apply remapping to all moons
+  // PASS 2: Apply remapping to all moons (reusing Pass-1 ephemeris results)
   planet.moons.forEach((m: MoonWrapper) => {
     let xOffset: number, yOffset: number, zOffset: number;
 
-    if (m.data.type === 'jovian' && m.data.moonIndex !== undefined) {
-      const jm = Astronomy.JupiterMoons(config.date);
-      const moonState = [jm.io, jm.europa, jm.ganymede, jm.callisto][m.data.moonIndex];
+    if (m.data.type === 'jovian' && m.data.moonIndex !== undefined && cachedJupiterMoons) {
+      const moonState = [
+        cachedJupiterMoons.io,
+        cachedJupiterMoons.europa,
+        cachedJupiterMoons.ganymede,
+        cachedJupiterMoons.callisto,
+      ][m.data.moonIndex];
 
       // Calculate orbit distance: astronomical units → scene units → scaled → remapped
       const baseOrbitDist = Math.sqrt(moonState.x ** 2 + moonState.y ** 2 + moonState.z ** 2);
@@ -1004,10 +1021,7 @@ export function updateMoonPositions(
       zOffset = -moonState.y * AU_TO_SCENE * finalScale;
       yOffset = moonState.z * AU_TO_SCENE * finalScale;
     } else if (m.data.type === 'real' && m.data.body) {
-      const bodyKey = (
-        m.data.body in Astronomy.Body ? m.data.body : 'Moon'
-      ) as keyof typeof Astronomy.Body;
-      const moonVector = Astronomy.GeoVector(Astronomy.Body[bodyKey], config.date, true);
+      const moonVector = cachedRealVectors.get(m)!;
 
       const baseOrbitDist = Math.sqrt(moonVector.x ** 2 + moonVector.y ** 2 + moonVector.z ** 2);
       const scaledOrbitDist = baseOrbitDist * AU_TO_SCENE * baseScale;
@@ -1027,9 +1041,8 @@ export function updateMoonPositions(
       const remappedOrbitDist = scaledOrbitDist * remapScale + remapOffset;
       const finalScale = remappedOrbitDist / (baseOrbitDist * AU_TO_SCENE);
 
-      const epoch = new Date(2000, 0, 1).getTime();
       const currentTime = config.date.getTime();
-      const daysSinceEpoch = (currentTime - epoch) / (24 * 60 * 60 * 1000);
+      const daysSinceEpoch = (currentTime - simpleEpochMs) / (24 * 60 * 60 * 1000);
       const angle = (daysSinceEpoch * 2 * Math.PI) / m.data.period;
 
       if (m.data.orbitLine) {

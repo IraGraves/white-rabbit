@@ -85,6 +85,9 @@ export class RequestScheduler {
 
   public clear() {
     this.queue.clear();
+    for (const entry of this.activeRequests.values()) {
+      entry.tile.abortLoad();
+    }
     this.activeRequests.clear();
   }
 

@@ -575,7 +575,10 @@ export class S2Tile {
       uHasAlbedo: { value: srcMat.uniforms.uHasAlbedo.value },
       uMinHeight: { value: src.minHeight },
       uMaxHeight: { value: src.maxHeight },
+      uHeightMapSize: { value: srcMat.uniforms.uHeightMapSize?.value ?? 259.0 },
       uHeightEncoding: { value: srcMat.uniforms.uHeightEncoding.value },
+      uEnablePanSharpening: { value: this.tileset.debug.enablePanSharpening },
+      uPolarUvMode: { value: this.tileset.debug.polarUvMode },
       uColorUvTransform: { value: srcMat.uniforms.uColorUvTransform.value.clone() },
       uAlbedoUvTransform: { value: srcMat.uniforms.uAlbedoUvTransform.value.clone() },
       uColorMapSize: { value: srcMat.uniforms.uColorMapSize.value },
@@ -821,6 +824,7 @@ export class S2Tile {
       return new THREE.Vector2((size - 2 * texPadding) / size, texPadding / size);
     };
 
+    const heightMapSize = getTexSize(heightMap, 259);
     const colorMapSize = getTexSize(colorMap, 256);
     const albedoMapSize = getTexSize(albedoMap, 1024);
     const colorUvTransform = getUvTransform(colorMap, 256);
@@ -833,7 +837,10 @@ export class S2Tile {
       uHasAlbedo: { value: !!albedoMap },
       uMinHeight: { value: this.minHeight },
       uMaxHeight: { value: this.maxHeight },
+      uHeightMapSize: { value: heightMapSize },
       uHeightEncoding: { value: encoding },
+      uEnablePanSharpening: { value: this.tileset.debug.enablePanSharpening },
+      uPolarUvMode: { value: this.tileset.debug.polarUvMode },
       uColorUvTransform: { value: colorUvTransform },
       uAlbedoUvTransform: { value: albedoUvTransform },
       uColorMapSize: { value: colorMapSize },
@@ -1400,14 +1407,28 @@ export class S2Tile {
       this.sceneObject = null;
     }
 
-    // Also dispose debug frame
+    // Also dispose debug frame (TileFrame is a THREE.Group with its own dispose()!)
     if (this.userData.debugFrame) {
-      if (this.userData.debugFrame.parent)
+      if (this.userData.debugFrame.parent) {
         this.userData.debugFrame.parent.remove(this.userData.debugFrame);
-      this.userData.debugFrame.geometry.dispose();
-      this.userData.debugFrame.material.dispose();
+      }
+      this.userData.debugFrame.dispose?.();
       this.userData.debugFrame = undefined;
     }
+
+    // Dispose occHelper sphere if it was attached to tileset.scene
+    if (this.userData.occHelper) {
+      if (this.userData.occHelper.parent) {
+        this.userData.occHelper.parent.remove(this.userData.occHelper);
+      }
+      this.userData.occHelper.geometry?.dispose?.();
+      this.userData.occHelper.material?.dispose?.();
+      this.userData.occHelper = undefined;
+    }
+
+    // Release cached CPU heightmap array (~268 KB per tile)
+    this.heightData = null;
+    this.heightDim = 0;
 
     this.state = TILE_STATE.UNLOADED;
   }
@@ -1433,6 +1454,12 @@ export class S2Tile {
         }
         if (mat.uniforms.uColorSmoothness) {
           mat.uniforms.uColorSmoothness.value = this.tileset.debug.colorSmoothness;
+        }
+        if (mat.uniforms.uEnablePanSharpening) {
+          mat.uniforms.uEnablePanSharpening.value = this.tileset.debug.enablePanSharpening;
+        }
+        if (mat.uniforms.uPolarUvMode) {
+          mat.uniforms.uPolarUvMode.value = this.tileset.debug.polarUvMode;
         }
         if (mat.uniforms.uRoughness) {
           mat.uniforms.uRoughness.value = this.tileset.shading.roughness;

@@ -33,6 +33,18 @@ interface MissionSimulationControl {
 // Store probe groups by missionId
 const missionProbes: Record<string, THREE.Object3D> = {};
 
+// Reusable scratch vectors for zero-allocation per-frame probe updates
+const _probeLookTarget = new THREE.Vector3();
+const _teslaMeshWorldPos = new THREE.Vector3();
+const _teslaSearchLocal = new THREE.Vector3();
+const _teslaClosestLocal = new THREE.Vector3();
+const _teslaP1 = new THREE.Vector3();
+const _teslaP2 = new THREE.Vector3();
+const _teslaSegDir = new THREE.Vector3();
+const _teslaToProbe = new THREE.Vector3();
+const _teslaPointOnSeg = new THREE.Vector3();
+const _teslaResultWorld = new THREE.Vector3();
+
 // Reference to missionLines - will be set by missionState module
 let getMissionStateFunc:
   | ((
@@ -132,7 +144,7 @@ async function loadMissionProbe(missionId: string, modelPath: string): Promise<v
     return;
   }
 
-  // Load if not cached
+  // Load if not cached (dispose DRACOLoader worker once settled to prevent Web Worker leaks)
   const loader = new GLTFLoader();
   const dracoLoader = new DRACOLoader();
   dracoLoader.setDecoderPath('/draco/');
@@ -142,6 +154,7 @@ async function loadMissionProbe(missionId: string, modelPath: string): Promise<v
   loader.load(
     modelPath,
     (gltf) => {
+      dracoLoader.dispose();
       // Check if another load finished race (unlikely with flag but good practice)
       if (missionProbes[missionId]) {
         loadingProbes[missionId] = false;
@@ -155,23 +168,32 @@ async function loadMissionProbe(missionId: string, modelPath: string): Promise<v
       model.name = `probe_${missionId}`;
       model.scale.setScalar(PROBE_SCALE);
 
-      // Make materials emissive
-      gltf.scene.traverse((node: THREE.Object3D) => {
+      // Clone materials on our probe instance before making emissive so cached ModelPreview scene stays unmodified
+      model.traverse((node: THREE.Object3D) => {
         if ((node as THREE.Mesh).isMesh && (node as THREE.Mesh).material) {
           const mat = (node as THREE.Mesh).material;
           if (Array.isArray(mat)) {
-            mat.forEach((m) => {
-              if (m instanceof THREE.MeshStandardMaterial || m instanceof THREE.MeshPhongMaterial) {
-                m.emissive = m.color?.clone() || new THREE.Color(1, 1, 1);
-                m.emissiveIntensity = 0.5;
+            (node as THREE.Mesh).material = mat.map((m) => {
+              const cloned = m.clone();
+              if (
+                cloned instanceof THREE.MeshStandardMaterial ||
+                cloned instanceof THREE.MeshPhongMaterial
+              ) {
+                cloned.emissive = cloned.color?.clone() || new THREE.Color(1, 1, 1);
+                cloned.emissiveIntensity = 0.5;
               }
+              return cloned;
             });
-          } else if (
-            mat instanceof THREE.MeshStandardMaterial ||
-            mat instanceof THREE.MeshPhongMaterial
-          ) {
-            mat.emissive = mat.color?.clone() || new THREE.Color(1, 1, 1);
-            mat.emissiveIntensity = 0.5;
+          } else {
+            const cloned = mat.clone();
+            if (
+              cloned instanceof THREE.MeshStandardMaterial ||
+              cloned instanceof THREE.MeshPhongMaterial
+            ) {
+              cloned.emissive = cloned.color?.clone() || new THREE.Color(1, 1, 1);
+              cloned.emissiveIntensity = 0.5;
+            }
+            (node as THREE.Mesh).material = cloned;
           }
         }
       });
@@ -184,6 +206,7 @@ async function loadMissionProbe(missionId: string, modelPath: string): Promise<v
     },
     undefined,
     (error) => {
+      dracoLoader.dispose();
       console.warn(`Failed to load probe model for ${missionId}:`, error);
       loadingProbes[missionId] = false;
     }
@@ -236,11 +259,6 @@ export function updateMissionProbes(currentDate: Date): void {
         probe.position.copy(state.position);
       }
 
-      // Probe is direct Scene child, standard matrix update
-      // Probe is direct Scene child, standard matrix update
-      probe.matrixAutoUpdate = false;
-      probe.updateMatrix();
-
       // Ensure no culling
       probe.frustumCulled = false;
 
@@ -262,64 +280,47 @@ export function updateMissionProbes(currentDate: Date): void {
 
             if (posAttr && posAttr.count > 2) {
               // Get the calculated Keplerian position from the mesh (already positioned by updatePlanets)
-              const meshWorldPos = new THREE.Vector3();
-              teslaPlanet.mesh.getWorldPosition(meshWorldPos);
+              teslaPlanet.mesh.getWorldPosition(_teslaMeshWorldPos);
 
-              // Transform the world position to the Orbit Line's LOCAL space
-              // This handles the case where OrbitGroup is offset (e.g. in Geocentric mode)
-              // while the geometry points remain in their original (Heliocentric) local space
               if (teslaPlanet.orbitLine.parent) {
                 teslaPlanet.orbitLine.parent.updateMatrixWorld(true);
               }
               teslaPlanet.orbitLine.updateMatrixWorld(true);
 
-              const searchPosLocal = meshWorldPos.clone();
-              teslaPlanet.orbitLine.worldToLocal(searchPosLocal);
+              _teslaSearchLocal.copy(_teslaMeshWorldPos);
+              teslaPlanet.orbitLine.worldToLocal(_teslaSearchLocal);
 
-              // Find closest point ON the orbit line segments in Local Space
-              let minDist = Infinity;
-              const closestPointLocal = new THREE.Vector3();
+              // Find closest point ON the orbit line segments in Local Space (zero heap allocations)
+              let minDistSq = Infinity;
 
               for (let i = 0; i < posAttr.count; i++) {
-                const nextIdx = (i + 1) % posAttr.count; // Wrap for closed loop
+                const nextIdx = (i + 1) % posAttr.count;
+                _teslaP1.set(posAttr.getX(i), posAttr.getY(i), posAttr.getZ(i));
+                _teslaP2.set(posAttr.getX(nextIdx), posAttr.getY(nextIdx), posAttr.getZ(nextIdx));
 
-                const p1 = new THREE.Vector3(posAttr.getX(i), posAttr.getY(i), posAttr.getZ(i));
-                const p2 = new THREE.Vector3(
-                  posAttr.getX(nextIdx),
-                  posAttr.getY(nextIdx),
-                  posAttr.getZ(nextIdx)
-                );
-
-                // Find closest point on segment p1-p2 to searchPosLocal
-                const segDir = new THREE.Vector3().subVectors(p2, p1);
-                const segLen = segDir.length();
+                _teslaSegDir.subVectors(_teslaP2, _teslaP1);
+                const segLen = _teslaSegDir.length();
                 if (segLen < 1e-10) continue;
-                segDir.divideScalar(segLen); // normalize
+                _teslaSegDir.divideScalar(segLen);
 
-                const toProbe = new THREE.Vector3().subVectors(searchPosLocal, p1);
-                let t = toProbe.dot(segDir);
-                t = Math.max(0, Math.min(segLen, t)); // clamp to segment
+                _teslaToProbe.subVectors(_teslaSearchLocal, _teslaP1);
+                const t = Math.max(0, Math.min(segLen, _teslaToProbe.dot(_teslaSegDir)));
 
-                const pointOnSeg = p1.clone().add(segDir.multiplyScalar(t));
-                const dist = searchPosLocal.distanceTo(pointOnSeg);
+                _teslaPointOnSeg.copy(_teslaP1).addScaledVector(_teslaSegDir, t);
+                const distSq = _teslaSearchLocal.distanceToSquared(_teslaPointOnSeg);
 
-                if (dist < minDist) {
-                  minDist = dist;
-                  closestPointLocal.copy(pointOnSeg);
+                if (distSq < minDistSq) {
+                  minDistSq = distSq;
+                  _teslaClosestLocal.copy(_teslaPointOnSeg);
                 }
               }
 
-              // Transform the closest point back to World Space -> Probe Local Space
-              const resultWorld = closestPointLocal.clone();
-              teslaPlanet.orbitLine.localToWorld(resultWorld);
-
-              const probeTargetPos = resultWorld.clone();
+              _teslaResultWorld.copy(_teslaClosestLocal);
+              teslaPlanet.orbitLine.localToWorld(_teslaResultWorld);
               if (probe.parent) {
-                probe.parent.worldToLocal(probeTargetPos);
+                probe.parent.worldToLocal(_teslaResultWorld);
               }
-
-              // Snap probe to the orbit line
-              probe.position.copy(probeTargetPos);
+              probe.position.copy(_teslaResultWorld);
             }
           }
         }
@@ -327,9 +328,13 @@ export function updateMissionProbes(currentDate: Date): void {
 
       // Orient probe along flight direction
       if (state.direction) {
-        const lookTarget = probe.position.clone().add(state.direction);
-        probe.lookAt(lookTarget);
+        _probeLookTarget.copy(probe.position).add(state.direction);
+        probe.lookAt(_probeLookTarget);
       }
+
+      // Update local matrix AFTER position snapping & lookAt orientation are final
+      probe.matrixAutoUpdate = false;
+      probe.updateMatrix();
     } else {
       // Before launch or after mission end
       probe.visible = false;

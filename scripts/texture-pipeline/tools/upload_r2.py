@@ -20,6 +20,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import hashlib
 import os
 import sys
 import time
@@ -27,8 +28,12 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import Dict, List, Tuple
 
-import boto3
-from botocore.config import Config
+try:
+    import boto3
+    from botocore.config import Config
+except ImportError:  # Optional for --dry-run and unit tests
+    boto3 = None
+    Config = None
 
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -69,6 +74,8 @@ def get_headers_for_file(rel_posix: str) -> Tuple[str, str]:
 
 
 def create_r2_client(account_id: str, access_key: str, secret_key: str, max_pool: int):
+    if boto3 is None or Config is None:
+        raise RuntimeError("boto3 is required for live R2 uploads. Install via: pip install boto3")
     endpoint = f"https://{account_id}.r2.cloudflarestorage.com"
     cfg = Config(
         region_name="auto",
@@ -84,14 +91,26 @@ def create_r2_client(account_id: str, access_key: str, secret_key: str, max_pool
     )
 
 
-def list_remote_sizes(client, bucket: str, prefix: str) -> Dict[str, int]:
-    """Fetch existing remote object keys -> byte sizes under prefix."""
-    existing: Dict[str, int] = {}
+def list_remote_meta(client, bucket: str, prefix: str) -> Dict[str, Tuple[int, str]]:
+    """Fetch existing remote object keys -> (byte_size, etag) under prefix."""
+    existing: Dict[str, Tuple[int, str]] = {}
     paginator = client.get_paginator("list_objects_v2")
-    for page in paginator.paginate(Bucket=bucket, Prefix=prefix):
+    kwargs = {"Bucket": bucket}
+    if prefix:
+        kwargs["Prefix"] = prefix
+    for page in paginator.paginate(**kwargs):
         for obj in page.get("Contents", []):
-            existing[obj["Key"]] = int(obj["Size"])
+            etag = (obj.get("ETag") or "").strip('"').lower()
+            existing[obj["Key"]] = (int(obj["Size"]), etag)
     return existing
+
+
+def md5_hex(fp: Path) -> str:
+    h = hashlib.md5()
+    with fp.open("rb") as f:
+        for chunk in iter(lambda: f.read(262144), b""):
+            h.update(chunk)
+    return h.hexdigest()
 
 
 def collect_local_files(local_dir: Path, remote_prefix: str) -> List[Tuple[Path, str, int]]:
@@ -134,10 +153,14 @@ def upload_dataset(
     total_local_bytes = sum(sz for _, _, sz in local_files)
     print(f"Local files: {len(local_files):,} ({total_local_bytes / (1024**3):.2f} GiB)")
 
-    existing: Dict[str, int] = {}
+    workers = max(1, int(workers))
+    prefix_clean = remote_prefix.strip("/")
+    list_prefix = f"{prefix_clean}/" if prefix_clean else ""
+
+    existing: Dict[str, Tuple[int, str]] = {}
     if not force and client is not None:
         t0 = time.perf_counter()
-        existing = list_remote_sizes(client, bucket, f"{remote_prefix.strip('/')}/")
+        existing = list_remote_meta(client, bucket, list_prefix)
         print(
             f"Remote existing objects: {len(existing):,} (scanned in {time.perf_counter() - t0:.1f}s)"
         )
@@ -145,10 +168,14 @@ def upload_dataset(
     to_upload: List[Tuple[Path, str, int]] = []
     skipped = 0
     for fp, key, size in local_files:
-        if not force and existing.get(key) == size:
-            skipped += 1
-        else:
-            to_upload.append((fp, key, size))
+        remote = existing.get(key)
+        is_fixed_size_meta = key.endswith(".subtree") or key.endswith(".json")
+        if not force and remote is not None and remote[0] == size:
+            # Binary .subtree files have fixed size per depth, so verify MD5/ETag before skipping
+            if not is_fixed_size_meta or (remote[1] and "-" not in remote[1] and remote[1] == md5_hex(fp)):
+                skipped += 1
+                continue
+        to_upload.append((fp, key, size))
 
     upload_bytes = sum(sz for _, _, sz in to_upload)
     print(
@@ -164,14 +191,14 @@ def upload_dataset(
     def _put_one(entry: Tuple[Path, str, int]) -> int:
         fp, key, size = entry
         content_type, cache_control = get_headers_for_file(key)
-        data = fp.read_bytes()
-        client.put_object(
-            Bucket=bucket,
-            Key=key,
-            Body=data,
-            ContentType=content_type,
-            CacheControl=cache_control,
-        )
+        with fp.open("rb") as fh:
+            client.put_object(
+                Bucket=bucket,
+                Key=key,
+                Body=fh,
+                ContentType=content_type,
+                CacheControl=cache_control,
+            )
         return size
 
     t_start = time.perf_counter()
@@ -180,9 +207,10 @@ def upload_dataset(
     failed = 0
     total = len(to_upload)
 
-    # Keep tileset.json strictly last even under parallel execution
-    manifest_items = [x for x in to_upload if x[1].endswith("/tileset.json")]
-    body_items = [x for x in to_upload if not x[1].endswith("/tileset.json")]
+    # Keep tileset.json strictly last even under parallel execution (supports empty prefix too)
+    is_manifest = lambda k: k == "tileset.json" or k.endswith("/tileset.json")
+    manifest_items = [x for x in to_upload if is_manifest(x[1])]
+    body_items = [x for x in to_upload if not is_manifest(x[1])]
 
     with ThreadPoolExecutor(max_workers=workers) as pool:
         futures = {pool.submit(_put_one, item): item for item in body_items}

@@ -1,3 +1,5 @@
+import { spawn } from 'node:child_process';
+
 // Shared Global State for Active Process
 export const globalState = {
   activeProcess: null,

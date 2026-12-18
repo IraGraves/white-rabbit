@@ -576,10 +576,10 @@ export function exitFocusMode(
 
 function enableHighRes(objectWrapper: FocusableObject): void {
   if (!objectWrapper || !objectWrapper.mesh) return;
+  // Already upgraded to high-res geometry: avoid allocating & leaking a second SphereGeometry
+  if (objectWrapper.originalGeometry) return;
 
-  if (!objectWrapper.originalGeometry) {
-    objectWrapper.originalGeometry = (objectWrapper.mesh as THREE.Mesh).geometry;
-  }
+  objectWrapper.originalGeometry = (objectWrapper.mesh as THREE.Mesh).geometry;
   const radius = (objectWrapper.data as Partial<CelestialBodyData>).radius || 5;
   const highResGeo = new THREE.SphereGeometry(radius, 128, 128);
   (objectWrapper.mesh as THREE.Mesh).geometry = highResGeo;

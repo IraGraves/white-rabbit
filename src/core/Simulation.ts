@@ -20,6 +20,7 @@
 import Stats from 'stats.js';
 import * as THREE from 'three';
 import { SimulationControl } from '../api/SimulationControl';
+import { attachSimDebugHarness } from '../api/debugHarness';
 import { config } from '../config';
 import { OriginAwareArcballControls } from '../controls/OriginAwareArcballControls';
 import { setupFocusMode, updateFocusMode } from '../features/focusMode';
@@ -51,6 +52,7 @@ import { setupTooltipSystem } from '../systems/tooltips';
 import { alignZodiacSigns, createZodiacSigns } from '../systems/zodiacSigns';
 import type { CustomWindow, GUIControls, PlanetWrapper, RabbitSystem } from '../types';
 import { setupGUI, updateUI } from '../ui/gui';
+import { updateReferencePlane } from '../ui/modules/visual/sceneUpdates';
 import { Logger } from '../utils/logger';
 import { createPlanets, resizePlanets, updatePlanets } from './planets';
 import { createScene } from './scene';
@@ -83,6 +85,13 @@ export class Simulation {
   cleanupMissionInteraction: (() => void) | null;
   stats: Stats | null;
   ambientLight: THREE.AmbientLight | null;
+  private frameCount: number;
+  private currentFps: number;
+  private fpsAccumTime: number;
+  private fpsAccumFrames: number;
+  private boundOnWindowResize: () => void;
+  private fgSunLightCache: THREE.Object3D | null;
+  private tempSunWorldPos: THREE.Vector3;
 
   constructor() {
     this.scene = null;
@@ -110,8 +119,15 @@ export class Simulation {
     this.cleanupMissionInteraction = null;
     this.stats = null;
     this.ambientLight = null;
+    this.frameCount = 0;
+    this.currentFps = 0;
+    this.fpsAccumTime = 0;
+    this.fpsAccumFrames = 0;
+    this.boundOnWindowResize = this.onWindowResize.bind(this);
+    this.fgSunLightCache = null;
+    this.tempSunWorldPos = new THREE.Vector3();
 
-    // Note: controls created later as VirtualCameraControls after universeGroup exists
+    // Note: controls created later as OriginAwareArcballControls after universeGroup exists
   }
 
   /** Handles browser window resize, updating camera aspect ratio and resolution-dependent systems. */
@@ -346,8 +362,32 @@ export class Simulation {
         );
       }
 
-      // Force initial resolution update for Mission Lines (Line2)
-      resizeMissionVisuals(window.innerWidth, window.innerHeight);
+      // Force initial resolution update & bind unified window resize handler (composition + all Line2 systems)
+      window.addEventListener('resize', this.boundOnWindowResize);
+      this.onWindowResize();
+
+      // Apply configured initial reference plane (e.g. 'Ecliptic' -23.44° tilt) so scene matches UI state
+      if (this.universeGroup) {
+        updateReferencePlane(config.referencePlane, this.universeGroup);
+      }
+
+      // Attach opt-in URL/console debug & self-test harness (zero overhead unless ?debugHud=1 / ?selftest=...)
+      if (this.renderer && this.camera && this.controls && this.sun && this.orbitGroup && this.relativeOrbitGroup && this.universeGroup) {
+        attachSimDebugHarness({
+          renderer: this.renderer,
+          camera: this.camera,
+          controls: this.controls,
+          planets: this.planets,
+          sun: this.sun,
+          shadowLight: this.shadowLight,
+          orbitGroup: this.orbitGroup,
+          relativeOrbitGroup: this.relativeOrbitGroup,
+          zodiacSignsGroup,
+          universeGroup: this.universeGroup,
+          getFrameCount: () => this.frameCount,
+          getFps: () => this.currentFps,
+        });
+      }
 
       // 3.5 Setup Rabbit Intro
       this.rabbit = createRabbit(renderer);
@@ -367,7 +407,6 @@ export class Simulation {
       createStarfield(this.composition.backgroundScene) // NEW: Stars in Background
         .then(({ stars, rawData }) => {
           if (stars) {
-            this.starsRef.value = stars;
             this.starsRef.value = stars;
             // Opacity now handled by StarManager internally based on config
             createAsterisms(zodiacGroup, asterismsGroup, rawData);
@@ -452,6 +491,14 @@ export class Simulation {
     }
 
     const delta = this.clock.getDelta();
+    this.frameCount++;
+    this.fpsAccumTime += delta;
+    this.fpsAccumFrames++;
+    if (this.fpsAccumTime >= 0.5) {
+      this.currentFps = Math.round(this.fpsAccumFrames / this.fpsAccumTime);
+      this.fpsAccumTime = 0;
+      this.fpsAccumFrames = 0;
+    }
 
     if (!config.stop) {
       const secondsToAdd = config.simulationSpeed * delta;
@@ -502,14 +549,15 @@ export class Simulation {
       updateMissionProbes(this.config.date); // Update probe positions
     }
 
-    // Sync Foreground Light with World Sun
+    // Sync Foreground Light with World Sun (cached reference + scratch vector, zero per-frame allocations)
     if (this.composition && this.sun && this.camera) {
-      const fgSun = this.composition.foregroundScene.getObjectByName('ForegroundSunLight');
-      if (fgSun) {
-        const worldPos = new THREE.Vector3();
-        this.sun.getWorldPosition(worldPos);
-        // Transform Sun position to be relative to the Camera (since Foreground Camera is at 0,0,0)
-        fgSun.position.subVectors(worldPos, this.camera.position);
+      if (!this.fgSunLightCache) {
+        this.fgSunLightCache =
+          this.composition.foregroundScene.getObjectByName('ForegroundSunLight') ?? null;
+      }
+      if (this.fgSunLightCache) {
+        this.sun.getWorldPosition(this.tempSunWorldPos);
+        this.fgSunLightCache.position.subVectors(this.tempSunWorldPos, this.camera.position);
       }
     }
 

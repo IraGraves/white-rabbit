@@ -23,10 +23,22 @@ import('./setup_libs.js').catch((e) => console.error('Lib setup failed:', e));
 let currentThrottle = 0;
 
 // --- Middleware ---
-// CORS Middleware (Manual)
+// CORS Middleware (restrict to local dev origins instead of wildcard *)
+const ALLOWED_ORIGINS = new Set([
+  `http://localhost:${port}`,
+  `http://127.0.0.1:${port}`,
+  'http://localhost:5173',
+  'http://127.0.0.1:5173',
+]);
 app.use((req, res, next) => {
-  res.header('Access-Control-Allow-Origin', '*');
+  const origin = req.headers.origin;
+  if (origin && ALLOWED_ORIGINS.has(origin)) {
+    res.header('Access-Control-Allow-Origin', origin);
+    res.header('Vary', 'Origin');
+  }
   res.header('Access-Control-Allow-Headers', 'Origin, X-Requested-With, Content-Type, Accept');
+  res.header('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+  if (req.method === 'OPTIONS') return res.sendStatus(204);
   next();
 });
 
@@ -49,6 +61,7 @@ app.use(express.json());
 
 // --- Dynamic Content Serving ---
 let dynamicContentPath = null;
+let dynamicStaticMiddleware = null;
 
 // Endpoint to set the path
 app.post('/api/set_content_path', (req, res) => {
@@ -57,13 +70,15 @@ app.post('/api/set_content_path', (req, res) => {
     // If absolute, use as is. If relative, assume relative to project root (../)
     // server.js is in /gui, but tiler runs in parent dir.
     if (isAbsolute(path)) {
-      dynamicContentPath = path;
+      dynamicContentPath = resolve(path);
     } else {
       dynamicContentPath = resolve(__dirname, '../', path);
     }
+    dynamicStaticMiddleware = express.static(dynamicContentPath);
     console.log(`[SYSTEM] Viewer content root updated to: ${dynamicContentPath}`);
   } else {
     dynamicContentPath = null;
+    dynamicStaticMiddleware = null;
     console.log('[SYSTEM] Viewer content root reset to default.');
   }
   res.json({ success: true, path: dynamicContentPath });
@@ -71,12 +86,8 @@ app.post('/api/set_content_path', (req, res) => {
 
 // Middleware to serve content from dynamic path or default
 app.use('/viewer/content', (req, res, next) => {
-  if (dynamicContentPath) {
-    // Log the attempted path for debugging
-    const requestedPath = join(dynamicContentPath, req.url);
-    console.log(`[DEBUG] Viewer requesting: ${req.url} -> Resolved: ${requestedPath}`);
-
-    return express.static(dynamicContentPath)(req, res, next);
+  if (dynamicStaticMiddleware) {
+    return dynamicStaticMiddleware(req, res, next);
   }
   next();
 });
@@ -103,10 +114,9 @@ app.post('/api/throttle', (req, res) => {
   res.json({ success: true, latency: currentThrottle });
 });
 
-// Start Server
-// Start Server
-app.listen(port, () => {
-  console.log(`Planet Tiler GUI running at http://localhost:${port}`);
+// Start Server bound strictly to loopback (127.0.0.1) so LAN hosts cannot trigger local pipeline commands
+app.listen(port, '127.0.0.1', () => {
+  console.log(`Planet Tiler GUI running at http://127.0.0.1:${port}`);
   console.log(`- Project Root: ${ROOT_DIR}`);
   console.log(`- Tiler Script: ${SCRIPT_PATH}`);
 

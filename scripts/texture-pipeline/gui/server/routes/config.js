@@ -5,11 +5,16 @@ import { existsSync } from 'node:fs';
 
 const router = Router();
 
+const CONFIG_NAME_RE = /^[a-zA-Z0-9_-]{1,64}$/;
+
 export default function (scriptPath) {
   // 1. Get Config
   router.get('/config', async (req, res) => {
     try {
-      const configName = req.query.name || 'tiler_config';
+      const configName = String(req.query.name || 'tiler_config');
+      if (!CONFIG_NAME_RE.test(configName)) {
+        return res.status(400).json({ error: 'Invalid config name' });
+      }
       const configPath = join(dirname(scriptPath), `${configName}.json`);
 
       if (existsSync(configPath)) {
@@ -26,7 +31,10 @@ export default function (scriptPath) {
   // 2. Save Config
   router.post('/config', async (req, res) => {
     try {
-      const configName = req.query.name || 'tiler_config';
+      const configName = String(req.query.name || 'tiler_config');
+      if (!CONFIG_NAME_RE.test(configName)) {
+        return res.status(400).json({ error: 'Invalid config name' });
+      }
       const configPath = join(dirname(scriptPath), `${configName}.json`);
 
       await fs.writeFile(configPath, JSON.stringify(req.body, null, 2));

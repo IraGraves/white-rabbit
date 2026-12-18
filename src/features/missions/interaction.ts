@@ -9,6 +9,7 @@
  */
 
 import * as THREE from 'three';
+import { windowManager } from '../../ui/WindowManager';
 
 /**
  * Sets up click interaction for mission trajectory lines.
@@ -46,16 +47,12 @@ export function setupMissionInteraction(
       const missionId = object.userData.id;
 
       if (missionId) {
-        // 1. Open Explorer Window
-        import('../../ui/WindowManager').then(({ windowManager }) => {
-          const win = windowManager.getWindow('explorer-window');
-          if (win) {
-            windowManager.showWindow('explorer-window');
-            if (win.controller) {
-              win.controller?.selectTab?.('mission-details');
-            }
-          }
-        });
+        // 1. Open Explorer Window on the Missions tab
+        const win = windowManager.getWindow('explorer-window');
+        if (win) {
+          windowManager.showWindow('explorer-window');
+          win.controller?.selectTab?.('missions');
+        }
 
         // 2. Select Mission via Event
         const customEvent = new CustomEvent('mission-selected', { detail: { missionId } });

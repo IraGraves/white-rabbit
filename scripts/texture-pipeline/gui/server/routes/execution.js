@@ -142,16 +142,5 @@ export default function (scriptPath, serverDir) {
     }
   });
 
-  // 3. Network Throttle
-  router.post('/throttle', (req, res) => {
-    const { latency } = req.body;
-    // In this split, we might need a way to set the global throttle variable in index.js
-    // For now, we will return it and handle state in main app or shared util?
-    // Let's attach it to the req app locals if we want global access, or just return it.
-    // Simplified: The throttle middleware is in index.js. This route just sets it there.
-    // We will pass a callback or setter function.
-    res.status(501).json({ error: 'Throttle control moved to index.js' });
-  });
-
   return router;
 }

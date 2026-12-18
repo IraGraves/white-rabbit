@@ -10,7 +10,7 @@
  * - Flyby fillet generation for smooth planetary encounters
  */
 
-import * as AstronomyLib from 'astronomy-engine';
+import * as Astronomy from 'astronomy-engine';
 import * as THREE from 'three';
 import { AU_TO_SCENE, config, REAL_PLANET_SCALE_FACTOR } from '../../config';
 import { customBodies } from '../../data/missions';
@@ -26,8 +26,6 @@ import {
   vNormalize,
   vSub,
 } from '../../utils/vectorUtils';
-
-const Astronomy = (AstronomyLib as { default?: typeof AstronomyLib }).default || AstronomyLib;
 
 /**
  * Determines the type of a mission waypoint.

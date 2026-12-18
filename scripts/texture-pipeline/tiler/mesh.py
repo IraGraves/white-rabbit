@@ -836,114 +836,8 @@ def create_glb_s2(face, tx, ty, zoom, ds_dem_list, resolved_texture_datasets, re
                 BufferView(buffer=0, byteOffset=off_ind, byteLength=len_ind, target=34963),
                 *tex_buffer_views
             ],
-            buffers=[Buffer(byteLength=len(full_buffer))] # Valid for now, will update if heightmap added
+            buffers=[Buffer(byteLength=len(full_buffer))]
         )
-
-    if heightmap_mode:
-        # Proprietary Mode: Minimal Quad + Heightmap
-        
-        # 1. Normalized Heightmap (16-bit)
-        h_min = float(np.min(h_map_exp))
-        h_max = float(np.max(h_map_exp))
-        h_range = h_max - h_min
-        if h_range < 1e-6: h_range = 1.0 
-        h_norm = ((h_map_exp - h_min) / h_range * 65535.0).astype(np.uint16)
-        h_bin_bytes = pad(h_norm.tobytes())
-        
-        # Add Heightmap data to full buffer
-        full_buffer += h_bin_bytes
-        
-        # Heightmap Buffer View
-        hm_offset = current_off
-        hm_len = len(h_bin_bytes)
-        current_off += hm_len
-        
-        hm_bv_index = len(gltf.bufferViews)
-        gltf.bufferViews.append(BufferView(buffer=0, byteOffset=hm_offset, byteLength=hm_len))
-        
-        # Heightmap Image & Texture Node
-        hm_img_index = len(gltf.images)
-        gltf.images.append(GLTFImage(bufferView=hm_bv_index, mimeType="image/x-s2-heightmap", name="HeightMap"))
-        
-        hm_tex_index = len(gltf.textures)
-        gltf.textures.append(Texture(source=hm_img_index, sampler=0, name="HeightMap", extras={"s2_name": "HeightMap"}))
-        
-        # Assign to Material (Emissive)
-        gltf.materials[0].emissiveTexture = TextureInfo(index=hm_tex_index)
-        gltf.materials[0].extras = {"proprietary_format": "s2_heightmap_v1"}
-        
-        # 2. Geometry: 4-Vertex Quad
-        q_pos = np.array([
-            xx[0,0], xx[0,-1], xx[-1,0], xx[-1,-1],
-            q_dy_0 := yy[0,0]-cy, q_dy_1:=yy[0,-1]-cy, q_dy_2:=yy[-1,0]-cy, q_dy_3:=yy[-1,-1]-cy
-        ], dtype=np.float32) # Wait, need structured array
-        
-        # Reconstruct Quad data simplified:
-        q_x_list = [xx[0,0]-cx, xx[0,-1]-cx, xx[-1,0]-cx, xx[-1,-1]-cx]
-        q_y_list = [yy[0,0]-cy, yy[0,-1]-cy, yy[-1,0]-cy, yy[-1,-1]-cy]
-        q_z_list = [zz[0,0]-cz, zz[0,-1]-cz, zz[-1,0]-cz, zz[-1,-1]-cz]
-        
-        # Flattened Layout: X, Z, -Y
-        q_pos_flat = []
-        for i in range(4):
-            q_pos_flat.extend([q_x_list[i], q_z_list[i], -q_y_list[i]])
-        q_pos_arr = np.array(q_pos_flat, dtype=np.float32)
-        
-        q_norm_arr = np.array([0, 1, 0] * 4, dtype=np.float32)
-        q_uv_arr = np.array([0, 0, 1, 0, 0, 1, 1, 1], dtype=np.float32)
-        q_ind_arr = np.array([0, 1, 2, 2, 1, 3], dtype=np.uint32)
-        
-        # Pack Quad Geometry
-        q_pos_bin = pad(q_pos_arr.tobytes())
-        q_norm_bin = pad(q_norm_arr.tobytes())
-        q_uv_bin = pad(q_uv_arr.tobytes())
-        q_ind_bin = pad(q_ind_arr.tobytes())
-        
-        # Re-assemble buffer from scratch mainly because Geometry changed size
-        # Existing textures stay same.
-        # Structure: [QuadPos][QuadNorm][QuadUV][QuadInd][Textures...][Heightmap]
-        
-        full_buffer = q_pos_bin + q_norm_bin + q_uv_bin + q_ind_bin
-        
-        # Update Offsets
-        off_pos = 0; len_pos = len(q_pos_bin)
-        off_norm = off_pos + len_pos; len_norm = len(q_norm_bin)
-        off_uv = off_norm + len_norm; len_uv = len(q_uv_bin)
-        off_ind = off_uv + len_uv; len_ind = len(q_ind_bin)
-        current_off = off_ind + len_ind
-        
-        # Update Buffer Views 0..3
-        gltf.bufferViews[0].byteOffset = off_pos; gltf.bufferViews[0].byteLength = len_pos
-        gltf.bufferViews[1].byteOffset = off_norm; gltf.bufferViews[1].byteLength = len_norm
-        gltf.bufferViews[2].byteOffset = off_uv; gltf.bufferViews[2].byteLength = len_uv
-        gltf.bufferViews[3].byteOffset = off_ind; gltf.bufferViews[3].byteLength = len_ind
-        
-        # Re-Add Textures
-        for i, p_bytes in enumerate(padded_textures):
-            l = len(p_bytes)
-            full_buffer += p_bytes
-            gltf.bufferViews[4+i].byteOffset = current_off
-            gltf.bufferViews[4+i].byteLength = l
-            current_off += l
-            
-        # Re-Add Heightmap
-        full_buffer += h_bin_bytes
-        gltf.bufferViews[-1].byteOffset = current_off
-        gltf.bufferViews[-1].byteLength = len(h_bin_bytes)
-        
-        # Update Accessors Counts/Bounds
-        gltf.accessors[0].count = 4
-        gltf.accessors[0].min = [float(np.min(q_pos_arr[0::3])), float(np.min(q_pos_arr[1::3])), float(np.min(q_pos_arr[2::3]))]
-        gltf.accessors[0].max = [float(np.max(q_pos_arr[0::3])), float(np.max(q_pos_arr[1::3])), float(np.max(q_pos_arr[2::3]))]
-        gltf.accessors[1].count = 4
-        gltf.accessors[2].count = 4
-        gltf.accessors[3].count = 6
-        
-        # Update Extras
-        gltf.extras["minHeight"] = h_min
-        gltf.extras["maxHeight"] = h_max
-        if tex_padding > 0:
-            gltf.extras["texturePadding"] = tex_padding
 
     # Final Buffer Update
     gltf.buffers[0].byteLength = len(full_buffer)
@@ -954,11 +848,7 @@ def create_glb_s2(face, tx, ty, zoom, ds_dem_list, resolved_texture_datasets, re
 
     result = {
         "file_size": len(full_buffer),
-        "perf": timer.get_stats()
+        "perf": timer.get_stats(),
+        "occPoint": occ_point,
     }
-    if heightmap_mode:
-        result["minHeight"] = gltf.extras["minHeight"]
-        result["maxHeight"] = gltf.extras["maxHeight"]
-        
-    result["occPoint"] = occ_point
     return result

@@ -280,6 +280,8 @@ function createPlaylistModal(): void {
   });
 }
 
+let musicInitAttempted = false;
+
 /**
  * Updates the modal content with current tracks and selection state.
  */
@@ -289,11 +291,15 @@ function updateModalState(): void {
 
   container.innerHTML = '';
 
-  // Wait for tracks if not loaded
+  // Wait for tracks if not loaded (guard against infinite retry if tracks.json fails)
   if (!musicSystem.tracks || musicSystem.tracks.length === 0) {
-    container.innerHTML = '<div style="padding:10px; color:#aaa;">Loading tracks...</div>';
-    // Try to init if not already
-    musicSystem.init().then(() => updateModalState());
+    if (!musicInitAttempted) {
+      musicInitAttempted = true;
+      container.innerHTML = '<div style="padding:10px; color:#aaa;">Loading tracks...</div>';
+      musicSystem.init().then(() => updateModalState());
+    } else {
+      container.innerHTML = '<div style="padding:10px; color:#aaa;">No tracks available.</div>';
+    }
     return;
   }
 

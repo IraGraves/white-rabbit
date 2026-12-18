@@ -85,10 +85,8 @@ export function updateMissionTrajectories(_scene: THREE.Scene, forceUpdate: bool
   // 2. We only update if `forceUpdate` (Rebase) or Data Loaded.
   // 3. Changing `config.coordinateSystem` should NOT trigger geometry rebuild.
 
-  // So:
-  if (!forceUpdate && lastCoordinateSystem === 'Heliocentric') {
-    // If we are already initialized (Helio), and just switching UI systems, do nothing.
-    // Update global tracker
+  // Geometry is always Heliocentric; once initialized, coordinate-system switches never need a full rebuild.
+  if (!forceUpdate && lastCoordinateSystem !== null) {
     lastCoordinateSystem = config.coordinateSystem;
     return;
   }

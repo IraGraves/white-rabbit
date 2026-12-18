@@ -343,9 +343,15 @@ export class TextureManager {
           texture.wrapS = THREE.RepeatWrapping;
           texture.wrapT = THREE.ClampToEdgeWrapping;
 
-          // Apply texture to the specified property (map, alphaMap, etc.)
+          // Dispose previous lower-stage texture before overwriting to prevent GPU VRAM leaks
+          const matRecord = item.material as unknown as Record<string, unknown>;
+          const prevTex = matRecord[item.mapType];
+          if (prevTex instanceof THREE.Texture && prevTex !== texture) {
+            prevTex.dispose();
+          }
 
-          (item.material as unknown as Record<string, unknown>)[item.mapType] = texture;
+          // Apply texture to the specified property (map, alphaMap, etc.)
+          matRecord[item.mapType] = texture;
 
           // Reset color to white so texture shows
           const mat = item.material as THREE.MeshStandardMaterial; // or MeshBasic, both have color
@@ -359,6 +365,8 @@ export class TextureManager {
             item.onLoad();
           }
         } else {
+          // Discard obsolete lower-stage texture cleanly so it does not leak GPU VRAM
+          texture.dispose();
           Logger.log(
             `TextureManager: Skipped applying ${currentPath} (current stage ${item.material.userData.currentStage} >= ${item.stage})`
           );
@@ -370,8 +378,8 @@ export class TextureManager {
       undefined,
       (err) => {
         Logger.warn(`TextureManager: Failed to load ${currentPath}`, err);
-        // Error - try next path
-        this.tryLoadTexture(paths, item);
+        // Error - try remaining shifted candidates (not original paths, avoiding infinite retry!)
+        this.tryLoadTexture(validPaths, item);
       }
     );
   }

@@ -377,10 +377,18 @@ export function updateRelativeOrbits(
     relativeOrbitGroup.rotation.copy(orbitGroup.parent.rotation);
   }
 
-  // Reset cache if system changed
+  // Reset cache if system changed (dispose GPU LineGeometry & LineMaterial before clearing!)
   if (system !== lastSystemMode.value) {
     orbitStates.clear();
-    relativeOrbitGroup.clear(); // Clear old lines
+    relativeOrbitGroup.traverse((obj) => {
+      const meshLike = obj as THREE.Mesh | THREE.Line;
+      meshLike.geometry?.dispose?.();
+      if (meshLike.material) {
+        const mats = Array.isArray(meshLike.material) ? meshLike.material : [meshLike.material];
+        mats.forEach((m) => m.dispose());
+      }
+    });
+    relativeOrbitGroup.clear();
     lastSystemMode.value = system;
   }
 

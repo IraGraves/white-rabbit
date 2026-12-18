@@ -63,7 +63,7 @@ export function createRing(data: CelestialBodyData, mesh: THREE.Mesh): void {
       transparent: true,
       opacity: 1.0,
     });
-    textureManager.loadTexture(data.ring.texture, ringMat, data.name);
+    textureManager.loadTexture(data.ring.texture, ringMat, `${data.name}_Ring`);
   } else {
     ringMat = new THREE.MeshStandardMaterial({
       color: data.ring.color,

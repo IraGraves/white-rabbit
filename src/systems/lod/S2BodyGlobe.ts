@@ -52,6 +52,10 @@ const tempBodyScale = new THREE.Vector3();
 const tempCamPos = new THREE.Vector3();
 const tempSunPos = new THREE.Vector3();
 const tempSunDir = new THREE.Vector3();
+const tempInvWorld = new THREE.Matrix4();
+const tempCamLocal = new THREE.Vector3();
+const tempDir = new THREE.Vector3();
+const tempEllip = new THREE.Vector3();
 
 /**
  * Hybrid far-sphere <-> S2 3D Tiles globe controller for celestial bodies in White Rabbit.
@@ -157,16 +161,14 @@ export class S2BodyGlobe {
   } | null {
     if (!this.tileset || !this.isRevealed) return null;
     this.group.updateWorldMatrix(true, false);
-    const inv = new THREE.Matrix4().copy(this.group.matrixWorld).invert();
-    const camLocal = new THREE.Vector3();
-    camera.getWorldPosition(camLocal).applyMatrix4(inv);
-    const camLen = camLocal.length();
+    tempInvWorld.copy(this.group.matrixWorld).invert();
+    camera.getWorldPosition(tempCamLocal).applyMatrix4(tempInvWorld);
+    const camLen = tempCamLocal.length();
     if (camLen <= 1e-3) return null;
 
-    const dir = camLocal.clone().divideScalar(camLen);
-    const rEllipsoid = dir.clone().multiply(this.tileset.ellipsoidRadii).length();
-    const approxAlt = Math.max(0, camLen - rEllipsoid);
-    const terrainH = this.tileset.sampleSurfaceHeightMeters(dir, approxAlt);
+    tempDir.copy(tempCamLocal).divideScalar(camLen);
+    const rEllipsoid = tempEllip.copy(tempDir).multiply(this.tileset.ellipsoidRadii).length();
+    const terrainH = this.tileset.sampleSurfaceHeightMeters(tempDir, camLen - rEllipsoid, camLen, rEllipsoid);
     if (terrainH === null) return null;
 
     return {
@@ -238,6 +240,26 @@ export class S2BodyGlobe {
     }
   }
 
+  public getStatus(): {
+    planetId: S2PlanetId;
+    active: boolean;
+    revealed: boolean;
+    loaded: number;
+    visible: number;
+    activeReq: number;
+    queuedReq: number;
+  } {
+    return {
+      planetId: this.planetId,
+      active: this.isActive,
+      revealed: this.isRevealed,
+      loaded: this.tileset?.stats.loaded ?? 0,
+      visible: this.tileset?.stats.visible ?? 0,
+      activeReq: this.tileset?.scheduler.stats.active ?? 0,
+      queuedReq: this.tileset?.scheduler.stats.queued ?? 0,
+    };
+  }
+
   public dispose(): void {
     this.deactivate();
     this.tileset?.dispose();
@@ -258,6 +280,10 @@ export function getS2GlobeForMesh(mesh: THREE.Object3D | null | undefined): S2Bo
   return meshToGlobe.get(mesh) ?? null;
 }
 
+export function getRegisteredS2Globes(): readonly S2BodyGlobe[] {
+  return registeredGlobes;
+}
+
 export function updateAllS2Globes(
   camera: THREE.Camera,
   sun: THREE.Mesh,
@@ -265,9 +291,7 @@ export function updateAllS2Globes(
 ): void {
   if (registeredGlobes.length === 0) return;
 
-  if (sun.parent) {
-    sun.parent.updateMatrixWorld(true);
-  }
+  sun.updateWorldMatrix(true, false);
   sun.getWorldPosition(tempSunPos);
 
   for (const globe of registeredGlobes) {

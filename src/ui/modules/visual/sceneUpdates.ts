@@ -1,8 +1,31 @@
 import type { Controller } from 'lil-gui';
 import * as THREE from 'three';
 import { config, REAL_PLANET_SCALE_FACTOR } from '../../../config';
-import { updateOrbitMaterialColor } from '../../../materials/OrbitMaterial';
 import type { MoonWrapper, PlanetWrapper } from '../../../types';
+
+function setLineMaterialColor(
+  mat: THREE.Material | THREE.Material[],
+  color: number | string,
+  opacity: number
+): void {
+  const m = (Array.isArray(mat) ? mat[0] : mat) as unknown as {
+    color?: THREE.Color;
+    opacity?: number;
+    uniforms?: { uColor?: { value: THREE.Color }; uOpacity?: { value: number } };
+  };
+  if (!m) return;
+  if (m.color && typeof m.color.set === 'function') {
+    m.color.set(color as THREE.ColorRepresentation);
+  } else if (m.uniforms?.uColor?.value) {
+    m.uniforms.uColor.value.set(color as THREE.ColorRepresentation);
+  }
+  if (typeof m.opacity === 'number') {
+    m.opacity = opacity;
+  }
+  if (m.uniforms?.uOpacity) {
+    m.uniforms.uOpacity.value = opacity;
+  }
+}
 
 export function updateAsterismsVisibility(
   zodiacGroup: THREE.Group | null,
@@ -179,12 +202,11 @@ export function updateOrbitColors(
       const color = useColor ? planet.data.color || defaultColor : defaultColor;
       const opacity = useColor ? 0.9 : 0.7;
 
-      // Use utility function that handles both shader and basic materials
       const l = line as THREE.Line;
-      const mat = l.material as THREE.ShaderMaterial | THREE.LineBasicMaterial;
-      updateOrbitMaterialColor(mat, color as number, opacity);
+      setLineMaterialColor(l.material, color as number, opacity);
 
       // Update glow intensity based on color mode
+      const mat = l.material as THREE.ShaderMaterial;
       if ('uniforms' in mat && mat.uniforms?.uGlowIntensity) {
         mat.uniforms.uGlowIntensity.value = useColor ? 0.4 : 0.2;
       }
@@ -203,12 +225,11 @@ export function updateOrbitColors(
       const color = useColor ? planet.data.color || defaultColor : defaultColor;
       const opacity = useColor ? 0.9 : 0.7;
 
-      // Use utility function that handles both shader and basic materials
       const l = line as THREE.Line;
-      const mat = l.material as THREE.ShaderMaterial | THREE.LineBasicMaterial;
-      updateOrbitMaterialColor(mat, color as number, opacity);
+      setLineMaterialColor(l.material, color as number, opacity);
 
       // Update glow intensity based on color mode
+      const mat = l.material as THREE.ShaderMaterial;
       if ('uniforms' in mat && mat.uniforms?.uGlowIntensity) {
         mat.uniforms.uGlowIntensity.value = useColor ? 0.4 : 0.2;
       }

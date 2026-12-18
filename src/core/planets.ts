@@ -33,6 +33,8 @@ import { createOrbitLine } from '../systems/orbits';
 import { createRing } from '../systems/rings';
 import type { CelestialBodyData, MoonWrapper, PlanetWrapper } from '../types';
 
+const PLANET_J2000_MS = Date.UTC(2000, 0, 1, 12, 0, 0);
+
 // Global resolution for Line2 materials (not updated on resize in this file currently, but sufficient for initialization)
 const resolution = new THREE.Vector2(window.innerWidth, window.innerHeight);
 
@@ -299,25 +301,8 @@ export function updatePlanets(
   // Debug output for offset change
   // console.log('Offset:', centerOffset);
 
-  // 2. Update Sun Position (The Sun is the Heliocentric Origin, so it moves by -offset)
+  // 2. Update Sun Position (The Sun is the Heliocentric Origin, so it moves by -offset; X=x, Y=z, Z=-y)
   if (sun) {
-    sun.position.set(
-      -centerOffset.x * AU_TO_SCENE,
-      centerOffset.z * AU_TO_SCENE, // Astro Z -> Scene Y, so Sun Y = -offset.Z  ... WAIT.
-      // Mapping: X=x, Y=z, Z=-y
-      // Sun Pos = (0,0,0) - Offset
-      // Sun Scene X = -Offset.x
-      // Sun Scene Y = -Offset.z (Astro Z maps to Y)
-      // Sun Scene Z = -(-Offset.y) = Offset.y (Astro Y maps to -Z)
-      centerOffset.y * AU_TO_SCENE
-    );
-    // Correction on Y/Z mapping from standard loop:
-    // p.y = v.z; p.z = -v.y
-    // Sun (0,0,0) shifted by -C:
-    // S.x = -Cx
-    // S.y = -Cz
-    // S.z = -(-Cy) = Cy
-    // The set() order is (x, y, z).
     sun.position.set(
       -centerOffset.x * AU_TO_SCENE,
       -centerOffset.z * AU_TO_SCENE,
@@ -333,9 +318,8 @@ export function updatePlanets(
     }
 
     // Rigid rotation (Sun rotates once every ~25 days)
-    const J2000 = new Date('2000-01-01T12:00:00Z').getTime();
     const currentMs = config.date.getTime();
-    const hoursSinceJ2000 = (currentMs - J2000) / (1000 * 60 * 60);
+    const hoursSinceJ2000 = (currentMs - PLANET_J2000_MS) / (1000 * 60 * 60);
 
     const sunRotationPeriod = 600; // hours
     const sunRotationAngle = (hoursSinceJ2000 / sunRotationPeriod) * 2 * Math.PI;
@@ -391,26 +375,27 @@ export function updatePlanets(
     if (p.data.name === 'Earth' && shadowLight) {
       shadowLight.target = p.mesh;
 
-      // Dynamic Shadow Frustum/FOV Resizing
-      // For SpotLight, we adjust the angle (FOV) to cover Earth + Moon
+      // Dynamic Shadow Frustum/FOV Resizing (measure distance to actual Sun, safe in Geocentric/Tychonic)
       const planetRadius = p.data.radius || 1;
       const currentRadius = planetRadius * config.planetScale;
-      const distToSun = p.mesh.position.length();
+      const distToSun = Math.max(
+        sun ? p.mesh.position.distanceTo(sun.position) : p.mesh.position.length(),
+        currentRadius * 2
+      );
 
-      // Calculate required angle: tan(theta) = radius / distance
-      // We use 4x radius to cover Moon's orbit
+      // Calculate required angle: tan(theta) = radius / distance (4x radius covers Moon's orbit)
       const requiredRadius = currentRadius * 4;
-      const angle = Math.atan(requiredRadius / distToSun);
-
-      shadowLight.angle = angle * 1.2; // Add 20% margin
-      shadowLight.shadow.camera.updateProjectionMatrix();
+      const nextAngle = Math.min(Math.PI / 3, Math.atan(requiredRadius / distToSun) * 1.2);
+      if (Math.abs(shadowLight.angle - nextAngle) > 1e-5) {
+        shadowLight.angle = nextAngle;
+        shadowLight.shadow.camera.updateProjectionMatrix();
+      }
     }
 
     if (!config.stop && p.data.cloudMesh) {
       // Clouds rotate slowly relative to Earth (e.g., once every 240 hours)
-      const J2000 = new Date('2000-01-01T12:00:00Z').getTime();
       const currentMs = config.date.getTime();
-      const hoursSinceJ2000 = (currentMs - J2000) / (1000 * 60 * 60);
+      const hoursSinceJ2000 = (currentMs - PLANET_J2000_MS) / (1000 * 60 * 60);
 
       const cloudDriftPeriod = 240;
       const cloudRotationAngle = (hoursSinceJ2000 / cloudDriftPeriod) * 2 * Math.PI;

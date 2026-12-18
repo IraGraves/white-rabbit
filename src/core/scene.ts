@@ -130,12 +130,7 @@ export function createScene(): {
   const zodiacGroup = new THREE.Group();
   scene.add(zodiacGroup);
 
-  // --- Resize Handler ---
-  window.addEventListener('resize', () => {
-    camera.aspect = window.innerWidth / window.innerHeight;
-    camera.updateProjectionMatrix();
-    renderer.setSize(window.innerWidth, window.innerHeight);
-  });
+  // Resize is handled centrally by Simulation.onWindowResize() (updates CompositionManager + Line2 resolutions)
 
   // Lights are NOT added to scene here. They must be added to universeGroup/Sun in main.js
   // so they move with the coordinate system shifts.

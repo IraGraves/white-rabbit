@@ -9,6 +9,7 @@
     "preview": "vite preview",
     "deploy": "tsc --noEmit && vite build && gh-pages -d dist",
     "typecheck": "tsc --noEmit",
+    "test": "vitest run src",
     "lint": "biome lint .",
     "lint:fix": "biome lint --write .",
     "format": "biome format --write .",
@@ -53,6 +54,7 @@
     "@types/three": "^0.187.0",
     "gh-pages": "^6.3.0",
     "typescript": "^7.1.2",
-    "vite": "^8.4.4"
+    "vite": "^8.4.4",
+    "vitest": "^4.1.12"
   }
 }

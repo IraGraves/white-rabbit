@@ -70,7 +70,7 @@ export function setupTooltipSystem(
       target &&
       (target.closest('.lil-gui') ||
         target.closest('.mini-orrery-container') ||
-        (target.closest('.info-window') && config.objectInfoMode === 'window'))
+        (target.closest('.ui-window') && config.objectInfoMode === 'window'))
     ) {
       if (config.objectInfoMode === 'tooltip' && tooltip) {
         tooltip.style.display = 'none';
@@ -343,21 +343,25 @@ function getObjectData(
     return { type: 'asterism', data: mesh.userData };
   }
 
-  if (mesh === sun || mesh.parent === sun) {
-    return { type: 'sun', data: {} as CelestialBodyData };
-  }
-
-  for (const p of planets) {
-    if (p.mesh === mesh || p.mesh === mesh.parent) {
-      return { type: 'planet', data: p.data, parentName: undefined };
+  // Walk up parent chain so nested meshes (e.g. S2 3D tile meshes under parentMesh) resolve cleanly
+  let curr: THREE.Object3D | null = mesh;
+  while (curr) {
+    if (curr === sun) {
+      return { type: 'sun', data: {} as CelestialBodyData };
     }
-    if (p.moons) {
-      for (const m of p.moons) {
-        if (m.mesh === mesh || m.mesh === mesh.parent) {
-          return { type: 'moon', data: m.data, parentName: p.data.name };
+    for (const p of planets) {
+      if (p.mesh === curr) {
+        return { type: 'planet', data: p.data, parentName: undefined };
+      }
+      if (p.moons) {
+        for (const m of p.moons) {
+          if (m.mesh === curr) {
+            return { type: 'moon', data: m.data, parentName: p.data.name };
+          }
         }
       }
     }
+    curr = curr.parent;
   }
   return null;
 }

@@ -11,6 +11,7 @@ export class TileFrame extends THREE.Group {
     // 1. OBB Wireframe
     const geometry = new THREE.BoxGeometry(1, 1, 1);
     const edges = new THREE.EdgesGeometry(geometry);
+    geometry.dispose();
     const material = new THREE.LineBasicMaterial({ color: color });
     const wireframe = new THREE.LineSegments(edges, material);
 
@@ -24,21 +25,25 @@ export class TileFrame extends THREE.Group {
 
     // 2. Occlusion Point (Red Sphere)
     if (tile.occPoint) {
-      const sphereGeo = new THREE.SphereGeometry(obb.halfSize.x * 0.1, 8, 8); // Relative size
-      // Fixed size might be better?
-      // Let's use a fixed visual size in screen space ideally, but world space is easier.
-      // Use a reasonable size like 1% of the moon radius? No, 1/10th of tile size.
-      // We can just use a fixed large number like 10km for visibility
+      const sphereGeo = new THREE.SphereGeometry(obb.halfSize.x * 0.1, 8, 8);
       const sphereMat = new THREE.MeshBasicMaterial({ color: 0xff0000, wireframe: false });
       const sphere = new THREE.Mesh(sphereGeo, sphereMat);
-
       sphere.position.copy(tile.occPoint);
-      // Note: TileFrame itself has Identity transform (it's a Group at 0,0,0)
-      // So sphere.position in World Space is correct.
-
       this.add(sphere);
     }
 
     this.userData.tileId = tile.id;
+  }
+
+  public dispose(): void {
+    this.traverse((obj) => {
+      const meshLike = obj as THREE.Mesh | THREE.LineSegments;
+      meshLike.geometry?.dispose?.();
+      if (meshLike.material) {
+        const mats = Array.isArray(meshLike.material) ? meshLike.material : [meshLike.material];
+        mats.forEach((m) => m.dispose());
+      }
+    });
+    this.clear();
   }
 }

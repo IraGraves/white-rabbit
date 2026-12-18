@@ -4,6 +4,7 @@ Generates 3D Tiles for planetary bodies from DEM and imagery data.
 """
 
 import os
+import sys
 import json
 import time
 import math
@@ -253,17 +254,22 @@ def main():
     except Exception as e:
         log(f"Critical error during tiling: {e}", "ERR")
         traceback.print_exc()
+        sys.exit(1)
+    finally:
         for shm in shm_blocks:
-            try: shm.close(); shm.unlink()
-            except: pass
+            try:
+                shm.close()
+                shm.unlink()
+            except Exception:
+                pass
             
-    # Cleanup Working Directory
-    if args and args.working_dir and os.path.exists(args.working_dir):
-        # Safety Check: Don't delete output directory if they are the same
-        if os.path.abspath(args.working_dir) != os.path.abspath(args.output):
-            log(f"Cleaning up working directory: {args.working_dir}")
-            try: shutil.rmtree(args.working_dir, ignore_errors=True)
-            except Exception as e: log(f"Failed to clean working dir: {e}", "WARN")
+        # Cleanup Working Directory
+        if args and args.working_dir and os.path.exists(args.working_dir):
+            # Safety Check: Don't delete output directory if they are the same
+            if os.path.abspath(args.working_dir) != os.path.abspath(args.output):
+                log(f"Cleaning up working directory: {args.working_dir}")
+                try: shutil.rmtree(args.working_dir, ignore_errors=True)
+                except Exception as e: log(f"Failed to clean working dir: {e}", "WARN")
 
 if __name__ == "__main__":
     main()
