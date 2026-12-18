@@ -3,6 +3,7 @@ import { config } from '../config';
 import { focusOnObject, getFocusedObject } from '../features/focusMode';
 import { updateMissionTrajectories } from '../features/missions';
 import { getRegisteredS2Globes } from '../systems/lod/S2BodyGlobe';
+import { musicSystem } from '../systems/music';
 import { updateRelativeOrbits } from '../systems/relativeOrbits';
 import type {
   CustomWindow,
@@ -119,6 +120,26 @@ export function attachSimDebugHarness(ctx: SimDebugContext): SimDebugApi {
       focusTarget: focusName,
       zodiac: { total: ctx.zodiacSignsGroup.children.length, positioned: zodiacNonZero },
       s2Globes,
+      music: {
+        enabled: config.music.enabled,
+        isPlaying: musicSystem.isPlaying,
+        track: config.music.currentTrackName,
+        src: musicSystem.audio.currentSrc || musicSystem.audio.src,
+        paused: musicSystem.audio.paused,
+        ended: musicSystem.audio.ended,
+        muted: musicSystem.audio.muted,
+        volume: musicSystem.audio.volume,
+        currentTime: Number(musicSystem.audio.currentTime.toFixed(2)),
+        duration: Number.isFinite(musicSystem.audio.duration)
+          ? Number(musicSystem.audio.duration.toFixed(2))
+          : null,
+        readyState: musicSystem.audio.readyState,
+        networkState: musicSystem.audio.networkState,
+        error: musicSystem.audio.error
+          ? { code: musicSystem.audio.error.code, message: musicSystem.audio.error.message }
+          : null,
+        canPlayOgg: musicSystem.audio.canPlayType('audio/ogg; codecs="vorbis"'),
+      },
     };
   };
 

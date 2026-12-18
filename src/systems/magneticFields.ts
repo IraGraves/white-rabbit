@@ -72,6 +72,9 @@ export function createMagneticField(
 
       const geometry = new THREE.BufferGeometry().setFromPoints(points);
       const line = new THREE.Line(geometry, material);
+      // Disable raycasting on magnetic field lines so huge magnetospheres (e.g. Jupiter 65x radii)
+      // never intercept planet/star hover tooltips or clicks even when invisible.
+      line.raycast = () => {};
       group.add(line);
     }
   }
@@ -454,6 +457,9 @@ export function createSunMagneticFieldBasic(_sunMesh: THREE.Mesh) {
 
       const geometry = new THREE.BufferGeometry().setFromPoints(points);
       const line = new THREE.Line(geometry, material);
+      // Disable raycasting on magnetic field lines so huge magnetospheres (e.g. Jupiter 65x radii)
+      // never intercept planet/star hover tooltips or clicks even when invisible.
+      line.raycast = () => {};
       group.add(line);
 
       openLinesCreated++;

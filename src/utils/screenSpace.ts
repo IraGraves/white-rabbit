@@ -94,6 +94,9 @@ export function findClosestObjectScreenSpace(
     parentName?: string
   ): void => {
     if (!mesh || !mesh.visible) return;
+    for (let p: THREE.Object3D | null = mesh.parent; p; p = p.parent) {
+      if (!p.visible) return;
+    }
 
     // Get world position
     const worldPos = new THREE.Vector3();

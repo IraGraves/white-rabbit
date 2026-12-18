@@ -93,19 +93,33 @@ export function setupTooltipSystem(
 
     let closestObject: ObjectHitResult | null = null;
 
-    // 1. Check Planets, Sun, and Moons using Raycaster (3D)
-    const interactableObjects = [sun];
+    // 1. Check Planets, Sun, and Moons using Raycaster (3D, non-recursive on visible body spheres only
+    // so invisible overlays like Jupiter's 65-radii magnetic field lines never intercept hover tooltips)
+    const isEffectivelyVisible = (obj: THREE.Object3D): boolean => {
+      for (let curr: THREE.Object3D | null = obj; curr; curr = curr.parent) {
+        if (!curr.visible) return false;
+      }
+      return true;
+    };
+    const interactableObjects: THREE.Object3D[] = [];
+    if (isEffectivelyVisible(sun)) {
+      interactableObjects.push(sun);
+    }
     planets.forEach((p) => {
-      interactableObjects.push(p.mesh);
+      if (isEffectivelyVisible(p.mesh)) {
+        interactableObjects.push(p.mesh);
+      }
       if (p.moons) {
         for (const m of p.moons) {
-          interactableObjects.push(m.mesh);
+          if (isEffectivelyVisible(m.mesh)) {
+            interactableObjects.push(m.mesh);
+          }
         }
       }
     });
 
     raycaster.setFromCamera(mouse, camera);
-    const intersects = raycaster.intersectObjects(interactableObjects, true);
+    const intersects = raycaster.intersectObjects(interactableObjects, false);
 
     if (intersects.length > 0) {
       // Found a 3D object (Planet/Sun/Moon)
