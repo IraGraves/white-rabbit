@@ -65,6 +65,7 @@ export const config: Config = {
   showMajorMoons: false,
   showSmallMoons: false,
   showDwarfPlanets: false,
+  enableS2Terrain: true,
   showFPS: false,
   showMissions: {
     voyager1: false,

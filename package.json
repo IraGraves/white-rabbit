@@ -6,7 +6,6 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
-    "build:s2-renderer": "esbuild src/systems/lod/S2TilesRenderer.ts --bundle --outfile=scripts/texture-pipeline/S2TilesRenderer.bundle.js --format=esm --target=es2020 --external:three --external:3d-tiles-renderer",
     "preview": "vite preview",
     "deploy": "tsc --noEmit && vite build && gh-pages -d dist",
     "typecheck": "tsc --noEmit",

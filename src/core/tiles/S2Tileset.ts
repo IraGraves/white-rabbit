@@ -10,7 +10,7 @@ import { RequestScheduler } from './RequestScheduler';
 export class S2Tileset {
   public rootTiles: S2Tile[] = [];
   public baseUrl: string;
-  public scene: THREE.Scene;
+  public scene: THREE.Object3D;
   public camera: THREE.Camera;
   public sunDirection: THREE.Vector3 = new THREE.Vector3(1, 1, 1).normalize();
   public sunIntensity: number = 2.2;
@@ -51,11 +51,15 @@ export class S2Tileset {
   public tileFormat: 'standard' | 'proprietary_heightmap' = 'standard';
   public templateGeometry: THREE.BufferGeometry | null = null;
 
-  // Optimization: Reusable objects
+  // Optimization: Reusable objects (all culling runs in planet-local meter space)
   private frustum: THREE.Frustum = new THREE.Frustum();
   private guardFrustum: THREE.Frustum = new THREE.Frustum(); // Slightly larger for pre-fetching
   private projScreenMatrix: THREE.Matrix4 = new THREE.Matrix4();
+  private invWorldMatrix: THREE.Matrix4 = new THREE.Matrix4();
+  private localViewMatrix: THREE.Matrix4 = new THREE.Matrix4();
+  private localCamPos: THREE.Vector3 = new THREE.Vector3();
   private tempVec3: THREE.Vector3 = new THREE.Vector3();
+  private tempClosestPoint: THREE.Vector3 = new THREE.Vector3();
 
   public debug = {
     showBoundingBoxes: false,
@@ -97,7 +101,7 @@ export class S2Tileset {
   private patchScoreCache: Map<S2Tile, number> = new Map();
 
   constructor(
-    scene: THREE.Scene,
+    scene: THREE.Object3D,
     camera: THREE.Camera,
     baseUrl: string,
     renderer: THREE.WebGLRenderer
@@ -413,24 +417,29 @@ export class S2Tileset {
     this.stats.culledFrustum = 0;
     this.stats.culledSSE = 0;
 
-    // Update Frustum (Once per frame)
-    this.projScreenMatrix.multiplyMatrices(
-      this.camera.projectionMatrix,
-      this.camera.matrixWorldInverse
-    );
+    // Compute planet-local camera pose and view-projection matrices so frustum culling,
+    // horizon culling, SSE, and center-boost work identically under arbitrary translation,
+    // rotation, Floating Origin shifts, and dynamic planetScale.
+    this.scene.updateMatrixWorld(true);
+    this.camera.updateMatrixWorld(true);
+    this.invWorldMatrix.copy(this.scene.matrixWorld).invert();
+    this.localCamPos
+      .setFromMatrixPosition(this.camera.matrixWorld)
+      .applyMatrix4(this.invWorldMatrix);
+    this.localViewMatrix.multiplyMatrices(this.camera.matrixWorldInverse, this.scene.matrixWorld);
+
+    // Update Frustum in planet-local space (Once per frame)
+    this.projScreenMatrix.multiplyMatrices(this.camera.projectionMatrix, this.localViewMatrix);
     this.frustum.setFromProjectionMatrix(this.projScreenMatrix);
 
-    // Update Guard Frustum (Scaled Projection)
+    // Update Guard Frustum (Scaled Projection in planet-local space)
     const ratio = this.performance.guardFrustumRatio;
     const guardProj = this.camera.projectionMatrix.clone();
     if (ratio !== 1.0) {
       guardProj.elements[0] /= ratio;
       guardProj.elements[5] /= ratio;
     }
-    const guardMatrix = new THREE.Matrix4().multiplyMatrices(
-      guardProj,
-      this.camera.matrixWorldInverse
-    );
+    const guardMatrix = new THREE.Matrix4().multiplyMatrices(guardProj, this.localViewMatrix);
     this.guardFrustum.setFromProjectionMatrix(guardMatrix);
 
     // Traverse all 6 faces before dispatching any downloads so all visible roots
@@ -501,6 +510,49 @@ export class S2Tileset {
         this.stats.loaded--;
       }
 
+      tile.dispose();
+      this.lruCache.delete(tile);
+    }
+  }
+
+  public hasInitialCoverage(): boolean {
+    if (this.rootTiles.length < 6) return false;
+    let hasVisibleRoot = false;
+    for (const root of this.rootTiles) {
+      if (this.isHorizonOccluded(root) || !this.isInFrustum(root, this.frustum)) {
+        continue;
+      }
+      hasVisibleRoot = true;
+      if (!this.isBranchReady(root)) {
+        return false;
+      }
+    }
+    return hasVisibleRoot;
+  }
+
+  public setAllTilesVisible(visible: boolean) {
+    for (const root of this.rootTiles) {
+      this.setTileVisible(root, visible, true);
+    }
+  }
+
+  public pauseAndTrimFineTiles() {
+    this.scheduler.beginBatch();
+    this.scheduler.flush();
+    for (const root of this.rootTiles) {
+      this.setTileVisible(root, false, true);
+    }
+    const toRemove: S2Tile[] = [];
+    for (const tile of this.lruCache) {
+      if (tile.zoom > this.persistence.unloadThreshold) {
+        toRemove.push(tile);
+      }
+    }
+    for (const tile of toRemove) {
+      this.scheduler.cancel(tile);
+      if (tile.state === TILE_STATE.LOADED) {
+        this.stats.loaded--;
+      }
       tile.dispose();
       this.lruCache.delete(tile);
     }
@@ -1024,7 +1076,7 @@ export class S2Tileset {
 
   public getTileStatus(tile: S2Tile) {
     const R = this.meanRadius;
-    const distCamSq = this.camera.position.lengthSq();
+    const distCamSq = this.localCamPos.lengthSq();
     const distCam = Math.sqrt(distCamSq);
     const distOcc = tile.occPoint ? tile.occPoint.length() : 0;
 
@@ -1032,7 +1084,7 @@ export class S2Tileset {
     const angleOcc = tile.occPoint ? Math.acos(Math.min(1.0, R / Math.max(0.1, distOcc))) : 0;
     const limitAngle = angleCam + angleOcc;
 
-    const dot = tile.occPoint ? this.camera.position.dot(tile.occPoint) : 0;
+    const dot = tile.occPoint ? this.localCamPos.dot(tile.occPoint) : 0;
     const cosTheta = distCam * distOcc > 0 ? dot / (distCam * distOcc) : 0;
     const theta = Math.acos(Math.min(1.0, Math.max(-1.0, cosTheta)));
 
@@ -1080,9 +1132,8 @@ export class S2Tileset {
     if (!tile.occPoint || !tile.useHorizonCulling) return false;
     const R = this.meanRadius;
 
-    // Use world position in case camera is nested
-    const camPos = new THREE.Vector3();
-    this.camera.getWorldPosition(camPos);
+    // Planet-local camera position in physical meters
+    const camPos = this.localCamPos;
 
     const distCamSq = camPos.lengthSq();
     // Safety check for being inside the planet
@@ -1145,9 +1196,8 @@ export class S2Tileset {
   }
 
   private computeScreenSpaceError(tile: S2Tile): number {
-    const closestPoint = new THREE.Vector3();
-    tile.obb.clampPoint(this.camera.position, closestPoint);
-    const distance = closestPoint.distanceTo(this.camera.position);
+    tile.obb.clampPoint(this.localCamPos, this.tempClosestPoint);
+    const distance = this.tempClosestPoint.distanceTo(this.localCamPos);
     if (distance <= 0) return 999999;
     if (!(this.camera instanceof THREE.PerspectiveCamera)) return 0;
 

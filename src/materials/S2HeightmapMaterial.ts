@@ -94,6 +94,7 @@ export class S2HeightmapMaterial extends THREE.ShaderMaterial {
         varying vec3 vRadialDir;
         varying vec3 vViewSunDir;
         varying vec3 vViewPosition;
+        varying float vLocalDist;
 
         // Quadratic S2 Warping & analytical derivative d(s2StToUv)/ds
         float s2StToUv(float s) {
@@ -186,9 +187,11 @@ export class S2HeightmapMaterial extends THREE.ShaderMaterial {
           // Skirt vertices drop radially inward by 0.4% of tile arc width to seal any hairline crack
           float rAvg = (uRadii.x + uRadii.y + uRadii.z) / 3.0;
           float skirtDrop = aSkirt * (tileUVSize * rAvg * 0.004);
-          vec4 worldPos = vec4(spherePos * (uRadii + h - skirtDrop), 1.0);
-          vec4 vPosition = viewMatrix * worldPos;
+          vec4 localPos = vec4(spherePos * (uRadii + h - skirtDrop), 1.0);
+          vec4 vPosition = modelViewMatrix * localPos;
           vViewPosition = -vPosition.xyz;
+          float worldScale = length(modelViewMatrix[0].xyz);
+          vLocalDist = length(vPosition.xyz) / max(worldScale, 1e-12);
           gl_Position = projectionMatrix * vPosition;
           #include <logdepthbuf_vertex>
 
@@ -243,6 +246,7 @@ export class S2HeightmapMaterial extends THREE.ShaderMaterial {
         varying vec3 vTangentV;
         varying vec3 vRadialDir;
         varying vec3 vViewPosition;
+        varying float vLocalDist;
 
         float unpackHeight(vec4 color) {
           if (uHeightEncoding == 1) {
@@ -431,7 +435,7 @@ export class S2HeightmapMaterial extends THREE.ShaderMaterial {
 
           // 2b. ALTITUDE-ADAPTIVE MULTI-OCTAVE PROCEDURAL REGOLITH MICRO-DETAIL (Level 7 -> 10+ landing)
           if (uHasDetailMap && uDetailStrength > 0.001) {
-            float viewDist = length(vViewPosition);
+            float viewDist = vLocalDist;
             float planetR = (uRadii.x + uRadii.y + uRadii.z) / 3.0;
             float relDist = viewDist / max(planetR, 1.0);
             // Invisible from orbit (pure satellite imagery); ramps in smoothly as albedo texels approach screen resolution

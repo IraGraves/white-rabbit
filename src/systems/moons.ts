@@ -39,7 +39,7 @@ import { textureManager } from '../managers/TextureManager';
 import { patchMaterialForOrigin } from '../materials/MaterialFactory';
 import { createOrbitLineMaterial } from '../materials/OrbitLineMaterial';
 import type { CelestialBodyData, MoonData, MoonWrapper, PlanetWrapper } from '../types';
-import { MoonGlobe } from './lod/MoonGlobe';
+import { S2BodyGlobe } from './lod/S2BodyGlobe';
 
 // Global resolution for Line2 materials
 const resolution = new THREE.Vector2(window.innerWidth, window.innerHeight);
@@ -203,77 +203,25 @@ function getPlanetDistanceAU(planetData: CelestialBodyData): number | null {
 
 // --- Moon Creation Helper Functions ---
 
-// iTowns MoonGlobe Instance (replaces old MoonQuadtree)
-let moonGlobe: MoonGlobe | null = null;
-
 /**
- * Creates a moon mesh with texture support
+ * Creates a moon mesh with texture support (and optional S2 3D Tiles hybrid LOD for Earth's Moon).
  * @param {Object} moonData - Moon data object
- * @param {THREE.WebGLRenderer} renderer - Optional renderer for iTowns integration
+ * @param {THREE.WebGLRenderer} renderer - Optional renderer for S2 3D Tiles integration
  * @returns {THREE.Mesh} Moon mesh
  */
 function createMoonMesh(
   moonData: MoonData,
-  scene: THREE.Object3D,
+  _scene: THREE.Object3D,
   renderer?: THREE.WebGLRenderer
 ): THREE.Mesh {
-  const moonGeo = new THREE.SphereGeometry(moonData.radius, 64, 64); // Increased segments for displacement
+  const moonGeo = new THREE.SphereGeometry(moonData.radius, 64, 64);
 
-  let moonMat: THREE.Material;
+  const stdMat = new THREE.MeshStandardMaterial({ color: moonData.color || 0xaaaaaa });
+  patchMaterialForOrigin(stdMat);
 
-  // Check if this is Earth's Moon for iTowns LOD Rendering
-  if (moonData.name === 'Moon' && renderer) {
-    console.log('--- Creating Moon with iTowns GlobeView ---');
-
-    // Initialize MoonGlobe with iTowns
-    console.log('🌑 [DEBUG] Instantiating MoonGlobe for:', moonData.name);
-    try {
-      moonGlobe = new MoonGlobe({
-        renderer: renderer,
-        radius: moonData.radius,
-        textureManager: textureManager,
-        scene: scene,
-      });
-      console.log('🌑 [DEBUG] MoonGlobe Instantiated:', !!moonGlobe);
-    } catch (e) {
-      console.error('🌑 [DEBUG] MoonGlobe Instantiation FAILED:', e);
-    }
-
-    // Get the mesh group from MoonGlobe
-    if (!moonGlobe) {
-      console.error('🌑 [CRITICAL] MoonGlobe is null after instantiation!');
-      // Fallback or throw?
-      // Just return a dummy to prevent crash
-      return new THREE.Mesh();
-    }
-    const meshGroup = moonGlobe.getGroup();
-
-    // Apply axial tilt to the group
-    if (moonData.axialTilt !== undefined) {
-      meshGroup.rotation.z = (moonData.axialTilt * Math.PI) / 180;
-    }
-
-    // Create container mesh (for compatibility with existing code structure)
-    const containerMesh = new THREE.Mesh(
-      new THREE.BoxGeometry(0.1, 0.1, 0.1),
-      new THREE.MeshBasicMaterial({ visible: false })
-    );
-    containerMesh.name = 'MoonContainer';
-    containerMesh.add(meshGroup);
-
-    containerMesh.castShadow = true;
-    containerMesh.receiveShadow = true;
-    containerMesh.frustumCulled = false; // Important: children are larger/dynamic
-    containerMesh.userData.isMoon = true;
-    containerMesh.userData.moonGlobe = moonGlobe;
-    containerMesh.scale.setScalar(config.planetScale);
-
-    return containerMesh;
-  } else if (moonData.name === 'Moon' && !renderer) {
-    // Fallback: Earth's Moon without renderer (shouldn't happen in normal flow)
-    console.warn('Moon creation without renderer - using simple sphere fallback');
-    const stdMat = new THREE.MeshStandardMaterial({ color: moonData.color || 0xaaaaaa });
-    patchMaterialForOrigin(stdMat);
+  if (moonData.texture) {
+    textureManager.loadTexture(moonData.texture, stdMat, moonData.name, true, moonData.category);
+  } else if (moonData.name === 'Moon') {
     textureManager.loadTexture(
       `${import.meta.env.BASE_URL}assets/textures/moon.jpg`,
       stdMat,
@@ -281,18 +229,9 @@ function createMoonMesh(
       true,
       moonData.category
     );
-    moonMat = stdMat;
-  } else {
-    // Standard Moon (not Earth's Moon)
-    const stdMat = new THREE.MeshStandardMaterial({ color: moonData.color });
-    patchMaterialForOrigin(stdMat);
-    if (moonData.texture) {
-      textureManager.loadTexture(moonData.texture, stdMat, moonData.name, true, moonData.category);
-    }
-    moonMat = stdMat;
   }
 
-  const moonMesh = new THREE.Mesh(moonGeo, moonMat);
+  const moonMesh = new THREE.Mesh(moonGeo, stdMat);
   moonMesh.castShadow = true;
   moonMesh.receiveShadow = true;
   moonMesh.userData.isMoon = true; // Tag for visibility logic
@@ -305,11 +244,15 @@ function createMoonMesh(
     moonMesh.rotation.z = tiltRadians;
   }
 
-  // Set layer based on parent planet (Earth's moon needs Layer 1)
-  // We don't have parent info here directly, but we can check name or pass it.
-  // Actually, createMoons is called with planetData.
-  // But this helper function doesn't know.
-  // Let's handle it in createMoons loop.
+  // Mount hybrid S2 3D Tiles LOD globe for Earth's Moon (activates lazily on close approach)
+  if (moonData.name === 'Moon' && renderer) {
+    moonMesh.userData.s2Globe = new S2BodyGlobe({
+      planetId: 'moon',
+      parentMesh: moonMesh,
+      bodyRadius: moonData.radius,
+      renderer,
+    });
+  }
 
   return moonMesh;
 }
@@ -922,22 +865,8 @@ export function createMoons(
 export function updateMoonPositions(
   planet: PlanetWrapper,
   allPlanets: PlanetWrapper[],
-  camera: THREE.Camera | null = null
+  _camera: THREE.Camera | null = null
 ): void {
-  // Update iTowns MoonGlobe LOD
-  // Debug log every 1000 calls to avoid spam, or finding a specific condition
-  if (planet.data.name === 'Earth' && Math.random() < 0.005) {
-    console.log('🌑 [DEBUG] updateMoonPositions - Earth. Globe:', !!moonGlobe, 'Camera:', !!camera);
-  }
-
-  if (moonGlobe && camera) {
-    moonGlobe.update(camera);
-  } else if (planet.data.name === 'Earth' && (!moonGlobe || !camera)) {
-    // Periodic warning if missing
-    if (Math.random() < 0.01)
-      console.warn('🌑 [DEBUG] MoonGlobe Update SKIPPED. Globe:', !!moonGlobe, 'Camera:', !!camera);
-  }
-
   if (!planet.moons) return;
 
   // Calculate compound scale: slider value (0.002-5.0) × artistic factor (500x)
@@ -1172,49 +1101,4 @@ export function updateMoonPositions(
  */
 export function updateAllMoonOrbitGradients(_planets: PlanetWrapper[]): void {
   // We don't manually update gradients anymore.
-}
-
-/**
- * Updates lighting uniforms for Moon LOD materials.
- * Must be called AFTER controls.update() so that universeGroup has been positioned.
- * @param {Array} planets - Array of planet wrappers
- * @param {THREE.Mesh} sun - The Sun mesh
- */
-export function updateMoonLighting(planets: PlanetWrapper[], sun: THREE.Mesh): void {
-  // Ensure the UniverseGroup (parent) has updated its MatrixWorld after controls.update()
-  if (sun.parent) {
-    sun.parent.updateMatrixWorld(true);
-  }
-
-  const sunWorldPos = new THREE.Vector3();
-  sun.getWorldPosition(sunWorldPos);
-
-  planets.forEach((p) => {
-    if (p.moons) {
-      p.moons.forEach((m) => {
-        // Check if this is a Moon with our iTowns MoonGlobe
-        const globe = m.mesh.userData.moonGlobe;
-        if (globe) {
-          const moonWorldPos = new THREE.Vector3();
-          m.mesh.getWorldPosition(moonWorldPos);
-
-          // Direction from Moon to Sun
-          const direction = new THREE.Vector3().subVectors(sunWorldPos, moonWorldPos).normalize();
-          globe.setSunDirection(direction);
-        }
-      });
-    }
-  });
-}
-
-/**
- * Updates the MoonGlobe LOD renderer steps (Tiles set processing).
- * Must be called every frame with the active camera.
- * @param camera - The active camera
- */
-export function updateMoons(camera: THREE.Camera): void {
-  // Update the single moonGlobe instance if it exists
-  if (moonGlobe) {
-    moonGlobe.update(camera);
-  }
 }

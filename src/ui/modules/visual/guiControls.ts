@@ -28,6 +28,7 @@ export function setupVisualFolder(
   const visualFolder = gui.addFolder('Visual');
 
   visualFolder.add(config, 'showFPS').name('FPS Counter');
+  visualFolder.add(config, 'enableS2Terrain').name('HD Surface Tiles (S2)');
 
   // Ambient Light Slider
   if (ambientLight) {

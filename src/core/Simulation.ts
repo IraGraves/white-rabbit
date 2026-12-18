@@ -41,12 +41,8 @@ import {
   createSunMagneticField,
   createSunMagneticFieldBasic,
 } from '../systems/magneticFields';
-import {
-  resizeMoons,
-  updateAllMoonOrbitGradients,
-  updateMoonLighting,
-  updateMoons,
-} from '../systems/moons';
+import { resizeMoons, updateAllMoonOrbitGradients } from '../systems/moons';
+import { updateAllS2Globes } from '../systems/lod/S2BodyGlobe';
 import { musicSystem } from '../systems/music';
 import { resizeHeliocentricOrbits, updateAllOrbitGradients } from '../systems/orbits';
 import { createRabbit } from '../systems/rabbit';
@@ -491,12 +487,9 @@ export class Simulation {
     }
     // VirtualCameraControls handles camera-at-origin internally by moving universeGroup
 
-    // Update Moon Lighting (AFTER controls update to get correct world space Sun position)
-    if (this.sun && this.planets.length > 0) {
-      updateMoonLighting(this.planets, this.sun);
-      if (this.camera) {
-        updateMoons(this.camera);
-      }
+    // Update S2 3D Tiles Globes (Moon & Mars) AFTER controls & focus update so world transforms and Sun vector are final
+    if (this.sun && this.camera) {
+      updateAllS2Globes(this.camera, this.sun, this.ambientLight);
     }
 
     // Update Mission Trajectories (re-calculate if coordinate system changed)

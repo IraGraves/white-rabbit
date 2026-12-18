@@ -12,6 +12,7 @@
 import * as THREE from 'three';
 import { config } from '../config';
 import { textureManager } from '../managers/TextureManager';
+import { getS2GlobeForMesh } from '../systems/lod/S2BodyGlobe';
 import type {
   CelestialBodyData,
   FocusableObject,
@@ -200,10 +201,9 @@ export function updateFocusMode(camera: THREE.Camera, controls: OriginAwareContr
       currentObjectPosition = getObjectVirtualPosition(focusedObject.mesh, controls);
     }
 
-    // DYNAMIC ZOOM SENSITIVITY
-    // Adjust zoom speed based on proximity to surface for finer control
-    if (controls.scaleFactor !== undefined && focusedObject.type !== 'probe') {
-      // Probes are handled separately
+    // DYNAMIC ZOOM SENSITIVITY & SURFACE APPROACH TUNING
+    // Adjust zoom speed, rotation speed, minDistance, and near-plane smoothly near planetary surfaces
+    if (focusedObject.type !== 'probe') {
       const data = focusedObject.data as Partial<CelestialBodyData>;
       const radius = data.radius || 5;
       let currentScale = 1;
@@ -212,9 +212,8 @@ export function updateFocusMode(camera: THREE.Camera, controls: OriginAwareContr
         currentScale = config.planetScale;
 
       const visualRadius = radius * currentScale;
+      const hasS2Globe = !!getS2GlobeForMesh(focusedObject.mesh);
 
-      // Calculate current distance from camera to center of object (target)
-      // roughly, since target is at center.
       let dist = 0;
       if (controls.getVirtualPosition && controls.getVirtualTarget) {
         dist = controls.getVirtualPosition().distanceTo(controls.getVirtualTarget());
@@ -222,13 +221,39 @@ export function updateFocusMode(camera: THREE.Camera, controls: OriginAwareContr
         dist = camera.position.distanceTo(controls.target);
       }
 
-      // Thresholds
-      if (dist < visualRadius * 2.0) {
-        controls.scaleFactor = 1.01; // Ultra fine
-      } else if (dist < visualRadius * 5.0) {
-        controls.scaleFactor = 1.05; // Medium
-      } else {
-        controls.scaleFactor = 1.1; // Standard
+      // Keep minDistance synced with dynamic planetScale; allow close surface descent for S2 terrain bodies
+      if (controls.minDistance !== undefined) {
+        controls.minDistance = visualRadius * (hasS2Globe && config.enableS2Terrain ? 1.007 : 1.05);
+      }
+
+      if (controls.scaleFactor !== undefined) {
+        if (dist < visualRadius * 2.0) {
+          const altRatio = Math.max(0.0005, (dist - visualRadius) / Math.max(visualRadius, 1e-12));
+          controls.scaleFactor = 1.0 + Math.min(0.05, Math.max(0.002, altRatio * 0.12));
+        } else if (dist < visualRadius * 5.0) {
+          controls.scaleFactor = 1.05; // Medium
+        } else {
+          controls.scaleFactor = 1.1; // Standard
+        }
+      }
+
+      // Smoothly slow orbit rotation when skimming close to surface relief
+      if (controls.rotateSpeed !== undefined) {
+        const altRatio = Math.max(0.001, (dist - visualRadius) / Math.max(visualRadius, 1e-12));
+        controls.rotateSpeed = altRatio < 0.35 ? Math.max(0.02, 0.5 * (altRatio / 0.35)) : 0.5;
+      }
+
+      // Tighten near-plane dynamically on very close approaches (prevents clipping at 1x real scale)
+      if (camera instanceof THREE.PerspectiveCamera) {
+        const altitude = Math.max(0, dist - visualRadius);
+        const targetNear =
+          altitude > 0 && altitude < 1e-5
+            ? Math.max(1e-10, altitude * 0.1)
+            : 1e-7;
+        if (Math.abs(camera.near - targetNear) > targetNear * 0.15) {
+          camera.near = targetNear;
+          camera.updateProjectionMatrix();
+        }
       }
     }
 
@@ -418,8 +443,9 @@ export function focusOnObject(
     if (targetObject.type === 'probe') {
       controls.minDistance = 1e-5; // Allow very close approach for probes
     } else {
-      // 1.05x radius (5% altitude buffer)
-      controls.minDistance = visualRadius * 1.05;
+      const hasS2Globe = !!getS2GlobeForMesh(targetObject.mesh);
+      // 1.007x for S2 high-res terrain (~12km Moon / ~24km Mars, safely above highest peaks), 1.05x otherwise
+      controls.minDistance = visualRadius * (hasS2Globe && config.enableS2Terrain ? 1.007 : 1.05);
     }
   }
 
@@ -518,6 +544,13 @@ export function exitFocusMode(
   }
   if (controls.minDistance !== undefined) {
     controls.minDistance = 0;
+  }
+  const camerasToReset = [controls.object, (controls as { _realCamera?: THREE.Camera })._realCamera];
+  for (const cam of camerasToReset) {
+    if (cam instanceof THREE.PerspectiveCamera && cam.near !== 1e-7) {
+      cam.near = 1e-7;
+      cam.updateProjectionMatrix();
+    }
   }
 
   if (!suppressFeedback) {

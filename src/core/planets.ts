@@ -28,6 +28,7 @@ import { patchMaterialForOrigin } from '../materials/MaterialFactory';
 import { createSunMaterial } from '../materials/SunMaterial';
 import { calculateKeplerianPosition } from '../physics/orbits';
 import { createMoons, updateMoonPositions } from '../systems/moons';
+import { S2BodyGlobe } from '../systems/lod/S2BodyGlobe';
 import { createOrbitLine } from '../systems/orbits';
 import { createRing } from '../systems/rings';
 import type { CelestialBodyData, MoonWrapper, PlanetWrapper } from '../types';
@@ -147,6 +148,16 @@ export function createPlanets(
 
     // Apply initial scale
     mesh.scale.setScalar(config.planetScale);
+
+    // Mount hybrid S2 3D Tiles LOD globe for Mars (activates lazily on close approach)
+    if (data.name === 'Mars' && renderer) {
+      mesh.userData.s2Globe = new S2BodyGlobe({
+        planetId: 'mars',
+        parentMesh: mesh,
+        bodyRadius: radius,
+        renderer,
+      });
+    }
 
     // Apply axial tilt if specified
     if (data.axialTilt != null) {

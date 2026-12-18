@@ -297,6 +297,7 @@ export interface Config {
   showMajorMoons: boolean;
   showSmallMoons: boolean;
   showDwarfPlanets: boolean;
+  enableS2Terrain: boolean;
   showFPS: boolean;
   showMissions: MissionVisibility;
   date: Date;
