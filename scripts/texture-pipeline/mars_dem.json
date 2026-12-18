@@ -1,5 +1,5 @@
 {
-  "pre_input_file": "E:\\Mars_DEM\\Mars_HRSC_MOLA_BlendDEM_Global_200mp_v2.tif",
+  "pre_input_file": "E:\\Mars_DEM\\mars_dem_200m.vrt",
   "pre_input_north": "",
   "pre_input_south": "",
   "pre_output_prefix": "E:\\Mars_DEM\\dem_s2\\mars_dem",

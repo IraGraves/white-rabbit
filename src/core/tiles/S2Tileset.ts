@@ -73,6 +73,12 @@ export class S2Tileset {
     unloadThreshold: 2,
   };
 
+  // Planetary ellipsoid radii in GLTF Y-up scene frame: (Rx_eq, Rz_polar, Ry_eq)
+  // Populated dynamically from tileset.json asset.extras.ellipsoidRadii (defaults to Moon).
+  public ellipsoidRadii: THREE.Vector3 = new THREE.Vector3(1738140, 1735970, 1738140);
+  public meanRadius: number = 1737400;
+  public onLoaded?: (tileset: S2Tileset) => void;
+
   public performance = {
     maxActiveDownloads: 6,
     maxCacheSize: 400,
@@ -120,8 +126,11 @@ export class S2Tileset {
           const source = json.images?.[textureDef.source];
           if (!source) return null;
 
-          // Check if this is our custom heightmap format
-          if (source.mimeType === 'image/x-s2-heightmap') {
+          // Check if this is our custom heightmap format (raw or deflate-compressed)
+          if (
+            source.mimeType === 'image/x-s2-heightmap' ||
+            source.mimeType === 'image/x-s2-heightmap-deflate'
+          ) {
             // Return a 1x1 dummy texture - the actual heightmap is loaded
             // separately in S2Tile.handleLoadedGltf via buffer access
             const dummyTexture = new THREE.DataTexture(
@@ -147,6 +156,16 @@ export class S2Tileset {
     try {
       const response = await fetch(`${this.baseUrl}/tileset.json`);
       const json = await response.json();
+
+      // Read planetary ellipsoid radii from tileset.json (ECEF [Rx, Ry, Rz] -> GLTF Y-up [Rx, Rz, Ry])
+      const rawRadii = json.asset?.extras?.ellipsoidRadii;
+      if (Array.isArray(rawRadii) && rawRadii.length === 3) {
+        const [rx, ry, rz] = rawRadii.map(Number);
+        if (rx > 1000 && ry > 1000 && rz > 1000) {
+          this.ellipsoidRadii.set(rx, rz, ry);
+          this.meanRadius = (rx + ry + rz) / 3.0;
+        }
+      }
 
       // Check for proprietary format in extras
       if (json.asset?.extras?.tileFormat === 'proprietary_heightmap') {
@@ -202,6 +221,7 @@ export class S2Tileset {
 
       // Sort roots by face index just to be deterministic
       this.rootTiles.sort((a, b) => a.face - b.face);
+      this.onLoaded?.(this);
     } catch (e) {
       console.error('Failed to load tileset.json', e);
       // Fallback to hardcoded if JSON load fails?
@@ -321,10 +341,10 @@ export class S2Tileset {
     for (let i = 0; i < 6; i++) {
       const rootTile = new S2Tile(this, null, i, 0, 0, 0, rootErr);
       // Manually calculate OccPoint as before (copied logic)
-      const R_moon = 1737400;
+      const R_body = this.meanRadius;
       const maxH = 11000;
       const cosTheta = 1.0 / Math.sqrt(3.0);
-      const vDist = (R_moon + maxH) / cosTheta;
+      const vDist = (R_body + maxH) / cosTheta;
       // Note: rootTile.obb uses S2Geometry values which are swizzled.
       // So this calculation is compatible with Scene Coordinates.
       if (rootTile.obb) {
@@ -840,7 +860,7 @@ export class S2Tileset {
   }
 
   public getTileStatus(tile: S2Tile) {
-    const R = 1737400.0;
+    const R = this.meanRadius;
     const distCamSq = this.camera.position.lengthSq();
     const distCam = Math.sqrt(distCamSq);
     const distOcc = tile.occPoint ? tile.occPoint.length() : 0;
@@ -895,7 +915,7 @@ export class S2Tileset {
   private isHorizonOccluded(tile: S2Tile): boolean {
     if (!this.debug.enableHorizonCulling) return false;
     if (!tile.occPoint || !tile.useHorizonCulling) return false;
-    const R = 1737400.0;
+    const R = this.meanRadius;
 
     // Use world position in case camera is nested
     const camPos = new THREE.Vector3();
@@ -1078,7 +1098,7 @@ export class S2Tileset {
       const tileParams = uniforms.uTileParams.value as THREE.Vector4;
       const minHeight = uniforms.uMinHeight?.value ?? 0;
       const maxHeight = uniforms.uMaxHeight?.value ?? 10000;
-      const radii = uniforms.uRadii?.value ?? new THREE.Vector3(1738140, 1735970, 1738140);
+      const radii = uniforms.uRadii?.value ?? this.ellipsoidRadii;
 
       const face = Math.floor(tileParams.x);
       const zoom = tileParams.y;

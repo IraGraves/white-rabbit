@@ -4,6 +4,7 @@ Generates 3D Tiles for planetary bodies from DEM and imagery data.
 """
 
 import os
+import json
 import time
 import math
 import shutil
@@ -75,7 +76,6 @@ def main():
     
     # 2. Extra Textures (JSON)
     if args.extra_textures:
-        import json
         try:
             extras = json.loads(args.extra_textures)
             if isinstance(extras, list):

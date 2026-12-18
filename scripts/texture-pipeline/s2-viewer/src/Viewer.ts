@@ -87,6 +87,16 @@ export class Viewer {
     // Initialize Tileset
     // Pointing to the generator output directly
     this.s2Tileset = new S2Tileset(this.scene, this.camera, baseUrl, this.renderer);
+    this.s2Tileset.onLoaded = (ts) => {
+      const scale = ts.meanRadius / 1737400;
+      this.refSphere.scale.setScalar(scale);
+      if (Math.abs(scale - 1.0) > 0.05) {
+        const targetDist = ts.meanRadius * 2.88;
+        this.camera.position.setLength(targetDist);
+        this.adaptiveScalingAltitude = ts.meanRadius * 1.15;
+        this.controls.update();
+      }
+    };
 
     // UI
     this.interface = new Interface(this.s2Tileset, this);
@@ -141,7 +151,7 @@ export class Viewer {
 
       // Adaptive Zoom Sensitivity
       const dist = this.camera.position.length();
-      const R = 1737400; // Moon Radius
+      const R = this.s2Tileset.meanRadius;
 
       // Dynamic Height Awareness
       let safetyBuffer = 100; // 100m default

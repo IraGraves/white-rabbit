@@ -51,6 +51,8 @@ def init_worker(dem_path, texture_defs, shm_info=None, dem_prefix=None, max_zoom
     global proc_ds_dem_faces, proc_ds_dem_overviews, proc_dem_core_w, proc_textures_data
     global proc_max_zoom, proc_debug
     gdal.UseExceptions()
+    # Cap per-worker GDAL block cache to 128 MB so 32 parallel workers never exceed ~4 GB total
+    gdal.SetCacheMax(128 * 1024 * 1024)
 
     proc_max_zoom = max_zoom
     proc_debug = debug

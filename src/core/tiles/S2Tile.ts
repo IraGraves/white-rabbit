@@ -79,8 +79,8 @@ export class S2Tile {
     this.minHeight = minH;
 
     // Calculate Bounds
-    // Synchronize with material radii (Moon Ellipsoid)
-    const planetRadii = new THREE.Vector3(1738140, 1735970, 1738140);
+    // Synchronize with tileset planetary ellipsoid radii
+    const planetRadii = this.tileset.ellipsoidRadii;
     this.boundingBox = S2Geometry.getTileBounds(face, x, y, zoom, minH, maxH, planetRadii);
     this.obb = S2Geometry.getTileOBB(face, x, y, zoom, minH, maxH, planetRadii);
 
@@ -96,7 +96,6 @@ export class S2Tile {
       this.isFallbackOccPoint = false;
     } else {
       // Fallback: Use center of OBB projected to Surface Radius + MaxHeight
-      const planetRadii = new THREE.Vector3(1738140, 1735970, 1738140);
       const safeHeight = Math.max(0, this.maxHeight);
       /* console.warn(
         `[${this.id}] Missing OccPoint! Using Fallback (Surface + MaxHeight=${safeHeight}).`
@@ -140,7 +139,7 @@ export class S2Tile {
         const myMeta = this.subtreeParser.getTileMetadata(0);
         if (myMeta) {
           if (myMeta.minHeight !== undefined) {
-            const radii = new THREE.Vector3(1738140, 1735970, 1738140); // Moon Ellipsoid (synchronized)
+            const radii = this.tileset.ellipsoidRadii;
             const hMin = myMeta.minHeight;
             const hMax = myMeta.maxHeight;
 
@@ -376,7 +375,7 @@ export class S2Tile {
     if (maxH !== undefined) this.maxHeight = maxH;
 
     // Update Bounds based on new heights
-    const planetRadii = new THREE.Vector3(1738140, 1735970, 1738140);
+    const planetRadii = this.tileset.ellipsoidRadii;
     this.boundingBox = S2Geometry.getTileBounds(
       this.face,
       this.x,
@@ -413,13 +412,6 @@ export class S2Tile {
     // Refresh fallback occPoint if heights changed significantly and we are still in fallback mode
     if (this.isFallbackOccPoint) {
       const dir = this.obb.center.clone().normalize();
-      const planetRadii = new THREE.Vector3(1738140, 1735970, 1738140);
-      // Use mean of Eq and Polar for a "safe" spherical distance, or just dir length?
-      // Actually obb.center is already ellipsoidal!
-      // So just use its direction and add the local maxHeight?
-      // No, dir.multiplyScalar(R + h) is for a sphere.
-      // For ellipsoid, it's (R(dir) + h).
-      // The easiest way is to use the ellipsoid radii:
       const surfacePoint = dir.clone().multiply(planetRadii);
       this.occPoint = surfacePoint.addScaledVector(dir, Math.max(0, this.maxHeight));
     }
@@ -598,7 +590,7 @@ export class S2Tile {
         console.groupEnd();
       }
 
-      // Pass 1: Look for exact 'albedo'
+      // Pass 1: Look for exact 'albedo' (separate pan-sharpening detail layer)
       for (let i = 0; i < allTex.length; i++) {
         const name = (allTex[i].name || '').toLowerCase();
         if (name === 'albedo') {
@@ -607,19 +599,9 @@ export class S2Tile {
         }
       }
 
-      // Pass 2: Fallback to 'color' if albedo not found
-      if (albedoIndex === -1) {
-        for (let i = 0; i < allTex.length; i++) {
-          const name = (allTex[i].name || '').toLowerCase();
-          if (name === 'color') {
-            albedoIndex = i;
-            break;
-          }
-        }
-      }
-
-      // 2. Fallback: Strategy for Unnamed Textures
-      // We expect: Index 0 = Color, Index 1 = Albedo (if present)
+      // Pass 2: Fallback for unnamed multi-texture GLBs (Index 0 = Color, Index 1 = Albedo).
+      // For single-texture planets (e.g. Mars with full-res RGB color only), leave albedoMap null
+      // so colorMap stays in SRGBColorSpace and is not self-pan-sharpened.
       if (albedoIndex === -1 && allTex.length > 0) {
         const candidates: number[] = [];
 
@@ -643,26 +625,12 @@ export class S2Tile {
         }
 
         if (candidates.length >= 2) {
-          // If we have at least 2 standard textures, assume [0]=Color, [1]=Albedo
           albedoIndex = candidates[1];
-          if (this.zoom === 0 || this.zoom === 1) {
+          if (this.tileset.debug.consoleOutput && (this.zoom === 0 || this.zoom === 1)) {
             console.log(
-              `[S2Tile] Albedo name match failed. Using Candidate 1 (Index ${albedoIndex}) from candidates [${candidates.join(',')}]`
+              `[S2Tile] Using Candidate 1 (Index ${albedoIndex}) as Albedo from candidates [${candidates.join(',')}]`
             );
           }
-        } else if (candidates.length === 1) {
-          // Only 1 standard texture, treat as Albedo (and Color)
-          albedoIndex = candidates[0];
-          if (this.zoom === 0 || this.zoom === 1) {
-            console.log(
-              `[S2Tile] Albedo name match failed. Only 1 candidate found. Using Index ${albedoIndex}.`
-            );
-          }
-        } else {
-          if (this.zoom === 0)
-            console.warn(
-              '[S2Tile] No candidate texture found for Albedo (all rejected as Heightmaps).'
-            );
         }
       }
 
@@ -766,7 +734,7 @@ export class S2Tile {
         // spherePos.y is Z_eq (from North Pole). uRadii.y should be R_polar.
         // spherePos.z is -Y_eq. uRadii.z should be R_eq.
         // Radii Vector: (1738140, 1735970, 1738140)
-        uRadii: { value: new THREE.Vector3(1738140, 1735970, 1738140) }, // Fixed Swizzle
+        uRadii: { value: this.tileset.ellipsoidRadii.clone() },
         uTileParams: { value: new THREE.Vector4(this.face, this.zoom, this.x, this.y) },
       });
 

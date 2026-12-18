@@ -178,58 +178,69 @@ def run_hips_mode(args):
     def process_tile(coord):
         x, y = coord
         try:
-            # Geometry Calculation
+            import json
+            from PIL import Image
+            import numpy as np
+
+            # Geometry Calculation: True Plate Carree (CRVAL1=0, CRVAL2=0) spanning [-180..180] x [-90..90]
             step_x = full_width_deg / args.tiles_x
             step_y = full_height_deg / args.tiles_y
-            
-            lon_start = x * step_x
+
+            lon_start = -180.0 + x * step_x
             lat_top = 90.0 - (y * step_y)
-            
-            # Dynamic Size Calculation (Legacy Mode)
+            lat_bottom = lat_top - step_y
+
             if args.full_width and args.full_height:
                 tile_w_px = args.full_width // args.tiles_x
                 tile_h_px = args.full_height // args.tiles_y
-                
-                # Handle remainder for last column/row
                 if x == args.tiles_x - 1:
                     tile_w_px = args.full_width - (tile_w_px * x)
                 if y == args.tiles_y - 1:
                     tile_h_px = args.full_height - (tile_h_px * y)
             else:
                 tile_w_px = args.width
-                tile_h_px = args.height # Fixed size request
-            
-            fov = step_x # Approx
-            
-            lon_center = lon_start + (step_x / 2.0)
-            lat_center = lat_top - (step_y / 2.0)
-            
-            params = {
-                'hips': args.hips_id, 'width': tile_w_px, 'height': tile_h_px, 
-                'projection': 'CAR', 'fov': fov, 'ra': lon_center, 'dec': lat_center, 
-                'format': 'fits'
-            }
-            
-            tqdm.write(f"[{x},{y}] Requesting... (Wait for server)")
-            # print(f"[{x},{y}] Downloading...")
-            response = session.get(args.hips_url, params=params, timeout=args.timeout)
-            response.raise_for_status()
-            
-            with fits.open(BytesIO(response.content)) as hdul:
-                data = hdul[0].data
-            
-            # Normalize shape
-            if len(data.shape) == 2:
-                data = data.reshape(1, data.shape[0], data.shape[1])
-                
-            # Geometry for GeoTIFF
+                tile_h_px = args.height
+
             res_x = step_x / tile_w_px
             res_y = step_y / tile_h_px
-            
+
+            wcs = {
+                "NAXIS": 2,
+                "NAXIS1": tile_w_px,
+                "NAXIS2": tile_h_px,
+                "CTYPE1": "RA---CAR",
+                "CTYPE2": "DEC--CAR",
+                "CRVAL1": 0.0,
+                "CRVAL2": 0.0,
+                "CRPIX1": 0.5 - (lon_start / res_x),
+                "CRPIX2": 0.5 - (lat_bottom / res_y),
+                "CDELT1": res_x,
+                "CDELT2": res_y,
+            }
+            params = {
+                "hips": args.hips_id,
+                "wcs": json.dumps(wcs),
+                "format": "fits",
+            }
+
+            tqdm.write(f"[{x},{y}] Requesting... (Wait for server)")
+            response = session.get(args.hips_url, params=params, timeout=args.timeout)
+            response.raise_for_status()
+
+            with fits.open(BytesIO(response.content)) as hdul:
+                data = hdul[0].data
+
+            if len(data.shape) == 2:
+                data = data.reshape(1, data.shape[0], data.shape[1])
+            # FITS rows run South->North; flip vertically for North-up GeoTIFF and keep RGB bands if RGBA
+            if data.shape[0] == 4:
+                data = data[:3]
+            data = data[:, ::-1, :].copy()
+
             filename = os.path.join(args.output, f"{args.prefix}_X{x}_Y{y}.tif")
             save_geotiff(filename, data, tile_h_px, tile_w_px, data.shape[0], lon_start, lat_top, res_x, res_y)
             return None
-            
+
         except Exception as e:
             return f"Error X{x}Y{y}: {e}"
 

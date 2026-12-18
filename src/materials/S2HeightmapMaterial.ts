@@ -353,8 +353,12 @@ export class S2HeightmapMaterial extends THREE.ShaderMaterial {
           }
 
           // 2. COLOR & ALBEDO PAN-SHARPENING (+ OPTIONAL ALBEDO MICRO-BUMP)
+          // When a dedicated high-res albedo layer exists (e.g. Moon 8k color + 100m albedo),
+          // apply full color smoothing to remove low-res color blocks; when color itself is the
+          // primary high-res surface map (e.g. Mars 512px Tianwen-1), keep smoothing gentle so detail stays crisp.
           vec2 colorUv = texUv * uColorUvTransform.x + uColorUvTransform.y;
-          vec4 texColor = sampleColorSmooth(uColorMap, colorUv, uColorMapSize, uColorSmoothness);
+          float effSmooth = uHasAlbedo ? uColorSmoothness : min(uColorSmoothness * 0.25, 0.75);
+          vec4 texColor = sampleColorSmooth(uColorMap, colorUv, uColorMapSize, effSmooth);
           vec3 finalColor = texColor.rgb;
 
           if (uHasAlbedo) {
