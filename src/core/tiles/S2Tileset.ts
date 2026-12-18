@@ -1833,7 +1833,7 @@ export class S2Tileset {
         `  MinH: ${tile.minHeight.toFixed(2)}, MaxH: ${tile.maxHeight.toFixed(2)}, Range: ${(tile.maxHeight - tile.minHeight).toFixed(2)}`
       );
 
-      const img = map.image;
+      const img = map.image as HTMLImageElement | HTMLCanvasElement | ImageBitmap;
       canvas.width = img.width;
       canvas.height = img.height;
       ctx.drawImage(img, 0, 0);

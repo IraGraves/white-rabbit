@@ -5,7 +5,7 @@ export default function textureManifestPlugin() {
   return {
     name: 'texture-manifest',
     buildStart() {
-      const publicDir = path.resolve(__dirname, 'public');
+      const publicDir = path.resolve(import.meta.dirname, 'public');
       const texturesDir = path.join(publicDir, 'assets', 'textures');
       const outputFile = path.join(publicDir, 'assets', 'textures.json');
 

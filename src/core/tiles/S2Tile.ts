@@ -1085,7 +1085,7 @@ export class S2Tile {
       return;
     }
     if (albedoMap && this.tileset.debug.consoleOutput && (this.zoom === 0 || this.zoom === 1)) {
-      const img = albedoMap?.image;
+      const img = albedoMap?.image as { width?: number; height?: number; src?: string } | undefined;
       console.log(`[S2Tile] Loaded ALBEDO (Index ${albedoIndex}) for ${this.id}`, {
         valid: !!albedoMap,
         image: img ? { width: img.width, height: img.height, src: typeof img.src } : 'MISSING',

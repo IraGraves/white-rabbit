@@ -1,5 +1,5 @@
 import { defineConfig } from 'vite';
-import textureManifestPlugin from './vite.plugin.texture-manifest';
+import textureManifestPlugin from './vite.plugin.texture-manifest.js';
 
 export default defineConfig({
   base: '/',
