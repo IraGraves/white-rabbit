@@ -7,7 +7,8 @@ export interface ISchedulable {
 
 export class RequestScheduler {
   private queue: Map<string, { tile: ISchedulable; priority: number }> = new Map();
-  private activeRequests: Map<string, { token: number; tile: ISchedulable }> = new Map();
+  private activeRequests: Map<string, { token: number; tile: ISchedulable; isGuard: boolean }> =
+    new Map();
   private wantedThisFrame: Set<string> = new Set();
   private nextToken: number = 0;
   public maxActiveRequests: number = 16;
@@ -88,8 +89,9 @@ export class RequestScheduler {
   }
 
   private process() {
-    // If slots available
-    while (this.activeRequests.size < this.maxActiveRequests && this.queue.size > 0) {
+    // Allow up to 4 express overflow slots for urgent coarse bridge tiles (L0/L2/L4, priority >= 3M)
+    // so an edge bridge tile never stalls behind 20 in-flight L6 leaf downloads.
+    while (this.queue.size > 0) {
       // Find highest priority
       // Priority = SSE (Higher is better/more urgent)
       let bestId: string | null = null;
@@ -102,56 +104,79 @@ export class RequestScheduler {
         }
       }
 
-      if (bestId) {
-        const item = this.queue.get(bestId);
-        if (!item) {
-          this.queue.delete(bestId);
-          continue;
-        }
-
-        // CONCURRENCY CAP for low-priority (Guard Band) tiles
-        // Keep most slots free for high-priority on-screen tiles discovered next frame
-        if (item.priority <= 1.0) {
-          const guardCap = Math.max(2, Math.floor(this.maxActiveRequests / 4));
-          if (this.activeRequests.size >= guardCap) {
-            break;
-          }
-        }
-
+      if (!bestId) break;
+      const item = this.queue.get(bestId);
+      if (!item) {
         this.queue.delete(bestId);
-        const token = ++this.nextToken;
-        this.activeRequests.set(bestId, { token, tile: item.tile });
+        continue;
+      }
 
-        // Start Load
-        if (this.debugMode) {
-          console.log(
-            `[Scheduler] Dispatching ${bestId} (Queue: ${this.queue.size}, Active: ${this.activeRequests.size}, Priority: ${item.priority})`
-          );
-        }
-        item.tile
-          .loadContent()
-          .then(() => {
-            if (this.debugMode) console.log(`[Scheduler] Finished ${bestId}`);
-          })
-          .catch((err) => {
-            console.warn(`[Scheduler] Failed ${bestId}:`, err);
-          })
-          .finally(() => {
-            if (bestId && this.activeRequests.get(bestId)?.token === token) {
-              this.activeRequests.delete(bestId);
-            }
-            this.process(); // Trigger next
-          });
-      } else {
+      const isUrgentBridge = item.priority >= 3_000_000;
+      const effectiveLimit = isUrgentBridge ? this.maxActiveRequests + 4 : this.maxActiveRequests;
+      if (this.activeRequests.size >= effectiveLimit) {
         break;
       }
+
+      // CONCURRENCY CAP for low-priority (Guard Band) tiles:
+      // - While on-screen tiles are actively downloading, keep slots free for them.
+      // - Once on-screen tiles have settled, open up ~70% of workers so the surrounding
+      //   guard ring preloads rapidly before the user pans into it.
+      const isGuard = item.priority <= 1.0;
+      if (isGuard) {
+        let activeOnScreen = 0;
+        for (const active of this.activeRequests.values()) {
+          if (!active.isGuard) activeOnScreen++;
+        }
+        const guardCap =
+          activeOnScreen > 0
+            ? Math.max(4, Math.floor(this.maxActiveRequests / 3))
+            : Math.max(6, Math.floor(this.maxActiveRequests * 0.7));
+        if (this.activeRequests.size >= guardCap) {
+          break;
+        }
+      }
+
+      this.queue.delete(bestId);
+      const token = ++this.nextToken;
+      this.activeRequests.set(bestId, { token, tile: item.tile, isGuard });
+
+      // Start Load
+      if (this.debugMode) {
+        console.log(
+          `[Scheduler] Dispatching ${bestId} (Queue: ${this.queue.size}, Active: ${this.activeRequests.size}, Priority: ${item.priority})`
+        );
+      }
+      item.tile
+        .loadContent()
+        .then(() => {
+          if (this.debugMode) console.log(`[Scheduler] Finished ${bestId}`);
+        })
+        .catch((err) => {
+          console.warn(`[Scheduler] Failed ${bestId}:`, err);
+        })
+        .finally(() => {
+          if (bestId && this.activeRequests.get(bestId)?.token === token) {
+            this.activeRequests.delete(bestId);
+          }
+          this.process(); // Trigger next
+        });
     }
   }
 
   public get stats() {
+    let onScreenActive = 0;
+    for (const active of this.activeRequests.values()) {
+      if (!active.isGuard) onScreenActive++;
+    }
+    let onScreenQueued = 0;
+    for (const item of this.queue.values()) {
+      if (item.priority > 1.0) onScreenQueued++;
+    }
     return {
       queued: this.queue.size,
       active: this.activeRequests.size,
+      onScreenQueued,
+      onScreenActive,
     };
   }
 }

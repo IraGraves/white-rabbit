@@ -1,5 +1,5 @@
 import { Viewer } from './Viewer';
-import { getS2TilesetUrl, type S2PlanetId } from '../../../../src/config/tilesetUrls';
+import { getS2TilesetUrl } from '../../../../src/config/tilesetUrls';
 
 // Bootstrap the viewer
 const container = document.getElementById('container') as HTMLElement;
@@ -8,9 +8,7 @@ const params = new URLSearchParams(window.location.search);
 const planetParam = params.get('planet')?.toLowerCase();
 const url =
   params.get('url') ||
-  (planetParam === 'moon' || planetParam === 'mars'
-    ? getS2TilesetUrl(planetParam as S2PlanetId)
-    : undefined);
+  getS2TilesetUrl(planetParam === 'mars' ? 'mars' : 'moon');
 
 const viewer = new Viewer(container, url);
 

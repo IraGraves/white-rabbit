@@ -804,6 +804,9 @@ export class S2Tile {
       albedoMap.needsUpdate = true;
     }
 
+    // Eagerly upload decoded textures to VRAM immediately so group swaps never stall a frame
+    this.tileset.preUploadTextures(heightMap, colorMap, albedoMap);
+
     const encoding = 0;
     const texPadding = Number(parserExtras?.texturePadding ?? 0);
     const getTexSize = (tex: THREE.Texture | null, fallbackSize: number): number => {

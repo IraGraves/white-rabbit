@@ -231,20 +231,30 @@ export class S2HeightmapMaterial extends THREE.ShaderMaterial {
           for (int dy = -1; dy <= 1; dy++) {
             for (int dx = -1; dx <= 1; dx++) {
               vec2 off = vec2(float(dx), float(dy));
-              vec2 c = mod(i + off, 4096.0) + seed;
-              if (procHash21(c + vec2(19.3, 73.7)) > density) continue;
+              vec2 cell = mod(i + off, 4096.0);
+              vec2 c = cell + seed;
+
+              float clusterNoise = procValueNoise(cell * 0.125, 5.0);
+              float effDensity = density * (0.45 + 0.55 * smoothstep(-0.35, 0.55, clusterNoise));
+              if (procHash21(c + vec2(19.3, 73.7)) > effDensity) continue;
 
               vec2 rnd = procHash22(c);
-              vec2 center = off + vec2(0.2) + rnd * 0.6;
-              float r = 0.16 + 0.26 * procHash21(c + vec2(53.1, 91.7));
+              vec2 center = off + vec2(0.18) + rnd * 0.64;
+              float rRnd = procHash21(c + vec2(53.1, 91.7));
+              float r = 0.10 + 0.30 * (rRnd * rRnd);
+              float age = 0.42 + 0.58 * procHash21(c + vec2(131.7, 47.3));
 
-              float q = length(f - center) / r;
+              float ecc = 0.92 + 0.16 * procHash21(c + vec2(211.3, 17.9));
+              vec2 diff = f - center;
+              vec2 scaledDiff = vec2(diff.x * ecc, diff.y / ecc);
+              float q = length(scaledDiff) / r;
               if (q >= 1.65) continue;
 
-              float sizeScale = r / 0.35;
-              float bowl = (q < 1.0) ? -(1.0 - q * q) : 0.0;
-              float rimDelta = (q - 1.04) / 0.26;
-              float rim = 0.24 * exp(-rimDelta * rimDelta) * (1.0 - smoothstep(1.25, 1.65, q));
+              float sizeScale = (r / 0.32) * age;
+              float bowlBase = (q < 1.0) ? (1.0 - q * q) : 0.0;
+              float bowl = -(bowlBase * sqrt(bowlBase));
+              float rimDelta = (q - 1.06) / 0.28;
+              float rim = 0.18 * exp(-rimDelta * rimDelta) * (1.0 - smoothstep(1.22, 1.65, q));
               h += (bowl + rim) * depthMeters * sizeScale;
             }
           }
@@ -269,20 +279,43 @@ export class S2HeightmapMaterial extends THREE.ShaderMaterial {
           float localDistMeters,
           float strength
         ) {
-          if (strength <= 0.001 || localDistMeters >= 48000.0) return 0.0;
-          float fade = (1.0 - smoothstep(12000.0, 48000.0, localDistMeters)) * strength;
-          if (fade <= 0.0001) return 0.0;
+          if (strength <= 0.001 || localDistMeters >= 75000.0) return 0.0;
 
-          float fbm =
-            procValueNoise(procGridCoord(14.0, zoom, tx, ty, uvX, uvY), 11.0) * 4.5 +
-            procValueNoise(procGridCoord(16.0, zoom, tx, ty, uvX, uvY), 37.0) * 1.6 +
-            procValueNoise(procGridCoord(18.0, zoom, tx, ty, uvX, uvY), 71.0) * 0.45;
+          float total = 0.0;
 
-          float craters =
-            procCraterOctave(procGridCoord(15.0, zoom, tx, ty, uvX, uvY), 113.0, 5.5, 0.36) +
-            procCraterOctave(procGridCoord(17.0, zoom, tx, ty, uvX, uvY), 229.0, 1.6, 0.38);
+          float wBroad = (1.0 - smoothstep(16000.0, 75000.0, localDistMeters)) * strength;
+          if (wBroad > 0.0005) {
+            vec2 g14 = procGridCoord(14.0, zoom, tx, ty, uvX, uvY);
+            total += procValueNoise(g14, 11.0) * 2.4 * wBroad;
+            total += procCraterOctave(g14, 89.0, 4.5, 0.13) * wBroad;
+          }
 
-          return (fbm + craters) * fade;
+          float wMedCrater = (1.0 - smoothstep(8000.0, 38000.0, localDistMeters)) * strength;
+          if (wMedCrater > 0.0005) {
+            total += procCraterOctave(procGridCoord(15.0, zoom, tx, ty, uvX, uvY), 113.0, 2.8, 0.18) * wMedCrater;
+          }
+
+          float wMid = (1.0 - smoothstep(2500.0, 18000.0, localDistMeters)) * strength;
+          if (wMid > 0.0005) {
+            total += procValueNoise(procGridCoord(16.0, zoom, tx, ty, uvX, uvY), 37.0) * 0.85 * wMid;
+          }
+
+          float wSmallCrater = (1.0 - smoothstep(1800.0, 12000.0, localDistMeters)) * strength;
+          if (wSmallCrater > 0.0005) {
+            total += procCraterOctave(procGridCoord(17.0, zoom, tx, ty, uvX, uvY), 229.0, 0.95, 0.19) * wSmallCrater;
+          }
+
+          float wFine = (1.0 - smoothstep(250.0, 3500.0, localDistMeters)) * strength;
+          if (wFine > 0.0005) {
+            total += procValueNoise(procGridCoord(18.0, zoom, tx, ty, uvX, uvY), 71.0) * 0.25 * wFine;
+          }
+
+          float wMicroCrater = (1.0 - smoothstep(200.0, 2200.0, localDistMeters)) * strength;
+          if (wMicroCrater > 0.0005) {
+            total += procCraterOctave(procGridCoord(19.0, zoom, tx, ty, uvX, uvY), 353.0, 0.28, 0.21) * wMicroCrater;
+          }
+
+          return total;
         }
 
         void main() {
@@ -295,7 +328,7 @@ export class S2HeightmapMaterial extends THREE.ShaderMaterial {
           float tileUVSize = 1.0 / pow(2.0, zoom);
           float hRange = uMaxHeight - uMinHeight;
 
-          // 1. DISPLACEMENT (Real DEM + smooth C2 upsampling & procedural 3D craters on close landing approach)
+          // 1. DISPLACEMENT (Real DEM + seamless C2 upsampling & staggered procedural 3D craters on close landing approach)
           float u = tx * tileUVSize + uv.x * tileUVSize;
           float v = ty * tileUVSize + uv.y * tileUVSize;
           vec3 spherePos;
@@ -304,14 +337,12 @@ export class S2HeightmapMaterial extends THREE.ShaderMaterial {
           faceUvToXyzAndDerivs(face, u, v, spherePos, dsDu, dsDv);
 
           vec2 srcUv = uSourceUvRect.xy + vUv * uSourceUvRect.z;
-          bool isVirtualSubTile = zoom > (uSourceUvRect.w + 0.5);
+          vec2 hUv = (vec2(srcUv.x, 1.0 - srcUv.y) * 256.0 + 1.5) / 259.0;
 
+          float hNorm = 0.0;
           float h = 0.0;
           if (!uDisableHeightmap) {
-            vec2 hUv = (vec2(srcUv.x, 1.0 - srcUv.y) * 256.0 + 1.5) / 259.0;
-            float hNorm = isVirtualSubTile
-              ? sampleHeightBicubic(uHeightMap, hUv, 259.0)
-              : unpackHeight(texture2D(uHeightMap, hUv));
+            hNorm = unpackHeight(texture2D(uHeightMap, hUv));
             h = uMinHeight + hNorm * hRange;
           }
 
@@ -319,7 +350,15 @@ export class S2HeightmapMaterial extends THREE.ShaderMaterial {
           vec4 baseViewPos = modelViewMatrix * vec4(spherePos * (uRadii + h), 1.0);
           float baseLocalDist = length(baseViewPos.xyz) / max(worldScale, 1e-12);
 
-          if (!uDisableHeightmap && uProceduralStrength > 0.001 && baseLocalDist < 48000.0) {
+          // Blend smoothly from bilinear DEM to C2 Cubic B-Spline identically on L6 and virtual L7+
+          // so the L6 <-> L7 subdivision boundary has zero geometry snap.
+          if (!uDisableHeightmap && zoom >= 5.5 && baseLocalDist < 90000.0) {
+            float hBicubic = sampleHeightBicubic(uHeightMap, hUv, 259.0);
+            float bicubicMix = 1.0 - smoothstep(35000.0, 85000.0, baseLocalDist);
+            h = uMinHeight + mix(hNorm, hBicubic, bicubicMix) * hRange;
+          }
+
+          if (!uDisableHeightmap && uProceduralStrength > 0.001 && baseLocalDist < 75000.0) {
             h += evalProceduralLandingHeight(zoom, tx, ty, vUv.x, vUv.y, baseLocalDist, uProceduralStrength);
           }
 
@@ -513,20 +552,30 @@ export class S2HeightmapMaterial extends THREE.ShaderMaterial {
           for (int dy = -1; dy <= 1; dy++) {
             for (int dx = -1; dx <= 1; dx++) {
               vec2 off = vec2(float(dx), float(dy));
-              vec2 c = mod(i + off, 4096.0) + seed;
-              if (procHash21F(c + vec2(19.3, 73.7)) > density) continue;
+              vec2 cell = mod(i + off, 4096.0);
+              vec2 c = cell + seed;
+
+              float clusterNoise = procValueNoiseF(cell * 0.125, 5.0);
+              float effDensity = density * (0.45 + 0.55 * smoothstep(-0.35, 0.55, clusterNoise));
+              if (procHash21F(c + vec2(19.3, 73.7)) > effDensity) continue;
 
               vec2 rnd = procHash22F(c);
-              vec2 center = off + vec2(0.2) + rnd * 0.6;
-              float r = 0.16 + 0.26 * procHash21F(c + vec2(53.1, 91.7));
+              vec2 center = off + vec2(0.18) + rnd * 0.64;
+              float rRnd = procHash21F(c + vec2(53.1, 91.7));
+              float r = 0.10 + 0.30 * (rRnd * rRnd);
+              float age = 0.42 + 0.58 * procHash21F(c + vec2(131.7, 47.3));
 
-              float q = length(f - center) / r;
+              float ecc = 0.92 + 0.16 * procHash21F(c + vec2(211.3, 17.9));
+              vec2 diff = f - center;
+              vec2 scaledDiff = vec2(diff.x * ecc, diff.y / ecc);
+              float q = length(scaledDiff) / r;
               if (q >= 1.65) continue;
 
-              float sizeScale = r / 0.35;
-              float bowl = (q < 1.0) ? -(1.0 - q * q) : 0.0;
-              float rimDelta = (q - 1.04) / 0.26;
-              float rim = 0.24 * exp(-rimDelta * rimDelta) * (1.0 - smoothstep(1.25, 1.65, q));
+              float sizeScale = (r / 0.32) * age;
+              float bowlBase = (q < 1.0) ? (1.0 - q * q) : 0.0;
+              float bowl = -(bowlBase * sqrt(bowlBase));
+              float rimDelta = (q - 1.06) / 0.28;
+              float rim = 0.18 * exp(-rimDelta * rimDelta) * (1.0 - smoothstep(1.22, 1.65, q));
               h += (bowl + rim) * depthMeters * sizeScale;
             }
           }
@@ -551,19 +600,43 @@ export class S2HeightmapMaterial extends THREE.ShaderMaterial {
           float localDistMeters,
           float strength
         ) {
-          float fade = (1.0 - smoothstep(12000.0, 48000.0, localDistMeters)) * strength;
-          if (fade <= 0.0001) return 0.0;
+          if (strength <= 0.001 || localDistMeters >= 75000.0) return 0.0;
 
-          float fbm =
-            procValueNoiseF(procGridCoordF(14.0, zoom, tx, ty, uvX, uvY), 11.0) * 4.5 +
-            procValueNoiseF(procGridCoordF(16.0, zoom, tx, ty, uvX, uvY), 37.0) * 1.6 +
-            procValueNoiseF(procGridCoordF(18.0, zoom, tx, ty, uvX, uvY), 71.0) * 0.45;
+          float total = 0.0;
 
-          float craters =
-            procCraterOctaveF(procGridCoordF(15.0, zoom, tx, ty, uvX, uvY), 113.0, 5.5, 0.36) +
-            procCraterOctaveF(procGridCoordF(17.0, zoom, tx, ty, uvX, uvY), 229.0, 1.6, 0.38);
+          float wBroad = (1.0 - smoothstep(16000.0, 75000.0, localDistMeters)) * strength;
+          if (wBroad > 0.0005) {
+            vec2 g14 = procGridCoordF(14.0, zoom, tx, ty, uvX, uvY);
+            total += procValueNoiseF(g14, 11.0) * 2.4 * wBroad;
+            total += procCraterOctaveF(g14, 89.0, 4.5, 0.13) * wBroad;
+          }
 
-          return (fbm + craters) * fade;
+          float wMedCrater = (1.0 - smoothstep(8000.0, 38000.0, localDistMeters)) * strength;
+          if (wMedCrater > 0.0005) {
+            total += procCraterOctaveF(procGridCoordF(15.0, zoom, tx, ty, uvX, uvY), 113.0, 2.8, 0.18) * wMedCrater;
+          }
+
+          float wMid = (1.0 - smoothstep(2500.0, 18000.0, localDistMeters)) * strength;
+          if (wMid > 0.0005) {
+            total += procValueNoiseF(procGridCoordF(16.0, zoom, tx, ty, uvX, uvY), 37.0) * 0.85 * wMid;
+          }
+
+          float wSmallCrater = (1.0 - smoothstep(1800.0, 12000.0, localDistMeters)) * strength;
+          if (wSmallCrater > 0.0005) {
+            total += procCraterOctaveF(procGridCoordF(17.0, zoom, tx, ty, uvX, uvY), 229.0, 0.95, 0.19) * wSmallCrater;
+          }
+
+          float wFine = (1.0 - smoothstep(250.0, 3500.0, localDistMeters)) * strength;
+          if (wFine > 0.0005) {
+            total += procValueNoiseF(procGridCoordF(18.0, zoom, tx, ty, uvX, uvY), 71.0) * 0.25 * wFine;
+          }
+
+          float wMicroCrater = (1.0 - smoothstep(200.0, 2200.0, localDistMeters)) * strength;
+          if (wMicroCrater > 0.0005) {
+            total += procCraterOctaveF(procGridCoordF(19.0, zoom, tx, ty, uvX, uvY), 353.0, 0.28, 0.21) * wMicroCrater;
+          }
+
+          return total;
         }
 
         void main() {
@@ -599,18 +672,29 @@ export class S2HeightmapMaterial extends THREE.ShaderMaterial {
             float dv = ((3.0 * h_mu_pv + 10.0 * h_0_pv + 3.0 * h_pu_pv) -
                         (3.0 * h_mu_mv + 10.0 * h_0_mv + 3.0 * h_pu_mv)) * (hRange / 32.0) * uSourceUvRect.z;
 
-            // Add exact physical slopes from 3D procedural hills & micro-craters on close landing approach
-            if (uProceduralStrength > 0.001 && vLocalDist < 48000.0) {
+            // Add exact zoom-invariant physical slopes from 3D procedural hills & micro-craters on close landing approach
+            if (uProceduralStrength > 0.001 && vLocalDist < 75000.0) {
               float zoom = uTileParams.y;
               float tx = uTileParams.z;
               float ty = uTileParams.w;
-              float eps = 1.0 / 256.0;
-              float hp_pu = evalProceduralLandingHeightF(zoom, tx, ty, vUv.x + eps, vUv.y, vLocalDist, uProceduralStrength);
-              float hp_mu = evalProceduralLandingHeightF(zoom, tx, ty, vUv.x - eps, vUv.y, vLocalDist, uProceduralStrength);
-              float hp_pv = evalProceduralLandingHeightF(zoom, tx, ty, vUv.x, vUv.y + eps, vLocalDist, uProceduralStrength);
-              float hp_mv = evalProceduralLandingHeightF(zoom, tx, ty, vUv.x, vUv.y - eps, vLocalDist, uProceduralStrength);
-              du += (hp_pu - hp_mu) * 0.5;
-              dv += (hp_pv - hp_mv) * 0.5;
+
+              // Compute physical meters per tile-texel (scale-invariant via vRadialDir) so finite-difference
+              // normals match seamlessly across L6, L7, L8..L11 with zero subdivision pop!
+              float radialLen = max(length(vRadialDir), 1e-12);
+              float texelMetersU = max(length(vTangentU) / radialLen, 0.01);
+              float texelMetersV = max(length(vTangentV) / radialLen, 0.01);
+              float stepMeters = clamp(vLocalDist * 0.0005, 0.35, 16.0);
+              float stepTexU = stepMeters / texelMetersU;
+              float stepTexV = stepMeters / texelMetersV;
+              float epsU = stepTexU / 256.0;
+              float epsV = stepTexV / 256.0;
+
+              float hp_pu = evalProceduralLandingHeightF(zoom, tx, ty, vUv.x + epsU, vUv.y, vLocalDist, uProceduralStrength);
+              float hp_mu = evalProceduralLandingHeightF(zoom, tx, ty, vUv.x - epsU, vUv.y, vLocalDist, uProceduralStrength);
+              float hp_pv = evalProceduralLandingHeightF(zoom, tx, ty, vUv.x, vUv.y + epsV, vLocalDist, uProceduralStrength);
+              float hp_mv = evalProceduralLandingHeightF(zoom, tx, ty, vUv.x, vUv.y - epsV, vLocalDist, uProceduralStrength);
+              du += (hp_pu - hp_mu) / (2.0 * stepTexU);
+              dv += (hp_pv - hp_mv) / (2.0 * stepTexV);
             }
 
             vec3 dPu = vTangentU + vRadialDir * (du * uReliefStrength);
@@ -657,10 +741,16 @@ export class S2HeightmapMaterial extends THREE.ShaderMaterial {
               float lumC = dot(finalColor, W);
               float lumA = dot(albedo.rgb, W);
 
+              // At ultra-close landing altitudes (<45 km), gently suppress upscaled 8K ETC1S chroma blotches
+              // and lean more on the high-res linear albedo to keep L6 parent borders clean.
+              float closeBlend = 1.0 - smoothstep(5000.0, 45000.0, vLocalDist);
+              finalColor = mix(finalColor, vec3(lumC), closeBlend * 0.45);
+
               // Albedo is linear reflectance (0..1); compress dynamic range gently and transfer detail to color
               float detailedLuma = pow(max(lumA, 0.0), 0.55);
               float ratio = detailedLuma / max(lumC, 0.002);
-              ratio = mix(1.0, ratio, 0.65);
+              float panMix = mix(0.65, 0.85, closeBlend);
+              ratio = mix(1.0, ratio, panMix);
               ratio = clamp(ratio, 0.5, 2.2);
               finalColor *= ratio;
             }

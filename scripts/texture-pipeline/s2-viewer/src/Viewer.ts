@@ -3,6 +3,7 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { S2Tileset } from '../../../../src/core/tiles/S2Tileset';
 import type { S2Tile } from '../../../../src/core/tiles/S2Tile';
 import { Interface } from './ui';
+import { attachS2DebugApi } from './debugApi';
 
 export class Viewer {
   private container: HTMLElement;
@@ -100,6 +101,9 @@ export class Viewer {
 
     // UI
     this.interface = new Interface(this.s2Tileset, this);
+
+    // Expose programmatic camera, lighting & tile-state inspection API on window.__s2Debug
+    attachS2DebugApi(this, this.s2Tileset, this.camera, this.controls);
 
     // WebGL Context Handling
     this.renderer.domElement.addEventListener(

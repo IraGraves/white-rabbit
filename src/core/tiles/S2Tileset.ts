@@ -39,6 +39,7 @@ export class S2Tileset {
   public scheduler: RequestScheduler;
 
   // Loaders
+  private renderer: THREE.WebGLRenderer;
   private gltfLoader: GLTFLoader;
   private ktx2Loader: KTX2Loader;
 
@@ -103,12 +104,12 @@ export class S2Tileset {
 
   public performance = {
     maxActiveDownloads: 20,
-    maxCacheSize: 600,
-    unloadTimeFrames: 300, // ~5 seconds @ 60fps
-    guardFrustumRatio: 1.2, // 20% wider than screen
+    maxCacheSize: 900,
+    unloadTimeFrames: 600, // ~10 seconds @ 60fps
+    guardFrustumRatio: 1.25, // 25% wider frustum: preloads surrounding L2/L4/L5/L6 ring without flooding 100+ off-screen tiles
   };
 
-  // Per-frame cache of L4 patch priority scores so L6 tiles finish one L4 patch at a time
+  // Per-frame cache of patch priority scores (L5 quadrants for L6 tiles) so quadrants finish cleanly
   private patchScoreCache: Map<S2Tile, number> = new Map();
 
   constructor(
@@ -120,6 +121,7 @@ export class S2Tileset {
     this.scene = scene;
     this.camera = camera;
     this.baseUrl = baseUrl;
+    this.renderer = renderer;
 
     this.scheduler = new RequestScheduler(this.performance.maxActiveDownloads);
 
@@ -667,17 +669,39 @@ export class S2Tileset {
   }
 
   /**
+   * Computes an edge-proximity priority in (0.05 .. maxBand] for off-screen guard-band tiles
+   * so tiles immediately bordering the viewport always preload ahead of far-corner guard tiles.
+   */
+  private computeGuardPriority(tile: S2Tile, maxBand: number = 0.49): number {
+    this.tempVec3.copy(tile.obb.center).applyMatrix4(this.projScreenMatrix);
+    const ndcDist = Math.hypot(this.tempVec3.x, this.tempVec3.y);
+    const prox = 1.0 / (1.0 + Math.max(0.0, ndcDist - 0.8));
+    return Math.max(0.05, Math.min(maxBand, maxBand * prox));
+  }
+
+  /**
+   * Eagerly uploads decoded tile textures to VRAM when a tile finishes loading so swapping
+   * multiple tiles onto screen in the same frame never causes a GPU upload hitch.
+   */
+  public preUploadTextures(...textures: Array<THREE.Texture | null | undefined>) {
+    for (const tex of textures) {
+      if (tex) {
+        this.renderer.initTexture(tex);
+      }
+    }
+  }
+
+  /**
    * Computes a per-frame priority bonus for fine leaf tiles (zoom >= 5) grouped by their
-   * Level-4 ancestor patch. This prevents scattering downloads evenly across many L4 patches
-   * (where none can switch until almost all finish):
-   * - Patches closer to screen center finish together first.
-   * - Partially-loaded patches get a strong completion boost so their final 1-2 tiles finish immediately.
+   * immediate L5 quadrant (2x2 L6 tiles) or L4 patch. Grouping L6 by L5 lets each 4-tile
+   * quadrant flip crisp 4x faster without waiting for all 16 tiles of an L4 block.
    */
   private computePatchPriorityBonus(tile: S2Tile): number {
     if (tile.zoom < 5) return 0;
 
+    const targetPatchZoom = tile.zoom >= 6 ? 5 : 4;
     let patchRoot: S2Tile | null = tile.parent;
-    while (patchRoot && patchRoot.zoom > 4) {
+    while (patchRoot && patchRoot.zoom > targetPatchZoom) {
       patchRoot = patchRoot.parent;
     }
     if (!patchRoot) return 0;
@@ -831,12 +855,16 @@ export class S2Tileset {
         }
 
         // Schedule exact target leaf directly!
+        // In the off-screen guard band, wait until L4 ancestor is loaded before prefetching deep L6 leaves
+        // so coarse bridge tiles (L2/L4/L5) always preload first and never cause pan collapses.
+        const allowGuardLeaf = inFrustum || tile.zoom <= 5 || loadedAncestorZoom >= 4;
         const priority = inFrustum
           ? (tile.zoom === 0 ? 10_000_000 : 1_000_000) +
             this.computePatchPriorityBonus(tile) +
             sse * this.computeCenterBoost(tile)
-          : 1.0;
+          : this.computeGuardPriority(tile, tile.zoom <= 5 ? 0.92 : 0.49);
         if (
+          allowGuardLeaf &&
           (tile.state === TILE_STATE.UNLOADED || tile.state === TILE_STATE.LOADING) &&
           tile.checkContentAvailability()
         ) {
@@ -852,13 +880,14 @@ export class S2Tileset {
         this.createChildren(tile);
       }
 
-      // Skip-Levels Policy (Even-Level Progressive Bridge: L0 -> L2 -> L4 -> L6):
+      // Skip-Levels Policy (Progressive Bridge: L0 -> L2 -> L4 -> L5 -> L6):
       // 1. Always load Level 0 roots at top priority (10M+) for instant hole-free coverage of all faces.
       // 2. Load Level 2 as a fast crisp bridge (5M+) while only Level 0 covers the screen.
-      // 3. Load Level 4 as a fast ~4-8 tile close-up bridge (3M+) so high zoom becomes uniformly crisp
-      //    within ~100ms instead of keeping half the screen stuck at blurry Level 2 while 50+ L6 tiles load.
-      // 4. Always load max-zoom leaves (1M+ with L4 patch-coalesced completion priority).
-      // 5. Skip odd blurry intermediates (L1, L3, L5) when jumping past them!
+      // 3. Load Level 4 as a fast ~4-8 tile close-up bridge (3M+).
+      // 4. Load Level 5 as a crisp 2x2 quadrant bridge (2.2M+) before Level 6 so panning at L6
+      //    never collapses a giant 16-tile L4 block or leaves harsh 4x L4<->L6 edge seams!
+      // 5. Always load max-zoom leaves (1M+ with L5 quadrant-coalesced completion priority).
+      // 6. Skip coarse odd intermediates (L1, L3) when jumping past them!
       const isMaxZoomLeaf = hasSubtreeReady && tile.children.length === 0;
       if (tile.isVirtual) {
         // Build virtual landing sub-tiles synchronously on-demand (zero network/VRAM overhead)
@@ -876,19 +905,34 @@ export class S2Tileset {
         tile.checkContentAvailability()
       ) {
         if (tile.zoom === 0) {
-          const p0 = inFrustum ? 10_000_000 + sse * this.computeCenterBoost(tile) : 1.0;
+          const p0 = inFrustum
+            ? 10_000_000 + sse * this.computeCenterBoost(tile)
+            : this.computeGuardPriority(tile, 0.99);
           this.scheduler.schedule(tile, p0);
         } else if (isMaxZoomLeaf) {
-          const pLeaf = inFrustum
-            ? 1_000_000 +
-              this.computePatchPriorityBonus(tile) +
-              sse * this.computeCenterBoost(tile)
-            : 1.0;
-          this.scheduler.schedule(tile, pLeaf);
-        } else if (tile.zoom === 2 && loadedAncestorZoom < 2 && inFrustum) {
-          this.scheduler.schedule(tile, 5_000_000 + sse * this.computeCenterBoost(tile));
-        } else if (tile.zoom === 4 && loadedAncestorZoom < 4 && inFrustum) {
-          this.scheduler.schedule(tile, 3_000_000 + sse * this.computeCenterBoost(tile));
+          if (inFrustum || loadedAncestorZoom >= 4) {
+            const pLeaf = inFrustum
+              ? 1_000_000 +
+                this.computePatchPriorityBonus(tile) +
+                sse * this.computeCenterBoost(tile)
+              : this.computeGuardPriority(tile, 0.49);
+            this.scheduler.schedule(tile, pLeaf);
+          }
+        } else if (tile.zoom === 2 && loadedAncestorZoom < 2) {
+          const p2 = inFrustum
+            ? 5_000_000 + sse * this.computeCenterBoost(tile)
+            : this.computeGuardPriority(tile, 0.98);
+          this.scheduler.schedule(tile, p2);
+        } else if (tile.zoom === 4 && loadedAncestorZoom < 4) {
+          const p4 = inFrustum
+            ? 3_000_000 + sse * this.computeCenterBoost(tile)
+            : this.computeGuardPriority(tile, 0.96);
+          this.scheduler.schedule(tile, p4);
+        } else if (tile.zoom === 5 && loadedAncestorZoom < 5) {
+          const p5 = inFrustum
+            ? 2_200_000 + sse * this.computeCenterBoost(tile)
+            : this.computeGuardPriority(tile, 0.92);
+          this.scheduler.schedule(tile, p5);
         } else if (!hasSubtreeReady && loadedAncestorZoom < 0 && inFrustum) {
           this.scheduler.schedule(tile, 2_000_000 + sse * this.computeCenterBoost(tile));
         }

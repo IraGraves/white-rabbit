@@ -10,8 +10,8 @@ import * as THREE from 'three';
  * down to centimeter landing altitudes.
  */
 
-export const PROCEDURAL_FADE_FAR_METERS = 48000.0;
-export const PROCEDURAL_FADE_NEAR_METERS = 12000.0;
+export const PROCEDURAL_FADE_FAR_METERS = 75000.0;
+export const PROCEDURAL_FADE_NEAR_METERS = 16000.0;
 
 function fract(x: number): number {
   return x - Math.floor(x);
@@ -87,27 +87,41 @@ function craterOctavePeriodic(
   let h = 0.0;
   for (let dy = -1; dy <= 1; dy++) {
     for (let dx = -1; dx <= 1; dx++) {
-      const cx = mod4096(ix + dx) + seed;
-      const cy = mod4096(iy + dy) + seed;
+      const cellX = mod4096(ix + dx);
+      const cellY = mod4096(iy + dy);
+      const cx = cellX + seed;
+      const cy = cellY + seed;
+
+      // Low-frequency regional clustering (smooth plains stay calm, cratered zones cluster naturally)
+      const clusterNoise = valueNoisePeriodic(cellX * 0.125, cellY * 0.125, 5.0);
+      const effDensity = density * (0.45 + 0.55 * smoothstep(-0.35, 0.55, clusterNoise));
+
       const prob = hash21(cx + 19.3, cy + 73.7);
-      if (prob > density) continue;
+      if (prob > effDensity) continue;
 
       const [rx, ry] = hash22(cx, cy);
-      const centerX = dx + 0.2 + rx * 0.6;
-      const centerY = dy + 0.2 + ry * 0.6;
-      const r = 0.16 + 0.26 * hash21(cx + 53.1, cy + 91.7);
+      const centerX = dx + 0.18 + rx * 0.64;
+      const centerY = dy + 0.18 + ry * 0.64;
 
-      const ddx = fx - centerX;
-      const ddy = fy - centerY;
+      // Steep power-law size distribution (many small, few medium/large) + natural erosion age
+      const rRnd = hash21(cx + 53.1, cy + 91.7);
+      const r = 0.10 + 0.30 * (rRnd * rRnd);
+      const age = 0.42 + 0.58 * hash21(cx + 131.7, cy + 47.3);
+
+      // Subtle random elliptical aspect (0.92..1.08) to avoid synthetic perfect circles
+      const ecc = 0.92 + 0.16 * hash21(cx + 211.3, cy + 17.9);
+      const ddx = (fx - centerX) * ecc;
+      const ddy = (fy - centerY) / ecc;
       const dist = Math.hypot(ddx, ddy);
       const q = dist / r;
       if (q >= 1.65) continue;
 
-      // Parabolic bowl inside q < 1, raised ejecta rim peaking around q = 1.05, smooth zero at q = 1.65
-      const sizeScale = r / 0.35;
-      const bowl = q < 1.0 ? -(1.0 - q * q) : 0.0;
-      const rimDelta = (q - 1.04) / 0.26;
-      const rim = 0.24 * Math.exp(-rimDelta * rimDelta) * (1.0 - smoothstep(1.25, 1.65, q));
+      // Soft natural impact bowl inside q < 1, subtle eroded ejecta rim fading cleanly to 0 at q = 1.65
+      const sizeScale = (r / 0.32) * age;
+      const bowlBase = q < 1.0 ? 1.0 - q * q : 0.0;
+      const bowl = -(bowlBase * Math.sqrt(bowlBase));
+      const rimDelta = (q - 1.06) / 0.28;
+      const rim = 0.18 * Math.exp(-rimDelta * rimDelta) * (1.0 - smoothstep(1.22, 1.65, q));
       h += (bowl + rim) * depthMeters * sizeScale;
     }
   }
@@ -117,6 +131,9 @@ function craterOctavePeriodic(
 /**
  * Evaluates exact procedural 3D landing displacement (in meters) at S2 tile coordinates.
  * Mirrors the GLSL `evalProceduralLandingHeight` function in S2HeightmapMaterial.ts.
+ *
+ * Uses staggered per-scale altitude fade curves so broad undulations, medium craters,
+ * small craters, and landing micro-relief emerge organically as the camera descends.
  */
 export function sampleProceduralLandingHeightMeters(
   zoom: number,
@@ -131,11 +148,6 @@ export function sampleProceduralLandingHeightMeters(
     return 0.0;
   }
 
-  const fade =
-    (1.0 - smoothstep(PROCEDURAL_FADE_NEAR_METERS, PROCEDURAL_FADE_FAR_METERS, localDistMeters)) *
-    strength;
-  if (fade <= 0.0001) return 0.0;
-
   // Grid helper: exact integer tile offset mod 4096 + fractional tile-local UV * scale
   const gridCoord = (oct: number): [number, number] => {
     const shift = oct - zoom;
@@ -145,27 +157,52 @@ export function sampleProceduralLandingHeightMeters(
     return [ox + uvX * scale, oy + uvY * scale];
   };
 
-  // Multi-octave rolling regolith undulations (Moon face ~2729 km):
-  // oct 14 (~166 m/cell), oct 16 (~41.6 m/cell), oct 18 (~10.4 m/cell)
-  const [g14x, g14y] = gridCoord(14);
-  const [g16x, g16y] = gridCoord(16);
-  const [g18x, g18y] = gridCoord(18);
+  let total = 0.0;
 
-  const fbm =
-    valueNoisePeriodic(g14x, g14y, 11.0) * 4.5 +
-    valueNoisePeriodic(g16x, g16y, 37.0) * 1.6 +
-    valueNoisePeriodic(g18x, g18y, 71.0) * 0.45;
+  // Band 1: Broad gentle undulations + sparse transitional craters (~60-150 m) bridging L6 DEM (75 km -> 18 km)
+  const wBroad = (1.0 - smoothstep(16000.0, 75000.0, localDistMeters)) * strength;
+  if (wBroad > 0.0005) {
+    const [g14x, g14y] = gridCoord(14);
+    total += valueNoisePeriodic(g14x, g14y, 11.0) * 2.4 * wBroad;
+    total += craterOctavePeriodic(g14x, g14y, 89.0, 4.5, 0.13) * wBroad;
+  }
 
-  // Crisp 3D micro-craters:
-  // oct 15 (~83 m cell -> ~25-70 m craters), oct 17 (~20.8 m cell -> ~6-18 m craters)
-  const [g15x, g15y] = gridCoord(15);
-  const [g17x, g17y] = gridCoord(17);
+  // Band 1b: Sparse medium secondary craters (~25-70 m, 38 km -> 8 km)
+  const wMedCrater = (1.0 - smoothstep(8000.0, 38000.0, localDistMeters)) * strength;
+  if (wMedCrater > 0.0005) {
+    const [g15x, g15y] = gridCoord(15);
+    total += craterOctavePeriodic(g15x, g15y, 113.0, 2.8, 0.18) * wMedCrater;
+  }
 
-  const craters =
-    craterOctavePeriodic(g15x, g15y, 113.0, 5.5, 0.36) +
-    craterOctavePeriodic(g17x, g17y, 229.0, 1.6, 0.38);
+  // Band 2: Medium terrain ridges (~41.6 m/cell, 18 km -> 2.5 km)
+  const wMid = (1.0 - smoothstep(2500.0, 18000.0, localDistMeters)) * strength;
+  if (wMid > 0.0005) {
+    const [g16x, g16y] = gridCoord(16);
+    total += valueNoisePeriodic(g16x, g16y, 37.0) * 0.85 * wMid;
+  }
 
-  return (fbm + craters) * fade;
+  // Band 2b: Sparse small craters (~6-18 m, 12 km -> 1.8 km)
+  const wSmallCrater = (1.0 - smoothstep(1800.0, 12000.0, localDistMeters)) * strength;
+  if (wSmallCrater > 0.0005) {
+    const [g17x, g17y] = gridCoord(17);
+    total += craterOctavePeriodic(g17x, g17y, 229.0, 0.95, 0.19) * wSmallCrater;
+  }
+
+  // Band 3: Fine landing hummocks (~10.4 m/cell, 3.5 km -> 250 m)
+  const wFine = (1.0 - smoothstep(250.0, 3500.0, localDistMeters)) * strength;
+  if (wFine > 0.0005) {
+    const [g18x, g18y] = gridCoord(18);
+    total += valueNoisePeriodic(g18x, g18y, 71.0) * 0.25 * wFine;
+  }
+
+  // Band 3b: Touchdown micro-craterlets (~1.5-5 m, 2.2 km -> 200 m)
+  const wMicroCrater = (1.0 - smoothstep(200.0, 2200.0, localDistMeters)) * strength;
+  if (wMicroCrater > 0.0005) {
+    const [g19x, g19y] = gridCoord(19);
+    total += craterOctavePeriodic(g19x, g19y, 353.0, 0.28, 0.21) * wMicroCrater;
+  }
+
+  return total;
 }
 
 /**

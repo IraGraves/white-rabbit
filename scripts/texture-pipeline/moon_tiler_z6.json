@@ -17,6 +17,8 @@
   "ktx2_compression": 1,
   "ktx2_uastc_quality": 2,
   "ktx2_zstd": 0,
+  "dem_predictor": "med",
+  "dem_quant_step": 1.0,
   "output": "E:/Moon/tiles_out_z6",
   "tile_format": "proprietary",
   "extra_textures": "[{\"name\":\"albedo\",\"path\":\"E:/Moon/albedo_s2/moon_albedo_face0.vrt\",\"size\":512}]"
