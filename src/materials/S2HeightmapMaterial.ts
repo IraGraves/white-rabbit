@@ -29,6 +29,9 @@ export interface S2HeightmapMaterialUniforms {
   uRegolithFactor: { value: number }; // Lommel-Seeliger regolith backscatter mix (0..1, Moon ~0.35)
   uReliefStrength: { value: number }; // Heightmap normal strength multiplier (1.0 = physically accurate)
   uMicroBumpStrength: { value: number }; // Subtle high-frequency micro-bump from albedo (0..0.6)
+  uDetailMap: { value: THREE.Texture | null }; // Seamless multi-octave regolith detail map (RG=normal, B=grain)
+  uHasDetailMap: { value: boolean };
+  uDetailStrength: { value: number }; // Procedural landing micro-detail strength (0..1.5)
 }
 
 export class S2HeightmapMaterial extends THREE.ShaderMaterial {
@@ -64,6 +67,9 @@ export class S2HeightmapMaterial extends THREE.ShaderMaterial {
       uRegolithFactor: { value: params.uRegolithFactor?.value ?? 0.35 },
       uReliefStrength: { value: params.uReliefStrength?.value ?? 1.0 },
       uMicroBumpStrength: { value: params.uMicroBumpStrength?.value ?? 0.12 },
+      uDetailMap: { value: params.uDetailMap?.value ?? null },
+      uHasDetailMap: { value: params.uHasDetailMap?.value ?? false },
+      uDetailStrength: { value: params.uDetailStrength?.value ?? 0.75 },
     };
 
     super({
@@ -226,6 +232,10 @@ export class S2HeightmapMaterial extends THREE.ShaderMaterial {
         uniform float uRegolithFactor;
         uniform float uReliefStrength;
         uniform float uMicroBumpStrength;
+        uniform vec3 uRadii;
+        uniform sampler2D uDetailMap;
+        uniform bool uHasDetailMap;
+        uniform float uDetailStrength;
 
         varying vec3 vViewSunDir;
         varying vec2 vUv;
@@ -296,6 +306,33 @@ export class S2HeightmapMaterial extends THREE.ShaderMaterial {
             texture2D(tex, uv + vec2(0.0, -r * 1.414))
           ) * 0.125;
           return mix(cubic, ring, min(extra * 0.65, 0.8));
+        }
+
+        // Seamless power-of-2 detail octave sample (RG = tangent normal XY, B = zero-mean grain).
+        // Because scale = 2^(oct - zoom) is an exact integer >= 4 across every tile,
+        // both unrotated and 90-deg-rotated UVs match seamlessly across all tile and LOD borders
+        // while preserving full float32 precision down to centimeter landing altitudes.
+        void sampleRegolithOctave(
+          vec2 baseUv,
+          float oct,
+          float zoom,
+          float parity,
+          vec3 tU,
+          vec3 tV,
+          out vec3 nPerturb,
+          out float grain
+        ) {
+          float scale = exp2(clamp(oct - zoom, 2.0, 12.0));
+          vec2 p = baseUv * scale;
+          bool rot90 = parity > 0.5;
+          vec2 uv = rot90 ? vec2(p.y, -p.x) : p;
+          vec3 d = texture2D(uDetailMap, uv).rgb * 2.0 - 1.0;
+
+          // Match tangent-space derivative rotation exactly so sunlight stays physically aligned
+          float du = rot90 ? -d.y : d.x;
+          float dv = rot90 ?  d.x : d.y;
+          nPerturb = -(tU * du + tV * dv);
+          grain = d.z;
         }
 
         void main() {
@@ -389,6 +426,54 @@ export class S2HeightmapMaterial extends THREE.ShaderMaterial {
               float dAu = (a_pu - a_mu) * uMicroBumpStrength;
               float dAv = (a_pv - a_mv) * uMicroBumpStrength;
               normal = normalize(normal - normalize(vTangentU) * dAu - normalize(vTangentV) * dAv);
+            }
+          }
+
+          // 2b. ALTITUDE-ADAPTIVE MULTI-OCTAVE PROCEDURAL REGOLITH MICRO-DETAIL (Level 7 -> 10+ landing)
+          if (uHasDetailMap && uDetailStrength > 0.001) {
+            float viewDist = length(vViewPosition);
+            float planetR = (uRadii.x + uRadii.y + uRadii.z) / 3.0;
+            float relDist = viewDist / max(planetR, 1.0);
+            // Invisible from orbit (pure satellite imagery); ramps in smoothly as albedo texels approach screen resolution
+            float detailFade = 1.0 - smoothstep(0.015, 0.14, relDist);
+
+            if (detailFade > 0.001) {
+              float zoom = uTileParams.y;
+              float faceArc = planetR * 1.5707963;
+              float logFreq = clamp(log2(faceArc / max(viewDist * 0.18, 1.5)), 8.0, 20.0);
+
+              float octIdx = floor(logFreq * 0.5);
+              float octFrac = fract(logFreq * 0.5);
+              float octA = octIdx * 2.0;
+              float octB = octA + 2.0;
+              float octC = octA + 4.0;
+
+              // Smooth 3-octave bell cascade (zero popping across octave transitions)
+              float wA = (1.0 - octFrac) * 0.5;
+              float wB = 0.5;
+              float wC = octFrac * 0.5;
+
+              float pA = mod(octIdx, 2.0);
+              float pB = 1.0 - pA;
+              float pC = pA;
+
+              vec3 tU = normalize(vTangentU);
+              vec3 tV = normalize(vTangentV);
+
+              vec3 nA; float gA;
+              vec3 nB; float gB;
+              vec3 nC; float gC;
+
+              sampleRegolithOctave(texUv, octA, zoom, pA, tU, tV, nA, gA);
+              sampleRegolithOctave(texUv, octB, zoom, pB, tU, tV, nB, gB);
+              sampleRegolithOctave(texUv, octC, zoom, pC, tU, tV, nC, gC);
+
+              vec3 detailNorm = nA * wA + nB * wB + nC * wC;
+              float detailGrain = gA * wA + gB * wB + gC * wC;
+
+              float effDetail = detailFade * uDetailStrength;
+              normal = normalize(normal + detailNorm * (0.42 * effDetail));
+              finalColor *= clamp(1.0 + detailGrain * (0.24 * effDetail), 0.72, 1.32);
             }
           }
 

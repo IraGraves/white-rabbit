@@ -700,6 +700,9 @@ export class S2Tile {
       uRegolithFactor: { value: this.tileset.shading.regolithFactor },
       uReliefStrength: { value: this.tileset.shading.reliefStrength },
       uMicroBumpStrength: { value: this.tileset.shading.microBumpStrength },
+      uDetailMap: { value: this.tileset.detailMap },
+      uHasDetailMap: { value: !!this.tileset.detailMap },
+      uDetailStrength: { value: this.tileset.shading.detailStrength },
       uRadii: { value: this.tileset.ellipsoidRadii.clone() },
       uTileParams: { value: new THREE.Vector4(this.face, this.zoom, this.x, this.y) },
     });
@@ -1100,6 +1103,9 @@ export class S2Tile {
         uRegolithFactor: { value: this.tileset.shading.regolithFactor },
         uReliefStrength: { value: this.tileset.shading.reliefStrength },
         uMicroBumpStrength: { value: this.tileset.shading.microBumpStrength },
+        uDetailMap: { value: this.tileset.detailMap },
+        uHasDetailMap: { value: !!this.tileset.detailMap },
+        uDetailStrength: { value: this.tileset.shading.detailStrength },
         // Swizzle Radii for GLTF Y-up scene (X=Eq, Y=Polar, Z=Eq in GLTF space? NO.)
         // ECEF(X, Y, Z) -> GLTF(X, Z, -Y).
         // Radius X (Eq) matches GLTF X.
@@ -1377,6 +1383,15 @@ export class S2Tile {
         }
         if (mat.uniforms.uMicroBumpStrength) {
           mat.uniforms.uMicroBumpStrength.value = this.tileset.shading.microBumpStrength;
+        }
+        if (mat.uniforms.uDetailMap && mat.uniforms.uDetailMap.value !== this.tileset.detailMap) {
+          mat.uniforms.uDetailMap.value = this.tileset.detailMap;
+        }
+        if (mat.uniforms.uHasDetailMap) {
+          mat.uniforms.uHasDetailMap.value = !!this.tileset.detailMap;
+        }
+        if (mat.uniforms.uDetailStrength) {
+          mat.uniforms.uDetailStrength.value = this.tileset.shading.detailStrength;
         }
         if (mat.uniforms.uHeightEncoding) {
           // Check userData from GLTF extras

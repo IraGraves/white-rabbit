@@ -256,6 +256,9 @@ export class Interface {
         .name('Regolith Backscatter');
       lightFolder.add(this.tileset.shading, 'reliefStrength', 0, 3, 0.05).name('Relief Strength');
       lightFolder.add(this.tileset.shading, 'microBumpStrength', 0, 0.6, 0.01).name('Albedo Micro-Bump');
+      lightFolder
+        .add(this.tileset.shading, 'detailStrength', 0, 1.5, 0.05)
+        .name('Surface Detail (Landing)');
 
       // Position (Direction)
       lightFolder.add(sun.position, 'x', -100, 100, 1).name('Sun X');

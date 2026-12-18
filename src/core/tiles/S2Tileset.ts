@@ -20,7 +20,10 @@ export class S2Tileset {
     regolithFactor: 0.35,
     reliefStrength: 1.0,
     microBumpStrength: 0.12,
+    detailStrength: 0.75,
   };
+
+  public detailMap: THREE.Texture | null = null;
 
   public scheduler: RequestScheduler;
 
@@ -156,7 +159,30 @@ export class S2Tileset {
       };
     });
 
+    this.loadDetailTexture();
     this.loadTileset();
+  }
+
+  private loadDetailTexture() {
+    const loader = new THREE.TextureLoader();
+    loader.load(
+      '/assets/textures/regolith_detail.webp',
+      (tex) => {
+        tex.wrapS = THREE.RepeatWrapping;
+        tex.wrapT = THREE.RepeatWrapping;
+        tex.minFilter = THREE.LinearMipmapLinearFilter;
+        tex.magFilter = THREE.LinearFilter;
+        tex.generateMipmaps = true;
+        tex.anisotropy = 8;
+        tex.colorSpace = THREE.NoColorSpace;
+        tex.needsUpdate = true;
+        this.detailMap = tex;
+      },
+      undefined,
+      (err) => {
+        console.warn('S2Tileset: Optional regolith detail texture unavailable', err);
+      }
+    );
   }
 
   private async loadTileset() {
@@ -340,11 +366,16 @@ export class S2Tileset {
     // to clear our JS references.
     this.rootTiles = [];
     this.lruCache.clear();
+    if (this.detailMap) {
+      this.detailMap.dispose();
+      this.detailMap = null;
+    }
     this.stats.loaded = 0;
     this.stats.visible = 0;
     this.stats.memory = 0;
 
     // Restart
+    this.loadDetailTexture();
     this.loadTileset();
   }
 
@@ -482,6 +513,10 @@ export class S2Tileset {
     }
     this.rootTiles = [];
     this.lruCache.clear();
+    if (this.detailMap) {
+      this.detailMap.dispose();
+      this.detailMap = null;
+    }
     this.stats.loaded = 0;
     this.stats.visible = 0;
   }
