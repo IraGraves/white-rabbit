@@ -28,7 +28,9 @@ export class S2Tileset {
   private gltfLoader: GLTFLoader;
 
   // Config
-  public maxScreenSpaceError: number = 16;
+  // Tuned for high-res curved S2 heightmap (256px) + albedo (512px) tiles:
+  // keeps ~35-50 crisp tiles visible at all altitudes (1:1+ screen resolution) without over-refining full-globe views.
+  public maxScreenSpaceError: number = 36;
   public maxScreenSpaceErrorHysteresis: number = 1.2; // 20% leeway
 
   // Stats
@@ -551,18 +553,18 @@ export class S2Tileset {
 
     if (depth > 100) {
       console.warn('S2Tileset: Max recursion depth reached');
-      return false;
+      return true;
     }
 
-    // Horizon Culling
+    // Horizon Culling (cleanly culled -> returns true so it never blocks parent from refining visible siblings!)
     if (this.isHorizonOccluded(tile)) {
       this.setTileVisible(tile, false, true);
       this.stats.culledHorizon++;
       if (tile.zoom > this.persistence.cancellationThreshold) this.scheduler.cancel(tile);
-      return false;
+      return true;
     }
 
-    // Frustum Culling
+    // Frustum Culling (cleanly culled -> returns true so it never blocks parent from refining visible siblings!)
     const inFrustum = this.isInFrustum(tile, this.frustum);
     const inGuard = inFrustum || this.isInFrustum(tile, this.guardFrustum);
 
@@ -570,7 +572,7 @@ export class S2Tileset {
       this.setTileVisible(tile, false, true);
       this.stats.culledFrustum++;
       if (tile.zoom > this.persistence.cancellationThreshold) this.scheduler.cancel(tile);
-      return false;
+      return true;
     }
 
     // Screen Space Error
@@ -589,7 +591,6 @@ export class S2Tileset {
       if (tileLoaded) {
         const rendered = this.renderTile(tile, visibleAllowed, sse);
         // Always hide all descendants recursively when this tile renders as a leaf
-        // (prevents zoomed-in children from staying visible and overlapping the parent when zooming out)
         for (const child of tile.children) {
           this.setTileVisible(child, false, true);
           if (!this.isInFrustum(child, this.guardFrustum) || this.isHorizonOccluded(child)) {
@@ -599,7 +600,7 @@ export class S2Tileset {
         if (!rendered) {
           this.stats.culledSSE++;
         }
-        return rendered;
+        return true;
       } else {
         // Schedule exact target leaf directly!
         const priority = inFrustum
@@ -608,7 +609,8 @@ export class S2Tileset {
         if (tile.checkContentAvailability()) {
           this.scheduler.schedule(tile, priority);
         }
-        return false;
+        // Only block parent refinement if this unloaded leaf is actually visible on-screen
+        return !inFrustum || tile.state === TILE_STATE.FAILED;
       }
     } else {
       // Needs refinement
@@ -650,30 +652,21 @@ export class S2Tileset {
         }
 
         const passVisibility = visibleAllowed && readyToRefine;
-        let allVisibleChildrenRendered = true;
-        let anyChildRendered = false;
+        let allChildrenCovered = true;
 
         for (const child of tile.children) {
-          const childRendered = this.traverse(
+          const childCovered = this.traverse(
             child,
             depth + 1,
             passVisibility,
             nextLoadedAncestorZoom
           );
-          if (childRendered) {
-            anyChildRendered = true;
-          }
-
-          if (passVisibility) {
-            const inMainFrustum = this.isInFrustum(child, this.frustum);
-            const occluded = this.isHorizonOccluded(child);
-            if (inMainFrustum && !occluded && !childRendered) {
-              allVisibleChildrenRendered = false;
-            }
+          if (passVisibility && !childCovered) {
+            allChildrenCovered = false;
           }
         }
 
-        if (passVisibility && allVisibleChildrenRendered && anyChildRendered) {
+        if (passVisibility && allChildrenCovered) {
           this.setTileVisible(tile, false, false); // NOT RECURSIVE: allow children to show
           tile.isCurrentlyRefined = true;
           if (tileLoaded) {
@@ -682,7 +675,9 @@ export class S2Tileset {
           return true;
         } else {
           // Only render this tile if it is actually loaded (never force-schedule skipped intermediates!)
-          const rendered = tileLoaded ? this.renderTile(tile, visibleAllowed, 0) : false;
+          if (tileLoaded) {
+            this.renderTile(tile, visibleAllowed, 0);
+          }
 
           // Strict XOR visibility: if this branch is not cleanly refined, hide ALL descendants
           // (even through skipped intermediate levels where tileLoaded === false).
@@ -690,11 +685,13 @@ export class S2Tileset {
             this.setTileVisible(child, false, true);
           }
 
-          return rendered;
+          return tileLoaded || !inFrustum || tile.state === TILE_STATE.FAILED;
         }
       } else {
-        const rendered = tileLoaded ? this.renderTile(tile, visibleAllowed, 0) : false;
-        return rendered;
+        if (tileLoaded) {
+          this.renderTile(tile, visibleAllowed, 0);
+        }
+        return tileLoaded || !inFrustum || tile.state === TILE_STATE.FAILED;
       }
     }
   }
