@@ -606,7 +606,7 @@ export class S2Tileset {
         const priority = inFrustum
           ? (tile.zoom === 0 ? 10_000_000 : 1_000_000) + sse * this.computeCenterBoost(tile)
           : 1.0;
-        if (tile.checkContentAvailability()) {
+        if (tile.state === TILE_STATE.UNLOADED && tile.checkContentAvailability()) {
           this.scheduler.schedule(tile, priority);
         }
         // Only block parent refinement if this unloaded leaf is actually visible on-screen
@@ -625,7 +625,7 @@ export class S2Tileset {
       // 3. Always load max-zoom leaves (hasSubtreeReady && no children exist in the tileset, e.g. Level 6 close-up!).
       // 4. Skip all other blurry intermediate levels (L1, L4, L5 when jumping straight to L6) once an ancestor covers the screen!
       const isMaxZoomLeaf = hasSubtreeReady && tile.children.length === 0;
-      if (!tileLoaded && tile.checkContentAvailability()) {
+      if (tile.state === TILE_STATE.UNLOADED && tile.checkContentAvailability()) {
         if (tile.zoom === 0) {
           const p0 = inFrustum ? 10_000_000 + sse * this.computeCenterBoost(tile) : 1.0;
           this.scheduler.schedule(tile, p0);

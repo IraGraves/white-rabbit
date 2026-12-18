@@ -6,7 +6,8 @@ export interface ISchedulable {
 
 export class RequestScheduler {
   private queue: Map<string, { tile: ISchedulable; priority: number }> = new Map();
-  private activeRequests: Set<string> = new Set();
+  private activeRequests: Map<string, number> = new Map();
+  private nextToken: number = 0;
   public maxActiveRequests: number = 16;
   public debugMode: boolean = false;
   private batching: boolean = false;
@@ -98,7 +99,8 @@ export class RequestScheduler {
         }
 
         this.queue.delete(bestId);
-        this.activeRequests.add(bestId);
+        const token = ++this.nextToken;
+        this.activeRequests.set(bestId, token);
 
         // Start Load
         if (this.debugMode) {
@@ -115,7 +117,9 @@ export class RequestScheduler {
             console.warn(`[Scheduler] Failed ${bestId}:`, err);
           })
           .finally(() => {
-            if (bestId) this.activeRequests.delete(bestId);
+            if (bestId && this.activeRequests.get(bestId) === token) {
+              this.activeRequests.delete(bestId);
+            }
             this.process(); // Trigger next
           });
       } else {

@@ -316,20 +316,27 @@ export class S2Tile {
     if (this.state !== TILE_STATE.UNLOADED) return;
     this.state = TILE_STATE.LOADING;
 
-    this.abortController = new AbortController();
-    const signal = this.abortController.signal;
+    const controller = new AbortController();
+    this.abortController = controller;
+    const signal = controller.signal;
 
     try {
       const url = this.getContentUrl();
       const gltf = await this.tileset.loadTileContent(url, signal);
 
-      if (signal.aborted) {
-        this.state = TILE_STATE.UNLOADED;
+      if (signal.aborted || this.abortController !== controller) {
+        if (this.abortController === controller) {
+          this.state = TILE_STATE.UNLOADED;
+        }
         return;
       }
 
-      await this.handleLoadedGltf(gltf);
+      await this.handleLoadedGltf(gltf, controller);
     } catch (err: any) {
+      if (this.abortController !== controller) {
+        // Stale aborted load unwinding after a newer load already started — never clobber new state
+        return;
+      }
       if (
         (err instanceof Error && (err.name === 'AbortError' || err.message === 'Aborted')) ||
         signal.aborted
@@ -341,11 +348,13 @@ export class S2Tile {
       console.error(`Failed to load tile ${this.id}`, err);
       this.state = TILE_STATE.FAILED;
     } finally {
-      this.abortController = null;
+      if (this.abortController === controller) {
+        this.abortController = null;
+      }
     }
   }
 
-  private async handleLoadedGltf(gltf: any) {
+  private async handleLoadedGltf(gltf: any, controller: AbortController) {
     // console.log(`[${this.id}] handleLoadedGltf START`);
     // Try to find extensions in standard places
     const extensions = gltf.parser?.json?.extensionsUsed || gltf.userData?.extensionsUsed;
@@ -634,6 +643,14 @@ export class S2Tile {
 
     // Await parallel Albedo KTX2 transcode (already started before heightmap decompression)
     const albedoMap: THREE.Texture | null = await albedoPromise;
+
+    // If this load was aborted or superseded while decoding heightmap/KTX2, release GPU textures and bail cleanly
+    if (controller.signal.aborted || this.abortController !== controller) {
+      (heightMap as THREE.Texture | null)?.dispose();
+      (colorMap as THREE.Texture | null)?.dispose();
+      albedoMap?.dispose();
+      return;
+    }
     if (albedoMap && this.tileset.debug.consoleOutput && (this.zoom === 0 || this.zoom === 1)) {
       const img = albedoMap?.image;
       console.log(`[S2Tile] Loaded ALBEDO (Index ${albedoIndex}) for ${this.id}`, {
