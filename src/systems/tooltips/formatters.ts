@@ -1,6 +1,12 @@
 import { CONSTELLATION_NAMES } from '../../data/constellationNames';
 import { sunData } from '../../data/sun';
-import type { CelestialBodyData, MoonData, ObjectHitResult, StarData } from '../../types';
+import type {
+  CelestialBodyData,
+  DeepSkyObjectData,
+  MoonData,
+  ObjectHitResult,
+  StarData,
+} from '../../types';
 import { formatDecimal, formatGravity, formatScientific } from '../../utils/formatting';
 import { Logger } from '../../utils/logger';
 import { calculatePlanetLiveData, calculateSunLiveData } from './calculations';
@@ -291,6 +297,28 @@ export function formatAsterismTooltip(data: {
 }
 
 /**
+ * Formats tooltip for a Deep-Sky Object (Messier 110 + Galactic landmarks)
+ */
+export function formatDSOTooltip(data: DeepSkyObjectData): string {
+  const distStr =
+    data.distLy >= 1_000_000
+      ? `${(data.distLy / 1_000_000).toLocaleString('en-US', { maximumFractionDigits: 2 })} MLY`
+      : `${data.distLy.toLocaleString('en-US')} LY`;
+
+  const fields = [
+    { label: 'Catalog ID', value: data.desig ? `${data.id} (${data.desig})` : data.id },
+    { label: 'Type', value: data.type },
+    { label: 'Distance', value: distStr },
+    { label: 'Apparent Mag', value: data.mag.toFixed(1) },
+    { label: 'Angular Size', value: `${data.sizeArcmin}'` },
+    { label: 'RA / Dec (J2000)', value: `${data.ra.toFixed(2)}° / ${data.dec >= 0 ? '+' : ''}${data.dec.toFixed(2)}°` },
+  ];
+
+  const title = data.name && data.name !== data.id ? `${data.id} — ${data.name}` : data.id;
+  return buildTooltip(title, fields);
+}
+
+/**
  * Formats the tooltip HTML based on the object type
  * @param {Object} closestObject - Object containing data and type
  * @returns {string} HTML string for the tooltip
@@ -308,6 +336,8 @@ export function formatTooltip(closestObject: ObjectHitResult): string {
         return formatMoonTooltip(data as MoonData, closestObject.parentName || 'Unknown');
       case 'star':
         return formatStarTooltip(data as StarData);
+      case 'dso':
+        return formatDSOTooltip(data as DeepSkyObjectData);
       case 'asterism':
         return formatAsterismTooltip(data as { id: string; type?: string; [key: string]: unknown });
       default:

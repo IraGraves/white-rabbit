@@ -37,9 +37,90 @@ class BinarySubtreeEncoder:
                 b[i // 8] |= (1 << (i % 8))
         return b
 
-    def generate_subtree(self, root_z, root_x, root_y, height, all_meta, has_child_subtrees=False, debug=False, bake_metadata=False):
+    @staticmethod
+    def unpack_bits(buf, count):
+        """Unpacks a little-endian bitstream into a list of 0/1 ints."""
+        out = [0] * count
+        for i in range(count):
+            byte_idx = i // 8
+            if byte_idx < len(buf):
+                out[i] = (buf[byte_idx] >> (i % 8)) & 1
+        return out
+
+    @classmethod
+    def parse_subtree(cls, data, root_z, root_x, root_y, height):
+        """
+        Parses a 3D Tiles 1.1 binary subtree back into an all_meta-compatible dict:
+        { z: { "x_y": { "minHeight": ..., "maxHeight": ..., "occPoint": [x,y,z] } } }
+        """
+        magic, version, json_len, bin_len = struct.unpack_from('<4sIQQ', data, 0)
+        if magic != b'subt':
+            raise ValueError(f"Invalid subtree magic: {magic!r}")
+        json_start = 24
+        bin_start = json_start + json_len
+        header = json.loads(data[json_start:bin_start].decode('utf-8'))
+        bin_chunk = data[bin_start:bin_start + bin_len]
+        bvs = header.get("bufferViews", [])
+
+        avail_arr_size = (4 ** height - 1) // 3
+
+        def read_avail(obj, count):
+            if not obj:
+                return [0] * count
+            if "constant" in obj:
+                return [1 if obj["constant"] == 1 else 0] * count
+            bv = bvs[obj["bitstream"]]
+            off = bv.get("byteOffset", 0)
+            ln = bv["byteLength"]
+            return cls.unpack_bits(bin_chunk[off:off + ln], count)
+
+        tile_bits = read_avail(header.get("tileAvailability"), avail_arr_size)
+        min_h_list = None
+        max_h_list = None
+        occ_p_list = None
+
+        for pt in header.get("propertyTables", []):
+            if pt.get("class") == "tileMetadata":
+                props = pt.get("properties", {})
+                if "minHeight" in props:
+                    bv = bvs[props["minHeight"]["values"]]
+                    min_h_list = struct.unpack_from(f'<{avail_arr_size}f', bin_chunk, bv.get("byteOffset", 0))
+                if "maxHeight" in props:
+                    bv = bvs[props["maxHeight"]["values"]]
+                    max_h_list = struct.unpack_from(f'<{avail_arr_size}f', bin_chunk, bv.get("byteOffset", 0))
+                if "occPoint" in props:
+                    bv = bvs[props["occPoint"]["values"]]
+                    occ_p_list = struct.unpack_from(f'<{avail_arr_size * 3}f', bin_chunk, bv.get("byteOffset", 0))
+
+        meta_out = {}
+        for rel_z in range(height):
+            curr_z = root_z + rel_z
+            level_offset = (4 ** rel_z - 1) // 3
+            origin_x, origin_y = root_x * (2 ** rel_z), root_y * (2 ** rel_z)
+            side = 2 ** rel_z
+            for ly in range(side):
+                for lx in range(side):
+                    idx = level_offset + cls.morton_index(rel_z, lx, ly)
+                    if tile_bits[idx]:
+                        gx, gy = origin_x + lx, origin_y + ly
+                        entry = {}
+                        if min_h_list is not None and max_h_list is not None:
+                            entry["minHeight"] = float(min_h_list[idx])
+                            entry["maxHeight"] = float(max_h_list[idx])
+                        if occ_p_list is not None:
+                            entry["occPoint"] = [
+                                float(occ_p_list[idx * 3]),
+                                float(occ_p_list[idx * 3 + 1]),
+                                float(occ_p_list[idx * 3 + 2]),
+                            ]
+                        meta_out.setdefault(curr_z, {})[f"{gx}_{gy}"] = entry
+        return meta_out
+
+    def generate_subtree(self, root_z, root_x, root_y, height, all_meta, has_child_subtrees=False, debug=False, bake_metadata=False, child_subtree_bits=None):
         """
         Generates binary subtree file content.
+        When child_subtree_bits (length 4**height in Morton order) is supplied,
+        encodes a sparse childSubtreeAvailability bitstream so non-ROI regions never 404.
         """
         avail_arr_size = (4**height - 1) // 3
         
@@ -145,12 +226,28 @@ class BinarySubtreeEncoder:
                 }
             })
 
+        # Optional sparse childSubtreeAvailability bitstream
+        child_subtree_avail_obj = { "constant": 1 if has_child_subtrees else 0 }
+        if child_subtree_bits is not None:
+            avail_count = sum(1 for b in child_subtree_bits if b)
+            if avail_count == 0:
+                child_subtree_avail_obj = { "constant": 0 }
+            elif avail_count == len(child_subtree_bits):
+                child_subtree_avail_obj = { "constant": 1 }
+            else:
+                cs_buf = self.pack_bits(child_subtree_bits)
+                off_cs = len(bin_body)
+                bin_body += pad8(cs_buf)
+                v_idx_cs = len(buffer_views)
+                buffer_views.append({ "buffer": 0, "byteOffset": off_cs, "byteLength": len(cs_buf) })
+                child_subtree_avail_obj = { "bitstream": v_idx_cs, "availableCount": avail_count }
+
         header = {
             "buffers": [ { "byteLength": len(bin_body) } ],
             "bufferViews": buffer_views,
             "tileAvailability": { "bitstream": 0, "availableCount": sum(tile_bits) },
             "contentAvailability": [ { "bitstream": 1, "availableCount": sum(content_bits) } ],
-            "childSubtreeAvailability": { "constant": 1 if has_child_subtrees else 0 }
+            "childSubtreeAvailability": child_subtree_avail_obj
         }
         
         if has_meta:

@@ -357,39 +357,71 @@ export function setupGUI(
  * - Moon orbit scale display (compound of planet and moon scales)
  * - Custom value displays for all sliders
  */
+let cachedDateInput: HTMLInputElement | null | undefined;
+let lastUiDateMs = Number.NaN;
+let lastUiSpeed = Number.NaN;
+let lastUiDateStr = '';
+let lastUiTimeStr = '';
+let lastUiStardateStr = '';
+let lastUiSyncMs = 0;
+
 export function updateUI(uiState: UIState, controls: GUIControls): void {
-  const y = config.date.getFullYear();
-  const m = String(config.date.getMonth() + 1).padStart(2, '0');
-  const d = String(config.date.getDate()).padStart(2, '0');
-  const dateString = `${y}-${m}-${d}`;
-  uiState.date = dateString;
-  uiState.time = config.date.toLocaleTimeString();
+  const nowMs = config.date.getTime();
+  const perfNow = performance.now();
+  const dateChanged = nowMs !== lastUiDateMs;
+  const speedChanged = config.simulationSpeed !== lastUiSpeed;
 
-  const startOfYear = new Date(config.date.getFullYear(), 0, 0);
-  const diff = config.date.getTime() - startOfYear.getTime();
-  const oneDay = 1000 * 60 * 60 * 24;
-  const dayOfYear = Math.floor(diff / oneDay);
-  uiState.stardate = (config.date.getFullYear() + dayOfYear / 365).toFixed(2);
+  // Only format strings & touch lil-gui DOM when date/speed actually changed (max ~15 Hz while running)
+  if (dateChanged || speedChanged) {
+    if (speedChanged || perfNow - lastUiSyncMs >= 66) {
+      lastUiSyncMs = perfNow;
+      lastUiDateMs = nowMs;
 
-  if (config.simulationSpeed === 0) {
-    uiState.speedFactor = '0x';
-  } else {
-    uiState.speedFactor = `${Math.round(config.simulationSpeed).toLocaleString()}x`;
-  }
+      if (dateChanged) {
+        const y = config.date.getFullYear();
+        const m = String(config.date.getMonth() + 1).padStart(2, '0');
+        const d = String(config.date.getDate()).padStart(2, '0');
+        const dateString = `${y}-${m}-${d}`;
+        const timeString = config.date.toLocaleTimeString();
 
-  // Manually update the date input value (lil-gui doesn't handle date inputs well)
-  const dateInput = controls.dateCtrl.domElement?.querySelector('input');
-  if (dateInput && dateInput.value !== dateString) {
-    dateInput.value = dateString;
-  }
+        const startOfYearMs = Date.UTC(y, 0, 0);
+        const dayOfYear = Math.floor((nowMs - startOfYearMs) / 86_400_000);
+        const stardateString = (y + dayOfYear / 365).toFixed(2);
 
-  controls.dateCtrl.updateDisplay();
-  controls.timeCtrl.updateDisplay();
-  controls.stardateCtrl.updateDisplay();
+        if (dateString !== lastUiDateStr) {
+          lastUiDateStr = dateString;
+          uiState.date = dateString;
+          if (cachedDateInput === undefined) {
+            cachedDateInput = controls.dateCtrl.domElement?.querySelector('input') ?? null;
+          }
+          if (cachedDateInput && cachedDateInput.value !== dateString) {
+            cachedDateInput.value = dateString;
+          }
+          controls.dateCtrl.updateDisplay();
+        }
+        if (timeString !== lastUiTimeStr) {
+          lastUiTimeStr = timeString;
+          uiState.time = timeString;
+          controls.timeCtrl.updateDisplay();
+        }
+        if (stardateString !== lastUiStardateStr) {
+          lastUiStardateStr = stardateString;
+          uiState.stardate = stardateString;
+          controls.stardateCtrl.updateDisplay();
+        }
+      }
 
-  // Update custom value displays
-  if (controls.speedDisplay) {
-    (controls.speedDisplay as unknown as { update: () => void }).update();
+      if (speedChanged) {
+        lastUiSpeed = config.simulationSpeed;
+        uiState.speedFactor =
+          config.simulationSpeed === 0
+            ? '0x'
+            : `${Math.round(config.simulationSpeed).toLocaleString()}x`;
+        if (controls.speedDisplay) {
+          (controls.speedDisplay as unknown as { update: () => void }).update();
+        }
+      }
+    }
   }
 
   // Sync Window States
@@ -406,7 +438,7 @@ export function updateUI(uiState: UIState, controls: GUIControls): void {
   const musicWin = windowManager.getWindow('music-window');
   if (musicWin) {
     uiState.musicWindow = musicWin.element.style.display !== 'none';
-    if (musicWin.update) musicWin.update();
+    if (uiState.musicWindow && musicWin.update) musicWin.update();
   }
 
   const visualWin = windowManager.getWindow('visual-tools');

@@ -36,7 +36,10 @@ import type { CelestialBodyData, MoonWrapper, PlanetWrapper } from '../types';
 const PLANET_J2000_MS = Date.UTC(2000, 0, 1, 12, 0, 0);
 
 // Global resolution for Line2 materials (not updated on resize in this file currently, but sufficient for initialization)
-const resolution = new THREE.Vector2(window.innerWidth, window.innerHeight);
+const resolution = new THREE.Vector2(
+  typeof window !== 'undefined' ? window.innerWidth : 1280,
+  typeof window !== 'undefined' ? window.innerHeight : 720
+);
 
 export function resizePlanets(width: number, height: number): void {
   resolution.set(width, height);
@@ -279,6 +282,8 @@ export function createPlanets(
  * @param shadowLight - SpotLight for Earth shadow casting (optional)
  * @param sunLight - PointLight for general illumination (optional)
  */
+let lastPlanetsUpdateKey = '';
+
 export function updatePlanets(
   planets: PlanetWrapper[],
   sun: THREE.Mesh | null = null,
@@ -286,6 +291,13 @@ export function updatePlanets(
   sunLight: THREE.PointLight | null = null,
   camera: THREE.Camera | null = null
 ): void {
+  // Skip redundant Astronomy Engine ephemeris & moon recalculations when paused with unchanged parameters
+  const updateKey = `${config.date.getTime()}|${config.coordinateSystem}|${config.planetScale}|${config.sunScale}|${config.capMoonOrbits}|${config.showPlanetColors}|${planets.length}`;
+  if (updateKey === lastPlanetsUpdateKey) {
+    return;
+  }
+  lastPlanetsUpdateKey = updateKey;
+
   // 1. Calculate Global Center Offset based on Coordinate System
   // This shifts the whole scene so the chosen center (Earth, SSB) is at (0, 0, 0)
   let centerOffset = { x: 0, y: 0, z: 0 };
@@ -420,10 +432,9 @@ export function updatePlanets(
       // Then p.mesh.rotation.y = stRad should be correct (0 offset).
       p.mesh.rotation.y = stRad;
     } else if (p.data.rotationPeriod) {
-      // Calculate deterministic rotation based on time since J2000 epoch
-      const J2000 = new Date('2000-01-01T12:00:00Z').getTime();
+      // Calculate deterministic rotation based on time since J2000 epoch (zero Date allocation)
       const currentMs = config.date.getTime();
-      const hoursSinceJ2000 = (currentMs - J2000) / (1000 * 60 * 60);
+      const hoursSinceJ2000 = (currentMs - PLANET_J2000_MS) / (1000 * 60 * 60);
 
       // rotationPeriod is in hours (e.g., Earth = 24 hours)
       // Formula: angle = (elapsed / period) * 2π

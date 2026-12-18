@@ -1,11 +1,19 @@
 import * as THREE from 'three';
-import { PARSEC_TO_SCENE } from '../../config';
-import type { FocusableObject, OriginAwareControls, PlanetWrapper } from '../../types';
+import { config, PARSEC_TO_SCENE } from '../../config';
+import { DSO_SHELL_RADIUS } from '../../core/deepSky';
+import { exitFocusMode, focusOnObject, isFocusModeActive } from '../../features/focusMode';
+import type {
+  DeepSkyObjectData,
+  FocusableObject,
+  OriginAwareControls,
+  PlanetWrapper,
+} from '../../types';
 
 interface FindSelectedObject {
   mesh: THREE.Mesh;
   data: { name: string; radius: number };
   type: 'sun' | 'planet' | 'moon' | 'star';
+  onSelect?: () => void;
   [key: string]: unknown;
 }
 
@@ -113,6 +121,51 @@ export function setupFindControlsCustom(
       }
     });
 
+    // 2.5 Search Deep-Sky Objects (Messier 110 + Sgr A*, LMC, SMC, Omega Centauri)
+    const dsoGroup = starsRef.value?.userData?.deepSkyGroup as THREE.Group | undefined;
+    const dsoList = dsoGroup?.userData?.dsoData as DeepSkyObjectData[] | undefined;
+    if (dsoList && dsoList.length > 0) {
+      let dsoMatches = 0;
+      for (let i = 0; i < dsoList.length && dsoMatches < 12; i++) {
+        const d = dsoList[i];
+        const idLower = d.id.toLowerCase();
+        const nameLower = d.name.toLowerCase();
+        const desigLower = (d.desig || '').toLowerCase();
+        const typeLower = (d.type || '').toLowerCase();
+
+        if (
+          idLower.includes(query) ||
+          nameLower.includes(query) ||
+          desigLower.includes(query) ||
+          typeLower.includes(query)
+        ) {
+          const dummyMesh = new THREE.Mesh();
+          dummyMesh.position.set(
+            (d.dirX ?? 0) * DSO_SHELL_RADIUS,
+            (d.dirY ?? 0) * DSO_SHELL_RADIUS,
+            (d.dirZ ?? 0) * DSO_SHELL_RADIUS
+          );
+          const displayName = d.name === d.id ? `${d.id} (${d.type})` : `${d.id} — ${d.name}`;
+          matches.push({
+            name: displayName,
+            type: 'Deep Sky',
+            object: {
+              mesh: dummyMesh,
+              data: { name: displayName, radius: 1 },
+              type: 'star' as const,
+              onSelect: () => {
+                if (dsoGroup && !dsoGroup.visible) {
+                  dsoGroup.visible = true;
+                  config.showDeepSky = true;
+                }
+              },
+            },
+          });
+          dsoMatches++;
+        }
+      }
+    }
+
     // 3. Search Stars
     if (starsRef.value?.userData.starData) {
       const stars = starsRef.value.userData.starData;
@@ -125,7 +178,8 @@ export function setupFindControlsCustom(
         // Build searchable strings
         const name = s.name || '';
         const bayer = s.bayer || '';
-        const flam = s.flamsteed ? s.flamsteed.toString() : '';
+        const bayerFull = bayer && s.constellation ? `${bayer} ${s.constellation}` : bayer;
+        const flam = s.flamsteed ? `${s.flamsteed}${s.constellation ? ` ${s.constellation}` : ''}` : '';
         const hip = s.hip ? `hip ${s.hip}` : ''; // Search "hip 123"
         const hd = s.hd ? `hd ${s.hd}` : ''; // Search "hd 123"
 
@@ -135,13 +189,11 @@ export function setupFindControlsCustom(
         if (name?.toLowerCase().includes(query)) match = true;
         // Check IDs
         else if (hip.includes(query) || hd.includes(query)) match = true;
-        // Check Bayer/Flamsteed (e.g. "Alpha Cen" or "Alp Cen")
-        // Bayer is usually "Alp CMa" format in data? Let's assume standard abbreviations
-        else if (bayer.toLowerCase().includes(query)) match = true;
-        else if (flam && query.includes(flam))
-          match = true; // Weak check for simple numbers, maybe strict equality?
-        // Fallback for simple ID search if user just types a number
-        else if (s.hip === query || s.hd === query) match = true;
+        // Check Bayer/Flamsteed (e.g. "Alp Cen" or "51 Peg")
+        else if (bayerFull.toLowerCase().includes(query)) match = true;
+        else if (flam && flam.toLowerCase().includes(query)) match = true;
+        // Fallback for numeric ID search if user just types a number
+        else if (String(s.hip) === query || String(s.hd) === query) match = true;
 
         if (match) {
           // Reconstruct star object for focus
@@ -154,12 +206,13 @@ export function setupFindControlsCustom(
           const dummyMesh = new THREE.Mesh();
           dummyMesh.position.set(x, y, z);
 
+          const displayName = name || bayerFull || (s.hd ? `HD ${s.hd}` : `HIP ${s.hip}`);
           matches.push({
-            name: name || bayer || `HD ${s.hd}` || `HIP ${s.hip}`,
+            name: displayName,
             type: 'Star',
             object: {
               mesh: dummyMesh,
-              data: { name: name || bayer || `Star`, radius: s.radius || 1 },
+              data: { name: displayName, radius: s.radius || 1 },
               type: 'star' as const,
             },
           });
@@ -209,6 +262,7 @@ export function setupFindControlsCustom(
 
   function selectObject(match: { name: string; object: FindSelectedObject }) {
     findState.selectedObject = match.object;
+    match.object.onSelect?.();
     searchInput.value = match.name;
     searchInput.classList.add('valid-selection'); // Visual feedback
     lookAtBtn.disabled = false;
@@ -217,51 +271,38 @@ export function setupFindControlsCustom(
 
   lookAtBtn.onclick = () => {
     if (findState.selectedObject && camera && controls) {
-      // Import dynamically to avoid circular dependency issues
-      import('../../features/focusMode').then((module) => {
-        if (module.isFocusModeActive()) {
-          module.exitFocusMode(controls);
-        }
+      if (isFocusModeActive()) {
+        exitFocusMode(controls);
+      }
 
-        const target = findState.selectedObject;
-        const scenePos = new THREE.Vector3();
+      const target = findState.selectedObject;
+      const scenePos = new THREE.Vector3();
 
-        // Handle dummy meshes for stars
-        if (target?.mesh) {
-          if (target.mesh.getWorldPosition) {
-            target.mesh.getWorldPosition(scenePos);
-          } else {
-            scenePos.copy(target.mesh.position);
-          }
-        }
-
-        // Handle Origin-Aware Controls
-        if (controls.setVirtualTarget) {
-          // Convert scene position to virtual position
-          // scenePos is relative to camera (0,0,0) + universe offset
-          // we need the virtual world coordinate
-          const virtualPos = controls.localToWorld?.(scenePos);
-          if (virtualPos) controls.setVirtualTarget(virtualPos);
-
-          // For lookAt, we might want to adjust camera rotation?
-          // Arcball handles lookAt by setting target.
-          // Camera position stays same (virtually), target changes -> rotation changes.
-          controls.update();
+      // Handle dummy meshes for stars
+      if (target?.mesh) {
+        if (target.mesh.getWorldPosition) {
+          target.mesh.getWorldPosition(scenePos);
         } else {
-          controls.target.copy(scenePos);
-          camera.lookAt(scenePos);
-          controls.update();
+          scenePos.copy(target.mesh.position);
         }
-      });
+      }
+
+      // Handle Origin-Aware Controls
+      if (controls.setVirtualTarget) {
+        const virtualPos = controls.localToWorld?.(scenePos);
+        if (virtualPos) controls.setVirtualTarget(virtualPos);
+        controls.update();
+      } else {
+        controls.target.copy(scenePos);
+        camera.lookAt(scenePos);
+        controls.update();
+      }
     }
   };
 
   goToBtn.onclick = () => {
     if (findState.selectedObject && camera && controls) {
-      // Import dynamically to avoid circular dependency issues if any
-      import('../../features/focusMode').then((module) => {
-        module.focusOnObject(findState.selectedObject as FocusableObject, camera, controls);
-      });
+      focusOnObject(findState.selectedObject as FocusableObject, camera, controls);
     }
   };
 }

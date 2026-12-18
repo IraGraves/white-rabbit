@@ -328,8 +328,46 @@ def sample_s2_atlas(face_datasets, face, u0, v0, u1, v1, out_w, out_h, alg=gdal.
         and abs((px_v0 + src_h) - (iy + ih)) < 1e-4
     )
 
-    if is_exact_int or (nbands == 1 and ref_ds.GetRasterBand(1).DataType != gdal.GDT_Byte):
+    if is_exact_int:
         data = ref_ds.ReadAsArray(ix, iy, iw, ih, buf_xsize=out_w, buf_ysize=out_h, resample_alg=alg)
+    elif nbands == 1 and ref_ds.GetRasterBand(1).DataType != gdal.GDT_Byte:
+        # Sub-pixel accurate Float32 bilinear resample for fractional DEM windows (e.g. 259-px padded
+        # heightmaps where u0 - 1.5*eps falls on a half-integer VRT pixel). Preserves full 16/32-bit
+        # elevation precision and guarantees exact stride=256 (0.000m seam error at pixel 1 & 257).
+        scale_x = out_w / src_w
+        scale_y = out_h / src_h
+        mid_w = iw if iw <= out_w * 2 else max(out_w + 4, int(math.ceil(iw * scale_x)) + 4)
+        mid_h = ih if ih <= out_h * 2 else max(out_h + 4, int(math.ceil(ih * scale_y)) + 4)
+        raw = ref_ds.ReadAsArray(ix, iy, iw, ih, buf_xsize=mid_w, buf_ysize=mid_h, resample_alg=alg)
+        if raw is None:
+            return np.zeros((out_h, out_w), dtype=np.float32), {}
+        if raw.dtype == np.uint16:
+            d_min, d_max = _get_dem_min_max(ref_ds)
+            if d_min is not None and d_max is not None:
+                raw = d_min + (raw.astype(np.float32) / 65535.0) * (d_max - d_min)
+            else:
+                raw = raw.astype(np.float32)
+        else:
+            raw = raw.astype(np.float32, copy=False)
+
+        vrt_x = px_u0 + (np.arange(out_w, dtype=np.float64) + 0.5) * (src_w / out_w)
+        vrt_y = px_v0 + (np.arange(out_h, dtype=np.float64) + 0.5) * (src_h / out_h)
+        bx = np.clip((vrt_x - ix) * (mid_w / iw) - 0.5, 0.0, mid_w - 1.0)
+        by = np.clip((vrt_y - iy) * (mid_h / ih) - 0.5, 0.0, mid_h - 1.0)
+
+        x0 = np.floor(bx).astype(np.int32)
+        y0 = np.floor(by).astype(np.int32)
+        x1 = np.minimum(x0 + 1, mid_w - 1)
+        y1 = np.minimum(y0 + 1, mid_h - 1)
+        wx = (bx - x0).astype(np.float32)[None, :]
+        wy = (by - y0).astype(np.float32)[:, None]
+
+        v00 = raw[np.ix_(y0, x0)]
+        v10 = raw[np.ix_(y0, x1)]
+        v01 = raw[np.ix_(y1, x0)]
+        v11 = raw[np.ix_(y1, x1)]
+        out = (v00 * (1.0 - wx) + v10 * wx) * (1.0 - wy) + (v01 * (1.0 - wx) + v11 * wx) * wy
+        return out.astype(np.float32, copy=False), {}
     else:
         # Sub-pixel accurate resample for fractional gutter windows (e.g. 4px KTX2 gutter)
         # Works for both RGB/RGBA and 1-band Byte grayscale albedo textures.

@@ -39,6 +39,10 @@ export const config: Config = {
   starBrightness: 0.6,
   starSaturation: 0.3,
   magnitudeLimit: 6.0,
+  showMilkyWay: true,
+  milkyWayBrightness: 0.45,
+  showDeepSky: false,
+  enableProperMotion: true,
   gamma: 1.0,
   showOrbits: true, // Deprecated, kept for safety
   showSunOrbits: true,

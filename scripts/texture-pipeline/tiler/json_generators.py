@@ -17,7 +17,7 @@ from .implicit_tiling import BinarySubtreeEncoder
 
 
 
-def generate_s2_json(all_meta, output_dir, radii, h_min, h_max, root_error, max_zoom, max_zoom_pole=None, debug=False, bake_metadata=True, heightmap_mode=False):
+def generate_s2_json(all_meta, output_dir, radii, h_min, h_max, root_error, max_zoom, max_zoom_pole=None, debug=False, bake_metadata=True, heightmap_mode=False, face_max_zooms=None):
     """Generates a tileset.json for S2 Tiling (6 Roots, Implicit)."""
     log("Writing S2 tileset.json (3D Tiles 1.1 + S2 Extension)...")
     max_r = max(radii)
@@ -71,9 +71,12 @@ def generate_s2_json(all_meta, output_dir, radii, h_min, h_max, root_error, max_
     
     for face in range(6):
         # Determine Per-Face Zoom Limit
-        face_max_z = max_zoom
-        if (face == 2 or face == 5) and max_zoom_pole is not None:
-            face_max_z = max_zoom_pole
+        if face_max_zooms is not None and face in face_max_zooms:
+            face_max_z = face_max_zooms[face]
+        else:
+            face_max_z = max_zoom
+            if (face == 2 or face == 5) and max_zoom_pole is not None:
+                face_max_z = max_zoom_pole
             
         total_height = face_max_z + 1
         subtree_levels = min(total_height, MAX_SUBTREE_LEVELS)
@@ -128,7 +131,7 @@ def generate_s2_json(all_meta, output_dir, radii, h_min, h_max, root_error, max_
             remaining_levels = (face_max_zoom - current_subtree_root_z) + 1
             this_subtree_height = min(remaining_levels, MAX_SUBTREE_LEVELS)
             has_child_subtrees = remaining_levels > MAX_SUBTREE_LEVELS
-            
+
             # Construct subset meta for this face
             face_meta_subset = {}
             for z in range(current_subtree_root_z, current_subtree_root_z + this_subtree_height):
@@ -136,35 +139,45 @@ def generate_s2_json(all_meta, output_dir, radii, h_min, h_max, root_error, max_
                     face_meta_subset[z] = all_meta[z][face_idx]
                 else:
                     face_meta_subset[z] = {}
-            
-            st_data = encoder.generate_subtree(
-                current_subtree_root_z, 
-                cx, cy, 
-                this_subtree_height, 
-                face_meta_subset,
-                has_child_subtrees=has_child_subtrees,
-                debug=debug,
-                bake_metadata=bake_metadata
-            )
-            
-            rel_level = current_subtree_root_z - root_level
-            local_x = cx 
-            local_y = cy
-            
-            filename = f"face{face_idx}_{rel_level}_{local_x}_{local_y}.subtree"
-            with open(os.path.join(subtree_dir, filename), "wb") as f:
-                f.write(st_data)
-            
+
+            # Compute exact sparse childSubtreeAvailability bits in Morton order
+            child_bits = None
+            active_child_subtrees = []
             if has_child_subtrees:
                 child_z = current_subtree_root_z + this_subtree_height
                 child_scale = 2 ** this_subtree_height
+                child_bits = [0] * (child_scale * child_scale)
+                child_level_meta = all_meta.get(child_z, {}).get(face_idx, {})
                 for dy in range(child_scale):
                     for dx in range(child_scale):
                         child_cx = cx * child_scale + dx
                         child_cy = cy * child_scale + dy
-                        
-                        if child_z in all_meta and face_idx in all_meta[child_z] and f"{child_cx}_{child_cy}" in all_meta[child_z][face_idx]:
-                             generate_subtree_recursive(face_idx, root_level, child_z, child_cx, child_cy, face_max_zoom)
+                        if f"{child_cx}_{child_cy}" in child_level_meta:
+                            m_idx = encoder.morton_index(this_subtree_height, dx, dy)
+                            child_bits[m_idx] = 1
+                            active_child_subtrees.append((child_z, child_cx, child_cy))
+
+            st_data = encoder.generate_subtree(
+                current_subtree_root_z,
+                cx, cy,
+                this_subtree_height,
+                face_meta_subset,
+                has_child_subtrees=bool(active_child_subtrees),
+                debug=debug,
+                bake_metadata=bake_metadata,
+                child_subtree_bits=child_bits,
+            )
+
+            rel_level = current_subtree_root_z - root_level
+            local_x = cx
+            local_y = cy
+
+            filename = f"face{face_idx}_{rel_level}_{local_x}_{local_y}.subtree"
+            with open(os.path.join(subtree_dir, filename), "wb") as f:
+                f.write(st_data)
+
+            for child_z, child_cx, child_cy in active_child_subtrees:
+                generate_subtree_recursive(face_idx, root_level, child_z, child_cx, child_cy, face_max_zoom)
 
         print(f"[PROGRESS] Generating subtrees for Face {face}/5...          ", end="\r", flush=True)
         generate_subtree_recursive(face, 0, 0, 0, 0, face_max_z)
@@ -178,7 +191,8 @@ def generate_s2_json(all_meta, output_dir, radii, h_min, h_max, root_error, max_
             "version": "1.1", 
             "extras": {
                 "ellipsoidRadii": [radii[0], radii[1], radii[2]],
-                "tileFormat": "proprietary_heightmap" if heightmap_mode else "standard_3d_tiles"
+                "tileFormat": "proprietary_heightmap" if heightmap_mode else "standard_3d_tiles",
+                "demUvLayout": "exact_259"
             }
         },
         "schema": {

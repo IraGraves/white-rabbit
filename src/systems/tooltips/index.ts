@@ -4,8 +4,10 @@
  */
 import * as THREE from 'three';
 import { config, PARSEC_TO_SCENE } from '../../config';
+import { DSO_SHELL_RADIUS } from '../../core/deepSky';
 import type {
   CelestialBodyData,
+  DeepSkyObjectData,
   MoonData,
   ObjectHitResult,
   OctreePoint,
@@ -128,7 +130,35 @@ export function setupTooltipSystem(
       }
     }
 
-    // 2. Check Stars (only if no 3D object found)
+    // 1.5 Check Deep-Sky Objects (Screen Space) when DSO markers are visible
+    if (!closestObject && starsRef.value?.userData?.deepSkyGroup) {
+      const dsoGroup = starsRef.value.userData.deepSkyGroup as THREE.Group;
+      const dsoList = dsoGroup.userData?.dsoData as DeepSkyObjectData[] | undefined;
+      if (dsoGroup.visible && dsoList && dsoList.length > 0) {
+        let minDsoDist = SCREEN_HIT_RADIUS + 4;
+        const dsoPos = new THREE.Vector3();
+        for (let i = 0; i < dsoList.length; i++) {
+          const d = dsoList[i];
+          dsoPos.set(
+            (d.dirX ?? 0) * DSO_SHELL_RADIUS,
+            (d.dirY ?? 0) * DSO_SHELL_RADIUS,
+            (d.dirZ ?? 0) * DSO_SHELL_RADIUS
+          );
+          dsoPos.applyMatrix4(dsoGroup.matrixWorld);
+          const projected = dsoPos.project(camera);
+          if (projected.z > 1 || projected.z < -1) continue;
+          const sx = (projected.x * 0.5 + 0.5) * window.innerWidth;
+          const sy = (-(projected.y * 0.5) + 0.5) * window.innerHeight;
+          const dist = Math.hypot(mouseX - sx, mouseY - sy);
+          if (dist < minDsoDist) {
+            minDsoDist = dist;
+            closestObject = { data: d, type: 'dso' } as ObjectHitResult;
+          }
+        }
+      }
+    }
+
+    // 2. Check Stars (only if no 3D object or DSO found)
     if (!closestObject) {
       const starsGroup = starsRef.value;
       if (starsGroup) {
@@ -158,7 +188,9 @@ export function setupTooltipSystem(
             // 50000 scene units ensures we catch distant stars
             for (const octree of octrees) {
               const results = octree.queryRay(localRay, 50000);
-              candidates.push(...results);
+              for (let r = 0; r < results.length; r++) {
+                candidates.push(results[r]);
+              }
             }
           }
         }
@@ -315,6 +347,9 @@ export function setupTooltipSystem(
         } else if (closestObject.type === 'star') {
           const sData = closestObject.data as StarData;
           title = sData.name || `HD ${sData.id}`;
+        } else if (closestObject.type === 'dso') {
+          const dData = closestObject.data as DeepSkyObjectData;
+          title = dData.name && dData.name !== dData.id ? `${dData.id} — ${dData.name}` : dData.id;
         } else if (closestObject.type === 'asterism') {
           title = (closestObject.data as { id: string }).id;
         }

@@ -182,7 +182,7 @@ export function createSunMagneticFieldBasic(_sunMesh: THREE.Mesh) {
 
   // --- Texture-Based Generation ---
 
-  const sunTexturePath = `${import.meta.env.BASE_URL}assets/textures/midres/sun.jpg`;
+  const sunTexturePath = `${import.meta.env.BASE_URL}assets/textures/midres/sun.webp`;
 
   // Load texture data for CPU access
   const loadTexturePixelData = (url: string): Promise<ImageData> => {

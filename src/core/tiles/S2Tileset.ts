@@ -20,7 +20,9 @@ export class S2Tileset {
     roughness: 0.95,
     regolithFactor: 0.35,
     reliefStrength: 1.0,
-    microBumpStrength: 0.12,
+    normalSharpness: 0.88,
+    microBumpStrength: 0.34,
+    selfShadowStrength: 0.85,
     detailStrength: 0.75,
   };
 
@@ -32,7 +34,12 @@ export class S2Tileset {
   };
 
   private virtualBuildsThisFrame: number = 0;
-  private readonly maxVirtualBuildsPerFrame: number = 12;
+  private readonly maxVirtualBuildsPerFrame: number = 24;
+
+  // Dirty-tracking version for shared shader uniforms (sun, shading, debug flags)
+  // so S2Tile.update() skips ~17 redundant uniform writes per tile on unchanged frames.
+  public uniformVersion: number = 1;
+  private lastUniformSig: string = '';
 
   public detailMap: THREE.Texture | null = null;
 
@@ -66,6 +73,8 @@ export class S2Tileset {
   };
 
   public tileFormat: 'standard' | 'proprietary_heightmap' = 'standard';
+  public demUvExact: boolean = false;
+  public tileCacheQuery: string = '';
   public templateGeometry: THREE.BufferGeometry | null = null;
 
   // Optimization: Reusable objects (all culling runs in planet-local meter space)
@@ -230,11 +239,14 @@ export class S2Tileset {
         }
       }
 
-      // Check for proprietary format in extras
+      // Check for proprietary format & exact 259-px DEM sub-pixel layout in extras
+      this.demUvExact = json.asset?.extras?.demUvLayout === 'exact_259';
+      this.tileCacheQuery = this.demUvExact ? '?v=exact259' : '';
       if (json.asset?.extras?.tileFormat === 'proprietary_heightmap') {
         this.tileFormat = 'proprietary_heightmap';
-        // Initialize shared template geometry (256x256 quads + lightweight outer edge skirts)
-        this.templateGeometry = S2Tileset.createTemplateGeometryWithSkirts(256);
+        // Initialize shared template geometry (128x128 quads + lightweight outer edge skirts):
+        // 4x fewer vertices/triangles than 256x256 while preserving full 259x259 per-fragment Scharr normals.
+        this.templateGeometry = S2Tileset.createTemplateGeometryWithSkirts(128);
       }
 
       const children = json.root.children as any[];
@@ -455,11 +467,23 @@ export class S2Tileset {
     this.stats.culledFrustum = 0;
     this.stats.culledSSE = 0;
 
-    // Compute planet-local camera pose and view-projection matrices so frustum culling,
-    // horizon culling, SSE, and center-boost work identically under arbitrary translation,
-    // rotation, Floating Origin shifts, and dynamic planetScale.
-    this.scene.updateMatrixWorld(true);
-    this.camera.updateMatrixWorld(true);
+    // Refresh uniformVersion only when shared sun/shading/debug uniforms actually change
+    const uSig =
+      `${this.sunDirection.x.toFixed(5)},${this.sunDirection.y.toFixed(5)},${this.sunDirection.z.toFixed(5)}|` +
+      `${this.sunIntensity}|${this.ambientIntensity}|${this.debug.disableHeightmap}|${this.debug.colorSmoothness}|` +
+      `${this.debug.enablePanSharpening}|${this.debug.polarUvMode}|${this.debug.showNormals}|${this.debug.showOccPoints}|` +
+      `${this.debug.colorByLevel}|${this.shading.roughness}|${this.shading.regolithFactor}|${this.shading.reliefStrength}|` +
+      `${this.shading.normalSharpness}|${this.shading.microBumpStrength}|${this.shading.selfShadowStrength}|${this.shading.detailStrength}|${this.detailMap ? 1 : 0}|` +
+      `${this.virtualLanding.enabled ? this.virtualLanding.displacementStrength : 0}`;
+    if (uSig !== this.lastUniformSig) {
+      this.lastUniformSig = uSig;
+      this.uniformVersion++;
+    }
+
+    // Compute planet-local camera pose and view-projection matrices (update ancestors only,
+    // avoiding forced recursive updateMatrixWorld across hundreds of static tile meshes!).
+    this.scene.updateWorldMatrix(true, false);
+    this.camera.updateWorldMatrix(true, false);
     this.invWorldMatrix.copy(this.scene.matrixWorld).invert();
     this.localCamPos
       .setFromMatrixPosition(this.camera.matrixWorld)
@@ -522,8 +546,7 @@ export class S2Tileset {
       // OR a real Level-6 source tile whose GPU textures are still borrowed by loaded virtual children.
       const isStillVisible = tile.sceneObject && tile.sceneObject.visible;
       if (isStillVisible) continue;
-      const maxRealZ = this.faceMaxZoom[tile.face] ?? 6;
-      if (!tile.isVirtual && tile.zoom === maxRealZ && hasLoadedVirtualDescendants(tile)) continue;
+      if (!tile.isVirtual && hasLoadedVirtualDescendants(tile)) continue;
 
       if (tile.lastVisitedFrame < threshold) {
         tilesToRemove.push(tile);
@@ -542,8 +565,7 @@ export class S2Tileset {
         if (tile.zoom <= this.persistence.unloadThreshold) continue;
 
         if (tile.sceneObject && tile.sceneObject.visible) continue;
-        const maxRealZ = this.faceMaxZoom[tile.face] ?? 6;
-        if (!tile.isVirtual && tile.zoom === maxRealZ && hasLoadedVirtualDescendants(tile)) continue;
+        if (!tile.isVirtual && hasLoadedVirtualDescendants(tile)) continue;
 
         // Protection: Never unload a tile that was visited in the current frame (including guard tiles)
         // as this would cause immediate reloading (thrashing).
@@ -672,7 +694,8 @@ export class S2Tileset {
       uLocal,
       vLocal,
       effectiveDist,
-      procStrength
+      procStrength,
+      bestLoaded.zoom
     );
     return baseH + procH;
   }
@@ -828,9 +851,6 @@ export class S2Tileset {
     this.lruCache.delete(tile);
     this.lruCache.add(tile);
 
-    // Ensure visuals and uniforms are updated even if tile is culled later
-    tile.update();
-
     // Subtree Readiness (eagerly start loading child subtrees when approaching boundary)
     if (tile.isSubtreeRoot && !tile.subtreeParser) {
       tile.loadSubtree();
@@ -979,6 +999,15 @@ export class S2Tileset {
             ? 2_200_000 + sse * this.computeCenterBoost(tile)
             : this.computeGuardPriority(tile, 0.92);
           this.scheduler.schedule(tile, p5);
+        } else if (tile.zoom === 6 && loadedAncestorZoom < 6) {
+          const p6 = inFrustum
+            ? 1_800_000 + sse * this.computeCenterBoost(tile)
+            : this.computeGuardPriority(tile, 0.75);
+          this.scheduler.schedule(tile, p6);
+        } else if (tile.zoom === 8 && loadedAncestorZoom < 8 && inFrustum) {
+          this.scheduler.schedule(tile, 1_500_000 + sse * this.computeCenterBoost(tile));
+        } else if (tile.zoom === 10 && loadedAncestorZoom < 10 && inFrustum) {
+          this.scheduler.schedule(tile, 1_300_000 + sse * this.computeCenterBoost(tile));
         } else if (!hasSubtreeReady && loadedAncestorZoom < 0 && inFrustum) {
           this.scheduler.schedule(tile, 2_000_000 + sse * this.computeCenterBoost(tile));
         }
@@ -1047,6 +1076,9 @@ export class S2Tileset {
    * before we create child tiles.
    */
   private isSubtreeReady(tile: S2Tile): boolean {
+    if (tile.isVirtual) {
+      return this.virtualLanding.enabled && this.tileFormat === 'proprietary_heightmap';
+    }
     const maxRealZ = this.faceMaxZoom[tile.face] ?? 6;
     // Virtual procedural landing sub-tiles (zoom >= maxRealZ) do not use external .subtree files
     if (tile.zoom >= maxRealZ) {
@@ -1056,15 +1088,36 @@ export class S2Tileset {
     let current: S2Tile | null = tile;
     while (current) {
       if (current.isSubtreeRoot) {
-        const ready = !!current.subtreeParser;
-        if (!ready && tile.zoom % 5 === 0) {
-          // Root itself not ready
-        }
-        return ready;
+        return !!current.subtreeParser;
       }
       current = current.parent;
     }
     return true;
+  }
+
+  private createVirtualChild(
+    parent: S2Tile,
+    sourceTile: S2Tile,
+    nextZoom: number,
+    x: number,
+    y: number,
+    nextErr: number
+  ): S2Tile {
+    const child = new S2Tile(
+      this,
+      parent,
+      parent.face,
+      nextZoom,
+      x,
+      y,
+      nextErr,
+      sourceTile.minHeight - 20,
+      sourceTile.maxHeight + 20,
+      null
+    );
+    child.isVirtual = true;
+    child.virtualSourceTile = sourceTile;
+    return child;
   }
 
   private createChildren(tile: S2Tile) {
@@ -1074,59 +1127,77 @@ export class S2Tileset {
     const nextErr = tile.geometricError / 2;
 
     const maxRealZ = this.faceMaxZoom[tile.face] ?? 6;
-    // Virtual procedural landing sub-tiles descending from a loaded real max-zoom tile
-    if (tile.zoom >= maxRealZ) {
-      if (
-        !this.virtualLanding.enabled ||
-        this.tileFormat !== 'proprietary_heightmap' ||
-        tile.zoom >= this.virtualLanding.maxZoom
-      ) {
-        return;
-      }
+    const canVirtual =
+      this.virtualLanding.enabled && this.tileFormat === 'proprietary_heightmap';
 
+    // 1. Already virtual OR at/beyond faceMaxZoom -> pure virtual landing subdivision
+    if (tile.isVirtual || tile.zoom >= maxRealZ) {
+      if (!canVirtual) return;
       const sourceTile = tile.isVirtual ? tile.virtualSourceTile : tile;
       if (!sourceTile || sourceTile.state !== TILE_STATE.LOADED || !sourceTile.sceneObject) {
         return;
       }
-
+      const maxVirtualZ = Math.max(this.virtualLanding.maxZoom, sourceTile.zoom + 4);
+      if (tile.zoom >= maxVirtualZ) {
+        return;
+      }
       for (let i = 0; i < 4; i++) {
         const x = startX + (i % 2);
         const y = startY + Math.floor(i / 2);
-        const child = new S2Tile(
-          this,
-          tile,
-          tile.face,
-          nextZoom,
-          x,
-          y,
-          nextErr,
-          sourceTile.minHeight - 20,
-          sourceTile.maxHeight + 20,
-          null
-        );
-        child.isVirtual = true;
-        child.virtualSourceTile = sourceTile;
-        tile.children.push(child);
+        tile.children.push(this.createVirtualChild(tile, sourceTile, nextZoom, x, y, nextErr));
       }
       return;
     }
 
+    // 2. Check real child availability across all 4 quadrants (supports sparse Z7..Z12 ROIs!)
+    const subtreeLevels = this.faceSubtreeLevels[tile.face] ?? 5;
+    const isNewSubtree = nextZoom % subtreeLevels === 0;
+    const availFlags: boolean[] = [false, false, false, false];
+    let availCount = 0;
+
     for (let i = 0; i < 4; i++) {
       const x = startX + (i % 2);
       const y = startY + Math.floor(i / 2);
-      const subtreeLevels = this.faceSubtreeLevels[tile.face] ?? 5;
-      const isNewSubtree = nextZoom % subtreeLevels === 0;
+      const avail = isNewSubtree
+        ? tile.checkNewSubtreeAvailability(x, y, nextZoom)
+        : tile.checkChildAvailability(x, y, nextZoom);
+      availFlags[i] = avail;
+      if (avail) availCount++;
+    }
 
-      let available = false;
-      if (isNewSubtree) {
-        available = tile.checkNewSubtreeAvailability(x, y, nextZoom);
-      } else {
-        available = tile.checkChildAvailability(x, y, nextZoom);
+    // 2a. Real leaf tile in a sparse tileset (e.g., global Z6 outside an ROI, or Z10/Z11 ROI leaf)
+    if (availCount === 0) {
+      if (!canVirtual) return;
+      if (tile.state !== TILE_STATE.LOADED || !tile.sceneObject) {
+        // Leave children empty so traverse() treats this real leaf as isMaxZoomLeaf and loads it first!
+        return;
       }
+      const maxVirtualZ = Math.max(this.virtualLanding.maxZoom, tile.zoom + 4);
+      if (tile.zoom >= maxVirtualZ) return;
+      for (let i = 0; i < 4; i++) {
+        const x = startX + (i % 2);
+        const y = startY + Math.floor(i / 2);
+        tile.children.push(this.createVirtualChild(tile, tile, nextZoom, x, y, nextErr));
+      }
+      return;
+    }
 
-      if (available) {
-        // Child subtree roots (e.g. L5) carry their own metadata in their own .subtree file,
-        // not in the parent's L0..L4 property table (avoids out-of-range PropertyTable warnings).
+    // 2b. Partial ROI boundary quad (1..3 real children + 1..3 non-ROI siblings):
+    // Wait until this parent tile is loaded so non-ROI siblings can seamlessly inherit its DEM/albedo virtually.
+    if (availCount < 4) {
+      if (!canVirtual || tile.state !== TILE_STATE.LOADED || !tile.sceneObject) {
+        return;
+      }
+    }
+
+    // 3. Populate 4 children (all real, or hybrid real + virtual on ROI boundary)
+    for (let i = 0; i < 4; i++) {
+      const x = startX + (i % 2);
+      const y = startY + Math.floor(i / 2);
+
+      if (availFlags[i]) {
+        // Child subtree roots (e.g. L5, L10) carry their own metadata in their own .subtree file,
+        // not in the parent's property table (avoids out-of-range PropertyTable warnings).
         const meta = isNewSubtree ? null : tile.getChildMetadata(x, y, nextZoom);
         let minH = -10000;
         let maxH = 10000;
@@ -1136,17 +1207,6 @@ export class S2Tileset {
           if (meta.minHeight !== undefined) minH = meta.minHeight;
           if (meta.maxHeight !== undefined) maxH = meta.maxHeight;
           if (meta.occPoint) occPoint = meta.occPoint;
-        }
-
-        // Debug: trace occPoint retrieval
-        if (!occPoint || occPoint.lengthSq() <= 1.0) {
-          /* console.warn(
-            `[createChildren] Missing occPoint for ${tile.face}_${nextZoom}_${x}_${y}:`,
-            'meta=',
-            meta,
-            'tile.subtreeParser=',
-            tile.subtreeParser !== null
-          ); */
         }
 
         const child = new S2Tile(
@@ -1166,6 +1226,8 @@ export class S2Tileset {
           child.isSubtreeRoot = true;
         }
         tile.children.push(child);
+      } else {
+        tile.children.push(this.createVirtualChild(tile, tile, nextZoom, x, y, nextErr));
       }
     }
   }
@@ -1369,14 +1431,16 @@ export class S2Tileset {
   private isHorizonOccluded(tile: S2Tile): boolean {
     if (!this.debug.enableHorizonCulling) return false;
     if (!tile.occPoint || !tile.useHorizonCulling) return false;
-    const R = this.meanRadius;
+    // Use an inscribed horizon sphere 12 km below meanRadius so deep craters/basins
+    // (Tycho -3 km, South Pole-Aitken -8 km, Mars Hellas -7 km) never disable horizon culling!
+    const R = Math.max(1000.0, this.meanRadius - 12000.0);
 
     // Planet-local camera position in physical meters
     const camPos = this.localCamPos;
 
     const distCamSq = camPos.lengthSq();
-    // Safety check for being inside the planet
-    if (distCamSq < R * R) return false;
+    // Safety check for being inside the inscribed sphere
+    if (distCamSq <= R * R) return false;
 
     const distCam = Math.sqrt(distCamSq);
     const distOcc = tile.occPoint.length();

@@ -2,7 +2,11 @@ import * as THREE from 'three';
 import { config, REAL_PLANET_SCALE_FACTOR } from '../config';
 import { missionData } from '../data/missions';
 import { exitFocusMode, focusOnObject, isFocusModeActive } from '../features/focusMode';
-import { updateMissionTrajectories } from '../features/missions';
+import {
+  ensureProbeLoaded,
+  getProbeForFocus,
+  updateMissionTrajectories,
+} from '../features/missions';
 import type { CustomWindow, OriginAwareControls, PlanetWrapper } from '../types';
 import {
   updateAsterismsVisibility,
@@ -156,8 +160,6 @@ export class SimulationControl {
 
     // 2. Focus on Probe
     try {
-      // Dynamic import to avoid circular dependency
-      const { ensureProbeLoaded, getProbeForFocus } = await import('../features/missions');
       const loaded = await ensureProbeLoaded(missionId);
 
       if (loaded) {

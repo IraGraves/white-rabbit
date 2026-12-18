@@ -53,18 +53,38 @@ export class CompositionManager {
    * Syncs internal cameras with the main World camera.
    */
   updateCameras() {
+    const aspect = this.worldCamera.aspect;
+    const fov = this.worldCamera.fov;
+
     // 1. Background Camera: Matches Rotation, Position locked at 0,0,0
     this.backgroundCamera.quaternion.copy(this.worldCamera.quaternion);
-    this.backgroundCamera.aspect = this.worldCamera.aspect;
-    this.backgroundCamera.updateProjectionMatrix();
     this.backgroundCamera.position.set(0, 0, 0);
+    if (this.backgroundCamera.aspect !== aspect || this.backgroundCamera.fov !== fov) {
+      this.backgroundCamera.aspect = aspect;
+      this.backgroundCamera.fov = fov;
+      this.backgroundCamera.updateProjectionMatrix();
+    }
 
     // 2. Foreground Camera: Fully synced but locked to origin
     // Probes are positioned relative to the camera (ProbePos - CameraWorldPos)
     this.foregroundCamera.position.set(0, 0, 0);
     this.foregroundCamera.quaternion.copy(this.worldCamera.quaternion);
-    this.foregroundCamera.aspect = this.worldCamera.aspect;
-    this.foregroundCamera.updateProjectionMatrix();
+    if (this.foregroundCamera.aspect !== aspect || this.foregroundCamera.fov !== fov) {
+      this.foregroundCamera.aspect = aspect;
+      this.foregroundCamera.fov = fov;
+      this.foregroundCamera.updateProjectionMatrix();
+    }
+  }
+
+  private hasVisibleForegroundRenderables(): boolean {
+    const children = this.foregroundScene.children;
+    for (let i = 0; i < children.length; i++) {
+      const child = children[i];
+      if (!child.visible) continue;
+      if ((child as THREE.Light).isLight) continue;
+      return true;
+    }
+    return false;
   }
 
   resize(width: number, height: number) {
@@ -100,8 +120,10 @@ export class CompositionManager {
     this.renderer.clearDepth();
     this.renderer.render(this.worldScene, this.worldCamera);
 
-    // 4. Render Foreground
-    this.renderer.clearDepth();
-    this.renderer.render(this.foregroundScene, this.foregroundCamera);
+    // 4. Render Foreground (skip empty clearDepth + render pass when no probes/foreground meshes are visible)
+    if (this.hasVisibleForegroundRenderables()) {
+      this.renderer.clearDepth();
+      this.renderer.render(this.foregroundScene, this.foregroundCamera);
+    }
   }
 }

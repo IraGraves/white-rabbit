@@ -1,0 +1,75 @@
+{
+  "version": 2,
+  "format": "WRST-v2",
+  "strideBytes": {
+    "withVelocity": 24,
+    "base": 16
+  },
+  "sources": [
+    "AT-HYG v4.0 (Gaia DR3)",
+    "HYG v4.4 (Johnson V/B-V)",
+    "IAU WGSN Proper Names"
+  ],
+  "generatedAt": "2026-12-18T20:18:01.145Z",
+  "totalStars": 867283,
+  "namedStars": 637,
+  "gaiaDistances": 865500,
+  "starsBeyond1000Pc": 124223,
+  "chunks": [
+    {
+      "id": 0,
+      "count": 9195,
+      "minMag": -1.44,
+      "maxMag": 15.6,
+      "binBytes": 220696,
+      "metaBytes": 389323,
+      "namedEntries": 8540,
+      "hipCount": 8977,
+      "hdCount": 9028
+    },
+    {
+      "id": 1,
+      "count": 33020,
+      "minMag": 6.503,
+      "maxMag": 8,
+      "binBytes": 792496,
+      "metaBytes": 831441,
+      "namedEntries": 861,
+      "hipCount": 29188,
+      "hdCount": 32579
+    },
+    {
+      "id": 2,
+      "count": 158000,
+      "minMag": 8.001,
+      "maxMag": 9.5,
+      "binBytes": 3792016,
+      "metaBytes": 2666959,
+      "namedEntries": 26,
+      "hipCount": 58510,
+      "hdCount": 126900
+    },
+    {
+      "id": 3,
+      "count": 335111,
+      "minMag": 9.501,
+      "maxMag": 10.5,
+      "binBytes": 5361792,
+      "metaBytes": 2669271,
+      "namedEntries": 7,
+      "hipCount": 15086,
+      "hdCount": 105241
+    },
+    {
+      "id": 4,
+      "count": 331957,
+      "minMag": 10.501,
+      "maxMag": 21,
+      "binBytes": 5311328,
+      "metaBytes": 1118884,
+      "namedEntries": 1,
+      "hipCount": 3397,
+      "hdCount": 37676
+    }
+  ]
+}

@@ -34,7 +34,7 @@ export class RequestScheduler {
     // Abort in-flight downloads for fine tiles (zoom > cancellationMinZoom) that are no longer
     // requested this frame (e.g. skipped past during fast zoom or moved out of guard frustum),
     // freeing HTTP sockets and KTX2 workers immediately for the current target level.
-    for (const [id, entry] of Array.from(this.activeRequests.entries())) {
+    for (const [id, entry] of this.activeRequests) {
       if (!this.wantedThisFrame.has(id) && (entry.tile.zoom ?? 99) > this.cancellationMinZoom) {
         entry.tile.abortLoad();
         this.activeRequests.delete(id);

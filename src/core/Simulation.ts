@@ -54,6 +54,8 @@ import type { CustomWindow, GUIControls, PlanetWrapper, RabbitSystem } from '../
 import { setupGUI, updateUI } from '../ui/gui';
 import { updateReferencePlane } from '../ui/modules/visual/sceneUpdates';
 import { Logger } from '../utils/logger';
+import { createDeepSkyObjects } from './deepSky';
+import { createMilkyWayBackdrop, type MilkyWayController } from './milkyWay';
 import { createPlanets, resizePlanets, updatePlanets } from './planets';
 import { createScene } from './scene';
 import { createAsterisms, createConstellations, createStarfield } from './stars';
@@ -74,6 +76,8 @@ export class Simulation {
   relativeOrbitGroup: THREE.Group | null;
   zodiacGroup: THREE.Group | null;
   starsRef: { value: THREE.Group | null };
+  milkyWay: MilkyWayController | null;
+  deepSkyGroup: THREE.Group | null;
   uiControls: GUIControls | null;
   rabbit: RabbitSystem | null;
   clock: THREE.Clock;
@@ -91,6 +95,8 @@ export class Simulation {
   private fpsAccumFrames: number;
   private boundOnWindowResize: () => void;
   private fgSunLightCache: THREE.Object3D | null;
+  private sunFieldCache: THREE.Object3D | null;
+  private sunFieldBasicCache: THREE.Object3D | null;
   private tempSunWorldPos: THREE.Vector3;
 
   constructor() {
@@ -108,6 +114,8 @@ export class Simulation {
     this.relativeOrbitGroup = null;
     this.zodiacGroup = null;
     this.starsRef = { value: null };
+    this.milkyWay = null;
+    this.deepSkyGroup = null;
     this.uiControls = null;
     this.rabbit = null;
     this.clock = new THREE.Clock();
@@ -125,6 +133,8 @@ export class Simulation {
     this.fpsAccumFrames = 0;
     this.boundOnWindowResize = this.onWindowResize.bind(this);
     this.fgSunLightCache = null;
+    this.sunFieldCache = null;
+    this.sunFieldBasicCache = null;
     this.tempSunWorldPos = new THREE.Vector3();
 
     // Note: controls created later as OriginAwareArcballControls after universeGroup exists
@@ -404,18 +414,25 @@ export class Simulation {
         musicSystem.init();
       }, 100);
 
-      // 7. Load Stars & Constellations (Background)
-      createStarfield(this.composition.backgroundScene) // NEW: Stars in Background
-        .then(({ stars, rawData }) => {
+      // 7. Load Milky Way Backdrop, Deep-Sky Objects (Messier 110+), Stars & Constellations (Background)
+      this.milkyWay = createMilkyWayBackdrop(this.composition.backgroundScene);
+      const dsoPromise = createDeepSkyObjects(this.composition.backgroundScene);
+
+      Promise.all([createStarfield(this.composition.backgroundScene), dsoPromise])
+        .then(([{ stars, rawData, manager }, { group: deepSkyGroup }]) => {
+          this.deepSkyGroup = deepSkyGroup;
           if (stars) {
+            stars.userData.milkyWay = this.milkyWay;
+            stars.userData.deepSkyGroup = deepSkyGroup;
             this.starsRef.value = stars;
-            // Opacity now handled by StarManager internally based on config
-            createAsterisms(zodiacGroup, asterismsGroup, rawData);
+            manager.setEpoch(config.date);
+            if (this.camera) manager.setFov(this.camera.fov);
+            createAsterisms(zodiacGroup, asterismsGroup, rawData, manager);
             createConstellations(constellationsGroup); // Add boundaries to dedicated group
             alignZodiacSigns(zodiacSignsGroup);
           }
         })
-        .catch((err) => Logger.error('Error loading stars:', err));
+        .catch((err) => Logger.error('Error loading stars / deep-sky catalog:', err));
 
       // Start Animation Loop
       this.animate();
@@ -562,6 +579,13 @@ export class Simulation {
       }
     }
 
+    // Update GPU 3D proper motion epoch & FOV-adaptive star PSF (zero CPU loops!)
+    const starMgr = this.starsRef.value?.userData?.manager;
+    if (starMgr) {
+      starMgr.setEpoch(config.date);
+      if (this.camera) starMgr.setFov(this.camera.fov);
+    }
+
     if (this.scene && this.camera && this.renderer && this.composition) {
       this.composition.render(); // NEW: Render via CompositionManager
       // this.renderer.render(this.scene, this.camera); // OLD
@@ -609,6 +633,9 @@ export class Simulation {
       updateFocusMode(this.camera, this.controls);
     }
 
+    // Update GPU proper-motion star & asterism epoch immediately on date jump
+    this.starsRef.value?.userData?.manager?.setEpoch(config.date);
+
     // Update UI controls if they exist
     if (this.uiControls) {
       updateUI(this.uiControls.uiState, this.uiControls);
@@ -618,52 +645,49 @@ export class Simulation {
   };
 
   updateMagneticFieldsAnimations() {
-    // Update Sun Magnetic Field Animation
-    if (this.universeGroup) {
-      const sunField = this.universeGroup.children.find((c) => c.name === 'MagneticField');
+    // Update Sun Magnetic Field Animation (cached references + zero per-vertex allocations)
+    if (!this.universeGroup) return;
 
-      if (sunField?.visible && sunField.userData.material) {
-        sunField.userData.material.uniforms.uTime.value = this.magneticFieldTime;
+    if (!this.sunFieldCache) {
+      this.sunFieldCache = this.universeGroup.getObjectByName('MagneticField') ?? null;
+    }
+    const sunField = this.sunFieldCache;
+
+    if (sunField?.visible && sunField.userData.material) {
+      sunField.userData.material.uniforms.uTime.value = this.magneticFieldTime;
+      if (this.sun) {
+        sunField.rotation.y = this.sun.rotation.y;
+      }
+    }
+
+    if (!this.sunFieldBasicCache) {
+      this.sunFieldBasicCache =
+        this.universeGroup.getObjectByName('SunMagneticFieldBasic') ?? null;
+    }
+    const sunFieldBasic = this.sunFieldBasicCache;
+
+    if (sunFieldBasic?.visible) {
+      const time = this.magneticFieldTime + sunFieldBasic.userData.timeOffset;
+      if (sunFieldBasic.userData.shaderUniforms) {
+        const hoursSinceJ2000 = (config.date.getTime() - 946728000000) / 3_600_000;
+        sunFieldBasic.userData.shaderUniforms.uTime.value = hoursSinceJ2000;
         if (this.sun) {
-          sunField.rotation.y = this.sun.rotation.y;
+          sunFieldBasic.rotation.y = this.sun.rotation.y;
         }
       }
-
-      // Update Sun Basic Magnetic Field Animation
-      const sunFieldBasic = this.universeGroup.children.find(
-        (c) => c.name === 'SunMagneticFieldBasic'
-      );
-
-      if (sunFieldBasic?.visible) {
-        const time = this.magneticFieldTime + sunFieldBasic.userData.timeOffset;
-        if (sunFieldBasic.userData.shaderUniforms) {
-          const J2000 = new Date('2000-01-01T12:00:00Z').getTime();
-          const currentMs = config.date.getTime();
-          const hoursSinceJ2000 = (currentMs - J2000) / (1000 * 60 * 60);
-          sunFieldBasic.userData.shaderUniforms.uTime.value = hoursSinceJ2000;
-          if (this.sun) {
-            sunFieldBasic.rotation.y = this.sun.rotation.y;
+      const children = sunFieldBasic.children;
+      for (let c = 0; c < children.length; c++) {
+        const line = children[c] as THREE.Line;
+        if (line.userData.isPolar && line.userData.basePoints) {
+          const positions = line.geometry.attributes.position;
+          const basePoints = line.userData.basePoints;
+          for (let i = 0; i < basePoints.length; i++) {
+            const basePoint = basePoints[i];
+            const flutter = Math.sin(time * 0.3 + i * 0.1) * 0.1;
+            positions.setXYZ(i, basePoint.x + flutter, basePoint.y, basePoint.z + flutter);
           }
+          positions.needsUpdate = true;
         }
-        sunFieldBasic.children.forEach((child: THREE.Object3D) => {
-          const line = child as THREE.Line;
-          if (line.userData.isPolar && line.userData.basePoints) {
-            const positions = line.geometry.attributes.position;
-            const basePoints = line.userData.basePoints;
-            for (let i = 0; i < basePoints.length; i++) {
-              const basePoint = basePoints[i];
-              const flutter = Math.sin(time * 0.3 + i * 0.1) * 0.1;
-              const offset = new THREE.Vector3(flutter, 0, flutter);
-              positions.setXYZ(
-                i,
-                basePoint.x + offset.x,
-                basePoint.y + offset.y,
-                basePoint.z + offset.z
-              );
-            }
-            positions.needsUpdate = true;
-          }
-        });
       }
     }
   }

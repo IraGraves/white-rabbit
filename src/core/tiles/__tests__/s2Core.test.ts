@@ -67,6 +67,36 @@ describe('S2TerrainHeight procedural landing displacement', () => {
     expect(Math.abs(hL6 - hL9)).toBeLessThan(1e-5);
     expect(Math.abs(hL6 - hL11)).toBeLessThan(1e-5);
   });
+
+  it('suppresses coarse procedural octaves on high-res Z12 ROIs while keeping touchdown micro-relief', () => {
+    // At 3,500 m altitude: global Z6 (realSourceZoom=6) has active procedural relief,
+    // while Z12 2m NAC ROI (realSourceZoom=12) suppresses octaves 14..18 completely (= 0 m).
+    let maxGlobal = 0;
+    let maxRoiMidAlt = 0;
+    let maxRoiTouchdown = 0;
+
+    for (let i = 0; i < 16; i++) {
+      const u = (i + 0.5) / 16;
+      const v = ((i * 7) % 16 + 0.5) / 16;
+      maxGlobal = Math.max(
+        maxGlobal,
+        Math.abs(sampleProceduralLandingHeightMeters(6, 48, 32, u, v, 3500, 1.0, 6.0))
+      );
+      maxRoiMidAlt = Math.max(
+        maxRoiMidAlt,
+        Math.abs(sampleProceduralLandingHeightMeters(12, 3102, 2084, u, v, 3500, 1.0, 12.0))
+      );
+      maxRoiTouchdown = Math.max(
+        maxRoiTouchdown,
+        Math.abs(sampleProceduralLandingHeightMeters(12, 3102, 2084, u, v, 50, 1.0, 12.0))
+      );
+    }
+
+    expect(maxGlobal).toBeGreaterThan(0.1);
+    expect(maxRoiMidAlt).toBe(0);
+    expect(maxRoiTouchdown).toBeGreaterThan(0.001);
+    expect(maxRoiTouchdown).toBeLessThan(0.5);
+  });
 });
 
 describe('ImplicitTiling Morton indexing & SubtreeParser', () => {
@@ -105,6 +135,41 @@ describe('ImplicitTiling Morton indexing & SubtreeParser', () => {
     expect(parser.getTileAvailable(0)).toBe(true);
     expect(parser.getContentAvailable(4)).toBe(true);
     expect(parser.getChildSubtreeAvailable(0)).toBe(false);
+  });
+
+  it('parses sparse childSubtreeAvailability bitstreams accurately for ROI subtrees', async () => {
+    // 16 child subtree slots (2 bytes, padded to 8 bytes): bits 3 and 11 set
+    const binChunk = new Uint8Array(8);
+    binChunk[0] = 1 << 3;
+    binChunk[1] = 1 << (11 - 8);
+
+    const jsonText = JSON.stringify({
+      buffers: [{ byteLength: 8 }],
+      bufferViews: [{ buffer: 0, byteOffset: 0, byteLength: 2 }],
+      tileAvailability: { constant: 1 },
+      contentAvailability: [{ constant: 1 }],
+      childSubtreeAvailability: { bitstream: 0, availableCount: 2 },
+    });
+    const rawJson = new TextEncoder().encode(jsonText);
+    const padLen = (8 - (rawJson.byteLength % 8)) % 8;
+    const jsonBytes = new Uint8Array(rawJson.byteLength + padLen);
+    jsonBytes.set(rawJson);
+    jsonBytes.fill(0x20, rawJson.byteLength);
+
+    const buf = new ArrayBuffer(24 + jsonBytes.byteLength + binChunk.byteLength);
+    const dv = new DataView(buf);
+    dv.setUint32(0, 0x74627573, true); // 'subt'
+    dv.setUint32(4, 1, true);
+    dv.setBigUint64(8, BigInt(jsonBytes.byteLength), true);
+    dv.setBigUint64(16, BigInt(binChunk.byteLength), true);
+    new Uint8Array(buf, 24).set(jsonBytes);
+    new Uint8Array(buf, 24 + jsonBytes.byteLength).set(binChunk);
+
+    const parser = new SubtreeParser();
+    await parser.parse(buf);
+    for (let i = 0; i < 16; i++) {
+      expect(parser.getChildSubtreeAvailable(i)).toBe(i === 3 || i === 11);
+    }
   });
 });
 
@@ -162,5 +227,24 @@ describe('RequestScheduler priority, guard caps & abort lifecycle', () => {
     expect(t2.abortLoad).toHaveBeenCalledTimes(1);
     expect(scheduler.stats.active).toBe(0);
     expect(scheduler.stats.queued).toBe(0);
+  });
+
+  it('aborts superseded fine tiles on flush while keeping coarse bridge tiles alive', () => {
+    const scheduler = new RequestScheduler(4);
+    const coarse = makeMockTile('l2_keep', 2);
+    const fine = makeMockTile('l10_drop', 10);
+
+    scheduler.beginBatch();
+    scheduler.schedule(coarse.tile, 5_000_000);
+    scheduler.schedule(fine.tile, 1_000_000);
+    scheduler.flush();
+    expect(scheduler.stats.active).toBe(2);
+
+    // Next frame: neither tile is scheduled -> fine tile (zoom 10 > 2) must abort, coarse tile stays
+    scheduler.beginBatch();
+    scheduler.flush();
+    expect(fine.abortLoad).toHaveBeenCalledTimes(1);
+    expect(coarse.abortLoad).toHaveBeenCalledTimes(0);
+    expect(scheduler.stats.active).toBe(1);
   });
 });

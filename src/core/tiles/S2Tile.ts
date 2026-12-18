@@ -70,6 +70,7 @@ export class S2Tile {
   private lastShowNormals: boolean = false;
   private lastShowOcc: boolean = false;
   private lastColorByLevel: boolean = false;
+  private lastUniformVersion: number = -1;
 
   constructor(
     tileset: S2Tileset,
@@ -135,7 +136,7 @@ export class S2Tile {
     // So levels 0, 5, 10... are roots.
     // Construct URI. tileset.json says "subtrees/face0_{level}_{x}_{y}.subtree"
 
-    const url = `${this.tileset.baseUrl}/subtrees/face${this.face}_${this.zoom}_${this.x}_${this.y}.subtree`;
+    const url = `${this.tileset.baseUrl}/subtrees/face${this.face}_${this.zoom}_${this.x}_${this.y}.subtree${this.tileset.tileCacheQuery}`;
 
     if (this.subtreeLoading || this.subtreeParser) return Promise.resolve();
     this.subtreeLoading = true;
@@ -434,36 +435,73 @@ export class S2Tile {
       }
 
       // Unshuffle (hi plane + lo plane) -> un-ZigZag -> reverse 2D avg (method=1) or LOCO-I/MED (method=2)
+      // Row 0 & Col 0 hoisted out of inner loop + split MED/AVG loops for optimal V8 JIT speed.
       const grid = new Uint16Array(n);
       const invMax = 1.0 / maxCode;
       float32 = new Float32Array(n);
-      const useMed = method === 2;
 
-      for (let r = 0; r < dim; r++) {
-        const rowOff = r * dim;
-        const upOff = (r - 1) * dim;
-        for (let c = 0; c < dim; c++) {
-          const k = rowOff + c;
-          const zz = (raw[k] << 8) | raw[n + k];
+      // Row 0
+      {
+        const zz0 = (raw[0] << 8) | raw[n];
+        const v0 = ((zz0 >>> 1) ^ -(zz0 & 1)) & 0xffff;
+        grid[0] = v0;
+        float32[0] = v0 * invMax;
+        for (let c = 1; c < dim; c++) {
+          const zz = (raw[c] << 8) | raw[n + c];
           const diff = (zz >>> 1) ^ -(zz & 1);
-          let pred = 0;
-          if (r === 0) {
-            pred = c > 0 ? grid[c - 1] : 0;
-          } else if (c === 0) {
-            pred = grid[upOff];
-          } else if (useMed) {
-            const left = grid[k - 1];
+          const val = (grid[c - 1] + diff) & 0xffff;
+          grid[c] = val;
+          float32[c] = val * invMax;
+        }
+      }
+
+      if (method === 2) {
+        // LOCO-I / MED predictor
+        for (let r = 1; r < dim; r++) {
+          const rowOff = r * dim;
+          const upOff = rowOff - dim;
+          const zzC0 = (raw[rowOff] << 8) | raw[n + rowOff];
+          const vC0 = (grid[upOff] + ((zzC0 >>> 1) ^ -(zzC0 & 1))) & 0xffff;
+          grid[rowOff] = vC0;
+          float32[rowOff] = vC0 * invMax;
+
+          let left = vC0;
+          let ul = grid[upOff];
+          for (let c = 1; c < dim; c++) {
+            const k = rowOff + c;
             const up = grid[upOff + c];
-            const ul = grid[upOff + c - 1];
+            const zz = (raw[k] << 8) | raw[n + k];
+            const diff = (zz >>> 1) ^ -(zz & 1);
             const mx = left > up ? left : up;
             const mn = left < up ? left : up;
-            pred = ul >= mx ? mn : ul <= mn ? mx : left + up - ul;
-          } else {
-            pred = (grid[k - 1] + grid[upOff + c]) >>> 1;
+            const pred = ul >= mx ? mn : ul <= mn ? mx : left + up - ul;
+            const val = (pred + diff) & 0xffff;
+            grid[k] = val;
+            float32[k] = val * invMax;
+            left = val;
+            ul = up;
           }
-          const val = (pred + diff) & 0xffff;
-          grid[k] = val;
-          float32[k] = val * invMax;
+        }
+      } else {
+        // 2D average predictor
+        for (let r = 1; r < dim; r++) {
+          const rowOff = r * dim;
+          const upOff = rowOff - dim;
+          const zzC0 = (raw[rowOff] << 8) | raw[n + rowOff];
+          const vC0 = (grid[upOff] + ((zzC0 >>> 1) ^ -(zzC0 & 1))) & 0xffff;
+          grid[rowOff] = vC0;
+          float32[rowOff] = vC0 * invMax;
+
+          let left = vC0;
+          for (let c = 1; c < dim; c++) {
+            const k = rowOff + c;
+            const zz = (raw[k] << 8) | raw[n + k];
+            const diff = (zz >>> 1) ^ -(zz & 1);
+            const val = (((left + grid[upOff + c]) >>> 1) + diff) & 0xffff;
+            grid[k] = val;
+            float32[k] = val * invMax;
+            left = val;
+          }
         }
       }
     } else {
@@ -505,9 +543,16 @@ export class S2Tile {
   public sampleBaseHeightMeters(uLocal: number, vLocal: number): number | null {
     if (!this.heightData || this.heightDim < 4) return null;
     const dim = this.heightDim;
-    const inner = dim - 3; // 256 for 259x259 padded heightmap
-    const fx = Math.max(0, Math.min(dim - 1.001, uLocal * inner + 1.5 - 0.5));
-    const fy = Math.max(0, Math.min(dim - 1.001, (1.0 - vLocal) * inner + 1.5 - 0.5));
+    const span = dim - 3; // 256 for 259x259 padded heightmap
+    // Match S2HeightmapMaterial: exact_259 tiles (and all Z7-Z12 ROIs) use pixel 1..257 (UV 1.5/259..257.5/259);
+    // legacy pre-fix Z0-Z6 tiles resampled 260->259 (UV 2.5/259..257.5/259).
+    const isIntPadded = !this.tileset.demUvExact && this.zoom <= 6;
+    const uvX = isIntPadded ? (uLocal * (dim - 4.0) + 2.5) / dim : (uLocal * span + 1.5) / dim;
+    const uvY = isIntPadded
+      ? ((1.0 - vLocal) * (dim - 4.0) + 2.5) / dim
+      : ((1.0 - vLocal) * span + 1.5) / dim;
+    const fx = Math.max(0, Math.min(dim - 1.001, uvX * dim - 0.5));
+    const fy = Math.max(0, Math.min(dim - 1.001, uvY * dim - 0.5));
     const x0 = Math.floor(fx);
     const y0 = Math.floor(fy);
     const x1 = Math.min(dim - 1, x0 + 1);
@@ -576,6 +621,7 @@ export class S2Tile {
       uMinHeight: { value: src.minHeight },
       uMaxHeight: { value: src.maxHeight },
       uHeightMapSize: { value: srcMat.uniforms.uHeightMapSize?.value ?? 259.0 },
+      uDemUvExact: { value: this.tileset.demUvExact },
       uHeightEncoding: { value: srcMat.uniforms.uHeightEncoding.value },
       uEnablePanSharpening: { value: this.tileset.debug.enablePanSharpening },
       uPolarUvMode: { value: this.tileset.debug.polarUvMode },
@@ -587,7 +633,9 @@ export class S2Tile {
       uRoughness: { value: this.tileset.shading.roughness },
       uRegolithFactor: { value: this.tileset.shading.regolithFactor },
       uReliefStrength: { value: this.tileset.shading.reliefStrength },
+      uNormalSharpness: { value: this.tileset.shading.normalSharpness },
       uMicroBumpStrength: { value: this.tileset.shading.microBumpStrength },
+      uSelfShadowStrength: { value: this.tileset.shading.selfShadowStrength },
       uDetailMap: { value: this.tileset.detailMap },
       uHasDetailMap: { value: !!this.tileset.detailMap },
       uDetailStrength: { value: this.tileset.shading.detailStrength },
@@ -617,6 +665,7 @@ export class S2Tile {
     }
 
     this.sceneObject.userData.tile = this;
+    this.lastUniformVersion = -1;
     this.state = TILE_STATE.LOADED;
     this.loadedFrame = this.tileset.frameCount;
     this.tileset.onTileLoaded(this);
@@ -732,7 +781,11 @@ export class S2Tile {
   }
 
   private applyElevationMetadata(parserExtras: any): { minH: number; maxH: number } {
-    const parentMeta = this.parent ? this.parent.getChildMetadata(this.x, this.y, this.zoom) : null;
+    const parentMeta = this.isSubtreeRoot
+      ? this.subtreeParser?.getTileMetadata(0) ?? null
+      : this.parent
+        ? this.parent.getChildMetadata(this.x, this.y, this.zoom)
+        : null;
     let minH = parentMeta?.minHeight;
     let maxH = parentMeta?.maxHeight;
 
@@ -838,6 +891,7 @@ export class S2Tile {
       uMinHeight: { value: this.minHeight },
       uMaxHeight: { value: this.maxHeight },
       uHeightMapSize: { value: heightMapSize },
+      uDemUvExact: { value: this.tileset.demUvExact },
       uHeightEncoding: { value: encoding },
       uEnablePanSharpening: { value: this.tileset.debug.enablePanSharpening },
       uPolarUvMode: { value: this.tileset.debug.polarUvMode },
@@ -849,7 +903,9 @@ export class S2Tile {
       uRoughness: { value: this.tileset.shading.roughness },
       uRegolithFactor: { value: this.tileset.shading.regolithFactor },
       uReliefStrength: { value: this.tileset.shading.reliefStrength },
+      uNormalSharpness: { value: this.tileset.shading.normalSharpness },
       uMicroBumpStrength: { value: this.tileset.shading.microBumpStrength },
+      uSelfShadowStrength: { value: this.tileset.shading.selfShadowStrength },
       uDetailMap: { value: this.tileset.detailMap },
       uHasDetailMap: { value: !!this.tileset.detailMap },
       uDetailStrength: { value: this.tileset.shading.detailStrength },
@@ -879,6 +935,7 @@ export class S2Tile {
     }
 
     this.sceneObject.userData.tile = this;
+    this.lastUniformVersion = -1;
     this.state = TILE_STATE.LOADED;
     this.loadedFrame = this.tileset.frameCount;
     this.tileset.onTileLoaded(this);
@@ -900,8 +957,12 @@ export class S2Tile {
     let heightMap: THREE.Texture | null = null;
     let colorMap: THREE.Texture | null = null;
 
-    // Get Metadata from parent subtree (Fallback)
-    const parentMeta = this.parent ? this.parent.getChildMetadata(this.x, this.y, this.zoom) : null;
+    // Get Metadata from own subtree root or parent subtree (Fallback)
+    const parentMeta = this.isSubtreeRoot
+      ? this.subtreeParser?.getTileMetadata(0) ?? null
+      : this.parent
+        ? this.parent.getChildMetadata(this.x, this.y, this.zoom)
+        : null;
     let minH = parentMeta?.minHeight;
     let maxH = parentMeta?.maxHeight;
 
@@ -1158,6 +1219,7 @@ export class S2Tile {
         uHasAlbedo: { value: !!albedoMap },
         uMinHeight: { value: minH ?? -10000 },
         uMaxHeight: { value: maxH ?? 10000 },
+        uDemUvExact: { value: this.tileset.demUvExact },
         uHeightEncoding: { value: encoding },
         uColorUvTransform: { value: colorUvTransform },
         uAlbedoUvTransform: { value: albedoUvTransform },
@@ -1167,7 +1229,9 @@ export class S2Tile {
         uRoughness: { value: this.tileset.shading.roughness },
         uRegolithFactor: { value: this.tileset.shading.regolithFactor },
         uReliefStrength: { value: this.tileset.shading.reliefStrength },
+        uNormalSharpness: { value: this.tileset.shading.normalSharpness },
         uMicroBumpStrength: { value: this.tileset.shading.microBumpStrength },
+        uSelfShadowStrength: { value: this.tileset.shading.selfShadowStrength },
         uDetailMap: { value: this.tileset.detailMap },
         uHasDetailMap: { value: !!this.tileset.detailMap },
         uDetailStrength: { value: this.tileset.shading.detailStrength },
@@ -1434,7 +1498,16 @@ export class S2Tile {
   }
 
   public update(): void {
-    // Traversal logic will call this
+    if (!this.sceneObject) {
+      return;
+    }
+    const version = this.tileset.uniformVersion;
+    if (this.lastUniformVersion === version) {
+      return;
+    }
+    this.lastUniformVersion = version;
+
+    // Only sync debug visuals and uniforms when tileset state actually changed
     this.updateDebugVisuals();
 
     if (this.sceneObject && (this.sceneObject as THREE.Mesh).material) {
@@ -1470,8 +1543,14 @@ export class S2Tile {
         if (mat.uniforms.uReliefStrength) {
           mat.uniforms.uReliefStrength.value = this.tileset.shading.reliefStrength;
         }
+        if (mat.uniforms.uNormalSharpness) {
+          mat.uniforms.uNormalSharpness.value = this.tileset.shading.normalSharpness;
+        }
         if (mat.uniforms.uMicroBumpStrength) {
           mat.uniforms.uMicroBumpStrength.value = this.tileset.shading.microBumpStrength;
+        }
+        if (mat.uniforms.uSelfShadowStrength) {
+          mat.uniforms.uSelfShadowStrength.value = this.tileset.shading.selfShadowStrength;
         }
         if (mat.uniforms.uDetailMap && mat.uniforms.uDetailMap.value !== this.tileset.detailMap) {
           mat.uniforms.uDetailMap.value = this.tileset.detailMap;
@@ -1499,6 +1578,6 @@ export class S2Tile {
   private getContentUrl(): string {
     // Construct URL based on pattern: content/{face}/{level}_{x}_{y}.glb
     // Cache-busting is applied centrally in S2Tileset.loadTileContent when debug.cacheBust is enabled.
-    return `${this.tileset.baseUrl}/content/${this.face}/${this.zoom}_${this.x}_${this.y}.glb`;
+    return `${this.tileset.baseUrl}/content/${this.face}/${this.zoom}_${this.x}_${this.y}.glb${this.tileset.tileCacheQuery}`;
   }
 }

@@ -10,9 +10,12 @@
  */
 
 import * as THREE from 'three';
+import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { config } from '../../config';
 import { missionData } from '../../data/missions';
 import type { MissionData, PlanetWrapper } from '../../types';
+import { ModelPreview } from '../../ui/components/ModelPreview';
 
 // Extend window interface for mission scene reference
 declare global {
@@ -97,11 +100,6 @@ async function loadMissionProbe(missionId: string, modelPath: string): Promise<v
 
   loadingProbes[missionId] = true;
 
-  // Dynamic import to avoid circular dependency
-  const { ModelPreview } = await import('../../ui/components/ModelPreview');
-  const { GLTFLoader } = await import('three/examples/jsm/loaders/GLTFLoader.js');
-  const { DRACOLoader } = await import('three/examples/jsm/loaders/DRACOLoader.js');
-
   // Practical scale: 1.33e-9 scene units (~4m visual size)
   // 1 AU = 50 units. 1 unit = 3,000,000 km.
   // 4m = 0.004 km.
@@ -148,7 +146,6 @@ async function loadMissionProbe(missionId: string, modelPath: string): Promise<v
   const loader = new GLTFLoader();
   const dracoLoader = new DRACOLoader();
   dracoLoader.setDecoderPath('/draco/');
-  dracoLoader.setDecoderConfig({ type: 'js' });
   loader.setDRACOLoader(dracoLoader);
 
   loader.load(

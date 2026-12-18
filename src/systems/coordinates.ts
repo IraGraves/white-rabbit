@@ -9,13 +9,15 @@ import type { PlanetWrapper } from '../types';
  * @param {Array} planets - Array of planet objects
  * @param {THREE.Mesh} sun - Sun mesh
  */
+const _coordTargetPos = new THREE.Vector3();
+
 export function updateCoordinateSystem(
   universeGroup: THREE.Group,
   planets: PlanetWrapper[],
   sun: THREE.Mesh
 ): void {
   const system = config.coordinateSystem;
-  const targetPosition = new THREE.Vector3();
+  const targetPosition = _coordTargetPos.set(0, 0, 0);
 
   if (system === 'Geocentric' || system === 'Tychonic') {
     const earth = planets.find((p) => p.data.name === 'Earth');

@@ -118,7 +118,6 @@ export class ModelPreview {
       const loader = new GLTFLoader();
       const dracoLoader = new DRACOLoader();
       dracoLoader.setDecoderPath('/draco/');
-      dracoLoader.setDecoderConfig({ type: 'js' });
       loader.setDRACOLoader(dracoLoader);
       ModelPreview.sharedLoader = loader;
     }

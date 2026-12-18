@@ -27,7 +27,10 @@ import { calculateKeplerianPosition } from '../physics/orbits';
 import type { CelestialBodyData, PlanetWrapper } from '../types';
 
 // Global resolution for Line2 materials
-const resolution = new THREE.Vector2(window.innerWidth, window.innerHeight);
+const resolution = new THREE.Vector2(
+  typeof window !== 'undefined' ? window.innerWidth : 1280,
+  typeof window !== 'undefined' ? window.innerHeight : 720
+);
 
 export function resizeHeliocentricOrbits(width: number, height: number): void {
   resolution.set(width, height);
@@ -380,126 +383,128 @@ function findClosestPointIndex(points: number[], target: THREE.Vector3, numPoint
   return bestIndex;
 }
 
+// Reusable scratch objects for zero-allocation per-frame orbit gradient updates
+const _orbitWorldPos = new THREE.Vector3();
+const _orbitLocalPos = new THREE.Vector3();
+const _orbitPCurrent = new THREE.Vector3();
+const _orbitPPrev = new THREE.Vector3();
+const _orbitPNext = new THREE.Vector3();
+const _orbitTangent = new THREE.Vector3();
+const _orbitVecToPlanet = new THREE.Vector3();
+const _orbitTargetColor = new THREE.Color();
+const _orbitConnectorBuf = [0, 0, 0, 0, 0, 0];
+
 /**
  * Updates all orbit line gradients based on current planet positions.
  * Uses angular binary search to find closest point on orbit to planet mesh.
  * This fixes drift over long simulation periods by syncing with actual positions.
  */
 export function updateAllOrbitGradients(orbitGroup: THREE.Group, planets: PlanetWrapper[]): void {
-  orbitGroup.children.forEach((child) => {
-    const line = child as Line2;
-    if (!line.userData.planetData || !line.userData.cumulativeDistances) return;
+  if (!orbitGroup.visible) return;
+
+  for (let c = 0; c < orbitGroup.children.length; c++) {
+    const line = orbitGroup.children[c] as Line2;
+    const data = line.userData.planetData;
+    if (!data || !line.userData.cumulativeDistances) continue;
 
     // Auto-update visibility for Tesla Roadster based on config
-    if (line.userData.planetData.name === 'Tesla Roadster') {
+    if (data.name === 'Tesla Roadster') {
       line.visible = config.showMissions.teslaRoadster;
     }
 
-    // Auto-update visibility for Tesla Roadster based on config
-    if (line.userData.planetData.name === 'Tesla Roadster') {
-      line.visible = config.showMissions.teslaRoadster;
-    }
-
-    let currentDist: number;
-
-    // --- Smooth Geometric Projection ---
-    // Instead of relying on time (which drifts due to Kepler speed variation vs Hermite linear speed),
-    // we find the closest point physically on the orbit line and project the planet onto it.
+    if (!line.visible) continue;
 
     // 1. Get raw points and cumulative distances
     const points = line.userData.points as number[] | undefined;
-    if (!points) return;
+    if (!points) continue;
     const distances = line.userData.cumulativeDistances as number[];
 
-    // 2. Get planet position in orbit's local space
-    const planet = planets.find((p) => p.data.name === line.userData.planetData.name);
-    if (!planet) return;
+    // 2. Cached planet reference (avoids O(N) planets.find every frame)
+    let planet = line.userData.planetRef as PlanetWrapper | undefined;
+    if (!planet) {
+      planet = planets.find((p) => p.data.name === data.name);
+      if (!planet) continue;
+      line.userData.planetRef = planet;
+    }
 
-    const worldPos = new THREE.Vector3();
-    planet.mesh.getWorldPosition(worldPos);
-    const localPos = line.worldToLocal(worldPos.clone());
+    // Update Color based on config (zero-allocation scratch Color)
+    const mat = line.material as LineMaterial & {
+      uniforms?: { uTotalLength?: { value: number }; uCenterDistance?: { value: number } };
+    };
+    const isDwarf = data.type === 'dwarf';
+    const isTesla = data.name === 'Tesla Roadster';
+    const useColor = (isDwarf ? config.showDwarfPlanetColors : config.showPlanetColors) || isTesla;
+    if (useColor) {
+      _orbitTargetColor.set(data.color);
+    } else {
+      _orbitTargetColor.setHex(0x4488ff);
+    }
+    if (!mat.color.equals(_orbitTargetColor)) {
+      mat.color.copy(_orbitTargetColor);
+    }
+
+    // Convert planet world position into orbit's local space (zero allocations)
+    planet.mesh.getWorldPosition(_orbitWorldPos);
+    _orbitLocalPos.copy(_orbitWorldPos);
+    line.worldToLocal(_orbitLocalPos);
+
+    // Skip expensive projection & GPU connector buffer upload when planet hasn't moved
+    const lastPos = line.userData.lastLocalPos as THREE.Vector3 | undefined;
+    if (lastPos && lastPos.distanceToSquared(_orbitLocalPos) < 1e-16) {
+      continue;
+    }
+    if (!lastPos) {
+      line.userData.lastLocalPos = _orbitLocalPos.clone();
+    } else {
+      lastPos.copy(_orbitLocalPos);
+    }
 
     // 3. Find closest index (coarse scan + refinement)
     const numPoints = points.length / 3;
-    const closestIndex = findClosestPointIndex(points, localPos, numPoints);
+    const i = findClosestPointIndex(points, _orbitLocalPos, numPoints);
 
     // 4. Calculate smooth distance via tangent projection
-    // Get P_current
-    const i = closestIndex;
     const idx3 = i * 3;
-    const pCurrent = new THREE.Vector3(points[idx3], points[idx3 + 1], points[idx3 + 2]);
+    _orbitPCurrent.set(points[idx3], points[idx3 + 1], points[idx3 + 2]);
 
-    // Get Neighbors (handle wrap-around for closed loops)
-    // Points has 361 elements (0..360), where 0 and 360 are coincident
-    // Predecessor
-    let iPrev = i - 1;
-    if (iPrev < 0) iPrev = numPoints - 2; // Wrap to 359 (since 360==0)
-
-    // Successor
-    let iNext = i + 1;
-    if (iNext >= numPoints) iNext = 1; // Wrap to 1 (skip 0/360 dup)
-
+    const iPrev = i - 1 < 0 ? numPoints - 2 : i - 1;
+    const iNext = i + 1 >= numPoints ? 1 : i + 1;
     const idxPrev = iPrev * 3;
     const idxNext = iNext * 3;
 
-    const pPrev = new THREE.Vector3(points[idxPrev], points[idxPrev + 1], points[idxPrev + 2]);
-    const pNext = new THREE.Vector3(points[idxNext], points[idxNext + 1], points[idxNext + 2]);
+    _orbitPPrev.set(points[idxPrev], points[idxPrev + 1], points[idxPrev + 2]);
+    _orbitPNext.set(points[idxNext], points[idxNext + 1], points[idxNext + 2]);
 
-    // Tangent at P_current (approximate Central Difference)
-    const tangent = new THREE.Vector3().subVectors(pNext, pPrev).normalize();
-
-    // Project vector (Planet - P_current) onto Tangent
-    const vecToPlanet = new THREE.Vector3().subVectors(localPos, pCurrent);
-    const projection = vecToPlanet.dot(tangent);
+    _orbitTangent.subVectors(_orbitPNext, _orbitPPrev).normalize();
+    _orbitVecToPlanet.subVectors(_orbitLocalPos, _orbitPCurrent);
+    const projection = _orbitVecToPlanet.dot(_orbitTangent);
 
     // 5. Determine closest vertex "behind" planet
     let k = i;
     if (projection < 0) {
-      k = k - 1;
-      if (k < 0) k = numPoints - 2; // Wrap: 360(0) -> 359
+      k = k - 1 < 0 ? numPoints - 2 : k - 1;
     }
 
     // 6. Snap main line to vertex k (hiding segment k -> k+1)
-    currentDist = distances[k];
+    if (mat.uniforms?.uCenterDistance) {
+      mat.uniforms.uCenterDistance.value = distances[k];
+    }
 
     // 7. Update Connector (Planet -> Vertex[k])
     const connector = line.userData.connector as Line2 | undefined;
     if (connector) {
       connector.visible = true;
-
-      // Vertex K position
       const idxK = k * 3;
-      const pK = new THREE.Vector3(points[idxK], points[idxK + 1], points[idxK + 2]);
-
-      // Connector: Planet Local (localPos) -> Vertex K (pK)
-      connector.geometry.setPositions([localPos.x, localPos.y, localPos.z, pK.x, pK.y, pK.z]);
-
-      // Sync Color - Set to White to match the bright tip
+      _orbitConnectorBuf[0] = _orbitLocalPos.x;
+      _orbitConnectorBuf[1] = _orbitLocalPos.y;
+      _orbitConnectorBuf[2] = _orbitLocalPos.z;
+      _orbitConnectorBuf[3] = points[idxK];
+      _orbitConnectorBuf[4] = points[idxK + 1];
+      _orbitConnectorBuf[5] = points[idxK + 2];
+      connector.geometry.setPositions(_orbitConnectorBuf);
       (connector.material as LineMaterial).color.setHex(0xffffff);
     }
-
-    const mat = line.material as LineMaterial & {
-      uniforms?: { uTotalLength?: { value: number }; uCenterDistance?: { value: number } };
-    };
-
-    if (mat.uniforms?.uCenterDistance) {
-      mat.uniforms.uCenterDistance.value = currentDist;
-    }
-
-    // Update Color based on config
-    const data = line.userData.planetData;
-    const showColors = config.showPlanetColors;
-    const showDwarfColors = config.showDwarfPlanetColors;
-    const isDwarf = data.type === 'dwarf';
-    const isTesla = data.name === 'Tesla Roadster';
-    const useColor = (isDwarf ? showDwarfColors : showColors) || isTesla;
-
-    const targetColor = useColor ? new THREE.Color(data.color) : new THREE.Color(0x4488ff);
-
-    if (!mat.color.equals(targetColor)) {
-      mat.color.copy(targetColor);
-    }
-  });
+  }
 }
 
 // Deprecated: existing updateOrbitGradient was per-line

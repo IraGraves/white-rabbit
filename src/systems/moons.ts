@@ -42,7 +42,10 @@ import type { CelestialBodyData, MoonData, MoonWrapper, PlanetWrapper } from '..
 import { S2BodyGlobe } from './lod/S2BodyGlobe';
 
 // Global resolution for Line2 materials
-const resolution = new THREE.Vector2(window.innerWidth, window.innerHeight);
+const resolution = new THREE.Vector2(
+  typeof window !== 'undefined' ? window.innerWidth : 1280,
+  typeof window !== 'undefined' ? window.innerHeight : 720
+);
 
 export function resizeMoons(width: number, height: number): void {
   resolution.set(width, height);
@@ -574,6 +577,17 @@ function findClosestMoonPointIndex(
   return bestIndex;
 }
 
+// Reusable scratch objects for zero-allocation per-frame moon orbit updates
+const _moonWorldPos = new THREE.Vector3();
+const _moonLocalPos = new THREE.Vector3();
+const _moonPCurrent = new THREE.Vector3();
+const _moonPPrev = new THREE.Vector3();
+const _moonPNext = new THREE.Vector3();
+const _moonTangent = new THREE.Vector3();
+const _moonVecToMoon = new THREE.Vector3();
+const _moonTargetColor = new THREE.Color();
+const _moonConnectorBuf = [0, 0, 0, 0, 0, 0];
+
 /**
  * Updates the orbit line gradient (uniforms) based on the moon's actual position.
  * Uses position-based lookup for accuracy over long simulation periods.
@@ -588,10 +602,21 @@ function updateOrbitGeometry(moonData: MoonData, moonMesh?: THREE.Mesh): void {
   }
 
   const orbitLine = moonData.orbitLine as Line2;
-  if (!orbitLine) return;
+  if (!orbitLine || !orbitLine.visible) return;
 
   // Skip position-based lookup if no mesh provided (initial creation)
   if (!moonMesh) return;
+
+  // Update Color (zero-allocation scratch Color)
+  const baseColor = moonData.color || 0x77aaee;
+  if (config.showPlanetColors) {
+    _moonTargetColor.set(baseColor);
+  } else {
+    _moonTargetColor.setHex(0x77aaee);
+  }
+  if (!orbitLine.material.color.equals(_moonTargetColor)) {
+    orbitLine.material.color.copy(_moonTargetColor);
+  }
 
   const period = moonData.period || 27.3;
   const periodMs = period * 24 * 60 * 60 * 1000;
@@ -624,43 +649,46 @@ function updateOrbitGeometry(moonData: MoonData, moonMesh?: THREE.Mesh): void {
   const points = moonData.orbitPoints as number[] | undefined;
   if (!points || points.length === 0) return;
 
-  // Get moon position in orbitLine's local space
-  const worldPos = new THREE.Vector3();
-  moonMesh.getWorldPosition(worldPos);
-  const localPos = orbitLine.worldToLocal(worldPos.clone());
+  // Get moon position in orbitLine's local space (zero allocations)
+  moonMesh.getWorldPosition(_moonWorldPos);
+  _moonLocalPos.copy(_moonWorldPos);
+  orbitLine.worldToLocal(_moonLocalPos);
+
+  // Skip redundant projection & GPU connector buffer upload when moon hasn't moved
+  const lastLocalPos = orbitLine.userData.lastLocalPos as THREE.Vector3 | undefined;
+  if (lastLocalPos && lastLocalPos.distanceToSquared(_moonLocalPos) < 1e-16) {
+    return;
+  }
+  if (!lastLocalPos) {
+    orbitLine.userData.lastLocalPos = _moonLocalPos.clone();
+  } else {
+    lastLocalPos.copy(_moonLocalPos);
+  }
 
   // Find closest point using existing helper
   const numPoints = points.length / 3;
-  const closestIndex = findClosestMoonPointIndex(points, localPos, numPoints);
-  const i = closestIndex;
+  const i = findClosestMoonPointIndex(points, _moonLocalPos, numPoints);
 
   // Get Neighbors for Tangent (handle closed loop wrap 0==End)
-  let iPrev = i - 1;
-  if (iPrev < 0) iPrev = numPoints - 2; // Wrap 0 -> N-2 (since N-1 is dup of 0)
-
-  let iNext = i + 1;
-  if (iNext >= numPoints) iNext = 1; // Wrap last -> 1 (since last is dup of 0)
+  const iPrev = i - 1 < 0 ? numPoints - 2 : i - 1;
+  const iNext = i + 1 >= numPoints ? 1 : i + 1;
 
   const idx3 = i * 3;
   const idxPrev = iPrev * 3;
   const idxNext = iNext * 3;
 
-  const pCurrent = new THREE.Vector3(points[idx3], points[idx3 + 1], points[idx3 + 2]);
-  const pPrev = new THREE.Vector3(points[idxPrev], points[idxPrev + 1], points[idxPrev + 2]);
-  const pNext = new THREE.Vector3(points[idxNext], points[idxNext + 1], points[idxNext + 2]);
+  _moonPCurrent.set(points[idx3], points[idx3 + 1], points[idx3 + 2]);
+  _moonPPrev.set(points[idxPrev], points[idxPrev + 1], points[idxPrev + 2]);
+  _moonPNext.set(points[idxNext], points[idxNext + 1], points[idxNext + 2]);
 
-  // Tangent at P_current
-  const tangent = new THREE.Vector3().subVectors(pNext, pPrev).normalize();
-
-  // Project vector (Moon - P_current) onto Tangent
-  const vecToMoon = new THREE.Vector3().subVectors(localPos, pCurrent);
-  const projection = vecToMoon.dot(tangent);
+  _moonTangent.subVectors(_moonPNext, _moonPPrev).normalize();
+  _moonVecToMoon.subVectors(_moonLocalPos, _moonPCurrent);
+  const projection = _moonVecToMoon.dot(_moonTangent);
 
   // Determine closest vertex "behind" moon
   let k = i;
   if (projection < 0) {
-    k = k - 1;
-    if (k < 0) k = numPoints - 2; // Wrap
+    k = k - 1 < 0 ? numPoints - 2 : k - 1;
   }
 
   // Snap main line to vertex k (hiding segment k -> k+1)
@@ -676,25 +704,15 @@ function updateOrbitGeometry(moonData: MoonData, moonMesh?: THREE.Mesh): void {
   const connector = orbitLine.userData.connector as Line2 | undefined;
   if (connector) {
     connector.visible = true;
-
-    // Vertex K position
-    const pK = new THREE.Vector3(points[k * 3], points[k * 3 + 1], points[k * 3 + 2]);
-
-    // Connector: Moon Local (localPos) -> Vertex K (pK)
-    connector.geometry.setPositions([localPos.x, localPos.y, localPos.z, pK.x, pK.y, pK.z]);
-
-    // Set White Color (matches glow)
+    const idxK = k * 3;
+    _moonConnectorBuf[0] = _moonLocalPos.x;
+    _moonConnectorBuf[1] = _moonLocalPos.y;
+    _moonConnectorBuf[2] = _moonLocalPos.z;
+    _moonConnectorBuf[3] = points[idxK];
+    _moonConnectorBuf[4] = points[idxK + 1];
+    _moonConnectorBuf[5] = points[idxK + 2];
+    connector.geometry.setPositions(_moonConnectorBuf);
     (connector.material as LineMaterial).color.setHex(0xffffff);
-  }
-
-  // Update Color
-  const baseColor = moonData.color || 0x77aaee;
-  const targetColor = config.showPlanetColors
-    ? new THREE.Color(baseColor)
-    : new THREE.Color(0x77aaee);
-
-  if (!orbitLine.material.color.equals(targetColor)) {
-    orbitLine.material.color.copy(targetColor);
   }
 
   moonData.lastOrbitUpdate = config.date.getTime();

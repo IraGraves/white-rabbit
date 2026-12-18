@@ -9,7 +9,7 @@ export function createZodiacSigns(scene: THREE.Object3D, textureLoader: THREE.Te
   scene.add(zodiacSignsGroup);
 
   // Load the sprite sheet
-  const texturePath = `${import.meta.env.BASE_URL}assets/zodiac_signs_sheet.png`;
+  const texturePath = `${import.meta.env.BASE_URL}assets/zodiac_signs_sheet.webp`;
   Logger.log('ZodiacSigns: Loading texture from', texturePath);
 
   textureLoader.load(

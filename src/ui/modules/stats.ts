@@ -1,6 +1,7 @@
 import type GUI from 'lil-gui';
 import type * as THREE from 'three';
 import { missionData } from '../../data/missions';
+import { missionLines } from '../../features/missions';
 
 interface IStarManager {
   getCounts(): { total: number; visible: number };
@@ -129,9 +130,6 @@ export function setupStatsFolder(gui: GUI, starsRef?: { value: THREE.Group | nul
       // Better: Use the ref we might have access to, or just fetch it from the scene if we had access.
       // For now, let's rely on the file stats as "Download Size" and add a note about "Rendered Points"
 
-      // HACK: We can access the global missionLines if exported, or pass it in.
-      // Let's assume we can import it.
-      const { missionLines } = await import('../../features/missions');
       const lineObj = missionLines[missionId];
       if (lineObj?.userData) {
         const baked = lineObj.userData.pointCount;

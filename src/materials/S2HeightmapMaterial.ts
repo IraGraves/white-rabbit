@@ -57,20 +57,40 @@ const SHARED_UNPACK_AND_PROCEDURAL_GLSL = `
               vec2 center = off + vec2(0.18) + rnd * 0.64;
               float rRnd = procHash21(c + vec2(53.1, 91.7));
               float r = 0.10 + 0.30 * (rRnd * rRnd);
-              float age = 0.42 + 0.58 * procHash21(c + vec2(131.7, 47.3));
+              float ageRaw = procHash21(c + vec2(131.7, 47.3));
+              float age = 0.25 + 0.75 * (ageRaw * ageRaw);
 
               float ecc = 0.92 + 0.16 * procHash21(c + vec2(211.3, 17.9));
               vec2 diff = f - center;
               vec2 scaledDiff = vec2(diff.x * ecc, diff.y / ecc);
-              float q = length(scaledDiff) / r;
-              if (q >= 1.65) continue;
+              float qRaw = length(scaledDiff) / r;
+              if (qRaw >= 1.92) continue;
 
-              float sizeScale = (r / 0.32) * age;
-              float bowlBase = (q < 1.0) ? (1.0 - q * q) : 0.0;
-              float bowl = -(bowlBase * sqrt(bowlBase));
-              float rimDelta = (q - 1.06) / 0.28;
-              float rim = 0.18 * exp(-rimDelta * rimDelta) * (1.0 - smoothstep(1.22, 1.65, q));
-              h += (bowl + rim) * depthMeters * sizeScale;
+              float ang = atan(scaledDiff.y, scaledDiff.x);
+              float ph1 = rnd.x * 6.2831853;
+              float ph2 = rnd.y * 6.2831853;
+              float wobble = (0.045 * cos(3.0 * ang + ph1) + 0.03 * cos(5.0 * ang - ph2)) * smoothstep(0.15, 0.75, qRaw);
+              float q = qRaw * (1.0 + wobble);
+              if (q >= 1.75) continue;
+
+              // Physically authentic lunar simple-crater profile (Pike 1977 / Melosh 1989):
+              // Parabolic inner bowl meeting a gently decaying concave ejecta apron via smooth-min (ZERO donut rings).
+              float hRim = 0.13 * age * age;
+              float bowl = (1.0 + hRim) * (q * q) - 1.0;
+              float ejecta;
+              if (q < 1.0) {
+                ejecta = hRim - (4.0 * hRim) * (q - 1.0);
+              } else {
+                float tOut = clamp((q - 1.0) / 0.75, 0.0, 1.0);
+                float omt = 1.0 - tOut;
+                ejecta = hRim * omt * omt * omt;
+              }
+              float k = 0.07 + 0.26 * (1.0 - age);
+              float s = clamp(0.5 + 0.5 * (ejecta - bowl) / k, 0.0, 1.0);
+              float profile = mix(ejecta, bowl, s) - k * s * (1.0 - s);
+
+              float sizeScale = (r / 0.32) * (0.45 + 0.55 * age);
+              h += profile * depthMeters * sizeScale;
             }
           }
           return h;
@@ -85,6 +105,10 @@ const SHARED_UNPACK_AND_PROCEDURAL_GLSL = `
           return base + vec2(uvX, uvY) * scale;
         }
 
+        float procOctMask(float oct, float realSourceZoom) {
+          return smoothstep(realSourceZoom + 6.0, realSourceZoom + 7.2, oct);
+        }
+
         float evalProceduralLandingHeight(
           float zoom,
           float tx,
@@ -92,42 +116,76 @@ const SHARED_UNPACK_AND_PROCEDURAL_GLSL = `
           float uvX,
           float uvY,
           float localDistMeters,
-          float strength
+          float strength,
+          float realSourceZoom
         ) {
-          if (strength <= 0.001 || localDistMeters >= 75000.0) return 0.0;
+          if (strength <= 0.001 || localDistMeters >= 115000.0) return 0.0;
 
           float total = 0.0;
+          vec2 warp = vec2(0.0);
 
-          float wBroad = (1.0 - smoothstep(16000.0, 75000.0, localDistMeters)) * strength;
+          float wMeso = (1.0 - smoothstep(22000.0, 115000.0, localDistMeters)) * strength * procOctMask(13.0, realSourceZoom);
+          if (wMeso > 0.0005) {
+            vec2 g13 = procGridCoord(13.0, zoom, tx, ty, uvX, uvY);
+            warp = vec2(procValueNoise(g13, 7.0), procValueNoise(g13, 19.0));
+            float n13 = procValueNoise(g13 + warp * 0.55, 23.0);
+            total += n13 * 13.5 * wMeso;
+            total += procCraterOctave(g13, 67.0, 24.0, 0.22) * wMeso;
+          }
+
+          float wBroad = (1.0 - smoothstep(12000.0, 55000.0, localDistMeters)) * strength * procOctMask(14.0, realSourceZoom);
           if (wBroad > 0.0005) {
             vec2 g14 = procGridCoord(14.0, zoom, tx, ty, uvX, uvY);
-            total += procValueNoise(g14, 11.0) * 2.4 * wBroad;
-            total += procCraterOctave(g14, 89.0, 4.5, 0.13) * wBroad;
+            float n14 = procValueNoise(g14 + vec2(warp.y, -warp.x) * 0.65, 11.0);
+            total += n14 * 6.8 * wBroad;
+            total += procCraterOctave(g14, 89.0, 14.0, 0.21) * wBroad;
+            warp = vec2(n14, procValueNoise(g14, 29.0));
           }
 
-          float wMedCrater = (1.0 - smoothstep(8000.0, 38000.0, localDistMeters)) * strength;
+          float wMedCrater = (1.0 - smoothstep(6000.0, 32000.0, localDistMeters)) * strength * procOctMask(15.0, realSourceZoom);
           if (wMedCrater > 0.0005) {
-            total += procCraterOctave(procGridCoord(15.0, zoom, tx, ty, uvX, uvY), 113.0, 2.8, 0.18) * wMedCrater;
+            vec2 g15 = procGridCoord(15.0, zoom, tx, ty, uvX, uvY);
+            float n15 = procValueNoise(g15 + warp * 0.6, 43.0);
+            total += n15 * 3.1 * wMedCrater;
+            total += procCraterOctave(g15, 113.0, 6.2, 0.16) * wMedCrater;
+            warp.x = n15;
           }
 
-          float wMid = (1.0 - smoothstep(2500.0, 18000.0, localDistMeters)) * strength;
+          float wMid = (1.0 - smoothstep(2200.0, 16000.0, localDistMeters)) * strength * procOctMask(16.0, realSourceZoom);
           if (wMid > 0.0005) {
-            total += procValueNoise(procGridCoord(16.0, zoom, tx, ty, uvX, uvY), 37.0) * 0.85 * wMid;
+            vec2 g16 = procGridCoord(16.0, zoom, tx, ty, uvX, uvY);
+            float n16 = procValueNoise(g16 + vec2(warp.y, warp.x) * 0.55, 37.0);
+            total += n16 * 1.35 * wMid;
+            total += procCraterOctave(g16, 173.0, 2.5, 0.13) * wMid;
           }
 
-          float wSmallCrater = (1.0 - smoothstep(1800.0, 12000.0, localDistMeters)) * strength;
+          float wSmallCrater = (1.0 - smoothstep(1200.0, 7500.0, localDistMeters)) * strength * procOctMask(17.0, realSourceZoom);
           if (wSmallCrater > 0.0005) {
-            total += procCraterOctave(procGridCoord(17.0, zoom, tx, ty, uvX, uvY), 229.0, 0.95, 0.19) * wSmallCrater;
+            vec2 g17 = procGridCoord(17.0, zoom, tx, ty, uvX, uvY);
+            float n17 = procValueNoise(g17 + vec2(warp.x, -warp.y) * 0.5, 53.0);
+            total += n17 * 0.65 * wSmallCrater;
+            total += procCraterOctave(g17, 229.0, 1.15, 0.16) * wSmallCrater;
+            warp.y = n17;
           }
 
-          float wFine = (1.0 - smoothstep(250.0, 3500.0, localDistMeters)) * strength;
+          float wFine = (1.0 - smoothstep(250.0, 3500.0, localDistMeters)) * strength * procOctMask(18.0, realSourceZoom);
           if (wFine > 0.0005) {
-            total += procValueNoise(procGridCoord(18.0, zoom, tx, ty, uvX, uvY), 71.0) * 0.25 * wFine;
+            vec2 g18 = procGridCoord(18.0, zoom, tx, ty, uvX, uvY);
+            total += procValueNoise(g18 + warp * 0.45, 71.0) * 0.42 * wFine;
           }
 
-          float wMicroCrater = (1.0 - smoothstep(200.0, 2200.0, localDistMeters)) * strength;
+          float wMicroCrater = (1.0 - smoothstep(200.0, 2200.0, localDistMeters)) * strength * procOctMask(19.0, realSourceZoom);
           if (wMicroCrater > 0.0005) {
-            total += procCraterOctave(procGridCoord(19.0, zoom, tx, ty, uvX, uvY), 353.0, 0.28, 0.21) * wMicroCrater;
+            vec2 g19 = procGridCoord(19.0, zoom, tx, ty, uvX, uvY);
+            total += procValueNoise(g19 + vec2(warp.y, warp.x) * 0.4, 97.0) * 0.16 * wMicroCrater;
+            total += procCraterOctave(g19, 353.0, 0.28, 0.20) * wMicroCrater;
+          }
+
+          float wTouchdown = (1.0 - smoothstep(35.0, 450.0, localDistMeters)) * strength * procOctMask(20.0, realSourceZoom);
+          if (wTouchdown > 0.0005) {
+            vec2 g20 = procGridCoord(20.0, zoom, tx, ty, uvX, uvY);
+            total += procValueNoise(g20, 137.0) * 0.06 * wTouchdown;
+            total += procCraterOctave(g20, 509.0, 0.09, 0.20) * wTouchdown;
           }
 
           return total;
@@ -142,6 +200,7 @@ export interface S2HeightmapMaterialUniforms {
   uMinHeight: { value: number };
   uMaxHeight: { value: number };
   uHeightMapSize: { value: number }; // Padded heightmap dim (e.g. 259 for 256px inner, 131 for 128px inner)
+  uDemUvExact: { value: boolean }; // true = exact 259 sub-pixel DEM (UV 1.5/259..257.5/259); false = legacy 260->259 Z0-6
   uRadii: { value: THREE.Vector3 };
   uTileParams: { value: THREE.Vector4 }; // [face, zoom, x, y]
   uSunDirWorld: { value: THREE.Vector3 };
@@ -163,7 +222,9 @@ export interface S2HeightmapMaterialUniforms {
   uRoughness: { value: number }; // Oren-Nayar surface roughness (0..1, Moon ~0.95)
   uRegolithFactor: { value: number }; // Lommel-Seeliger regolith backscatter mix (0..1, Moon ~0.35)
   uReliefStrength: { value: number }; // Heightmap normal strength multiplier (1.0 = physically accurate)
-  uMicroBumpStrength: { value: number }; // Subtle high-frequency micro-bump from albedo (0..0.6)
+  uNormalSharpness: { value: number }; // Blend 0=smooth 3x3 Scharr -> 1=crisp half-texel DEM normal (0.72 default)
+  uMicroBumpStrength: { value: number }; // High-frequency micro-bump from 512px albedo (0..0.6)
+  uSelfShadowStrength: { value: number }; // Heightmap raymarched crater self-shadowing (0..1)
   uDetailMap: { value: THREE.Texture | null }; // Seamless multi-octave regolith detail map (RG=normal, B=grain)
   uHasDetailMap: { value: boolean };
   uDetailStrength: { value: number }; // Procedural landing micro-detail strength (0..1.5)
@@ -181,6 +242,7 @@ export class S2HeightmapMaterial extends THREE.ShaderMaterial {
       uMinHeight: { value: params.uMinHeight?.value ?? 0 },
       uMaxHeight: { value: params.uMaxHeight?.value ?? 0 },
       uHeightMapSize: { value: params.uHeightMapSize?.value ?? 259.0 },
+      uDemUvExact: { value: params.uDemUvExact?.value ?? true },
       uRadii: { value: params.uRadii?.value ?? new THREE.Vector3(1737400, 1737400, 1737400) },
       uTileParams: { value: params.uTileParams?.value ?? new THREE.Vector4(0, 0, 0, 0) },
       uSunDirWorld: {
@@ -204,7 +266,9 @@ export class S2HeightmapMaterial extends THREE.ShaderMaterial {
       uRoughness: { value: params.uRoughness?.value ?? 0.95 },
       uRegolithFactor: { value: params.uRegolithFactor?.value ?? 0.35 },
       uReliefStrength: { value: params.uReliefStrength?.value ?? 1.0 },
-      uMicroBumpStrength: { value: params.uMicroBumpStrength?.value ?? 0.12 },
+      uNormalSharpness: { value: params.uNormalSharpness?.value ?? 0.88 },
+      uMicroBumpStrength: { value: params.uMicroBumpStrength?.value ?? 0.34 },
+      uSelfShadowStrength: { value: params.uSelfShadowStrength?.value ?? 0.85 },
       uDetailMap: { value: params.uDetailMap?.value ?? null },
       uHasDetailMap: { value: params.uHasDetailMap?.value ?? false },
       uDetailStrength: { value: params.uDetailStrength?.value ?? 0.75 },
@@ -222,10 +286,14 @@ export class S2HeightmapMaterial extends THREE.ShaderMaterial {
         #include <logdepthbuf_pars_vertex>
         attribute float aSkirt;
         uniform sampler2D uHeightMap;
+        uniform sampler2D uAlbedoMap;
+        uniform bool uHasAlbedo;
+        uniform vec2 uAlbedoUvTransform;
         uniform vec4 uTileParams; // [face, zoom, tx, ty]
         uniform float uMinHeight;
         uniform float uMaxHeight;
         uniform float uHeightMapSize;
+        uniform bool uDemUvExact;
         uniform vec3 uRadii;
         uniform vec3 uSunDirWorld;
         uniform bool uDisableHeightmap;
@@ -233,13 +301,14 @@ export class S2HeightmapMaterial extends THREE.ShaderMaterial {
         uniform vec4 uSourceUvRect; // [subOffX, subOffY, invSub, sourceZoom]
         uniform float uProceduralStrength;
 
-        varying vec2 vUv;
-        varying vec3 vTangentU;
-        varying vec3 vTangentV;
-        varying vec3 vRadialDir;
-        varying vec3 vViewSunDir;
-        varying vec3 vViewPosition;
-        varying float vLocalDist;
+          varying vec3 vViewSunDir;
+          varying vec2 vUv;
+          varying vec2 vFaceUv;
+          varying vec3 vTangentU;
+          varying vec3 vTangentV;
+          varying vec3 vRadialDir;
+          varying vec3 vViewPosition;
+          varying float vLocalDist;
 
         // Quadratic S2 Warping & analytical derivative d(s2StToUv)/ds
         float s2StToUv(float s) {
@@ -339,18 +408,26 @@ export class S2HeightmapMaterial extends THREE.ShaderMaterial {
           float tileUVSize = 1.0 / pow(2.0, zoom);
           float hRange = uMaxHeight - uMinHeight;
           float hDim = max(uHeightMapSize, 4.0);
-          float hInner = max(hDim - 3.0, 1.0);
+          float hSpan = max(hDim - 3.0, 1.0);
+          float realSourceZoom = uSourceUvRect.w;
+          // Exact sub-pixel DEMs (demUvLayout="exact_259" and all Z7-Z12 ROIs) map [0..1] to pixel 1..257 (UV 1.5/259..257.5/259);
+          // legacy pre-fix Z0-Z6 tiles resampled an integer-rounded 260-px DEM window into 259 texels (UV 2.5/259..257.5/259).
+          bool isIntPaddedDem = !uDemUvExact && realSourceZoom <= 6.5;
+          float hInner = isIntPaddedDem ? (hSpan * (hDim / (hDim + 1.0))) : hSpan;
 
           // 1. DISPLACEMENT (Real DEM + seamless C2 upsampling & staggered procedural 3D craters on close landing approach)
           float u = tx * tileUVSize + uv.x * tileUVSize;
           float v = ty * tileUVSize + uv.y * tileUVSize;
+          vFaceUv = vec2(u, v);
           vec3 spherePos;
           vec3 dsDu;
           vec3 dsDv;
           faceUvToXyzAndDerivs(face, u, v, spherePos, dsDu, dsDv);
 
           vec2 srcUv = uSourceUvRect.xy + vUv * uSourceUvRect.z;
-          vec2 hUv = (vec2(srcUv.x, 1.0 - srcUv.y) * hInner + 1.5) / hDim;
+          vec2 hUv = isIntPaddedDem
+            ? (vec2(srcUv.x, 1.0 - srcUv.y) * (hDim - 4.0) + 2.5) / hDim
+            : (vec2(srcUv.x, 1.0 - srcUv.y) * hSpan + 1.5) / hDim;
 
           float hNorm = 0.0;
           float h = 0.0;
@@ -363,21 +440,36 @@ export class S2HeightmapMaterial extends THREE.ShaderMaterial {
           vec4 baseViewPos = modelViewMatrix * vec4(spherePos * (uRadii + h), 1.0);
           float baseLocalDist = length(baseViewPos.xyz) / max(worldScale, 1e-12);
 
-          // Blend smoothly from bilinear DEM to C2 Cubic B-Spline identically on L6 and virtual L7+
-          // so the L6 <-> L7 subdivision boundary has zero geometry snap.
-          if (!uDisableHeightmap && zoom >= 5.5 && baseLocalDist < 90000.0) {
+          // Blend smoothly from bilinear DEM to C2 Cubic B-Spline scaled by real DEM resolution.
+          // On sparse Z7..Z12 ROI tiles, uAlbedoMap.a carries the per-pixel procedural gate
+          // (1.0 outside ROI -> 0.0 inside NAC ROI; RGB non-ROI tiles read 1.0 automatically).
+          float procRoiGate = 1.0;
+          if (uHasAlbedo && realSourceZoom > 6.5) {
+            vec2 albUvV = vec2(srcUv.x, 1.0 - srcUv.y) * uAlbedoUvTransform.x + uAlbedoUvTransform.y;
+            procRoiGate = texture2D(uAlbedoMap, albUvV).a;
+          }
+          float effectiveSourceZoom = mix(realSourceZoom, 6.0, procRoiGate);
+          float resScale = exp2(clamp(6.0 - effectiveSourceZoom, -8.0, 4.0));
+          if (!uDisableHeightmap && zoom >= 5.5 && baseLocalDist < 90000.0 * resScale) {
             float hBicubic = sampleHeightBicubic(uHeightMap, hUv, hDim);
-            float bicubicMix = 1.0 - smoothstep(35000.0, 85000.0, baseLocalDist);
+            float bicubicMix = 1.0 - smoothstep(35000.0 * resScale, 85000.0 * resScale, baseLocalDist);
+            // Fade out 4x4 bicubic near S2 cube-face borders (0 or 1) so the outer tap never
+            // crosses the bent grid kink into the adjacent cube face's gutter.
+            float srcTileUvSize = 1.0 / pow(2.0, realSourceZoom);
+            float faceTexelUv = srcTileUvSize / hInner;
+            float faceEdgeDist = min(min(u, 1.0 - u), min(v, 1.0 - v));
+            bicubicMix *= smoothstep(0.5 * faceTexelUv, 2.0 * faceTexelUv, faceEdgeDist);
             h = uMinHeight + mix(hNorm, hBicubic, bicubicMix) * hRange;
           }
 
-          if (!uDisableHeightmap && uProceduralStrength > 0.001 && baseLocalDist < 75000.0) {
-            h += evalProceduralLandingHeight(zoom, tx, ty, vUv.x, vUv.y, baseLocalDist, uProceduralStrength);
+          if (!uDisableHeightmap && uProceduralStrength > 0.001 && baseLocalDist < 115000.0) {
+            h += evalProceduralLandingHeight(zoom, tx, ty, vUv.x, vUv.y, baseLocalDist, uProceduralStrength, effectiveSourceZoom);
           }
 
-          // Skirt vertices drop radially inward by 0.4% of tile arc width to seal any hairline crack
+          // Skirt vertices drop radially inward (1.2% of tile arc width, min 8 m) to seal
+          // any hairline crack even across Z10<->Z12 LOD transitions on steep 3 km cliffs (Mons Hadley / Tycho)
           float rAvg = (uRadii.x + uRadii.y + uRadii.z) / 3.0;
-          float skirtDrop = aSkirt * (tileUVSize * rAvg * 0.004);
+          float skirtDrop = aSkirt * max(tileUVSize * rAvg * 0.012, 8.0);
           vec4 localPos = vec4(spherePos * (uRadii + h - skirtDrop), 1.0);
           vec4 vPosition = modelViewMatrix * localPos;
           vViewPosition = -vPosition.xyz;
@@ -386,11 +478,19 @@ export class S2HeightmapMaterial extends THREE.ShaderMaterial {
           #include <logdepthbuf_vertex>
 
           // 2. PASS EXACT ANALYTICAL S2 TANGENT BASIS TO FRAGMENT SHADER (meters per heightmap texel)
+          // Extract pure unit-scale view-space rotation (column-normalized mat3(modelViewMatrix)) instead of
+          // Three.js normalMatrix: in Main Sim where S2 globes are scaled by ~1e-9 (meters -> AU scene units),
+          // normalMatrix has magnitude ~1e9, causing cross(dPu, dPv) and detS (~1e51) to overflow float32!
+          mat3 mvRot = mat3(
+            normalize(modelViewMatrix[0].xyz),
+            normalize(modelViewMatrix[1].xyz),
+            normalize(modelViewMatrix[2].xyz)
+          );
           float uStep = tileUVSize / hInner;
           vec3 rEff = uRadii + h;
-          vTangentU = normalMatrix * ((dsDu * uStep) * rEff);
-          vTangentV = normalMatrix * ((dsDv * uStep) * rEff);
-          vRadialDir = normalMatrix * spherePos;
+          vTangentU = mvRot * ((dsDu * uStep) * rEff);
+          vTangentV = mvRot * ((dsDv * uStep) * rEff);
+          vRadialDir = mvRot * spherePos;
 
           vViewSunDir = (viewMatrix * vec4(uSunDirWorld, 0.0)).xyz;
         }
@@ -406,6 +506,7 @@ export class S2HeightmapMaterial extends THREE.ShaderMaterial {
         uniform float uMinHeight;
         uniform float uMaxHeight;
         uniform float uHeightMapSize;
+        uniform bool uDemUvExact;
         uniform bool uDisableHeightmap;
         uniform int uHeightEncoding;
         uniform vec4 uTileParams; // [face, zoom, tx, ty]
@@ -425,7 +526,9 @@ export class S2HeightmapMaterial extends THREE.ShaderMaterial {
         uniform float uRoughness;
         uniform float uRegolithFactor;
         uniform float uReliefStrength;
+        uniform float uNormalSharpness;
         uniform float uMicroBumpStrength;
+        uniform float uSelfShadowStrength;
         uniform vec3 uRadii;
         uniform sampler2D uDetailMap;
         uniform bool uHasDetailMap;
@@ -435,6 +538,7 @@ export class S2HeightmapMaterial extends THREE.ShaderMaterial {
 
         varying vec3 vViewSunDir;
         varying vec2 vUv;
+        varying vec2 vFaceUv;
         varying vec3 vTangentU;
         varying vec3 vTangentV;
         varying vec3 vRadialDir;
@@ -478,26 +582,25 @@ export class S2HeightmapMaterial extends THREE.ShaderMaterial {
         // 0.0..1.0 -> blend toward C2 Cubic B-Spline
         // 1.0..3.0 -> wider shift-invariant de-blocking filter (melts 4x4 ETC1S blocks inside 4px gutter)
         vec4 sampleColorSmooth(sampler2D tex, vec2 uv, float texSize, float smoothness) {
-          if (smoothness <= 0.001) {
-            return texture2D(tex, uv);
+          vec4 result = texture2D(tex, uv);
+          if (smoothness > 0.001) {
+            vec4 cubic = sampleBicubicBSpline(tex, uv, texSize);
+            if (smoothness < 1.0) {
+              result = mix(result, cubic, smoothness);
+            } else {
+              float extra = min(smoothness - 1.0, 2.0);
+              float r = extra * 1.25 / texSize;
+              // 4 diagonal hardware-bilinear taps match an 8-tap ring at 33% lower texture bandwidth
+              vec4 ring = (
+                texture2D(tex, uv + vec2( r,  r)) +
+                texture2D(tex, uv + vec2(-r,  r)) +
+                texture2D(tex, uv + vec2( r, -r)) +
+                texture2D(tex, uv + vec2(-r, -r))
+              ) * 0.25;
+              result = mix(cubic, ring, min(extra * 0.65, 0.8));
+            }
           }
-          vec4 cubic = sampleBicubicBSpline(tex, uv, texSize);
-          if (smoothness < 1.0) {
-            return mix(texture2D(tex, uv), cubic, smoothness);
-          }
-          float extra = min(smoothness - 1.0, 2.0);
-          float r = extra * 1.25 / texSize;
-          vec4 ring = (
-            texture2D(tex, uv + vec2( r,  r)) +
-            texture2D(tex, uv + vec2(-r,  r)) +
-            texture2D(tex, uv + vec2( r, -r)) +
-            texture2D(tex, uv + vec2(-r, -r)) +
-            texture2D(tex, uv + vec2( r * 1.414, 0.0)) +
-            texture2D(tex, uv + vec2(-r * 1.414, 0.0)) +
-            texture2D(tex, uv + vec2(0.0,  r * 1.414)) +
-            texture2D(tex, uv + vec2(0.0, -r * 1.414))
-          ) * 0.125;
-          return mix(cubic, ring, min(extra * 0.65, 0.8));
+          return result;
         }
 
         // Seamless power-of-2 detail octave sample (RG = tangent normal XY, B = zero-mean grain).
@@ -533,66 +636,7 @@ export class S2HeightmapMaterial extends THREE.ShaderMaterial {
           // Map tile-local vUv into real source tile UV space (identity for real tiles)
           vec2 srcUv = uSourceUvRect.xy + vUv * uSourceUvRect.z;
 
-          // 1. PER-FRAGMENT 3x3 SCHARR NORMALS ON EXACT ANALYTICAL S2 TANGENTS (+ 3D PROCEDURAL CRATER NORMALS)
-          vec3 normal;
-          if (uDisableHeightmap) {
-            normal = normalize(cross(vTangentU, vTangentV));
-          } else {
-            float hDim = max(uHeightMapSize, 4.0);
-            float hInner = max(hDim - 3.0, 1.0);
-            vec2 hUv = (vec2(srcUv.x, 1.0 - srcUv.y) * hInner + 1.5) / hDim;
-            float ts = 1.0 / hDim;
-            float hRange = uMaxHeight - uMinHeight;
-
-            // Note: +u is +ts in hUv.x; +v (higher vUv.y) is -ts in hUv.y
-            float h_mu_pv = unpackHeight(texture2D(uHeightMap, hUv + vec2(-ts, -ts)));
-            float h_0_pv  = unpackHeight(texture2D(uHeightMap, hUv + vec2(0.0, -ts)));
-            float h_pu_pv = unpackHeight(texture2D(uHeightMap, hUv + vec2( ts, -ts)));
-
-            float h_mu_0  = unpackHeight(texture2D(uHeightMap, hUv + vec2(-ts, 0.0)));
-            float h_pu_0  = unpackHeight(texture2D(uHeightMap, hUv + vec2( ts, 0.0)));
-
-            float h_mu_mv = unpackHeight(texture2D(uHeightMap, hUv + vec2(-ts,  ts)));
-            float h_0_mv  = unpackHeight(texture2D(uHeightMap, hUv + vec2(0.0,  ts)));
-            float h_pu_mv = unpackHeight(texture2D(uHeightMap, hUv + vec2( ts,  ts)));
-
-            // Scale base DEM slope by uSourceUvRect.z so it matches this virtual tile's tangent step size
-            float du = ((3.0 * h_pu_mv + 10.0 * h_pu_0 + 3.0 * h_pu_pv) -
-                        (3.0 * h_mu_mv + 10.0 * h_mu_0 + 3.0 * h_mu_pv)) * (hRange / 32.0) * uSourceUvRect.z;
-            float dv = ((3.0 * h_mu_pv + 10.0 * h_0_pv + 3.0 * h_pu_pv) -
-                        (3.0 * h_mu_mv + 10.0 * h_0_mv + 3.0 * h_pu_mv)) * (hRange / 32.0) * uSourceUvRect.z;
-
-            // Add exact zoom-invariant physical slopes from 3D procedural hills & micro-craters on close landing approach
-            if (uProceduralStrength > 0.001 && vLocalDist < 75000.0) {
-              float zoom = uTileParams.y;
-              float tx = uTileParams.z;
-              float ty = uTileParams.w;
-
-              // Compute physical meters per tile-texel (scale-invariant via vRadialDir) so finite-difference
-              // normals match seamlessly across L6, L7, L8..L11 with zero subdivision pop!
-              float radialLen = max(length(vRadialDir), 1e-12);
-              float texelMetersU = max(length(vTangentU) / radialLen, 0.01);
-              float texelMetersV = max(length(vTangentV) / radialLen, 0.01);
-              float stepMeters = clamp(vLocalDist * 0.0005, 0.35, 16.0);
-              float stepTexU = stepMeters / texelMetersU;
-              float stepTexV = stepMeters / texelMetersV;
-              float epsU = stepTexU / hInner;
-              float epsV = stepTexV / hInner;
-
-              float hp_pu = evalProceduralLandingHeight(zoom, tx, ty, vUv.x + epsU, vUv.y, vLocalDist, uProceduralStrength);
-              float hp_mu = evalProceduralLandingHeight(zoom, tx, ty, vUv.x - epsU, vUv.y, vLocalDist, uProceduralStrength);
-              float hp_pv = evalProceduralLandingHeight(zoom, tx, ty, vUv.x, vUv.y + epsV, vLocalDist, uProceduralStrength);
-              float hp_mv = evalProceduralLandingHeight(zoom, tx, ty, vUv.x, vUv.y - epsV, vLocalDist, uProceduralStrength);
-              du += (hp_pu - hp_mu) / (2.0 * stepTexU);
-              dv += (hp_pv - hp_mv) / (2.0 * stepTexV);
-            }
-
-            vec3 dPu = vTangentU + vRadialDir * (du * uReliefStrength);
-            vec3 dPv = vTangentV + vRadialDir * (dv * uReliefStrength);
-            normal = normalize(cross(dPu, dPv));
-          }
-
-          // Face-specific UV transformation for polar faces (in source tile UV space)
+          // Face-specific UV transformation for polar faces (computed once for albedo + color)
           int face = int(uTileParams.x + 0.5);
           int polarMode = int(uPolarUvMode + 0.5);
           vec2 texUv = vec2(srcUv.x, 1.0 - srcUv.y);
@@ -613,6 +657,150 @@ export class S2HeightmapMaterial extends THREE.ShaderMaterial {
             }
           }
 
+          // Fetch albedo once (shared by ROI procedural gate + pan-sharpening to avoid duplicate fetch)
+          vec2 albedoUv = texUv * uAlbedoUvTransform.x + uAlbedoUvTransform.y;
+          vec4 albedoSample = uHasAlbedo ? texture2D(uAlbedoMap, albedoUv) : vec4(1.0);
+
+          // 1. PER-FRAGMENT CRISP HYBRID DEM NORMALS (Half-Texel + 3x3 Scharr) + S2 CUBE-EDGE CONTINUITY
+          vec3 normal;
+          float fHDim = max(uHeightMapSize, 4.0);
+          float fHSpan = max(fHDim - 3.0, 1.0);
+          float fRealSourceZoom = uSourceUvRect.w;
+          bool fIsIntPaddedDem = !uDemUvExact && fRealSourceZoom <= 6.5;
+          float fHInner = fIsIntPaddedDem ? (fHSpan * (fHDim / (fHDim + 1.0))) : fHSpan;
+          vec2 fHUv = fIsIntPaddedDem
+            ? (vec2(srcUv.x, 1.0 - srcUv.y) * (fHDim - 4.0) + 2.5) / fHDim
+            : (vec2(srcUv.x, 1.0 - srcUv.y) * fHSpan + 1.5) / fHDim;
+          float fTs = 1.0 / fHDim;
+          float fHRange = uMaxHeight - uMinHeight;
+          float fBaseHeightMeters = 0.0;
+          float fCurvContrast = 1.0;
+
+          if (uDisableHeightmap) {
+            normal = normalize(cross(vTangentU, vTangentV));
+          } else {
+            float hDim = fHDim;
+            float hInner = fHInner;
+            float realSourceZoomF = fRealSourceZoom;
+            vec2 hUv = fHUv;
+            float ts = fTs;
+            float hRange = fHRange;
+            float hCenterNorm = unpackHeight(texture2D(uHeightMap, hUv));
+            fBaseHeightMeters = uMinHeight + hCenterNorm * hRange;
+
+            // Note: +u is +ts in hUv.x; +v (higher vUv.y) is -ts in hUv.y
+            float h_mu_pv = unpackHeight(texture2D(uHeightMap, hUv + vec2(-ts, -ts)));
+            float h_0_pv  = unpackHeight(texture2D(uHeightMap, hUv + vec2(0.0, -ts)));
+            float h_pu_pv = unpackHeight(texture2D(uHeightMap, hUv + vec2( ts, -ts)));
+
+            float h_mu_0  = unpackHeight(texture2D(uHeightMap, hUv + vec2(-ts, 0.0)));
+            float h_pu_0  = unpackHeight(texture2D(uHeightMap, hUv + vec2( ts, 0.0)));
+
+            float h_mu_mv = unpackHeight(texture2D(uHeightMap, hUv + vec2(-ts,  ts)));
+            float h_0_mv  = unpackHeight(texture2D(uHeightMap, hUv + vec2(0.0,  ts)));
+            float h_pu_mv = unpackHeight(texture2D(uHeightMap, hUv + vec2( ts,  ts)));
+
+            // Smooth 3x3 Scharr slope (2-texel span)
+            float duScharr = ((3.0 * h_pu_mv + 10.0 * h_pu_0 + 3.0 * h_pu_pv) -
+                              (3.0 * h_mu_mv + 10.0 * h_mu_0 + 3.0 * h_mu_pv)) * (hRange / 32.0) * uSourceUvRect.z;
+            float dvScharr = ((3.0 * h_mu_pv + 10.0 * h_0_pv + 3.0 * h_pu_pv) -
+                              (3.0 * h_mu_mv + 10.0 * h_0_mv + 3.0 * h_pu_mv)) * (hRange / 32.0) * uSourceUvRect.z;
+
+            // Tight Half-Texel central difference (+/-0.5 texel = 1-texel span) + zero-fetch DEM Slope Unsharp Mask:
+            // (duHalf - duScharr) isolates real high-frequency crater rims, terrace steps & central peaks directly
+            // from LOLA/MOLA elevation data while staying 0 on flat plains!
+            float du = duScharr;
+            float dv = dvScharr;
+            float srcTileUvSizeF = 1.0 / pow(2.0, realSourceZoomF);
+            float faceTexelUvF = srcTileUvSizeF / hInner;
+            float faceEdgeC = min(min(vFaceUv.x, 1.0 - vFaceUv.x), min(vFaceUv.y, 1.0 - vFaceUv.y));
+            float curvEdgeAtten = smoothstep(0.0, 2.0 * faceTexelUvF, faceEdgeC);
+            if (uNormalSharpness > 0.001) {
+              float hs = 0.5 * ts;
+              float h_pu_h = unpackHeight(texture2D(uHeightMap, hUv + vec2( hs, 0.0)));
+              float h_mu_h = unpackHeight(texture2D(uHeightMap, hUv + vec2(-hs, 0.0)));
+              float h_pv_h = unpackHeight(texture2D(uHeightMap, hUv + vec2(0.0, -hs)));
+              float h_mv_h = unpackHeight(texture2D(uHeightMap, hUv + vec2(0.0,  hs)));
+              float duHalf = (h_pu_h - h_mu_h) * hRange * uSourceUvRect.z;
+              float dvHalf = (h_pv_h - h_mv_h) * hRange * uSourceUvRect.z;
+              float sharp = clamp(uNormalSharpness, 0.0, 1.0);
+              float unsharp = sharp * 0.52 * curvEdgeAtten;
+              du = mix(duScharr, duHalf, sharp) + (duHalf - duScharr) * unsharp;
+              dv = mix(dvScharr, dvHalf, sharp) + (dvHalf - dvScharr) * unsharp;
+            }
+
+            // S2 CUBE-FACE BOUNDARY CONTINUITY (Exact Gram-Schmidt Identity):
+            // Across any S2 cube-face edge (vFaceUv.x or .y near 0 or 1), the two faces' cross-edge
+            // tangents bend symmetrically: T_vA = T_perp + k*T_u and T_vB = T_perp - k*T_u, so the
+            // centered height difference across the shared gutter lies strictly along T_perp = 0.5*(T_vA + T_vB)!
+            // Orthogonalizing the cross-edge tangent to the edge tangent within ~1.2 source texels of
+            // each cube-face edge makes dPu, dPv, and normal 100% mathematically identical on both faces
+            // with ZERO extra texture fetches and ZERO curvature lag across crater rims.
+            float wFaceU = clamp(1.0 - min(vFaceUv.x, 1.0 - vFaceUv.x) / faceTexelUvF, 0.0, 1.0);
+            float wFaceV = clamp(1.0 - min(vFaceUv.y, 1.0 - vFaceUv.y) / faceTexelUvF, 0.0, 1.0);
+            vec3 effTanU = vTangentU;
+            vec3 effTanV = vTangentV;
+            if (wFaceV > 0.001) {
+              float uu = max(dot(vTangentU, vTangentU), 1e-12);
+              vec3 tanVPerp = vTangentV - vTangentU * (dot(vTangentV, vTangentU) / uu);
+              effTanV = mix(vTangentV, tanVPerp, wFaceV);
+            }
+            if (wFaceU > 0.001) {
+              float vv = max(dot(vTangentV, vTangentV), 1e-12);
+              vec3 tanUPerp = vTangentU - vTangentV * (dot(vTangentU, vTangentV) / vv);
+              effTanU = mix(vTangentU, tanUPerp, wFaceU);
+            }
+
+            // Add exact zoom-invariant physical slopes from 3D procedural hills & micro-craters on close landing approach
+            if (uProceduralStrength > 0.001 && vLocalDist < 115000.0) {
+              float zoom = uTileParams.y;
+              float tx = uTileParams.z;
+              float ty = uTileParams.w;
+
+              // Compute physical meters per tile-texel (scale-invariant via vRadialDir) so finite-difference
+              // normals match seamlessly across L6, L7, L8..L11 with zero subdivision pop!
+              float radialLen = max(length(vRadialDir), 1e-12);
+              float texelMetersU = max(length(vTangentU) / radialLen, 0.01);
+              float texelMetersV = max(length(vTangentV) / radialLen, 0.01);
+              float stepMeters = clamp(vLocalDist * 0.0005, 0.35, 16.0);
+              float stepTexU = stepMeters / texelMetersU;
+              float stepTexV = stepMeters / texelMetersV;
+              float epsU = stepTexU / hInner;
+              float epsV = stepTexV / hInner;
+
+              float realSourceZoom = uSourceUvRect.w;
+              float procRoiGateF = (uHasAlbedo && realSourceZoom > 6.5) ? albedoSample.a : 1.0;
+              float effectiveSourceZoom = mix(realSourceZoom, 6.0, procRoiGateF);
+              // Early-out 4-tap finite difference on mid-altitude high-res ROI flights where all bands are 0
+              if (effectiveSourceZoom < 11.5 || vLocalDist < 2200.0) {
+                float hp_pu = evalProceduralLandingHeight(zoom, tx, ty, vUv.x + epsU, vUv.y, vLocalDist, uProceduralStrength, effectiveSourceZoom);
+                float hp_mu = evalProceduralLandingHeight(zoom, tx, ty, vUv.x - epsU, vUv.y, vLocalDist, uProceduralStrength, effectiveSourceZoom);
+                float hp_pv = evalProceduralLandingHeight(zoom, tx, ty, vUv.x, vUv.y + epsV, vLocalDist, uProceduralStrength, effectiveSourceZoom);
+                float hp_mv = evalProceduralLandingHeight(zoom, tx, ty, vUv.x, vUv.y - epsV, vLocalDist, uProceduralStrength, effectiveSourceZoom);
+                du += (hp_pu - hp_mu) / (2.0 * stepTexU);
+                dv += (hp_pv - hp_mv) / (2.0 * stepTexV);
+                // Feed meso-scale procedural elevation into shadow base height (0 extra ALU!) so cast
+                // DEM shadow edges break raggedly & sharply along rocky ridges instead of soft pillows
+                fBaseHeightMeters += 0.25 * (hp_pu + hp_mu + hp_pv + hp_mv);
+              }
+            }
+
+            vec3 dPu = effTanU + vRadialDir * (du * uReliefStrength);
+            vec3 dPv = effTanV + vRadialDir * (dv * uReliefStrength);
+            normal = normalize(cross(dPu, dPv));
+
+            // Subtle zoom-invariant Crater Rim Curvature & Cavity AO (0 extra texture fetches!):
+            // Convex crater rims catch slightly more light; concave wall toes / bowl floors darken slightly.
+            float radialLenC = max(length(vRadialDir), 1e-12);
+            float srcTexelMeters = max(
+              0.5 * (length(vTangentU) + length(vTangentV)) / (radialLenC * max(uSourceUvRect.z, 1e-4)),
+              1.0
+            );
+            float laplacianM = (hCenterNorm - 0.25 * (h_pu_0 + h_mu_0 + h_0_pv + h_0_mv)) * hRange;
+            float curvNorm = clamp(laplacianM / max(srcTexelMeters * 0.20, 1.5), -1.0, 1.0);
+            fCurvContrast = 1.0 + curvNorm * 0.22 * curvEdgeAtten;
+          }
+
           // 2. COLOR & ALBEDO PAN-SHARPENING (+ OPTIONAL ALBEDO MICRO-BUMP)
           // When a dedicated high-res albedo layer exists (e.g. Moon 8k color + 100m albedo),
           // apply full color smoothing to remove low-res color blocks; when color itself is the
@@ -623,11 +811,10 @@ export class S2HeightmapMaterial extends THREE.ShaderMaterial {
           vec3 finalColor = texColor.rgb;
 
           if (uHasAlbedo) {
-            vec2 albedoUv = texUv * uAlbedoUvTransform.x + uAlbedoUvTransform.y;
             const vec3 W = vec3(0.2126, 0.7152, 0.0722);
 
             if (uEnablePanSharpening) {
-              vec4 albedo = texture2D(uAlbedoMap, albedoUv);
+              vec4 albedo = albedoSample;
               float lumC = dot(finalColor, W);
               float lumA = dot(albedo.rgb, W);
 
@@ -645,32 +832,52 @@ export class S2HeightmapMaterial extends THREE.ShaderMaterial {
               finalColor *= ratio;
             }
 
-            // Subtle high-frequency micro-bump from high-res albedo gradient
+            // High-frequency micro-bump + zero-fetch Unsharp Mask from 512px LRO WAC albedo (2x sharper than DEM!)
             if (uMicroBumpStrength > 0.001) {
-              float aStep = 1.0 / max(uAlbedoMapSize, 64.0);
+              float aStep = 0.65 / max(uAlbedoMapSize, 64.0);
               float a_pu = dot(texture2D(uAlbedoMap, albedoUv + vec2( aStep, 0.0)).rgb, W);
               float a_mu = dot(texture2D(uAlbedoMap, albedoUv + vec2(-aStep, 0.0)).rgb, W);
               float a_pv = dot(texture2D(uAlbedoMap, albedoUv + vec2(0.0, -aStep)).rgb, W);
               float a_mv = dot(texture2D(uAlbedoMap, albedoUv + vec2(0.0,  aStep)).rgb, W);
 
-              float dAu = (a_pu - a_mu) * uMicroBumpStrength;
-              float dAv = (a_pv - a_mv) * uMicroBumpStrength;
+              // Attenuate right on S2 cube-face boundaries where tangent axes bend
+              float faceEdgeMin = min(min(vFaceUv.x, 1.0 - vFaceUv.x), min(vFaceUv.y, 1.0 - vFaceUv.y));
+              float edgeAtten = smoothstep(0.0, 0.0004, faceEdgeMin);
+              float dAu = (a_pu - a_mu) * uMicroBumpStrength * edgeAtten;
+              float dAv = (a_pv - a_mv) * uMicroBumpStrength * edgeAtten;
               normal = normalize(normal - normalize(vTangentU) * dAu - normalize(vTangentV) * dAv);
+
+              // Subtle real-albedo unsharp mask (0 extra texture fetches!): sharpens crater-wall terraces & rays
+              float lumCenterA = dot(albedoSample.rgb, W);
+              float lumAvgA = 0.25 * (a_pu + a_mu + a_pv + a_mv);
+              float aSharp = clamp((lumCenterA - lumAvgA) * 1.45 * edgeAtten, -0.18, 0.22);
+              finalColor *= (1.0 + aSharp);
             }
           }
 
           // 2b. ALTITUDE-ADAPTIVE MULTI-OCTAVE PROCEDURAL REGOLITH MICRO-DETAIL (Level 7 -> 10+ landing)
+          // Slope-boosted on steep crater walls (>10 deg) so upscaled Z6 crater rims get realistic rocky
+          // talus/scree texture at 40-120 km altitude while keeping flat maria clean and natural.
           if (uHasDetailMap && uDetailStrength > 0.001) {
             float viewDist = vLocalDist;
             float planetR = (uRadii.x + uRadii.y + uRadii.z) / 3.0;
             float relDist = viewDist / max(planetR, 1.0);
-            // Invisible from orbit (pure satellite imagery); ramps in smoothly as albedo texels approach screen resolution
-            float detailFade = 1.0 - smoothstep(0.015, 0.14, relDist);
+            vec3 rHatD = normalize(vRadialDir);
+            float wallSlope = sqrt(max(0.0, 1.0 - pow(clamp(dot(normal, rHatD), -1.0, 1.0), 2.0)));
+            float slopeBoost = smoothstep(0.14, 0.42, wallSlope);
+
+            // Base detail ramps in smoothly as albedo texels approach screen resolution;
+            // steep crater walls ramp in slightly earlier to eliminate smooth bilinear "clay" walls.
+            float baseFade = 1.0 - smoothstep(0.018, 0.15, relDist);
+            float wallFade = (1.0 - smoothstep(0.03, 0.22, relDist)) * slopeBoost;
+            float detailFade = max(baseFade, wallFade * 0.75);
 
             if (detailFade > 0.001) {
               float zoom = uTileParams.y;
               float faceArc = planetR * 1.5707963;
-              float logFreq = clamp(log2(faceArc / max(viewDist * 0.18, 1.5)), 8.0, 20.0);
+              // Match screen-space pixel scale so high-frequency micro-craters in uDetailMap never alias
+              // into isolated sharp pinprick dots on top of broader terrain
+              float logFreq = clamp(log2(faceArc / max(viewDist * 0.44, 2.5)), 8.0, 20.0);
 
               float octIdx = floor(logFreq * 0.5);
               float octFrac = fract(logFreq * 0.5);
@@ -678,10 +885,10 @@ export class S2HeightmapMaterial extends THREE.ShaderMaterial {
               float octB = octA + 2.0;
               float octC = octA + 4.0;
 
-              // Smooth 3-octave bell cascade (zero popping across octave transitions)
-              float wA = (1.0 - octFrac) * 0.5;
-              float wB = 0.5;
-              float wC = octFrac * 0.5;
+              // Broader-weighted 3-octave bell cascade (emphasizes rocky grain over pinprick dots)
+              float wA = (1.0 - octFrac) * 0.58;
+              float wB = 0.42;
+              float wC = octFrac * 0.22;
 
               float pA = mod(octIdx, 2.0);
               float pB = 1.0 - pA;
@@ -701,11 +908,14 @@ export class S2HeightmapMaterial extends THREE.ShaderMaterial {
               vec3 detailNorm = nA * wA + nB * wB + nC * wC;
               float detailGrain = gA * wA + gB * wB + gC * wC;
 
-              float effDetail = detailFade * uDetailStrength;
-              normal = normalize(normal + detailNorm * (0.42 * effDetail));
-              finalColor *= clamp(1.0 + detailGrain * (0.24 * effDetail), 0.72, 1.32);
+              float effDetail = detailFade * uDetailStrength * (1.0 + 0.25 * slopeBoost);
+              normal = normalize(normal + detailNorm * (0.21 * effDetail));
+              finalColor *= clamp(1.0 + detailGrain * (0.11 * effDetail), 0.88, 1.14);
             }
           }
+
+          // Apply subtle DEM curvature rim contrast & cavity AO
+          finalColor *= fCurvContrast;
 
           // Show Normals Debug Mode (after micro-bump so debug reflects exact shading normal)
           if (uShowNormals) {
@@ -748,10 +958,69 @@ export class S2HeightmapMaterial extends THREE.ShaderMaterial {
           float lommelSeeliger = (NdotL > 0.0) ? (2.0 * NdotL / max(NdotL + NdotV, 0.08)) : 0.0;
 
           // Smooth horizon self-shadow attenuation using geometric sphere normal so steep craters on the night side stay dark
-          float geomNdotL = dot(normalize(vRadialDir), lightDir);
+          vec3 rHat = normalize(vRadialDir);
+          float geomNdotL = dot(rHat, lightDir);
           float terminatorMask = smoothstep(-0.08, 0.04, geomNdotL);
 
-          float diffuse = mix(orenNayar, lommelSeeliger, uRegolithFactor) * terminatorMask * uSunIntensity;
+          // 3b. PHYSICAL HEIGHTMAP CRATER SELF-SHADOWING (8-step tangent-space raymarch)
+          // Early-outs at zero cost on night side, back-facing slopes, or high noon sun (>46 deg).
+          float selfShadow = 1.0;
+          if (!uDisableHeightmap && uSelfShadowStrength > 0.001 && NdotL > 0.002 && geomNdotL > 0.005 && geomNdotL < 0.72) {
+            float radialLenS = max(length(vRadialDir), 1e-12);
+            // Scale tile-space tangents into source-heightmap texel steps (for virtual L7-L11 sub-tiles)
+            vec3 tUsrc = vTangentU / max(uSourceUvRect.z, 1e-4);
+            vec3 tVsrc = vTangentV / max(uSourceUvRect.z, 1e-4);
+            float uuS = dot(tUsrc, tUsrc);
+            float vvS = dot(tVsrc, tVsrc);
+            float uvS = dot(tUsrc, tVsrc);
+            float detS = max(uuS * vvS - uvS * uvS, 1e-12);
+            vec3 lTan = lightDir - rHat * geomNdotL;
+            float luS = dot(lTan, tUsrc);
+            float lvS = dot(lTan, tVsrc);
+            // Source heightmap texels moved per unit of lightDir (note: +v is -hUv.y)
+            vec2 rayTexDir = vec2(
+              (vvS * luS - uvS * lvS) / detS,
+              (uuS * lvS - uvS * luS) / detS
+            );
+            float texSpeed = max(length(rayTexDir) * radialLenS, 1e-9);
+            vec2 rayDirNorm = rayTexDir / max(length(rayTexDir), 1e-12);
+            vec2 stepDirUv = vec2(rayDirNorm.x, -rayDirNorm.y) * fTs;
+            float dhPerTexel = geomNdotL / texSpeed; // meters of ray climb per 1 source heightmap texel
+
+            // Symmetric Z6-tile-border reach limit:
+            // Both sides of any shared tile boundary have identical distance (dEdgeU, dEdgeV) to that edge.
+            // Smoothly tapering long raymarch steps that would cross out of the tile's own heightmap ensures
+            // selfShadow is 100% C0-continuous across every tile boundary (zero straight shadow cutoffs!).
+            float dEdgeU = min(srcUv.x, 1.0 - srcUv.x) * fHInner;
+            float dEdgeV = min(srcUv.y, 1.0 - srcUv.y) * fHInner;
+            float maxSymU = dEdgeU / max(abs(rayDirNorm.x), 1e-4);
+            float maxSymV = dEdgeV / max(abs(rayDirNorm.y), 1e-4);
+            float maxSymTex = min(maxSymU, maxSymV);
+
+            // 8 exponentially spaced steps covering 0.9 .. 12.5 source heightmap texels (~150 m .. 2 km at Z6)
+            float maxOcc = 0.0;
+            float dTex = 0.9;
+            float minUv = 1.5 * fTs;
+            float maxUv = 1.0 - 1.5 * fTs;
+            for (int si = 0; si < 8; si++) {
+              vec2 sUv = fHUv + stepDirUv * dTex;
+              if (sUv.x < minUv || sUv.x > maxUv || sUv.y < minUv || sUv.y > maxUv) break;
+              float symWeight = smoothstep(dTex * 0.55, dTex * 1.35 + 1.0, maxSymTex);
+              if (symWeight > 0.001) {
+                float hSample = uMinHeight + unpackHeight(texture2D(uHeightMap, sUv)) * fHRange;
+                float hRay = fBaseHeightMeters + dhPerTexel * dTex;
+                float penumbra = 7.0 + dTex * 5.0;
+                float occ = clamp((hSample - hRay - 3.0) / penumbra, 0.0, 1.0) * symWeight;
+                maxOcc = max(maxOcc, occ);
+              }
+              dTex *= 1.46;
+            }
+            // Gently fade out near high sun so transition at 46 deg is invisible
+            float elevFade = 1.0 - smoothstep(0.55, 0.72, geomNdotL);
+            selfShadow = 1.0 - clamp(maxOcc, 0.0, 1.0) * clamp(uSelfShadowStrength, 0.0, 1.0) * elevFade;
+          }
+
+          float diffuse = mix(orenNayar, lommelSeeliger, uRegolithFactor) * terminatorMask * selfShadow * uSunIntensity;
           float ambient = uAmbientIntensity;
 
           gl_FragColor = vec4(color.rgb * (diffuse + ambient), uOpacity);

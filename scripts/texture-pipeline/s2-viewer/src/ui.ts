@@ -255,7 +255,9 @@ export class Interface {
         .add(this.tileset.shading, 'regolithFactor', 0, 1, 0.01)
         .name('Regolith Backscatter');
       lightFolder.add(this.tileset.shading, 'reliefStrength', 0, 3, 0.05).name('Relief Strength');
+      lightFolder.add(this.tileset.shading, 'normalSharpness', 0, 1, 0.05).name('Normal Sharpness');
       lightFolder.add(this.tileset.shading, 'microBumpStrength', 0, 0.6, 0.01).name('Albedo Micro-Bump');
+      lightFolder.add(this.tileset.shading, 'selfShadowStrength', 0, 1, 0.05).name('Crater Self-Shadows');
       lightFolder
         .add(this.tileset.shading, 'detailStrength', 0, 1.5, 0.05)
         .name('Surface Detail (Landing)');

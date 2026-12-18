@@ -169,13 +169,13 @@ export function setupStarsTab(
     saturationFormatter
   );
 
-  // 2. Magnitude Limit (2.0 - 13.0)
+  // 3. Magnitude Limit (2.0 - 11.0, matching complete AT-HYG v4.0 Gaia DR3 depth)
   const minMag = 2.0;
-  const maxMag = 13.0;
+  const maxMag = 11.0;
 
   const getMagVal = () => {
-    // Map 2.0-13.0 to 0-1000
-    return ((config.magnitudeLimit - minMag) / (maxMag - minMag)) * 1000;
+    const clamped = Math.max(minMag, Math.min(maxMag, config.magnitudeLimit));
+    return ((clamped - minMag) / (maxMag - minMag)) * 1000;
   };
 
   const onMagChange = (sliderVal: number) => {
@@ -186,11 +186,7 @@ export function setupStarsTab(
 
     const stars = starsRef.value;
     if (stars?.userData.manager) {
-      const manager = stars.userData.manager;
-      // Coarse loading logic
-      if (val > 6.5) manager.loadChunk(1);
-      if (val > 8.0) manager.loadChunk(2);
-      manager.setMagnitudeLimit(val);
+      stars.userData.manager.setMagnitudeLimit(val);
     }
   };
 
@@ -199,4 +195,88 @@ export function setupStarsTab(
   };
 
   createSliderControl(settingsSec, 'Limit (Mag)', getMagVal, onMagChange, magFormatter);
+
+  // --- SKY & DEEP SPACE (Paket B + C) ---
+  const createToggleRow = (
+    parent: HTMLElement,
+    labelText: string,
+    getInitial: () => boolean,
+    onToggle: (active: boolean) => void
+  ) => {
+    const row = document.createElement('div');
+    row.className = 'system-row';
+
+    const label = document.createElement('div');
+    label.className = 'system-label';
+    label.textContent = labelText;
+    row.appendChild(label);
+
+    const toggle = document.createElement('div');
+    toggle.className = 'object-toggle';
+    let active = getInitial();
+    const sync = () => {
+      toggle.textContent = active ? 'On' : 'Off';
+      if (active) toggle.classList.add('active');
+      else toggle.classList.remove('active');
+    };
+    sync();
+
+    toggle.addEventListener('click', () => {
+      active = !active;
+      sync();
+      onToggle(active);
+    });
+
+    row.appendChild(toggle);
+    parent.appendChild(row);
+  };
+
+  const skySec = createSection('Sky & Deep Space');
+
+  // 4. Milky Way Backdrop Toggle
+  createToggleRow(
+    skySec,
+    'Milky Way',
+    () => config.showMilkyWay,
+    (active) => {
+      config.showMilkyWay = active;
+      starsRef.value?.userData?.milkyWay?.setVisible(active);
+    }
+  );
+
+  // 5. Milky Way Brightness (0% - 100%)
+  createSliderControl(
+    skySec,
+    'MW Glow',
+    () => (config.milkyWayBrightness ?? 0.45) * 1000,
+    (sliderVal) => {
+      const val = sliderVal / 1000;
+      config.milkyWayBrightness = val;
+      starsRef.value?.userData?.milkyWay?.setBrightness(val);
+    },
+    () => `${Math.round((config.milkyWayBrightness ?? 0.45) * 100)}%`
+  );
+
+  // 6. Deep-Sky Objects (Messier 110 + Galactic Center / Magellanic Clouds)
+  createToggleRow(
+    skySec,
+    'Deep Sky (Messier)',
+    () => config.showDeepSky,
+    (active) => {
+      config.showDeepSky = active;
+      const dsoGroup = starsRef.value?.userData?.deepSkyGroup as THREE.Group | undefined;
+      if (dsoGroup) dsoGroup.visible = active;
+    }
+  );
+
+  // 7. 3D Proper Motion (GPU-accelerated stellar drift with simulation date)
+  createToggleRow(
+    skySec,
+    'Proper Motion (3D)',
+    () => config.enableProperMotion,
+    (active) => {
+      config.enableProperMotion = active;
+      starsRef.value?.userData?.manager?.setEpoch(config.date);
+    }
+  );
 }

@@ -137,7 +137,30 @@ export interface StarData {
   x?: number;
   y?: number;
   z?: number;
+  /** 3D J2000 equatorial space velocity in km/s (AT-HYG v4.0 / Gaia DR3) */
+  vx?: number;
+  vy?: number;
+  vz?: number;
   [key: string]: unknown;
+}
+
+/**
+ * Deep-Sky Object (Messier 110 + iconic galactic landmarks)
+ */
+export interface DeepSkyObjectData {
+  id: string;
+  name: string;
+  desig: string;
+  type: string;
+  category: 'galaxy' | 'nebula' | 'cluster' | 'core';
+  ra: number;
+  dec: number;
+  mag: number;
+  sizeArcmin: number;
+  distLy: number;
+  dirX?: number;
+  dirY?: number;
+  dirZ?: number;
 }
 
 /**
@@ -219,8 +242,8 @@ export interface ScreenPosition {
  * Object hit result from raycasting/screen-space detection
  */
 export interface ObjectHitResult {
-  type: 'sun' | 'planet' | 'moon' | 'star' | 'mission' | 'asterism';
-  data: CelestialBodyData | MoonData | StarData | MissionData | Record<string, unknown>;
+  type: 'sun' | 'planet' | 'moon' | 'star' | 'mission' | 'asterism' | 'dso';
+  data: CelestialBodyData | MoonData | StarData | DeepSkyObjectData | MissionData | Record<string, unknown>;
   parentName?: string;
 }
 
@@ -271,6 +294,10 @@ export interface Config {
   starBrightness: number;
   starSaturation: number;
   magnitudeLimit: number;
+  showMilkyWay: boolean;
+  milkyWayBrightness: number;
+  showDeepSky: boolean;
+  enableProperMotion: boolean;
   gamma: number;
   showOrbits: boolean;
   showSunOrbits: boolean;

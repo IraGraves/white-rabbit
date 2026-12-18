@@ -2,6 +2,12 @@ import type * as THREE from 'three';
 import type { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 
 import { missionData } from '../../data/missions';
+import { focusOnObject } from '../../features/focusMode';
+import {
+  ensureProbeLoaded,
+  getProbeForFocus,
+  updateMissionProbes,
+} from '../../features/missions';
 import type { Config, CustomWindow, MissionData, OriginAwareControls } from '../../types';
 import { ModelPreview } from '../components/ModelPreview';
 
@@ -381,12 +387,6 @@ export function setupMissionsTab(container: HTMLElement, config: Config): void {
           const win = window as unknown as CustomWindow;
           if (win.updateMissions) win.updateMissions();
         }
-
-        // Logic copied from previous implementation
-        const { ensureProbeLoaded, getProbeForFocus, updateMissionProbes } = await import(
-          '../../features/missions'
-        );
-        const { focusOnObject } = await import('../../features/focusMode');
 
         const loaded = await ensureProbeLoaded(mission.id);
         if (loaded) {

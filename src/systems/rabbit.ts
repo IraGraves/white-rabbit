@@ -36,7 +36,7 @@ export function createRabbit(renderer: THREE.WebGLRenderer): RabbitSystem {
   // Load spaceship texture
   const textureLoader = new THREE.TextureLoader();
   textureLoader.load(
-    './assets/images/rabbit_spaceship.png',
+    './assets/images/rabbit_spaceship.webp',
     (texture) => {
       const spriteMaterial = new THREE.SpriteMaterial({
         map: texture,

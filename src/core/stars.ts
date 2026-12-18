@@ -21,53 +21,177 @@ import { config, PARSEC_TO_SCENE } from '../config';
 import { ZODIAC_IDS } from '../data/zodiac';
 import { Logger } from '../utils/logger';
 import { Octree } from '../utils/Octree';
+import {
+  bvToRGB,
+  computeStarPhysics,
+  decodeBase64ToBytes,
+  decodeStarBinary,
+  J2000_UNIX_MS,
+  KM_S_TO_PC_PER_YR,
+  MS_PER_JULIAN_YEAR,
+  type StarMetaV2,
+} from './starPhysics';
 
-// VirtualOrigin import removed
+const VEL_KM_S_TO_SCENE_PER_YR = KM_S_TO_PC_PER_YR * PARSEC_TO_SCENE;
 
-// Chunk config matching generation script
-const CHUNKS = [
-  { id: 0, file: 'stars_data_0.bin', meta: 'stars_meta_0.json' },
-  { id: 1, file: 'stars_data_1.bin', meta: 'stars_meta_1.json' },
-  { id: 2, file: 'stars_data_2.bin', meta: 'stars_meta_2.json' },
-];
+// Planetarium-grade Moffat/Airy PSF Star Shaders + Zero-CPU GPU 3D Proper Motion
+function buildStarVertexShader(hasVelocity: boolean): string {
+  return /* glsl */ `
+    attribute float starSize;
+    attribute float starMag;
+    attribute vec3 color;
+    ${hasVelocity ? 'attribute vec3 velocity;' : ''}
 
-// Hybrid texture: Solid Core + Soft Edge for high-quality point rendering
-function createStarTexture(): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = 64;
-  canvas.height = 64;
-  const context = canvas.getContext('2d') as CanvasRenderingContext2D;
-  const gradient = context.createRadialGradient(32, 32, 0, 32, 32, 32);
+    uniform float uSizeScale;
+    uniform float uFovScale;
+    uniform float uPixelRatio;
+    uniform float uDeltaYears;
 
-  // 0.0 - 0.15: Solid Core (100%) - Defines the "hard" point
-  gradient.addColorStop(0, 'rgba(255, 255, 255, 1.0)');
-  gradient.addColorStop(0.15, 'rgba(255, 255, 255, 1.0)');
+    varying vec3 vColor;
+    varying float vMag;
 
-  // 0.15 - 0.4: Falloff (Anti-aliasing/Soft Edge)
-  gradient.addColorStop(0.4, 'rgba(255, 255, 255, 0.2)');
+    void main() {
+      vColor = color;
+      vMag = starMag;
 
-  // 0.4+: Transparent
-  gradient.addColorStop(1.0, 'rgba(0, 0, 0, 0.0)');
+      ${hasVelocity ? 'vec3 displaced = position + velocity * uDeltaYears;' : 'vec3 displaced = position;'}
+      vec4 mvPosition = modelViewMatrix * vec4(displaced, 1.0);
+      gl_Position = projectionMatrix * mvPosition;
 
-  context.fillStyle = gradient;
-  context.fillRect(0, 0, 64, 64);
-  return new THREE.CanvasTexture(canvas);
+      // Bright stars get generous halo room; faint stars stay crisp pinpoints even when zooming in
+      float fovFactor = mix(1.0, uFovScale, smoothstep(2.0, 7.5, starMag));
+      float pt = starSize * uSizeScale * fovFactor * uPixelRatio;
+      gl_PointSize = clamp(pt, 1.0, 26.0 * uPixelRatio);
+    }
+  `;
 }
 
+const STAR_FRAGMENT_SHADER = /* glsl */ `
+  uniform float uBrightness;
+  uniform float uOpacity;
+  uniform float uSaturation;
+
+  varying vec3 vColor;
+  varying float vMag;
+
+  void main() {
+    vec2 p = gl_PointCoord - vec2(0.5);
+    float r2 = dot(p, p);
+    if (r2 > 0.25) discard;
+
+    // Moffat / Airy-style PSF:
+    // - Bright stars (< mag 2.5): blazing white-hot core + soft colored optical halo
+    // - Super-bright stars (< mag 0.8): subtle 4-point optical diffraction glint
+    // - Faint stars (> mag 3.5): razor-sharp Gaussian pinpoint
+    float brightFactor = 1.0 - smoothstep(-0.5, 3.0, vMag);
+    float superBright = 1.0 - smoothstep(-1.5, 0.9, vMag);
+
+    float core = exp(-r2 * mix(28.0, 52.0, brightFactor));
+    float halo = pow(1.0 + r2 * 26.0, -2.15) * (0.28 + 0.55 * brightFactor);
+
+    // Subtle 4-ray diffraction spike on only the brightest ~15 stars (Sirius, Rigel, Vega, Betelgeuse...)
+    float spike = 0.0;
+    if (superBright > 0.01) {
+      float ax = exp(-abs(p.y) * 28.0) * exp(-abs(p.x) * 7.5);
+      float ay = exp(-abs(p.x) * 28.0) * exp(-abs(p.y) * 7.5);
+      spike = (ax + ay) * 0.22 * superBright;
+    }
+
+    float psf = clamp(core + halo + spike, 0.0, 1.5);
+
+    // Preserve bimodal saturation pop for visually distinct blue/gold/red star colors
+    vec3 col = vColor * uBrightness;
+    if (uSaturation > 0.05) {
+      float bias = col.r - col.b;
+      float strength = uSaturation * 0.5;
+      vec3 orig = col;
+      if (bias > 0.0) {
+        col.r *= (1.0 + strength * 0.6);
+        col.g *= (1.0 + strength * 0.1);
+        col.b *= (1.0 - strength * 0.8);
+      } else {
+        col.b *= (1.0 + strength * 1.2);
+        col.r *= (1.0 - strength * 0.8);
+        col.g *= (1.0 - strength * 0.2);
+      }
+      float lum = dot(col, vec3(0.299, 0.587, 0.114));
+      col = mix(vec3(lum), col, 1.0 + uSaturation * 0.3);
+      float oldMax = max(orig.r, max(orig.g, orig.b));
+      float newMax = max(col.r, max(col.g, col.b));
+      if (newMax > 0.001) {
+        col *= (oldMax / newMax);
+      }
+      col *= 1.08;
+    }
+
+    // White-hot saturation in the very center of bright stars (realistic sensor/eye blooming)
+    vec3 finalRgb = mix(col, max(col, vec3(1.0) * uBrightness * 0.75), core * 0.55 * brightFactor);
+    gl_FragColor = vec4(finalRgb * psf, uOpacity * clamp(psf, 0.0, 1.0));
+  }
+`;
+
+// GPU Proper-Motion Asterism Line Shaders (zero CPU vertex updates!)
+const ASTERISM_LINE_VERTEX_SHADER = /* glsl */ `
+  attribute vec3 velocity;
+  uniform float uDeltaYears;
+
+  void main() {
+    vec3 displaced = position + velocity * uDeltaYears;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(displaced, 1.0);
+  }
+`;
+
+const ASTERISM_LINE_FRAGMENT_SHADER = /* glsl */ `
+  uniform vec3 uColor;
+  uniform float uOpacity;
+
+  void main() {
+    gl_FragColor = vec4(uColor, uOpacity);
+  }
+`;
+
+// Chunk config matching scripts/generate_star_data.js (AT-HYG v4.0 + HYG v4.4 + IAU WGSN)
+const CHUNKS = [
+  { id: 0, file: 'stars_data_0.bin', meta: 'stars_meta_0.json', minMagTrigger: -Infinity, pickable: true },
+  { id: 1, file: 'stars_data_1.bin', meta: 'stars_meta_1.json', minMagTrigger: 6.5, pickable: true },
+  { id: 2, file: 'stars_data_2.bin', meta: 'stars_meta_2.json', minMagTrigger: 8.0, pickable: true },
+  { id: 3, file: 'stars_data_3.bin', meta: 'stars_meta_3.json', minMagTrigger: 9.5, pickable: false },
+  { id: 4, file: 'stars_data_4.bin', meta: 'stars_meta_4.json', minMagTrigger: 10.5, pickable: false },
+];
+
 import type { StarData } from '../types';
+
+interface LoadedStarChunk {
+  points: THREE.Points;
+  octree: Octree | null;
+  data: StarData[];
+  mags: Float32Array;
+  cis: Float32Array;
+  starCount: number;
+}
 
 class StarManager {
   scene: THREE.Object3D;
   starsGroup: THREE.Group;
-  chunks: Map<number, { points: THREE.Points; octree: Octree; data: StarData[] }>;
-  texture: THREE.CanvasTexture;
+  chunks: Map<number, LoadedStarChunk>;
   allStarData: StarData[];
   brightness: number;
   currentBrightness: number;
   currentLimit: number;
   saturation: number;
+  // Shared shader uniforms across all star chunks & asterism lines (zero per-chunk overhead!)
+  brightnessUniform: { value: number };
+  opacityUniform: { value: number };
+  sizeScaleUniform: { value: number };
   saturationUniform: { value: number };
+  fovScaleUniform: { value: number };
+  pixelRatioUniform: { value: number };
+  deltaYearsUniform: { value: number };
+  private lastFov: number = 60;
+  private lastEpochMs: number = Number.NaN;
+  private lastProperMotionEnabled: boolean = true;
   loadingChunks: Set<number>;
+  hydratedMetaChunks: Set<number>;
 
   constructor(scene: THREE.Object3D) {
     this.scene = scene;
@@ -76,26 +200,226 @@ class StarManager {
     this.starsGroup.renderOrder = -1;
     this.scene.add(this.starsGroup);
 
-    this.chunks = new Map(); // id -> { points, octree, data }
-    this.texture = createStarTexture();
+    this.chunks = new Map();
 
     // Expose a flat data array for easy access by other systems (search etc)
-    // This will be rebuilt when chunks load
     this.allStarData = [];
     this.starsGroup.userData = {
-      starData: this.allStarData, // Reference to the array
+      starData: this.allStarData,
       manager: this,
     };
 
-    // Default brightness from config
     this.brightness = config.starBrightness;
     this.currentBrightness = this.brightness;
-    this.currentLimit = 6.0; // Default limit
+    this.currentLimit = config.magnitudeLimit ?? 6.0;
     this.saturation = config.starSaturation !== undefined ? config.starSaturation : 1.0;
-    // Shared uniform object to ensure all shaders share the same live value
+
+    this.brightnessUniform = { value: 1.2 };
+    this.opacityUniform = { value: 0.9 };
+    this.sizeScaleUniform = { value: 1.0 };
     this.saturationUniform = { value: this.saturation };
+    this.fovScaleUniform = { value: 1.0 };
+    this.pixelRatioUniform = {
+      value: typeof window !== 'undefined' ? Math.min(window.devicePixelRatio || 1, 2) : 1,
+    };
+    this.deltaYearsUniform = { value: 0.0 };
+
+    this.applyBrightness(this.currentBrightness);
+    this.setEpoch(config.date);
 
     this.loadingChunks = new Set();
+    this.hydratedMetaChunks = new Set();
+  }
+
+  /**
+   * Zero-CPU-loop GPU proper motion update (Paket C).
+   * Updates ONE shared float uniform (`uDeltaYears`) for all 200k+ stars and 748 asterism lines.
+   */
+  setEpoch(date: Date): void {
+    const enabled = config.enableProperMotion !== false;
+    const ms = date.getTime();
+    if (enabled === this.lastProperMotionEnabled && ms === this.lastEpochMs) {
+      return;
+    }
+    this.lastProperMotionEnabled = enabled;
+    this.lastEpochMs = ms;
+    this.deltaYearsUniform.value = enabled ? (ms - J2000_UNIX_MS) / MS_PER_JULIAN_YEAR : 0.0;
+  }
+
+  /**
+   * FOV-adaptive point scaling (Paket B). Keeps faint stars crisp on narrow-FOV zoom-in.
+   */
+  setFov(fovDeg: number): void {
+    if (Math.abs(fovDeg - this.lastFov) < 0.05) return;
+    this.lastFov = fovDeg;
+    const refTan = Math.tan(THREE.MathUtils.degToRad(30)); // reference 60 deg FOV
+    const curTan = Math.tan(THREE.MathUtils.degToRad(Math.max(5, Math.min(120, fovDeg)) * 0.5));
+    // Gentle dampening so zooming in sharpens faint stars rather than bloating them
+    const ratio = Math.pow(refTan / Math.max(curTan, 0.02), 0.25);
+    this.fovScaleUniform.value = Math.max(0.55, Math.min(1.65, ratio));
+  }
+
+  /**
+   * Apply decoded metadata (v2 sparse string-table or legacy v1 array) onto chunk.data.
+   */
+  private applyMetaToChunkData(
+    chunkData: StarData[],
+    cis: Float32Array,
+    metaData: StarMetaV2 | unknown[][]
+  ): void {
+    if (!metaData) return;
+
+    // Compact v2 format
+    if (!Array.isArray(metaData) && (metaData as StarMetaV2).v === 2) {
+      const v2 = metaData as StarMetaV2;
+      const count = Math.min(v2.count, chunkData.length);
+      const conTable = v2.conTable || [''];
+      const specTable = v2.specTable || [''];
+
+      // 1. Constellations (Uint8Array)
+      if (v2.conB64) {
+        const conBytes = decodeBase64ToBytes(v2.conB64);
+        const n = Math.min(count, conBytes.length);
+        for (let i = 0; i < n; i++) {
+          const con = conTable[conBytes[i]];
+          if (con) chunkData[i].constellation = con;
+        }
+      }
+
+      // 2. Spectral types (dense Uint16Array or sparse pairs)
+      if (v2.specB64) {
+        const specBytes = decodeBase64ToBytes(v2.specB64);
+        const specU16 = new Uint16Array(
+          specBytes.buffer,
+          specBytes.byteOffset,
+          Math.floor(specBytes.byteLength / 2)
+        );
+        const n = Math.min(count, specU16.length);
+        for (let i = 0; i < n; i++) {
+          const sp = specTable[specU16[i]];
+          if (sp) {
+            const entry = chunkData[i];
+            entry.spectralType = sp;
+            // Refine Stefan-Boltzmann physics if B-V was missing or luminosity class is present
+            if (Number.isNaN(cis[i]) || sp.includes('I') || sp.startsWith('D')) {
+              const phys = computeStarPhysics(entry.mag, entry.distance ?? 10, cis[i], sp);
+              entry.luminosity = phys.luminosity;
+              entry.radius = phys.radius;
+              entry.mass = phys.mass;
+              entry.temperature = phys.temperature;
+            }
+          }
+        }
+      } else if (v2.specSparse) {
+        const pairs = v2.specSparse;
+        for (let p = 0; p + 1 < pairs.length; p += 2) {
+          const idx = pairs[p];
+          const sp = specTable[pairs[p + 1]];
+          if (idx < count && sp) {
+            const entry = chunkData[idx];
+            entry.spectralType = sp;
+            if (Number.isNaN(cis[idx]) || sp.includes('I') || sp.startsWith('D')) {
+              const phys = computeStarPhysics(entry.mag, entry.distance ?? 10, cis[idx], sp);
+              entry.luminosity = phys.luminosity;
+              entry.radius = phys.radius;
+              entry.mass = phys.mass;
+              entry.temperature = phys.temperature;
+            }
+          }
+        }
+      }
+
+      // 3. HIP catalog IDs (Uint32Array interleaved [starIndex, hipId])
+      if (v2.hipPairsB64) {
+        const bytes = decodeBase64ToBytes(v2.hipPairsB64);
+        const u32 = new Uint32Array(
+          bytes.buffer,
+          bytes.byteOffset,
+          Math.floor(bytes.byteLength / 4)
+        );
+        for (let p = 0; p + 1 < u32.length; p += 2) {
+          const idx = u32[p];
+          if (idx < count) chunkData[idx].hip = u32[p + 1];
+        }
+      }
+
+      // 4. HD catalog IDs (Uint32Array interleaved [starIndex, hdId])
+      if (v2.hdPairsB64) {
+        const bytes = decodeBase64ToBytes(v2.hdPairsB64);
+        const u32 = new Uint32Array(
+          bytes.buffer,
+          bytes.byteOffset,
+          Math.floor(bytes.byteLength / 4)
+        );
+        for (let p = 0; p + 1 < u32.length; p += 2) {
+          const idx = u32[p];
+          if (idx < count) chunkData[idx].hd = u32[p + 1];
+        }
+      }
+
+      // 5. Sparse named / HR / Bayer / Flamsteed entries
+      if (v2.named) {
+        for (let e = 0; e < v2.named.length; e++) {
+          const row = v2.named[e];
+          const idx = row[0] as number;
+          if (idx >= count) continue;
+          const entry = chunkData[idx];
+          const hrId = row[1] as number;
+          if (hrId) entry.id = hrId;
+          if (row[2]) entry.name = row[2] as string;
+          if (row[3]) entry.bayer = row[3] as string;
+          if (row[4]) entry.flamsteed = row[4] as string;
+        }
+      }
+      return;
+    }
+
+    // Legacy v1 array fallback: [id, name, bayer, flam, hip, hd, spect, con]
+    if (Array.isArray(metaData)) {
+      const count = Math.min(metaData.length, chunkData.length);
+      for (let i = 0; i < count; i++) {
+        const [id, name, bayer, flam, hip, hd, spect, con] = metaData[i] as [
+          number,
+          string,
+          string,
+          string,
+          number,
+          number,
+          string,
+          string,
+        ];
+        const entry = chunkData[i];
+        entry.id = id;
+        entry.name = name;
+        entry.bayer = bayer;
+        entry.flamsteed = flam;
+        entry.hip = hip;
+        entry.hd = hd;
+        entry.spectralType = spect || 'Unknown';
+        entry.constellation = con;
+      }
+    }
+  }
+
+  /**
+   * Lazily hydrates star names/spectral types from stars_meta_N.json into an already-loaded chunk.
+   * Chunk 0 (bright + asterisms + IAU named + nearby) hydrates eagerly; Chunks 1 & 2 hydrate on idle.
+   */
+  async hydrateChunkMeta(chunkId: number): Promise<void> {
+    if (this.hydratedMetaChunks.has(chunkId)) return;
+    const chunk = this.chunks.get(chunkId);
+    const chunkConfig = CHUNKS[chunkId];
+    if (!chunk || !chunkConfig || chunk.data.length === 0) return;
+
+    this.hydratedMetaChunks.add(chunkId);
+    try {
+      const metaRes = await fetch(`${import.meta.env.BASE_URL}assets/${chunkConfig.meta}`);
+      const metaData = await metaRes.json();
+      this.applyMetaToChunkData(chunk.data, chunk.cis, metaData);
+    } catch (err) {
+      this.hydratedMetaChunks.delete(chunkId);
+      Logger.warn(`Failed to hydrate star metadata for chunk ${chunkId}:`, err);
+    }
   }
 
   async loadChunk(chunkId: number): Promise<void> {
@@ -111,116 +435,140 @@ class StarManager {
     }
 
     try {
-      const timestamp = Date.now(); // Cache busting
-      Logger.log(`Loading star chunk ${chunkId} (v=${timestamp})...`);
-      const [metaRes, binRes] = await Promise.all([
-        fetch(`${import.meta.env.BASE_URL}assets/${chunkConfig.meta}?v=${timestamp}`),
-        fetch(`${import.meta.env.BASE_URL}assets/${chunkConfig.file}?v=${timestamp}`),
-      ]);
+      Logger.log(`Loading star chunk ${chunkId}...`);
+      // Eagerly fetch metadata only for Chunk 0 (bright naked-eye + asterisms + IAU named, ~390 KB);
+      // pickable deep chunks (1 & 2) render immediately from binary data and hydrate metadata lazily;
+      // ultra-deep chunks (3 & 4, mag 9.5-11.0) stream pure GPU buffers with zero JS heap bloat!
+      const eagerMeta = chunkId === 0;
+      const binPromise = fetch(`${import.meta.env.BASE_URL}assets/${chunkConfig.file}`);
+      const metaPromise = eagerMeta
+        ? fetch(`${import.meta.env.BASE_URL}assets/${chunkConfig.meta}`).then((r) => r.json())
+        : Promise.resolve(null);
 
-      const metaData = await metaRes.json();
+      const [metaData, binRes] = await Promise.all([metaPromise, binPromise]);
       const arrayBuffer = await binRes.arrayBuffer();
-      const dataView = new Float32Array(arrayBuffer);
-      const STRIDE = 11;
+      const decoded = decodeStarBinary(arrayBuffer);
+      const starCount = decoded.count;
 
-      const positions: number[] = [];
-      const colors: number[] = [];
-      const sizes: number[] = [];
-      const chunkData: StarData[] = [];
+      const positions = new Float32Array(starCount * 3);
+      const colors = new Float32Array(starCount * 3);
+      const sizes = new Float32Array(starCount);
+      const buildStarObjects = chunkConfig.pickable;
+      const chunkData: StarData[] = buildStarObjects ? new Array(starCount) : [];
 
-      // [x, y, z, r, g, b, lum, rad, mass, temp, mag]
-      // Use PARSEC_TO_SCENE for realistic stellar distances
+      const { rawXYZ, mags, cis, velocitiesKmS, legacyRGB, legacyPhysics } = decoded;
+      const velocitiesScene = velocitiesKmS ? new Float32Array(starCount * 3) : null;
 
-      for (let i = 0; i < metaData.length; i++) {
-        const offset = i * STRIDE;
+      for (let i = 0; i < starCount; i++) {
+        const i3 = i * 3;
+        const xRaw = rawXYZ[i3];
+        const yRaw = rawXYZ[i3 + 1];
+        const zRaw = rawXYZ[i3 + 2];
+        const mag = mags[i];
+        const ci = cis[i];
 
-        const xRaw = dataView[offset + 0];
-        const yRaw = dataView[offset + 1];
-        const zRaw = dataView[offset + 2];
-        const r = dataView[offset + 3];
-        const g = dataView[offset + 4];
-        const b = dataView[offset + 5];
-        const lum = dataView[offset + 6];
-        const rad = dataView[offset + 7];
-        const mass = dataView[offset + 8];
-        const temp = dataView[offset + 9];
-        const mag = dataView[offset + 10];
-
-        // Recalculate distance from raw parsec coordinates
-        const distV = Math.sqrt(xRaw * xRaw + yRaw * yRaw + zRaw * zRaw);
-        const dist = Math.max(distV, 0.1);
-
-        // FIX: Use Visual Magnitude (mag) for visual apparent brightness/size
-        // Previous use of 'lum' (likely Bolometric) caused cool stars (Red Dwarfs)
-        // to appear way too bright/large relative to their visual magnitude.
-        // logFlux ~ -0.921 * mag (Natural log scaling of magnitude)
+        // Visual apparent brightness & size from Visual Magnitude (mag)
         const logFlux = -0.921 * mag;
 
-        // Tuned Size Curve for Gaia Sky look (Round 3):
         let size = 1.0;
-
-        // Magnitude-based intensity attenuation
-        // Stars brighter than mag 2.0 = 1.0 intensity
-        // Stars dimmer than mag 2.0 = dimmer
-        // Mag 6.0 ~ 0.6
-        // Mag 10.0 ~ 0.2
         let intensity = 1.0;
         if (mag > 2.0) {
-          intensity = Math.max(0.1, 1.0 - (mag - 2.0) * 0.1);
+          intensity = Math.max(0.08, 1.0 - (mag - 2.0) * 0.095);
         }
 
-        // Fainter stars (logFlux < -6.0) -> Keep small but visible
-        // Mag 6.5 => logFlux ~ -6.0
         if (logFlux < -6.0) {
-          // Linear scaling for faint stars
-          // Mag 13 (logFlux -12) -> size ~ 0.4
-          // Mag 6.5 (logFlux -6) -> size ~ 1.0
-          // Slope: (1.0 - 0.4) / 6 = 0.1
-          size = 1.0 + (logFlux + 6.0) * 0.1;
-          if (size < 0.3) size = 0.3; // Hard floor
+          size = 1.15 + (logFlux + 6.0) * 0.08;
+          if (size < 0.7) size = 0.7;
         } else {
-          // Brighter stars (Mag < 6.5)
-          // Mag 2 => logFlux -1.8. t = 4.2. Size 1 + 4.2^1.4 * 0.3 = 1 + 7.4 * 0.3 = 3.2
-          // Mag -1.5 => logFlux 1.4. t = 7.4. Size 1 + 16 * 0.3 = 5.8
           const t = logFlux + 6.0;
-          size = 1.0 + t ** 1.4 * 0.3;
+          size = 1.15 + t ** 1.48 * 0.42;
         }
 
-        // Strict Cap to prevent "blobs"
-        size = Math.min(size, 8.0);
-        sizes.push(size);
-
-        const [id, name, bayer, flam, hip, hd, spect, con] = metaData[i];
+        size = Math.min(size, 14.0);
+        sizes[i] = size;
 
         // Coordinate align: x->x, y->z, z->-y to match Planets (Y-up is North)
-        const x = xRaw * PARSEC_TO_SCENE;
-        const y = zRaw * PARSEC_TO_SCENE;
-        const z = -yRaw * PARSEC_TO_SCENE;
+        positions[i3] = xRaw * PARSEC_TO_SCENE;
+        positions[i3 + 1] = zRaw * PARSEC_TO_SCENE;
+        positions[i3 + 2] = -yRaw * PARSEC_TO_SCENE;
 
-        positions.push(x, y, z);
+        // Swizzle 3D space velocity (km/s -> scene units/Julian year) in exact same frame
+        let vxKm = 0;
+        let vyKm = 0;
+        let vzKm = 0;
+        if (velocitiesKmS && velocitiesScene) {
+          vxKm = velocitiesKmS[i3];
+          vyKm = velocitiesKmS[i3 + 1];
+          vzKm = velocitiesKmS[i3 + 2];
+          velocitiesScene[i3] = vxKm * VEL_KM_S_TO_SCENE_PER_YR;
+          velocitiesScene[i3 + 1] = vzKm * VEL_KM_S_TO_SCENE_PER_YR;
+          velocitiesScene[i3 + 2] = -vyKm * VEL_KM_S_TO_SCENE_PER_YR;
+        }
 
-        // Apply intensity to vertex colors
-        colors.push(r * intensity, g * intensity, b * intensity);
+        // Star color: smooth physical B-V ramp (v2) or precomputed RGB (v1 fallback)
+        let r: number;
+        let g: number;
+        let b: number;
+        if (legacyRGB) {
+          r = legacyRGB[i3];
+          g = legacyRGB[i3 + 1];
+          b = legacyRGB[i3 + 2];
+        } else {
+          [r, g, b] = bvToRGB(ci);
+        }
 
-        chunkData.push({
-          id,
-          name,
-          bayer,
-          flamsteed: flam,
-          hip,
-          hd,
-          spectralType: spect || 'Unknown',
-          constellation: con, // Added
-          luminosity: lum,
-          radius: rad,
-          mass: mass,
-          temperature: temp,
-          mag: mag,
-          distance: dist, // Parsecs
-          x: xRaw,
-          y: yRaw,
-          z: zRaw,
-        });
+        colors[i3] = r * intensity;
+        colors[i3 + 1] = g * intensity;
+        colors[i3 + 2] = b * intensity;
+
+        if (buildStarObjects) {
+          const dist = Math.max(Math.hypot(xRaw, yRaw, zRaw), 0.1);
+          let lum: number;
+          let rad: number;
+          let mass: number;
+          let temp: number;
+
+          if (legacyPhysics) {
+            const i4 = i * 4;
+            lum = legacyPhysics[i4];
+            rad = legacyPhysics[i4 + 1];
+            mass = legacyPhysics[i4 + 2];
+            temp = legacyPhysics[i4 + 3];
+          } else {
+            const phys = computeStarPhysics(mag, dist, ci);
+            lum = phys.luminosity;
+            rad = phys.radius;
+            mass = phys.mass;
+            temp = phys.temperature;
+          }
+
+          chunkData[i] = {
+            id: chunkId * 1_000_000 + i,
+            name: '',
+            bayer: '',
+            flamsteed: '',
+            spectralType: 'Unknown',
+            constellation: '',
+            luminosity: lum,
+            radius: rad,
+            mass: mass,
+            temperature: temp,
+            mag: mag,
+            ci: Number.isNaN(ci) ? undefined : ci,
+            distance: dist, // Parsecs
+            x: xRaw,
+            y: yRaw,
+            z: zRaw,
+            vx: vxKm,
+            vy: vyKm,
+            vz: vzKm,
+          };
+        }
+      }
+
+      if (metaData && buildStarObjects) {
+        this.applyMetaToChunkData(chunkData, cis, metaData);
+        this.hydratedMetaChunks.add(chunkId);
       }
 
       // Geometry
@@ -228,120 +576,52 @@ class StarManager {
       geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
       geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
       geometry.setAttribute('starSize', new THREE.Float32BufferAttribute(sizes, 1));
+      geometry.setAttribute('starMag', new THREE.Float32BufferAttribute(mags, 1));
+      if (velocitiesScene) {
+        geometry.setAttribute('velocity', new THREE.Float32BufferAttribute(velocitiesScene, 3));
+      }
 
-      // Material
-      const material = new THREE.PointsMaterial({
-        size: 1.0,
-        map: this.texture,
-        vertexColors: true,
+      // Custom Moffat/Airy PSF ShaderMaterial sharing live uniforms (zero per-frame CPU overhead!)
+      const material = new THREE.ShaderMaterial({
+        uniforms: {
+          uBrightness: this.brightnessUniform,
+          uOpacity: this.opacityUniform,
+          uSizeScale: this.sizeScaleUniform,
+          uSaturation: this.saturationUniform,
+          uFovScale: this.fovScaleUniform,
+          uPixelRatio: this.pixelRatioUniform,
+          uDeltaYears: this.deltaYearsUniform,
+        },
+        vertexShader: buildStarVertexShader(Boolean(velocitiesScene)),
+        fragmentShader: STAR_FRAGMENT_SHADER,
         transparent: true,
         depthWrite: false,
         blending: THREE.AdditiveBlending,
-        sizeAttenuation: false, // Fix: Prevent distance from shrinking stars to <1px
-        dithering: true,
       });
 
-      material.onBeforeCompile = (shader) => {
-        // console.log(`[Shader] Compiling star material for Chunk ${chunkId}`);
-
-        // TODO: Camera-relative positioning disabled - see MaterialFactory.js
-
-        shader.vertexShader = `
-                    attribute float starSize;
-                    ${shader.vertexShader}
-                `;
-        shader.vertexShader = shader.vertexShader.replace(
-          'gl_PointSize = size;',
-          'gl_PointSize = starSize * size;'
-        );
-
-        // Inject Saturation Uniform (Shared Reference)
-        shader.uniforms.saturation = this.saturationUniform;
-
-        // Inject Saturation Logic in Fragment Shader
-        // We inject at the start of main to define uniforms if needed,
-        // but standard material shader structure means we usually append to top or replace chunks.
-        // Easiest: Prepend uniform to fragmentShader
-        shader.fragmentShader = `
-          uniform float saturation;
-          ${shader.fragmentShader}
-        `;
-
-        // Apply saturation control before output
-        // gl_FragColor is set at end of main. We hook in right before the closing brace?
-        // Or replace a chunk. '#include <dithering_fragment>' is usually last.
-        // Apply saturation control.
-        // We hook into <fog_fragment> which is near the end of the main function in PointsMaterial.
-        // Apply saturation control.
-        // We hook into <fog_fragment> which is near the end of the main function in PointsMaterial.
-        shader.fragmentShader = shader.fragmentShader.replace(
-          '#include <fog_fragment>',
-          `
-          #include <fog_fragment>
-          
-          // Saturation Boost "Bimodal Separation" Algorithm
-          // Goal: Create distinct Red/Blue stars (Sci-Fi aesthetic) removing "muddy" middle ground.
-          vec3 col = gl_FragColor.rgb;
-          
-          if (saturation > 0.1) {
-             // 1. Analyze Spectral Bias (Red vs Blue channel dominance)
-             // Green is usually the "luminance" anchor, so we pivot around it.
-             float bias = col.r - col.b; // + is Warm (Red), - is Cool (Blue)
-             
-             // 2. Apply Divergence (Push colors apart)
-             // As saturation increases, we force stars to "pick a side".
-             float strength = saturation * 0.5; // Tunable power
-             
-             if (bias > 0.0) {
-                 // WARN STAR -> Push Red/Gold
-                 col.r *= (1.0 + strength * 0.6); 
-                 col.g *= (1.0 + strength * 0.1); // Keep some gold
-                 col.b *= (1.0 - strength * 0.8); // Kill Blue
-             } else {
-                 // COOL STAR -> Push Blue/Cyan
-                 col.b *= (1.0 + strength * 1.2); // Blue needs more help to be visible
-                 col.r *= (1.0 - strength * 0.8); // Kill Red
-                 col.g *= (1.0 - strength * 0.2);
-             }
-             
-             // 3. Global Saturation (Clean up grayness)
-             // Standard vibrance pass to finish
-             float lum = dot(col, vec3(0.299, 0.587, 0.114));
-             col = mix(vec3(lum), col, 1.0 + saturation * 0.3);
-             
-             // 4. Energy Conservation (Prevent Darkening)
-             // If we killed a channel, we lost brightness. Add it back.
-             // We just enforce a floor based on original max intensity.
-             float oldMax = max(gl_FragColor.r, max(gl_FragColor.g, gl_FragColor.b));
-             float newMax = max(col.r, max(col.g, col.b));
-             if (newMax > 0.001) {
-                col *= (oldMax / newMax);
-             }
-             
-             // 5. Final Boost (Make colors pop)
-             col *= 1.1; 
-             
-             gl_FragColor.rgb = col;
-          }
-          `
-        );
-
-        // Save reference to shader to update uniforms later
-        material.userData.shader = shader;
-      };
-
       const points = new THREE.Points(geometry, material);
-
-      // Apply brightness relative to config/current state
-      this.updateMaterial(points, this.currentBrightness);
+      points.frustumCulled = false; // Stars displace on GPU with uDeltaYears
 
       this.starsGroup.add(points);
 
-      // Octree
-      const octree = this.buildOctree(chunkData);
+      // Octree (only for pickable chunks 0..2 up to mag 9.5 to avoid main-thread stalls on 667k faint stars)
+      const octree = buildStarObjects ? this.buildOctree(chunkData) : null;
 
-      this.chunks.set(chunkId, { points, octree, data: chunkData });
-      this.updateAllStarData();
+      this.chunks.set(chunkId, { points, octree, data: chunkData, mags, cis, starCount });
+      if (buildStarObjects) {
+        this.updateAllStarData();
+      }
+
+      // Hydrate pickable deep-chunk metadata lazily when the browser is idle (non-blocking)
+      if (!eagerMeta && buildStarObjects) {
+        const ric = (window as unknown as { requestIdleCallback?: (cb: () => void) => void })
+          .requestIdleCallback;
+        if (typeof ric === 'function') {
+          ric(() => void this.hydrateChunkMeta(chunkId));
+        } else {
+          setTimeout(() => void this.hydrateChunkMeta(chunkId), 2000);
+        }
+      }
 
       // Apply current magnitude limit to the new chunk
       if (config.magnitudeLimit !== undefined) {
@@ -376,36 +656,51 @@ class StarManager {
   }
 
   buildOctree(data: StarData[]): Octree {
-    const min = new THREE.Vector3(Infinity, Infinity, Infinity);
-    const max = new THREE.Vector3(-Infinity, -Infinity, -Infinity);
-    // Use PARSEC_TO_SCENE for realistic stellar distances
+    let minX = Infinity,
+      minY = Infinity,
+      minZ = Infinity;
+    let maxX = -Infinity,
+      maxY = -Infinity,
+      maxZ = -Infinity;
 
-    data.forEach((star) => {
+    for (let i = 0; i < data.length; i++) {
+      const star = data[i];
       const x = (star.x ?? 0) * PARSEC_TO_SCENE;
       const y = (star.z ?? 0) * PARSEC_TO_SCENE;
       const z = -(star.y ?? 0) * PARSEC_TO_SCENE;
-      min.min(new THREE.Vector3(x, y, z));
-      max.max(new THREE.Vector3(x, y, z));
-    });
+      if (x < minX) minX = x;
+      if (y < minY) minY = y;
+      if (z < minZ) minZ = z;
+      if (x > maxX) maxX = x;
+      if (y > maxY) maxY = y;
+      if (z > maxZ) maxZ = z;
+    }
 
-    min.subScalar(100);
-    max.addScalar(100);
-
-    const octree = new Octree(new THREE.Box3(min, max), 64);
-    data.forEach((star, i) => {
+    const octree = new Octree(
+      new THREE.Box3(
+        new THREE.Vector3(minX - 100, minY - 100, minZ - 100),
+        new THREE.Vector3(maxX + 100, maxY + 100, maxZ + 100)
+      ),
+      64
+    );
+    for (let i = 0; i < data.length; i++) {
+      const star = data[i];
       const x = (star.x ?? 0) * PARSEC_TO_SCENE;
       const y = (star.z ?? 0) * PARSEC_TO_SCENE;
       const z = -(star.y ?? 0) * PARSEC_TO_SCENE;
       octree.insert({ position: new THREE.Vector3(x, y, z), data: star, index: i });
-    });
+    }
     return octree;
   }
 
   updateAllStarData(): void {
-    // Rebuild flat array
+    // Rebuild flat array without spread (...) to avoid V8 call-stack overflow on >120k stars
     this.allStarData.length = 0;
     this.chunks.forEach((chunk) => {
-      this.allStarData.push(...chunk.data);
+      const data = chunk.data;
+      for (let i = 0; i < data.length; i++) {
+        this.allStarData.push(data[i]);
+      }
     });
     // Update userData reference just in case
     this.starsGroup.userData.starData = this.allStarData;
@@ -414,7 +709,7 @@ class StarManager {
   getOctrees(): Octree[] {
     const trees: Octree[] = [];
     this.chunks.forEach((c) => {
-      trees.push(c.octree);
+      if (c.octree) trees.push(c.octree);
     });
     return trees;
   }
@@ -424,31 +719,33 @@ class StarManager {
   setMagnitudeLimit(limit: number): void {
     this.currentLimit = limit;
 
-    // Determine which chunks we need
-    if (limit > 6.5) this.loadChunk(1);
-    if (limit > 8.0) this.loadChunk(2);
+    // Trigger lazy loading of any chunk whose magnitude threshold is exceeded
+    for (let i = 1; i < CHUNKS.length; i++) {
+      if (limit > CHUNKS[i].minMagTrigger) {
+        void this.loadChunk(CHUNKS[i].id);
+      }
+    }
 
     let totalVisible = 0;
 
-    this.chunks.forEach((chunk, _id) => {
-      const data = chunk.data;
-      if (!data || data.length === 0) return;
+    this.chunks.forEach((chunk) => {
+      const mags = chunk.mags;
+      const len = mags.length;
+      if (len === 0) return;
 
-      // Find visible count using binary search.
+      // Binary search on strictly-sorted magnitude TypedArray
       let count = 0;
-      // Optimization: Check boundaries
-      if (data[0].mag > limit) {
+      if (mags[0] > limit) {
         count = 0;
-      } else if (data[data.length - 1].mag < limit) {
-        count = data.length;
+      } else if (mags[len - 1] <= limit) {
+        count = len;
       } else {
-        // Binary search for visible count
-        let low = 0,
-          high = data.length - 1;
+        let low = 0;
+        let high = len - 1;
         while (low <= high) {
-          const mid = Math.floor((low + high) / 2);
-          if (data[mid].mag < limit) {
-            count = mid + 1; // logical count
+          const mid = (low + high) >> 1;
+          if (mags[mid] <= limit) {
+            count = mid + 1;
             low = mid + 1;
           } else {
             high = mid - 1;
@@ -467,8 +764,12 @@ class StarManager {
   }
 
   getCounts(): { total: number; visible: number } {
+    let total = 0;
+    this.chunks.forEach((c) => {
+      total += c.starCount;
+    });
     return {
-      total: this.allStarData.length,
+      total,
       visible: this.visibleCount,
     };
   }
@@ -479,58 +780,34 @@ class StarManager {
   }
 
   applyBrightness(val: number): void {
-    this.currentBrightness = val;
-    this.chunks.forEach((chunk) => {
-      this.updateMaterial(chunk.points, val);
-    });
-  }
-
-  updateMaterial(points: THREE.Points | null, val: number): void {
-    if (!points || !points.material) return;
-
-    // Safety check
-    if (val === undefined || val === null) val = 0.5;
+    const safeVal = val === undefined || val === null ? 0.5 : val;
+    this.currentBrightness = safeVal;
 
     let intensity = 0.0;
     let opacity = 0.0;
     let size = 1.0;
 
-    // Three-tier brightness curve:
-    // Tier 1: 0.0-0.5 (Low brightness)
-    // Tier 2: 0.5-1.0 (High brightness / Bloom mode)
-    // Tier 3: 1.0-1.43 (Super-bright mode - extended range)
-
-    if (val <= 0.5) {
-      // Range 0.0 -> 0.5
-      // Opacity: 0.6 -> 0.85
-      // Intensity: 0.6 -> 1.2
-      const t = val / 0.5;
-      opacity = 0.6 + t * 0.25;
+    // Three-tier brightness curve (shared live uniforms across all chunks!)
+    if (safeVal <= 0.5) {
+      const t = safeVal / 0.5;
+      opacity = 0.65 + t * 0.25;
       intensity = 0.6 + t * 0.6;
-      size = 1.0;
-    } else if (val <= 1.0) {
-      // Range 0.5 -> 1.0 (Bloom/HDR mode)
-      // Opacity: 0.85 -> 1.0
-      // Intensity: 1.2 -> 5.0
-      const t = (val - 0.5) / 0.5;
-      opacity = 0.85 + t * 0.15;
-      intensity = 1.2 + t * 3.8;
-      size = 1.0 + t * 0.5; // Max 1.5x at 100%
+      size = 0.95;
+    } else if (safeVal <= 1.0) {
+      const t = (safeVal - 0.5) / 0.5;
+      opacity = 0.9 + t * 0.1;
+      intensity = 1.2 + t * 3.2;
+      size = 0.95 + t * 0.45;
     } else {
-      // Range 1.0 -> 1.43 (Super-bright mode)
-      // Opacity: 1.0 (maxed)
-      // Intensity: 5.0 -> 8.0 (continued boost)
-      // Size: 1.5 -> 2.0 (continued scaling)
-      const t = (val - 1.0) / 0.43;
+      const t = (safeVal - 1.0) / 0.43;
       opacity = 1.0;
-      intensity = 5.0 + t * 3.0; // Max 8.0
-      size = 1.5 + t * 0.5; // Max 2.0x
+      intensity = 4.4 + t * 2.8;
+      size = 1.4 + t * 0.45;
     }
 
-    const mat = points.material as THREE.PointsMaterial;
-    mat.opacity = opacity;
-    mat.color.setScalar(intensity);
-    mat.size = size;
+    this.brightnessUniform.value = intensity;
+    this.opacityUniform.value = opacity;
+    this.sizeScaleUniform.value = size;
   }
 
   setSaturation(val: number): void {
@@ -559,7 +836,8 @@ export async function createStarfield(scene: THREE.Object3D): Promise<{
 export async function createAsterisms(
   zodiacGroup: THREE.Group,
   asterismsGroup: THREE.Group,
-  starsData: StarData[]
+  starsData: StarData[],
+  starManager?: StarManager
 ): Promise<void> {
   // Note: starsData might only be Chunk 0 at start.
   // Asterism lines rely on stars being present in provided starsData.
@@ -569,34 +847,47 @@ export async function createAsterisms(
     const response = await fetch(`${import.meta.env.BASE_URL}assets/asterisms_lines_all.json`);
     const allAsterisms = await response.json();
 
-    // Map ID -> Position
-    // Use PARSEC_TO_SCENE for realistic stellar distances
-    const starPositionMap = new Map<number, THREE.Vector3>();
+    // Map ID -> Position & 3D Proper Motion Velocity (scene units / year)
+    const starPositionMap = new Map<number, { pos: THREE.Vector3; vel: THREE.Vector3 }>();
 
-    // Loop through whatever data we have (Chunk 0 usually)
     starsData.forEach((star: StarData) => {
       const x = (star.x ?? 0) * PARSEC_TO_SCENE;
       const y = (star.z ?? 0) * PARSEC_TO_SCENE;
       const z = -(star.y ?? 0) * PARSEC_TO_SCENE;
-      starPositionMap.set(star.id, new THREE.Vector3(x, y, z));
+      const vx = (star.vx ?? 0) * VEL_KM_S_TO_SCENE_PER_YR;
+      const vy = (star.vz ?? 0) * VEL_KM_S_TO_SCENE_PER_YR;
+      const vz = -(star.vy ?? 0) * VEL_KM_S_TO_SCENE_PER_YR;
+      starPositionMap.set(star.id, {
+        pos: new THREE.Vector3(x, y, z),
+        vel: new THREE.Vector3(vx, vy, vz),
+      });
     });
 
-    // Materials with subtle halo effect:
-    // - Brighter colors for glow
-    // - Lower opacity for ethereal/subtle appearance
-    // - Additive blending creates the halo where lines overlap with stars
-    const zodiacMaterial = new THREE.LineBasicMaterial({
-      color: 0x77aaee, // Brighter blue for visible halo
+    const deltaYearsUniform = starManager ? starManager.deltaYearsUniform : { value: 0.0 };
+
+    // GPU-driven proper-motion line materials (zero CPU cost per frame!)
+    const zodiacMaterial = new THREE.ShaderMaterial({
+      uniforms: {
+        uColor: { value: new THREE.Color(0x77aaee) },
+        uOpacity: { value: 0.45 },
+        uDeltaYears: deltaYearsUniform,
+      },
+      vertexShader: ASTERISM_LINE_VERTEX_SHADER,
+      fragmentShader: ASTERISM_LINE_FRAGMENT_SHADER,
       transparent: true,
-      opacity: 0.45, // Lower opacity for subtle ethereal look
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
 
-    const starMaterial = new THREE.LineBasicMaterial({
-      color: 0xbbccee, // Brighter blue-grey for visible halo
+    const starMaterial = new THREE.ShaderMaterial({
+      uniforms: {
+        uColor: { value: new THREE.Color(0xbbccee) },
+        uOpacity: { value: 0.35 },
+        uDeltaYears: deltaYearsUniform,
+      },
+      vertexShader: ASTERISM_LINE_VERTEX_SHADER,
+      fragmentShader: ASTERISM_LINE_FRAGMENT_SHADER,
       transparent: true,
-      opacity: 0.35, // Lower opacity for subtle ethereal look
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
@@ -611,16 +902,23 @@ export async function createAsterisms(
 
       for (const starIds of lineStrips) {
         const points: THREE.Vector3[] = [];
+        const vels: number[] = [];
         let missing = false;
         for (const id of starIds) {
-          const pos = starPositionMap.get(id);
-          if (pos) points.push(pos);
-          else missing = true;
+          const entry = starPositionMap.get(id);
+          if (entry) {
+            points.push(entry.pos);
+            vels.push(entry.vel.x, entry.vel.y, entry.vel.z);
+          } else {
+            missing = true;
+          }
         }
 
         if (!missing && points.length >= 2) {
           const geometry = new THREE.BufferGeometry().setFromPoints(points);
+          geometry.setAttribute('velocity', new THREE.Float32BufferAttribute(vels, 3));
           const line = new THREE.Line(geometry, material);
+          line.frustumCulled = false;
           line.userData = { type: 'asterism', id: asterismId };
           targetGroup.add(line);
         }
@@ -628,7 +926,7 @@ export async function createAsterisms(
       if (isZodiac) zodiacCount++;
       else otherCount++;
     }
-    Logger.log(`Created ${zodiacCount} zodiacs and ${otherCount} other asterisms.`);
+    Logger.log(`Created ${zodiacCount} zodiacs and ${otherCount} other asterisms (GPU proper motion enabled).`);
   } catch (err) {
     Logger.error('Error creating asterisms', err);
   }
