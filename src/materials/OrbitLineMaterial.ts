@@ -1,5 +1,18 @@
 import * as THREE from 'three';
 import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js';
+import { config } from '../config';
+
+/**
+ * Shared uniform driving orbital trail arc length (0.05 = short comet tail .. 1.0 = full closed loop)
+ * across all planet, moon, dwarf planet, and relative orbit lines with 0 CPU traversal overhead.
+ */
+const sharedOrbitTrailFraction = { value: config.orbitTrailLength };
+
+export function setOrbitTrailLength(fraction: number): void {
+  const clamped = Math.max(0.05, Math.min(1.0, fraction));
+  config.orbitTrailLength = clamped;
+  sharedOrbitTrailFraction.value = clamped;
+}
 
 /**
  * Creates a custom LineMaterial for orbit trails.
@@ -41,6 +54,7 @@ export function createOrbitLineMaterial(params: OrbitLineParams) {
   material.uniforms.uTotalLength = { value: 1.0 };
   material.uniforms.uCenterDistance = { value: 0.5 }; // Distance to the "current" point
   material.uniforms.uTrailLength = { value: 0.5 }; // Visual length of the trail
+  material.uniforms.uTrailFraction = sharedOrbitTrailFraction; // Global user-adjustable trail length (0.05..1.0)
   material.uniforms.uMode = { value: 0.0 }; // 0 = Loop (Helio), 1 = Sliding (Geo)
   material.uniforms.uDistanceOffset = { value: 0.0 }; // Offset for multi-segment lines
 
@@ -49,6 +63,7 @@ export function createOrbitLineMaterial(params: OrbitLineParams) {
     shader.uniforms.uTotalLength = material.uniforms.uTotalLength;
     shader.uniforms.uCenterDistance = material.uniforms.uCenterDistance;
     shader.uniforms.uTrailLength = material.uniforms.uTrailLength;
+    shader.uniforms.uTrailFraction = sharedOrbitTrailFraction;
     shader.uniforms.uMode = material.uniforms.uMode;
     shader.uniforms.uDistanceOffset = material.uniforms.uDistanceOffset;
 
@@ -60,6 +75,7 @@ export function createOrbitLineMaterial(params: OrbitLineParams) {
       uniform float uTotalLength;
       uniform float uCenterDistance;
       uniform float uTrailLength;
+      uniform float uTrailFraction;
       uniform float uMode;
       uniform float uDistanceOffset; // Declare new uniform
       ${shader.vertexShader}
@@ -70,6 +86,7 @@ export function createOrbitLineMaterial(params: OrbitLineParams) {
       uniform float uTotalLength;
       uniform float uCenterDistance;
       uniform float uTrailLength;
+      uniform float uTrailFraction;
       uniform float uMode;
       ${shader.fragmentShader}
     `;
@@ -94,6 +111,8 @@ export function createOrbitLineMaterial(params: OrbitLineParams) {
       float alphaFade = 0.0;
       float glow = 0.0;
       
+      float trailFrac = clamp(uTrailFraction, 0.05, 1.0);
+
       if (uMode < 0.5) { 
           // --- MODE 0: LOOP (Heliocentric) ---
           
@@ -104,14 +123,20 @@ export function createOrbitLineMaterial(params: OrbitLineParams) {
           // Debug / Safety
           if (dist > 0.0) {
               alphaFade = 0.0;
+          } else if (trailFrac >= 0.995) {
+              // Full 360-deg closed orbit with gentle tail dimming into glowing head
+              float pastProg = 1.0 - (abs(dist) / max(uTotalLength, 0.0001));
+              alphaFade = mix(0.22, 1.0, pow(clamp(pastProg, 0.0, 1.0), 0.65));
           } else {
-              // Standard fade
-              float pastProg = 1.0 - (abs(dist) / (uTotalLength * 0.95));
-              alphaFade = pow(max(0.0, pastProg), 0.4);
+              // Adjustable fading comet arc from 5% to 99% of orbit
+              float span = max(uTotalLength * trailFrac, 0.0001);
+              float pastProg = 1.0 - (abs(dist) / span);
+              alphaFade = pow(max(0.0, pastProg), 0.72);
           }
           
           if (dist <= 0.0) {
-              float decay = 10.0 / (uTotalLength + 0.0001) + 0.05;
+              float span = max(uTotalLength * trailFrac, 0.0001);
+              float decay = 10.0 / (span + 0.0001) + 0.05;
               glow = exp(-abs(dist) * decay);
           }
           
@@ -124,17 +149,14 @@ export function createOrbitLineMaterial(params: OrbitLineParams) {
               glow = 0.0;
           } else {
               float pastDist = abs(dist);
+              float effTrail = max(uTrailLength * trailFrac, 0.001);
               
-              // Linear fade over the trail length
-              // If uTrailLength is huge (full history), we might want a different curve?
-              // Standard linear fade:
-              float fadeMetric = 1.0 - (pastDist / (uTrailLength + 0.001));
-              alphaFade = clamp(fadeMetric, 0.0, 1.0);
+              // Smooth fade over adjusted trail length
+              float fadeMetric = 1.0 - (pastDist / effTrail);
+              alphaFade = pow(clamp(fadeMetric, 0.0, 1.0), 0.75);
               
-              // Glow Effect at the Head
-              // Dynamic decay based on trail length (Proportional Glow)
-              // Longer orbits get longer glows, similar to Heliocentric mode.
-              float glowDecay = 40.0 / (uTrailLength + 1.0) + 0.02;
+              // Proportional head glow
+              float glowDecay = 40.0 / (effTrail + 1.0) + 0.02;
               glow = exp(-pastDist * glowDecay);
           }
       }

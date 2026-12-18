@@ -16,6 +16,7 @@ export interface MilkyWayController {
   mesh: THREE.Mesh;
   setVisible: (visible: boolean) => void;
   setBrightness: (val: number) => void;
+  setDistanceFade: (fade: number) => void;
 }
 
 const MILKY_WAY_VERTEX_SHADER = /* glsl */ `
@@ -30,6 +31,7 @@ const MILKY_WAY_VERTEX_SHADER = /* glsl */ `
 const MILKY_WAY_FRAGMENT_SHADER = /* glsl */ `
   uniform sampler2D uMap;
   uniform float uBrightness;
+  uniform float uDistanceFade;
   varying vec3 vDir;
 
   const float PI = 3.141592653589793;
@@ -72,18 +74,19 @@ const MILKY_WAY_FRAGMENT_SHADER = /* glsl */ `
 
     // Gentle contrast lift keeps deep inter-arm sky velvet black while revealing dust lanes & Magellanic Clouds
     vec3 shaped = pow(max(tex - vec3(0.015), vec3(0.0)), vec3(1.25));
-    vec3 col = shaped * uBrightness * 0.95;
+    vec3 col = shaped * uBrightness * uDistanceFade * 0.95;
 
     gl_FragColor = vec4(col, 1.0);
   }
 `;
 
-export function createMilkyWayBackdrop(backgroundScene: THREE.Scene): MilkyWayController {
+export function createMilkyWayBackdrop(backgroundScene: THREE.Object3D): MilkyWayController {
   const geometry = new THREE.SphereGeometry(1e9, 48, 32);
 
   const uniforms = {
     uMap: { value: null as THREE.Texture | null },
     uBrightness: { value: config.milkyWayBrightness },
+    uDistanceFade: { value: 1.0 },
   };
 
   const material = new THREE.ShaderMaterial({
@@ -105,6 +108,15 @@ export function createMilkyWayBackdrop(backgroundScene: THREE.Scene): MilkyWayCo
   backgroundScene.add(mesh);
 
   let textureLoaded = false;
+  let distanceFade = 1.0;
+
+  const syncVisibility = () => {
+    mesh.visible =
+      textureLoaded &&
+      config.showMilkyWay &&
+      config.milkyWayBrightness > 0.001 &&
+      distanceFade > 0.001;
+  };
 
   const loader = new THREE.TextureLoader();
   loader.load(
@@ -118,7 +130,7 @@ export function createMilkyWayBackdrop(backgroundScene: THREE.Scene): MilkyWayCo
       tex.needsUpdate = true;
       uniforms.uMap.value = tex;
       textureLoaded = true;
-      mesh.visible = config.showMilkyWay && config.milkyWayBrightness > 0.001;
+      syncVisibility();
       Logger.log('Milky Way 4K Galactic backdrop loaded');
     },
     undefined,
@@ -131,12 +143,17 @@ export function createMilkyWayBackdrop(backgroundScene: THREE.Scene): MilkyWayCo
     mesh,
     setVisible(visible: boolean) {
       config.showMilkyWay = visible;
-      mesh.visible = textureLoaded && visible && config.milkyWayBrightness > 0.001;
+      syncVisibility();
     },
     setBrightness(val: number) {
       config.milkyWayBrightness = val;
       uniforms.uBrightness.value = val;
-      mesh.visible = textureLoaded && config.showMilkyWay && val > 0.001;
+      syncVisibility();
+    },
+    setDistanceFade(fade: number) {
+      distanceFade = Math.max(0, Math.min(1, fade));
+      uniforms.uDistanceFade.value = distanceFade;
+      syncVisibility();
     },
   };
 }

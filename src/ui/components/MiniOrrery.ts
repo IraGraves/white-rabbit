@@ -1,11 +1,21 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import { AU_TO_SCENE } from '../../config';
+import { AU_TO_SCENE, config } from '../../config';
+import { worldScenePosToGalacticCenterLy } from '../../core/milkyWay3D';
 import type { PlanetWrapper } from '../../types';
+
+export type MiniOrreryScale =
+  | 'terrestrial'
+  | 'planetary'
+  | 'solar'
+  | 'interstellar'
+  | 'neighborhood'
+  | 'orionArm'
+  | 'milkyWay';
 
 /**
  * MiniOrrery
- * A 3D radar-style visualization of the solar system using logarithmic scaling.
+ * A 3D radar-style visualization of the solar system & galaxy using unified 50x logarithmic scaling.
  */
 export class MiniOrrery {
   private container: HTMLElement | null = null;
@@ -21,17 +31,24 @@ export class MiniOrrery {
   private sunLight: THREE.PointLight | null = null;
 
   // Holographic effect elements
-  private hologramCylinder: THREE.Mesh | null = null;
+  private hologramShellGroup: THREE.Group | null = null;
+  private hologramSphere: THREE.Mesh | null = null;
   private gridHelper: THREE.PolarGridHelper | null = null;
+  private showGrid = true;
 
   // Ship indicator
   private shipMesh: THREE.Mesh | null = null;
   private shipStalk: THREE.Line | null = null;
 
-  // Multi-scale support: terrestrial (0-1 AU), planetary (1-50 AU), solar (50-3000 AU), interstellar (3000+ AU)
-  private currentScale: 'terrestrial' | 'planetary' | 'solar' | 'interstellar' = 'planetary';
+  // Multi-scale support (7 stages, 50x ladder):
+  // terrestrial (0-1 AU) -> planetary (1-50 AU) -> solar (50-2500 AU) -> interstellar (2500-100k AU)
+  // -> neighborhood (1.6-80 ly) -> orionArm (80-4000 ly) -> milkyWay (4-200 kly)
+  private currentScale: MiniOrreryScale = 'planetary';
   private terrestrialGroup: THREE.Group | null = null;
   private heliosphereGroup: THREE.Group | null = null;
+  private neighborhoodGroup: THREE.Group | null = null;
+  private orionArmGroup: THREE.Group | null = null;
+  private milkyWayGroup: THREE.Group | null = null;
   private heliosphereBoundaries: Array<{
     circle: THREE.Line;
     radius: number;
@@ -49,11 +66,17 @@ export class MiniOrrery {
   private kuiperBelt: THREE.Points | null = null;
   private solarMainBelt: THREE.Points | null = null;
   private solarKuiperBelt: THREE.Points | null = null;
-  private onScaleChange:
-    | ((scale: 'terrestrial' | 'planetary' | 'solar' | 'interstellar') => void)
-    | null = null;
+  private onScaleChange: ((scale: MiniOrreryScale) => void) | null = null;
+  private onSelectSolarSystem: (() => void) | null = null;
+  private mwSunBeacon: THREE.Mesh | null = null;
   private gridLabels: HTMLElement[] = [];
   private labelContainer: HTMLElement | null = null;
+
+  // Stage 7 (Milky Way Galaxy) Sgr A*-centered radial scale:
+  // visR = log10(kly * MW_LOG_K + 1) * MW_LOG_S
+  // Rings: 8u = 14 kly | 16u = 42 kly | 24u = 96 kly | 32u = 200 kly (Sun @ 26.7 kly -> 12.2u)
+  private readonly MW_LOG_K = 1 / 15;
+  private readonly MW_LOG_S = 27.6;
 
   // Heliosphere distances in AU
   private readonly HELIO_DISTANCES = {
@@ -75,10 +98,10 @@ export class MiniOrrery {
   constructor() {
     this.scene = new THREE.Scene();
 
-    // Camera setup
+    // Camera setup (centered on the 3D holographic navigation sphere at origin)
     this.camera = new THREE.PerspectiveCamera(45, 1, 0.1, 1000);
-    this.camera.position.set(0, 60, 70); // Higher and further back
-    this.camera.lookAt(0, 18.75, 0); // Look at cylinder center
+    this.camera.position.set(0, 42, 74);
+    this.camera.lookAt(0, 0, 0);
 
     // Renderer setup
     this.renderer = new THREE.WebGLRenderer({
@@ -93,15 +116,15 @@ export class MiniOrrery {
     this.controls.enableDamping = true;
     this.controls.dampingFactor = 0.05;
     this.controls.enablePan = false;
-    this.controls.minDistance = 5;
-    this.controls.maxDistance = 100;
-    this.controls.target.set(0, 18.75, 0); // Orbit around cylinder center
+    this.controls.minDistance = 12;
+    this.controls.maxDistance = 115;
+    this.controls.target.set(0, 0, 0); // Orbit around sphere center
 
     // Groups
     this.orbitsGroup = new THREE.Group();
-    // System Group for floating elements
+    // System Group centered in the midplane of the navigation sphere
     this.systemGroup = new THREE.Group();
-    this.systemGroup.position.y = 25; // Lift higher into upper portion of cylinder
+    this.systemGroup.position.y = 0;
     this.scene.add(this.systemGroup);
 
     this.systemGroup.add(this.orbitsGroup);
@@ -182,6 +205,9 @@ export class MiniOrrery {
     this.createHologramEffect();
     this.createHeliosphereView();
     this.createTerrestrialView();
+    this.createNeighborhoodView();
+    this.createOrionArmView();
+    this.createMilkyWayView();
   }
 
   private systemGroup: THREE.Group;
@@ -273,6 +299,21 @@ export class MiniOrrery {
         }
       }
 
+      // Add stellar / galactic landmarks when in deep interstellar scales
+      if (this.currentScale === 'neighborhood' && this.neighborhoodGroup) {
+        for (const child of this.neighborhoodGroup.children) {
+          interactables.push(child);
+        }
+      } else if (this.currentScale === 'orionArm' && this.orionArmGroup) {
+        for (const child of this.orionArmGroup.children) {
+          interactables.push(child);
+        }
+      } else if (this.currentScale === 'milkyWay' && this.milkyWayGroup) {
+        for (const child of this.milkyWayGroup.children) {
+          interactables.push(child);
+        }
+      }
+
       // Add terrestrial asteroid belts when in Earth Orbit view
       if (this.currentScale === 'terrestrial') {
         if (this.vatiraBelt) interactables.push(this.vatiraBelt);
@@ -303,9 +344,13 @@ export class MiniOrrery {
           // Check if hit is sun
         } else if (hit === this.sunMesh || hit.parent === this.sunMesh) {
           name =
-            this.currentScale === 'solar' || this.currentScale === 'interstellar'
-              ? 'Planetary System'
-              : 'Sun';
+            this.currentScale === 'milkyWay'
+              ? 'Solar System (Orion Spur)'
+              : this.currentScale === 'neighborhood' || this.currentScale === 'orionArm'
+                ? 'Solar System & Oort Cloud'
+                : this.currentScale === 'solar' || this.currentScale === 'interstellar'
+                  ? 'Planetary System'
+                  : 'Sun';
         } else {
           // Find which planet was hit
           for (const [planetName, mesh] of this.planetsMap) {
@@ -334,90 +379,105 @@ export class MiniOrrery {
       if (tooltip) tooltip.style.display = 'none';
     });
 
-    // Prevent window dragging when interacting with the radar
+    // Prevent window dragging when interacting with the radar & support clicking Solar System beacon in Stage 7
+    let downX = 0;
+    let downY = 0;
     this.renderer.domElement.addEventListener('mousedown', (e) => {
       e.stopPropagation();
+      downX = e.clientX;
+      downY = e.clientY;
+    });
+    this.renderer.domElement.addEventListener('click', (e) => {
+      if (Math.hypot(e.clientX - downX, e.clientY - downY) > 5) return;
+      if (this.currentScale !== 'milkyWay' || !this.mwSunBeacon || !this.onSelectSolarSystem) return;
+      const rect = this.renderer.domElement.getBoundingClientRect();
+      mouse.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+      mouse.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+      raycaster.setFromCamera(mouse, this.camera);
+      if (raycaster.intersectObject(this.mwSunBeacon, true).length > 0) {
+        this.onSelectSolarSystem();
+      }
     });
   }
 
   private createHologramEffect() {
-    // 1. Base Grid (Radial) - softened and glowy. 4 rings @ 8, 16, 24, 32
+    const SPHERE_R = 35;
+
+    // 1. Midplane Equatorial / Ecliptic Polar Grid (4 rings @ 8, 16, 24, 32)
     this.gridHelper = new THREE.PolarGridHelper(32, 16, 4, 64, 0x003333, 0x008888);
     const gridMat = this.gridHelper.material as THREE.Material;
     gridMat.transparent = true;
-    gridMat.opacity = 0.15;
+    gridMat.opacity = 0.13;
     gridMat.blending = THREE.AdditiveBlending;
     gridMat.depthWrite = false;
     this.scene.add(this.gridHelper);
 
-    // 2. Holographic Cylinder
-    const geometry = new THREE.CylinderGeometry(35, 35, 37.5, 64, 1, true);
+    // 2. Toggleable 3D Navigation Sphere Shell (Fresnel Glass + Equator & Meridian Rings; off by default)
+    this.hologramShellGroup = new THREE.Group();
+    this.hologramShellGroup.visible = false;
+    this.scene.add(this.hologramShellGroup);
 
-    // Custom Shader Material for "Force Field" scanline effect
-    const material = new THREE.ShaderMaterial({
+    const sphereGeo = new THREE.SphereGeometry(SPHERE_R, 48, 32);
+    const sphereMat = new THREE.ShaderMaterial({
       uniforms: {
         time: { value: 0 },
-        color: { value: new THREE.Color(0x00ffff) },
+        color: { value: new THREE.Color(0x00e5ff) },
       },
       vertexShader: `
-        varying vec2 vUv;
+        varying vec3 vNormalView;
+        varying vec3 vViewDir;
         void main() {
-          vUv = uv;
-          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+          vNormalView = normalize(normalMatrix * normal);
+          vViewDir = normalize(-mvPos.xyz);
+          gl_Position = projectionMatrix * mvPos;
         }
       `,
       fragmentShader: `
         uniform vec3 color;
-        varying vec2 vUv;
+        varying vec3 vNormalView;
+        varying vec3 vViewDir;
         void main() {
-          // Constant homogenous alpha
-          float alpha = 0.05;
-          
-          // Fade edges at top/bottom
-          float edgeFade = 1.0 - pow(abs(vUv.y - 0.5) * 2.0, 4.0);
-          
-          gl_FragColor = vec4(color, alpha * edgeFade);
+          float ndotv = abs(dot(normalize(vNormalView), normalize(vViewDir)));
+          float rim = pow(1.0 - ndotv, 3.4);
+          // Subtle glass sheen only near silhouette edge so interior objects stay razor-sharp
+          float alpha = rim * 0.24 + 0.008;
+          gl_FragColor = vec4(color, alpha);
         }
       `,
       transparent: true,
-      side: THREE.DoubleSide,
+      side: THREE.FrontSide,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
     });
 
-    this.hologramCylinder = new THREE.Mesh(geometry, material);
-    this.hologramCylinder.position.y = 18.75; // Center vertically (37.5 / 2)
-    this.scene.add(this.hologramCylinder);
+    this.hologramSphere = new THREE.Mesh(sphereGeo, sphereMat);
+    this.hologramSphere.raycast = () => {};
+    this.hologramShellGroup.add(this.hologramSphere);
 
-    // 3. Top Lid
-    const topGeo = new THREE.CircleGeometry(35, 64);
-    topGeo.rotateX(-Math.PI / 2); // Lay flat
-    const topMat = new THREE.MeshBasicMaterial({
-      color: 0x00ffff,
-      transparent: true,
-      opacity: 0.05,
-      side: THREE.DoubleSide,
-      depthWrite: false, // Prevent z-fighting with other transparent elements
-    });
-    const topMesh = new THREE.Mesh(topGeo, topMat);
-    topMesh.position.y = 37.5; // Top of cylinder
-    this.scene.add(topMesh);
+    // 3. Delicate Outer Equator Ring + Two Orthogonal Meridian Guide Rings
+    const makeRing = (radius: number, opacity: number, rotX: number, rotY = 0) => {
+      const geo = new THREE.BufferGeometry().setFromPoints(
+        new THREE.EllipseCurve(0, 0, radius, radius, 0, 2 * Math.PI, false, 0).getPoints(96)
+      );
+      const mat = new THREE.LineBasicMaterial({
+        color: 0x00cccc,
+        transparent: true,
+        opacity,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      const loop = new THREE.LineLoop(geo, mat);
+      loop.rotation.set(rotX, rotY, 0);
+      loop.raycast = () => {};
+      this.hologramShellGroup!.add(loop);
+    };
 
-    // 4. Top Ring Line
-    const ringGeo = new THREE.BufferGeometry().setFromPoints(
-      new THREE.EllipseCurve(0, 0, 35, 35, 0, 2 * Math.PI, false, 0).getPoints(64)
-    );
-    ringGeo.rotateX(-Math.PI / 2);
-    const ringMat = new THREE.LineBasicMaterial({
-      color: 0x008888,
-      transparent: true,
-      opacity: 0.25,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    });
-    const ringMesh = new THREE.LineLoop(ringGeo, ringMat);
-    ringMesh.position.y = 37.5;
-    this.scene.add(ringMesh);
+    // Equator ring (XZ midplane)
+    makeRing(SPHERE_R, 0.22, -Math.PI / 2, 0);
+    // Two ultra-subtle orthogonal meridian arcs (XY and YZ) for effortless 3D depth perception
+    makeRing(SPHERE_R, 0.075, 0, 0);
+    makeRing(SPHERE_R, 0.075, 0, Math.PI / 2);
   }
 
   private createGridLabels() {
@@ -461,7 +521,7 @@ export class MiniOrrery {
    */
   private createHeliosphereView() {
     this.heliosphereGroup = new THREE.Group();
-    this.heliosphereGroup.position.y = 25; // Same height as systemGroup
+    this.heliosphereGroup.position.y = 0; // Centered in navigation sphere midplane
     this.heliosphereGroup.visible = false; // Hidden by default
     this.scene.add(this.heliosphereGroup);
 
@@ -735,7 +795,7 @@ export class MiniOrrery {
       name: 'Outer Oort Cloud',
       description: '2,000 - 100,000 AU - Outermost reach (Hill Sphere)',
     };
-    this.extendedOortCloudRing.position.y = 25;
+    this.extendedOortCloudRing.position.y = 0;
     this.extendedOortCloudRing.visible = false; // Only visible in outer solar system view
     this.scene.add(this.extendedOortCloudRing); // Add to scene, not heliosphereGroup (so it doesn't scale)
 
@@ -781,7 +841,7 @@ export class MiniOrrery {
    */
   private createTerrestrialView() {
     this.terrestrialGroup = new THREE.Group();
-    this.terrestrialGroup.position.y = 25;
+    this.terrestrialGroup.position.y = 0;
     this.terrestrialGroup.visible = false;
     this.scene.add(this.terrestrialGroup);
 
@@ -997,6 +1057,512 @@ export class MiniOrrery {
     this.systemGroup.add(this.kuiperBelt);
   }
 
+  /**
+   * Helper to place a star/nebula landmark at its true 3D J2000 spherical direction & logarithmic radius.
+   */
+  private addDeepSpaceLandmark(
+    parent: THREE.Group,
+    name: string,
+    raH: number,
+    decDeg: number,
+    distLy: number,
+    description: string,
+    hexColor: number,
+    size: number,
+    zoomAU: number
+  ): THREE.Vector3 {
+    const LY_TO_AU = 63241.077;
+    const ra = (raH / 24) * Math.PI * 2;
+    const dec = THREE.MathUtils.degToRad(decDeg);
+    const au = distLy * LY_TO_AU;
+
+    // True 3D spherical logarithmic radius (preserves full 3D celestial latitude, e.g. Polaris @ +89°, Alpha Cen @ -61°!)
+    const visR = Math.min(Math.log10((au / zoomAU) * this.LOG_K + 1) * this.LOG_S, 32.5);
+    const cosDec = Math.cos(dec);
+    const vx = cosDec * Math.cos(ra) * visR;
+    const vy = Math.sin(dec) * visR;
+    const vz = -cosDec * Math.sin(ra) * visR;
+
+    const mesh = new THREE.Mesh(
+      new THREE.SphereGeometry(size, 12, 12),
+      new THREE.MeshBasicMaterial({ color: hexColor })
+    );
+    mesh.position.set(vx, vy, vz);
+    mesh.userData = { type: 'heliosphere', name, description };
+    parent.add(mesh);
+
+    // Clean elevation drop-line directly to the equatorial midplane (y = 0)
+    const stalkGeo = new THREE.BufferGeometry().setFromPoints([
+      new THREE.Vector3(vx, vy, vz),
+      new THREE.Vector3(vx, 0, vz),
+    ]);
+    const stalkMat = new THREE.LineBasicMaterial({
+      color: hexColor,
+      transparent: true,
+      opacity: 0.24,
+    });
+    const stalk = new THREE.Line(stalkGeo, stalkMat);
+    stalk.raycast = () => {};
+    parent.add(stalk);
+
+    return new THREE.Vector3(vx, vy, vz);
+  }
+
+  /**
+   * Stage 5: Solar Neighborhood (1.6 – 80 ly) — 16 iconic nearby stars within 80 light-years.
+   */
+  private createNeighborhoodView(): void {
+    this.neighborhoodGroup = new THREE.Group();
+    this.neighborhoodGroup.position.y = 0;
+    this.neighborhoodGroup.visible = false;
+    this.scene.add(this.neighborhoodGroup);
+
+    const coreBeacon = new THREE.Mesh(
+      new THREE.SphereGeometry(0.65, 16, 16),
+      new THREE.MeshBasicMaterial({ color: 0xffe066, transparent: true, opacity: 0.92 })
+    );
+    coreBeacon.userData = {
+      type: 'heliosphere',
+      name: 'Solar System & Oort Cloud',
+      description: 'Sun + Oort Cloud (~1.6 ly radius)',
+    };
+    this.neighborhoodGroup.add(coreBeacon);
+
+    const STARS: Array<[string, number, number, number, string, number, number]> = [
+      ['Alpha Centauri', 14.66, -60.83, 4.37, 'G2V + K1V + Proxima', 0xfff1c4, 0.54],
+      ["Barnard's Star", 17.96, 4.69, 5.96, 'M4V Red Dwarf', 0xff8a5b, 0.34],
+      ['Wolf 359', 10.94, 7.01, 7.86, 'M6V Red Dwarf', 0xff784f, 0.3],
+      ['Lalande 21185', 11.06, 35.97, 8.31, 'M2V Red Dwarf', 0xff9466, 0.34],
+      ['Sirius', 6.75, -16.72, 8.6, 'A1V Blue-White', 0xcbe3ff, 0.62],
+      ['Epsilon Eridani', 3.55, -9.46, 10.5, 'K2V Orange', 0xffcc88, 0.44],
+      ['61 Cygni', 21.11, 38.75, 11.4, 'K5V Binary', 0xffb36b, 0.4],
+      ['Procyon', 7.65, 5.22, 11.46, 'F5IV-V', 0xfff8e7, 0.52],
+      ['Tau Ceti', 1.73, -15.94, 11.9, 'G8V Sun-like', 0xffe6a3, 0.44],
+      ['Altair', 19.85, 8.87, 16.73, 'A7V', 0xddeaff, 0.5],
+      ['Vega', 18.62, 38.78, 25.04, 'A0V', 0xc4dfff, 0.56],
+      ['Fomalhaut', 22.96, -29.62, 25.13, 'A3V', 0xd4e6ff, 0.5],
+      ['Pollux', 7.76, 28.03, 33.78, 'K0III Giant', 0xffc37a, 0.5],
+      ['Arcturus', 14.26, 19.18, 36.7, 'K1.5III Giant', 0xffb563, 0.58],
+      ['Capella', 5.28, 46.0, 42.9, 'G8III + G0III', 0xffe49e, 0.54],
+      ['Aldebaran', 4.6, 16.51, 65.3, 'K5III Red Giant', 0xff9f52, 0.54],
+      ['Regulus', 10.14, 11.97, 79.3, 'B8IV Blue-White', 0xb6d6ff, 0.5],
+    ];
+
+    for (const [name, raH, decDeg, distLy, spec, hexColor, size] of STARS) {
+      this.addDeepSpaceLandmark(
+        this.neighborhoodGroup,
+        name,
+        raH,
+        decDeg,
+        distLy,
+        `${distLy.toFixed(distLy < 20 ? 2 : 1)} ly (${(distLy / 3.26156).toFixed(1)} pc) • ${spec}`,
+        hexColor,
+        size,
+        100000
+      );
+    }
+  }
+
+  /**
+   * Stage 6: Orion Arm & Local Bubble (80 – 4,000 ly) — matches our 867k Gaia 3D starfield reach.
+   */
+  private createOrionArmView(): void {
+    this.orionArmGroup = new THREE.Group();
+    this.orionArmGroup.position.y = 0;
+    this.orionArmGroup.visible = false;
+    this.scene.add(this.orionArmGroup);
+
+    const zoomOrion = 5000000; // Ring 1 ~79 ly, Ring 4 ~3,950 ly
+    const LY_TO_AU = 63241.077;
+
+    // Central Solar Neighborhood beacon
+    const coreBeacon = new THREE.Mesh(
+      new THREE.SphereGeometry(0.55, 16, 16),
+      new THREE.MeshBasicMaterial({ color: 0xffe066, transparent: true, opacity: 0.92 })
+    );
+    coreBeacon.userData = {
+      type: 'heliosphere',
+      name: 'Solar Neighborhood',
+      description: 'Sun & nearby stars (<80 ly)',
+    };
+    this.orionArmGroup.add(coreBeacon);
+
+    // Whisper-soft translucent Local Bubble cavity (~300 ly radius around Sun, Fresnel rim glow)
+    const bubbleR = Math.log10(((300 * LY_TO_AU) / zoomOrion) * this.LOG_K + 1) * this.LOG_S;
+    const bubbleGeo = new THREE.SphereGeometry(bubbleR, 36, 24);
+    const bubbleMat = new THREE.ShaderMaterial({
+      uniforms: {
+        color: { value: new THREE.Color(0x00d8ff) },
+      },
+      vertexShader: `
+        varying vec3 vNormalView;
+        varying vec3 vViewDir;
+        void main() {
+          vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+          vNormalView = normalize(normalMatrix * normal);
+          vViewDir = normalize(-mvPos.xyz);
+          gl_Position = projectionMatrix * mvPos;
+        }
+      `,
+      fragmentShader: `
+        uniform vec3 color;
+        varying vec3 vNormalView;
+        varying vec3 vViewDir;
+        void main() {
+          float ndotv = abs(dot(normalize(vNormalView), normalize(vViewDir)));
+          float rim = pow(1.0 - ndotv, 2.8);
+          float alpha = rim * 0.14 + 0.012;
+          gl_FragColor = vec4(color, alpha);
+        }
+      `,
+      transparent: true,
+      side: THREE.FrontSide,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    const localBubble = new THREE.Mesh(bubbleGeo, bubbleMat);
+    localBubble.scale.set(1.0, 0.72, 1.0);
+    localBubble.userData = {
+      type: 'heliosphere',
+      name: 'Local Bubble',
+      description: 'Low-density supernova cavity (~300 ly radius)',
+    };
+    this.orionArmGroup.add(localBubble);
+
+    // Delicate dashed equatorial outline of the Local Bubble
+    const bubbleRingGeo = new THREE.BufferGeometry().setFromPoints(
+      new THREE.EllipseCurve(0, 0, bubbleR, bubbleR, 0, Math.PI * 2, false, 0).getPoints(64)
+    );
+    bubbleRingGeo.rotateX(-Math.PI / 2);
+    const bubbleRing = new THREE.Line(
+      bubbleRingGeo,
+      new THREE.LineDashedMaterial({
+        color: 0x00d8ff,
+        transparent: true,
+        opacity: 0.18,
+        dashSize: 1.2,
+        gapSize: 1.0,
+        depthWrite: false,
+      })
+    );
+    bubbleRing.computeLineDistances();
+    bubbleRing.raycast = () => {};
+    this.orionArmGroup.add(bubbleRing);
+
+    // Subtle Orion Spur holographic star-cloud band
+    const count = 1800;
+    const positions = new Float32Array(count * 3);
+    const colors = new Float32Array(count * 3);
+    const c1 = new THREE.Color(0x55aaff);
+    const c2 = new THREE.Color(0x00e5ff);
+    for (let i = 0; i < count; i++) {
+      // Orion Spur runs roughly along Cygnus (RA~20h) <-> Puppis/Vela (RA~8h)
+      const along = (Math.random() - 0.5) * 58;
+      const across = (Math.random() - 0.5) * 18 * (0.4 + 0.6 * Math.random());
+      const angle = 0.62; // Approximate Orion Spur orientation in equatorial XZ
+      const x = along * Math.cos(angle) - across * Math.sin(angle);
+      const z = along * Math.sin(angle) + across * Math.cos(angle);
+      const r = Math.hypot(x, z);
+      if (r > 32) {
+        const s = (30 * Math.random()) / r;
+        positions[i * 3] = x * s;
+        positions[i * 3 + 2] = z * s;
+      } else {
+        positions[i * 3] = x;
+        positions[i * 3 + 2] = z;
+      }
+      positions[i * 3 + 1] = (Math.random() - 0.5) * 5.0;
+      const col = Math.random() > 0.4 ? c1 : c2;
+      colors[i * 3] = col.r;
+      colors[i * 3 + 1] = col.g;
+      colors[i * 3 + 2] = col.b;
+    }
+    const cloudGeo = new THREE.BufferGeometry();
+    cloudGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    cloudGeo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    const cloudPts = new THREE.Points(
+      cloudGeo,
+      new THREE.PointsMaterial({
+        size: 0.45,
+        vertexColors: true,
+        transparent: true,
+        opacity: 0.35,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    cloudPts.raycast = () => {};
+    this.orionArmGroup.add(cloudPts);
+
+    const ORION_LANDMARKS: Array<[string, number, number, number, string, number, number]> = [
+      ['Hyades Cluster', 4.45, 15.87, 153, 'Open Star Cluster', 0xffe4aa, 0.5],
+      ['Spica', 13.42, -11.16, 250, 'B1III Blue Giant', 0x9fc4ff, 0.52],
+      ['Polaris', 2.53, 89.26, 433, 'F7Ib North Star', 0xfff3cc, 0.54],
+      ['Pleiades (M45)', 3.79, 24.12, 444, 'Open Star Cluster', 0x88ccff, 0.62],
+      ['Betelgeuse', 5.92, 7.41, 548, 'M1-2Ia Red Supergiant', 0xff6e3b, 0.62],
+      ['Antares', 16.49, -26.43, 550, 'M1.5Iab Red Supergiant', 0xff6338, 0.6],
+      ['Helix Nebula', 22.49, -20.84, 655, 'Planetary Nebula', 0x44f0d8, 0.48],
+      ['Rigel', 5.24, -8.2, 863, 'B8Ia Blue Supergiant', 0x9ec6ff, 0.6],
+      ['Orion Nebula (M42)', 5.59, -5.39, 1344, 'Star-Forming Nebula', 0xff77cc, 0.72],
+      ['Ring Nebula (M57)', 18.89, 33.03, 2570, 'Planetary Nebula', 0x55ffcc, 0.48],
+      ['North America Nebula', 20.98, 44.33, 2590, 'Emission Nebula', 0xff6699, 0.58],
+      ['Deneb', 20.69, 45.28, 2615, 'A2Ia Supergiant', 0xd8ebff, 0.6],
+      ['Lagoon Nebula (M8)', 18.06, -24.38, 4100, 'Giant H II Region', 0xff80b5, 0.64],
+    ];
+
+    for (const [name, raH, decDeg, distLy, desc, hexColor, size] of ORION_LANDMARKS) {
+      this.addDeepSpaceLandmark(
+        this.orionArmGroup,
+        name,
+        raH,
+        decDeg,
+        distLy,
+        `${distLy.toLocaleString()} ly (${Math.round(distLy / 3.26156).toLocaleString()} pc) • ${desc}`,
+        hexColor,
+        size,
+        zoomOrion
+      );
+    }
+  }
+
+  /**
+   * Maps Galactic Cartesian light-years centered on Sagittarius A* into undistorted,
+   * Sgr A*-centered radar coordinates (horizontal disk in XZ, +Y = North Galactic Pole).
+   */
+  private gcLyToRadar(gxLy: number, gyLy: number, gzLy: number): [number, number, number] {
+    const horizKly = Math.hypot(gxLy, gyLy) / 1000;
+    const visR = Math.log10(horizKly * this.MW_LOG_K + 1) * this.MW_LOG_S;
+    const ang = Math.atan2(-gyLy, gxLy);
+    const vy = THREE.MathUtils.clamp((gzLy / 1000) * 0.09, -13, 13);
+    return [Math.cos(ang) * visR, vy, Math.sin(ang) * visR];
+  }
+
+  /**
+   * Stage 7: Milky Way Galaxy (Centered on Sagittarius A* Black Hole) —
+   * Symmetric, undistorted 4-arm (2+2) logarithmic spiral galaxy with the Solar System
+   * clearly marked 26.7 kly out in the Orion Spur + 3D Magellanic Clouds in Galactic coords.
+   */
+  private createMilkyWayView(): void {
+    this.milkyWayGroup = new THREE.Group();
+    this.milkyWayGroup.position.y = 0;
+    this.milkyWayGroup.visible = false;
+    this.scene.add(this.milkyWayGroup);
+
+    const gcDistLy = 26670;
+
+    // 1. Sagittarius A* Supermassive Black Hole at exact center (0, 0, 0)
+    const bhCore = new THREE.Mesh(
+      new THREE.SphereGeometry(0.75, 20, 20),
+      new THREE.MeshBasicMaterial({ color: 0x050508 })
+    );
+    bhCore.userData = {
+      type: 'heliosphere',
+      name: 'Sagittarius A* (Galactic Center)',
+      description: 'Supermassive Black Hole (4.3M M☉) • Center of the Milky Way',
+    };
+    this.milkyWayGroup.add(bhCore);
+
+    // Glowing golden accretion halo ring around Sgr A*
+    const accRing = new THREE.Mesh(
+      new THREE.RingGeometry(0.85, 1.85, 48),
+      new THREE.MeshBasicMaterial({
+        color: 0xffcc66,
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 0.85,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    accRing.rotation.x = -Math.PI / 2;
+    accRing.userData = bhCore.userData;
+    this.milkyWayGroup.add(accRing);
+
+    // 2. Solar System Beacon positioned accurately 26.7 kly out in the Orion Spur (-X axis)
+    const [sunRx, sunRy, sunRz] = this.gcLyToRadar(-gcDistLy, 0, 65);
+    const sunBeacon = new THREE.Mesh(
+      new THREE.SphereGeometry(0.78, 16, 16),
+      new THREE.MeshBasicMaterial({ color: 0xffe866 })
+    );
+    sunBeacon.position.set(sunRx, sunRy, sunRz);
+    sunBeacon.userData = {
+      type: 'heliosphere',
+      name: 'Solar System (Orion Spur)',
+      description: '26.7 kly from Sgr A* • Click or zoom in to fly home',
+    };
+    this.mwSunBeacon = sunBeacon;
+    this.milkyWayGroup.add(sunBeacon);
+
+    // Subtle cyan target ring around Solar System so you always spot "home" immediately
+    const sunRingGeo = new THREE.BufferGeometry().setFromPoints(
+      new THREE.EllipseCurve(0, 0, 1.85, 1.85, 0, Math.PI * 2, false, 0).getPoints(36)
+    );
+    sunRingGeo.rotateX(-Math.PI / 2);
+    const sunRing = new THREE.LineLoop(
+      sunRingGeo,
+      new THREE.LineBasicMaterial({
+        color: 0x00ffff,
+        transparent: true,
+        opacity: 0.78,
+        blending: THREE.AdditiveBlending,
+      })
+    );
+    sunRing.position.set(sunRx, sunRy, sunRz);
+    sunRing.raycast = () => {};
+    this.milkyWayGroup.add(sunRing);
+
+    // 3. Satellite Dwarf Galaxies (LMC & SMC) in true Galactic coordinates relative to Sgr A*
+    const addGalacticSatellite = (
+      name: string,
+      lDeg: number,
+      bDeg: number,
+      distLy: number,
+      desc: string,
+      hexColor: number,
+      size: number
+    ) => {
+      const l = THREE.MathUtils.degToRad(lDeg);
+      const b = THREE.MathUtils.degToRad(bDeg);
+      const gx = distLy * Math.cos(b) * Math.cos(l) - gcDistLy;
+      const gy = distLy * Math.cos(b) * Math.sin(l);
+      const gz = distLy * Math.sin(b) + 65;
+      let [vx, vy, vz] = this.gcLyToRadar(gx, gy, gz);
+      const len3 = Math.hypot(vx, vy, vz);
+      if (len3 > 32.5) {
+        const s = 32.5 / len3;
+        vx *= s;
+        vy *= s;
+        vz *= s;
+      }
+
+      const mesh = new THREE.Mesh(
+        new THREE.SphereGeometry(size, 14, 14),
+        new THREE.MeshBasicMaterial({ color: hexColor })
+      );
+      mesh.position.set(vx, vy, vz);
+      mesh.userData = { type: 'heliosphere', name, description: desc };
+      this.milkyWayGroup!.add(mesh);
+
+      // Clean short elevation drop-line directly to the Galactic midplane (y = 0)
+      const stalk = new THREE.Line(
+        new THREE.BufferGeometry().setFromPoints([
+          new THREE.Vector3(vx, vy, vz),
+          new THREE.Vector3(vx, 0, vz),
+        ]),
+        new THREE.LineBasicMaterial({ color: hexColor, transparent: true, opacity: 0.32 })
+      );
+      stalk.raycast = () => {};
+      this.milkyWayGroup!.add(stalk);
+    };
+
+    addGalacticSatellite(
+      'Large Magellanic Cloud (LMC)',
+      280.47,
+      -32.89,
+      163000,
+      'Satellite Dwarf Galaxy • 163 kly',
+      0xaaccff,
+      1.15
+    );
+    addGalacticSatellite(
+      'Small Magellanic Cloud (SMC)',
+      302.8,
+      -44.3,
+      200000,
+      'Satellite Dwarf Galaxy • 200 kly',
+      0x99bbff,
+      0.85
+    );
+
+    // 4. Undistorted, Sgr A*-centered 4-Arm (2+2) Logarithmic Spiral Galaxy + 28° Central Bar + Orion Spur
+    const totalPts = 10000;
+    const positions = new Float32Array(totalPts * 3);
+    const colors = new Float32Array(totalPts * 3);
+    const colCore = new THREE.Color(0xffdfa0);
+    const colInner = new THREE.Color(0x99d8ff);
+    const colOuter = new THREE.Color(0x3a8fff);
+    const tmpCol = new THREE.Color();
+
+    const barAngle = THREE.MathUtils.degToRad(28);
+    const cosBar = Math.cos(barAngle);
+    const sinBar = Math.sin(barAngle);
+
+    for (let i = 0; i < totalPts; i++) {
+      let gx: number;
+      let gy: number;
+      let gz: number;
+      let coreBlend: number;
+
+      if (i < 1900) {
+        // Central Galactic Bulge & 28° Tilted Bar (~14 kly long)
+        const rBulge = Math.pow(Math.random(), 1.75) * 13500;
+        const a = Math.random() * Math.PI * 2;
+        const bx = Math.cos(a) * rBulge * 1.6;
+        const by = Math.sin(a) * rBulge * 0.54;
+        gx = bx * cosBar - by * sinBar;
+        gy = bx * sinBar + by * cosBar;
+        gz = (Math.random() - 0.5) * 3200 * (1 - rBulge / 15000);
+        coreBlend = 1.0 - rBulge / 15000;
+      } else if (i < 2600) {
+        // Curved Orion-Cygnus Local Spur passing right through the Solar System (-26.7 kly, 0)
+        const u = (Math.random() + Math.random() + Math.random() - 1.5) * 0.65;
+        const theta = Math.PI - u * 0.55;
+        const rSpur = gcDistLy * Math.exp((Math.PI - theta) / 3.65);
+        const rr = Math.max(14000, rSpur + (Math.random() - 0.5) * 3200);
+        gx = Math.cos(theta) * rr;
+        gy = Math.sin(theta) * rr;
+        gz = (Math.random() - 0.5) * 1000;
+        coreBlend = 0.32;
+      } else {
+        // 4 Major Logarithmic Spiral Arms (2 stronger primary + 2 secondary, clockwise from NGP)
+        const arm = i % 4;
+        const isPrimary = arm === 0 || arm === 2;
+        const t = Math.pow(Math.random(), 0.72);
+        const r = 6500 + t * 48500; // 6.5 .. 55 kly
+        const pitch = 3.65;
+        const baseAngle = arm * (Math.PI / 2) + barAngle + 0.15 - Math.log(r / 6500) * pitch;
+        const spread = (0.1 + 0.17 * t) * (isPrimary ? 0.88 : 1.12) * (Math.random() - 0.5) * 2.0;
+        const rJitter = (Math.random() - 0.5) * (1800 + 4400 * t);
+        const rr = Math.max(4500, r + rJitter);
+        gx = Math.cos(baseAngle + spread) * rr;
+        gy = Math.sin(baseAngle + spread) * rr;
+        gz = (Math.random() - 0.5) * (1100 + 1600 * t);
+        coreBlend = Math.max(0, 1.0 - t * 1.4) * (isPrimary ? 0.55 : 0.35);
+      }
+
+      const [rx, ry, rz] = this.gcLyToRadar(gx, gy, gz);
+      positions[i * 3] = rx;
+      positions[i * 3 + 1] = ry;
+      positions[i * 3 + 2] = rz;
+
+      if (coreBlend > 0.35) {
+        tmpCol.copy(colInner).lerp(colCore, (coreBlend - 0.35) / 0.65);
+      } else {
+        tmpCol.copy(colOuter).lerp(colInner, coreBlend / 0.35);
+      }
+      colors[i * 3] = tmpCol.r;
+      colors[i * 3 + 1] = tmpCol.g;
+      colors[i * 3 + 2] = tmpCol.b;
+    }
+
+    const galGeo = new THREE.BufferGeometry();
+    galGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    galGeo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    const galPoints = new THREE.Points(
+      galGeo,
+      new THREE.PointsMaterial({
+        size: 0.42,
+        vertexColors: true,
+        transparent: true,
+        opacity: 0.54,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    galPoints.raycast = () => {};
+    this.milkyWayGroup.add(galPoints);
+  }
+
   private getLogPosition(x: number, z: number, zoom = 1): { x: number; z: number } {
     const dist = Math.sqrt(x * x + z * z);
     const distAU = dist / AU_TO_SCENE; // Normalize to AU
@@ -1022,10 +1588,37 @@ export class MiniOrrery {
   /**
    * Set callback for scale change events
    */
-  public setOnScaleChange(
-    callback: (scale: 'terrestrial' | 'planetary' | 'solar' | 'interstellar') => void
-  ) {
+  public setOnScaleChange(callback: (scale: MiniOrreryScale) => void) {
     this.onScaleChange = callback;
+  }
+
+  /**
+   * Set callback when the user clicks the Solar System beacon in Stage 7 (Milky Way view)
+   */
+  public setOnSelectSolarSystem(callback: () => void) {
+    this.onSelectSolarSystem = callback;
+  }
+
+  /**
+   * Toggle the translucent 3D navigation sphere shell & meridian rings (Option A <-> Option C).
+   */
+  public setShowSphere(visible: boolean) {
+    if (this.hologramShellGroup) {
+      this.hologramShellGroup.visible = visible;
+    }
+  }
+
+  /**
+   * Toggle the midplane polar grid & distance ring labels.
+   */
+  public setShowGrid(visible: boolean) {
+    this.showGrid = visible;
+    if (this.gridHelper) {
+      this.gridHelper.visible = visible;
+    }
+    if (this.labelContainer) {
+      this.labelContainer.style.display = visible ? '' : 'none';
+    }
   }
 
   // Interface for virtual position provider
@@ -1069,17 +1662,18 @@ export class MiniOrrery {
         this.shipMesh.position.y = 0; // On the orbital plane
         this.systemGroup.add(this.shipMesh);
 
-        // Ship stalk - add to systemGroup directly, not as child of rotating mesh
+        // Ship elevation drop-line to midplane (unit segment from 0 -> -1, scaled dynamically to viewY)
         const stalkGeo = new THREE.BufferGeometry().setFromPoints([
           new THREE.Vector3(0, 0, 0),
-          new THREE.Vector3(0, -25, 0),
+          new THREE.Vector3(0, -1, 0),
         ]);
         const stalkMat = new THREE.LineBasicMaterial({
           color: 0xffffff,
           transparent: true,
-          opacity: 0.5,
+          opacity: 0.42,
         });
         this.shipStalk = new THREE.Line(stalkGeo, stalkMat);
+        this.shipStalk.visible = false;
         this.systemGroup.add(this.shipStalk);
       }
 
@@ -1095,39 +1689,50 @@ export class MiniOrrery {
       const angle = Math.atan2(lookDirX, lookDirZ); // Angle in XZ plane
       this.shipMesh.rotation.y = angle;
 
-      // Update stalk position to match ship (but at Y=0)
+      // Update stalk visibility (hidden when sitting flat on the midplane)
       if (this.shipStalk) {
         this.shipStalk.position.set(viewPos.x, 0, viewPos.z);
+        this.shipStalk.visible = false;
       }
 
-      // Check for scale switch based on ship distance from origin
-      // Distance is already in scene units (AU * 50). Neptune is ~30 AU = 1500 units
-      const shipDistFromSun = Math.sqrt(camPos.x * camPos.x + camPos.z * camPos.z);
+      // Check for scale switch based on full 3D ship distance from origin (7-stage 50x ladder)
+      const shipDistFromSun = Math.hypot(camPos.x, camPos.y, camPos.z);
       const distAU = shipDistFromSun / AU_TO_SCENE; // Normalize to AU
 
-      const TERRESTRIAL_THRESHOLD = 1.0; // AU (focus on Earth/Moon)
-      const PLANETARY_THRESHOLD = 50; // AU (beyond solar system)
-      const SOLAR_THRESHOLD = 2500; // AU (edge of solar system view)
+      const TERRESTRIAL_THRESHOLD = 1.0; // AU (Earth Orbit)
+      const PLANETARY_THRESHOLD = 50; // AU (Planetary System)
+      const SOLAR_THRESHOLD = 2500; // AU (Inner Solar System / Heliosphere)
+      const OORT_THRESHOLD = 100000; // AU (~1.58 ly, Outer Solar System / Oort Cloud)
+      const NEIGHBORHOOD_THRESHOLD = 5000000; // AU (~79 ly, Solar Neighborhood)
+      const ORION_ARM_THRESHOLD = 250000000; // AU (~3,950 ly, Orion Arm & Local Bubble)
 
-      // Determine target scale based on distance
-      let targetScale: 'terrestrial' | 'planetary' | 'solar' | 'interstellar';
+      let targetScale: MiniOrreryScale;
       if (distAU <= TERRESTRIAL_THRESHOLD) {
         targetScale = 'terrestrial';
       } else if (distAU <= PLANETARY_THRESHOLD) {
         targetScale = 'planetary';
       } else if (distAU <= SOLAR_THRESHOLD) {
         targetScale = 'solar';
-      } else {
+      } else if (distAU <= OORT_THRESHOLD) {
         targetScale = 'interstellar';
+      } else if (distAU <= NEIGHBORHOOD_THRESHOLD) {
+        targetScale = 'neighborhood';
+      } else if (distAU <= ORION_ARM_THRESHOLD) {
+        targetScale = 'orionArm';
+      } else {
+        targetScale = 'milkyWay';
       }
 
-      // Update Sun scaling logic (ensure it's always applied)
-      // Base R=1.0. sunScale=1.2 => visual R=1.2 units (Planetary)
-      // In Terrestrial, make Sun look dominant (e.g. 2.5)
-      // In Solar/Interstellar, shrink significantly (0.1)
+      // Update Sun scaling logic
+      const isDeepScale =
+        targetScale === 'solar' ||
+        targetScale === 'interstellar' ||
+        targetScale === 'neighborhood' ||
+        targetScale === 'orionArm' ||
+        targetScale === 'milkyWay';
       let sunScale = 1.2;
       if (targetScale === 'terrestrial') sunScale = 2.5;
-      else if (targetScale === 'solar' || targetScale === 'interstellar') sunScale = 0.1;
+      else if (isDeepScale) sunScale = 0.1;
 
       this.sunMesh.scale.setScalar(sunScale);
       if (this.sunCorona) this.sunCorona.scale.setScalar(sunScale);
@@ -1140,51 +1745,99 @@ export class MiniOrrery {
       if (targetScale !== this.currentScale) {
         this.currentScale = targetScale;
 
-        // Show/hide groups based on scale
         this.systemGroup.visible = targetScale === 'terrestrial' || targetScale === 'planetary';
         if (this.terrestrialGroup) {
           this.terrestrialGroup.visible = targetScale === 'terrestrial';
         }
         if (this.heliosphereGroup) {
           this.heliosphereGroup.visible = targetScale === 'solar' || targetScale === 'interstellar';
-          // Correct group scaling for transitions
           const heliosphereScale = targetScale === 'interstellar' ? 0.0366 : 1.0;
           this.heliosphereGroup.scale.setScalar(heliosphereScale);
         }
+        if (this.neighborhoodGroup) {
+          this.neighborhoodGroup.visible = targetScale === 'neighborhood';
+        }
+        if (this.orionArmGroup) {
+          this.orionArmGroup.visible = targetScale === 'orionArm';
+        }
+        if (this.milkyWayGroup) {
+          this.milkyWayGroup.visible = targetScale === 'milkyWay';
+        }
 
-        // Hide Main Belt and Kuiper Belt in Earth Orbit view (only show in Planetary)
         if (this.mainAsteroidBelt) {
           this.mainAsteroidBelt.visible = targetScale === 'planetary';
         }
         if (this.kuiperBelt) {
           this.kuiperBelt.visible = targetScale === 'planetary';
         }
-
-        // Show extended Oort Cloud only in outer solar system view, hide inner one
         if (this.extendedOortCloudRing) {
           this.extendedOortCloudRing.visible = targetScale === 'interstellar';
         }
         if (this.innerOortCloudTorus) {
-          this.innerOortCloudTorus.visible = targetScale !== 'interstellar';
+          this.innerOortCloudTorus.visible = targetScale === 'solar';
         }
 
         if (this.onScaleChange) this.onScaleChange(targetScale);
       }
 
       // Update ship and auxiliary objects based on current scale
-      if (
-        (this.currentScale === 'terrestrial' ||
-          this.currentScale === 'solar' ||
-          this.currentScale === 'interstellar') &&
-        (this.heliosphereGroup || this.terrestrialGroup)
-      ) {
-        // Unified Scale Factors
-        // Terrestrial Zoom: 0.02 | Solar Zoom: 50 | Interstellar Zoom: 2500
-        const zoom =
-          this.currentScale === 'terrestrial' ? 0.02 : this.currentScale === 'solar' ? 50 : 2500;
-        const viewPos = this.getLogPosition(camPos.x, camPos.z, zoom);
+      if (this.currentScale !== 'planetary') {
+        let viewX: number;
+        let viewY: number;
+        let viewZ: number;
 
-        // Determine target parent group
+        if (this.currentScale === 'milkyWay') {
+          // Stage 7 is centered on Sagittarius A* in Galactic coordinates inside the 3D sphere!
+          const eclipticTiltX =
+            config.referencePlane === 'Ecliptic' ? THREE.MathUtils.degToRad(-23.44) : 0;
+          const camGal = worldScenePosToGalacticCenterLy(camPos, eclipticTiltX);
+          const tgtGal = worldScenePosToGalacticCenterLy(targetPos, eclipticTiltX);
+          const [rx, ry, rz] = this.gcLyToRadar(camGal.gx, camGal.gy, camGal.gz);
+          viewX = rx;
+          viewY = ry;
+          viewZ = rz;
+
+          // Keep ship cone neatly inside the 35u 3D navigation sphere even on extragalactic zoom
+          const r3 = Math.hypot(viewX, viewY, viewZ);
+          if (r3 > 32.5) {
+            const s = 32.5 / r3;
+            viewX *= s;
+            viewY *= s;
+            viewZ *= s;
+          }
+
+          // Orient ship cone in Galactic radar XZ plane (x = gx, z = -gy)
+          const lookGx = tgtGal.gx - camGal.gx;
+          const lookGz = -(tgtGal.gy - camGal.gy);
+          this.shipMesh.rotation.y = Math.atan2(lookGx, lookGz);
+        } else if (this.currentScale === 'neighborhood' || this.currentScale === 'orionArm') {
+          // True 3D spherical logarithmic position matching all nearby stars & Orion Arm landmarks
+          const zoom = this.currentScale === 'neighborhood' ? 100000 : 5000000;
+          const dist3 = Math.hypot(camPos.x, camPos.y, camPos.z);
+          if (dist3 > 1e-6) {
+            const distAU3 = dist3 / AU_TO_SCENE;
+            const visR = Math.min(Math.log10((distAU3 / zoom) * this.LOG_K + 1) * this.LOG_S, 32.5);
+            viewX = (camPos.x / dist3) * visR;
+            viewY = (camPos.y / dist3) * visR;
+            viewZ = (camPos.z / dist3) * visR;
+          } else {
+            viewX = 0;
+            viewY = 0;
+            viewZ = 0;
+          }
+        } else {
+          const zoom =
+            this.currentScale === 'terrestrial'
+              ? 0.02
+              : this.currentScale === 'solar'
+                ? 50
+                : 2500;
+          const viewPos = this.getLogPosition(camPos.x, camPos.z, zoom);
+          viewX = viewPos.x;
+          viewZ = viewPos.z;
+          viewY = 0;
+        }
+
         let targetParent: THREE.Object3D = this.scene;
         if (this.currentScale === 'terrestrial' && this.terrestrialGroup)
           targetParent = this.terrestrialGroup;
@@ -1192,7 +1845,6 @@ export class MiniOrrery {
           targetParent = this.heliosphereGroup;
 
         if (this.shipMesh && this.shipMesh.parent !== targetParent) {
-          // Remove from previous parent
           if (this.shipMesh.parent) this.shipMesh.parent.remove(this.shipMesh);
           targetParent.add(this.shipMesh);
           if (this.shipStalk) {
@@ -1201,15 +1853,20 @@ export class MiniOrrery {
           }
         }
 
-        const viewX = viewPos.x;
-        const viewZ = viewPos.z;
-        // In interstellar mode, position at Y=25 (same as heliosphereGroup)
-        const viewY = this.currentScale === 'interstellar' ? 25 : 0;
         this.shipMesh.position.set(viewX, viewY, viewZ);
         if (this.shipStalk) {
           this.shipStalk.position.set(viewX, viewY, viewZ);
+          const showStalk = Math.abs(viewY) > 0.35;
+          this.shipStalk.visible = showStalk;
+          if (showStalk) {
+            // Segment is (0,0,0) -> (0,-1,0), so scale.y = viewY connects (viewX, viewY, viewZ) -> (viewX, 0, viewZ)
+            this.shipStalk.scale.y = viewY;
+          }
         }
       } else if (this.currentScale === 'planetary' && this.systemGroup && this.shipMesh) {
+        if (this.shipStalk) {
+          this.shipStalk.visible = false;
+        }
         // Move ship back to systemGroup when in planetary scale
         if (this.shipMesh.parent !== this.systemGroup) {
           if (this.heliosphereGroup) this.heliosphereGroup.remove(this.shipMesh);
@@ -1225,8 +1882,8 @@ export class MiniOrrery {
     }
 
     // Update Hologram Shader
-    if (this.hologramCylinder && this.hologramCylinder.material instanceof THREE.ShaderMaterial) {
-      this.hologramCylinder.material.uniforms.time.value = time;
+    if (this.hologramSphere && this.hologramSphere.material instanceof THREE.ShaderMaterial) {
+      this.hologramSphere.material.uniforms.time.value = time;
     }
 
     // Update Sun Shader
@@ -1399,19 +2056,6 @@ export class MiniOrrery {
         this.planetsMap.set(name, mesh);
         this.systemGroup.add(mesh);
 
-        // Drop Line (Stalk)
-        const lineGeo = new THREE.BufferGeometry().setFromPoints([
-          new THREE.Vector3(0, 0, 0),
-          new THREE.Vector3(0, -25, 0), // Drop 25 units down to floor
-        ]);
-        const lineMat = new THREE.LineBasicMaterial({
-          color: color,
-          transparent: true,
-          opacity: 0.5,
-        });
-        const stalk = new THREE.Line(lineGeo, lineMat);
-        mesh.add(stalk);
-
         // Add Orbit Trace (static approximation for visual context)
         // We calculate a ring based on current distance (approximate circular orbit)
         const currentPos = p.mesh.position;
@@ -1491,7 +2135,7 @@ export class MiniOrrery {
   }
 
   private updateGridLabels() {
-    if (!this.labelContainer || this.gridLabels.length === 0) return;
+    if (!this.showGrid || !this.labelContainer || this.gridLabels.length === 0) return;
 
     const rings = [8, 16, 24, 32];
     const zoom =
@@ -1501,7 +2145,13 @@ export class MiniOrrery {
           ? 1
           : this.currentScale === 'solar'
             ? 50
-            : 2500;
+            : this.currentScale === 'interstellar'
+              ? 2500
+              : this.currentScale === 'neighborhood'
+                ? 100000
+                : this.currentScale === 'orionArm'
+                  ? 5000000
+                  : 250000000;
 
     // Project points onto screen
     const widthHalf = this.renderer.domElement.clientWidth / 2;
@@ -1534,7 +2184,14 @@ export class MiniOrrery {
 
       // Formatting
       let text = '';
-      if (au >= 1000) {
+      if (this.currentScale === 'milkyWay') {
+        const kly = (10 ** (radius / this.MW_LOG_S) - 1) / this.MW_LOG_K;
+        const snapped = Math.abs(kly - 200) < 4 ? 200 : Math.round(kly);
+        text = `${snapped.toLocaleString()} kly`;
+      } else if (this.currentScale === 'neighborhood' || this.currentScale === 'orionArm') {
+        const ly = au / 63241.077;
+        text = ly >= 10 ? `${Math.round(ly).toLocaleString()} ly` : `${ly.toFixed(1)} ly`;
+      } else if (au >= 1000) {
         text = `${Math.round(au).toLocaleString()} AU`;
       } else if (au >= 100) {
         text = `${Math.round(au)} AU`;

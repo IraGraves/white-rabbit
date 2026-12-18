@@ -50,6 +50,23 @@ interface OrbitState {
 const orbitStates = new Map<string, OrbitState>();
 const lastSystemMode = { value: '' }; // Track system changes to reset cache
 
+// Persistent Earth ephemeris cache shared across bodies AND across frames (bounded to prevent unbounded growth)
+const MAX_EARTH_CACHE = 40000;
+const persistentEarthCache = new Map<number, THREE.Vector3>();
+
+function cacheEarthPos(tMs: number, pos: THREE.Vector3): void {
+  if (persistentEarthCache.size >= MAX_EARTH_CACHE) {
+    // Evict oldest ~25% entries in insertion order (O(k), amortized O(1))
+    const evictCount = MAX_EARTH_CACHE >> 2;
+    let removed = 0;
+    for (const key of persistentEarthCache.keys()) {
+      persistentEarthCache.delete(key);
+      if (++removed >= evictCount) break;
+    }
+  }
+  persistentEarthCache.set(tMs, pos.clone());
+}
+
 // Global resolution for Line2 materials
 const resolution = new THREE.Vector2(window.innerWidth, window.innerHeight);
 
@@ -144,7 +161,7 @@ function calculateRelativePosition(
       const earthData = allBodiesData.find((d) => d.name === 'Earth');
       if (earthData) {
         getHeliocentricPosition(earthData, t, _centerPos);
-        if (earthCache) earthCache.set(tMs, _centerPos.clone());
+        if (earthCache) cacheEarthPos(tMs, _centerPos);
       }
     }
   } else {
@@ -373,7 +390,12 @@ export function updateRelativeOrbits(
 ) {
   const system = config.coordinateSystem;
 
-  if (orbitGroup.parent) {
+  // relativeOrbitGroup is already a child of universeGroup (same parent as orbitGroup),
+  // so it inherits universeGroup.rotation automatically. Never copy parent.rotation on top
+  // (doing so double-applied the -23.44° Ecliptic tilt, shifting outer planet trails by >10 AU!).
+  if (relativeOrbitGroup.parent && relativeOrbitGroup.parent === orbitGroup.parent) {
+    relativeOrbitGroup.rotation.set(0, 0, 0);
+  } else if (orbitGroup.parent) {
     relativeOrbitGroup.rotation.copy(orbitGroup.parent.rotation);
   }
 
@@ -447,12 +469,16 @@ export function updateRelativeOrbits(
   }
 
   const currentSimTime = config.date.getTime();
+  const earthCache = persistentEarthCache;
 
-  // Shared cache for Earth positions within this frame
-  // Keys are absolute timestamps (step aligned).
-  const earthCache = new Map<number, THREE.Vector3>();
+  // Stagger heavy initializations when switching to Geocentric/Barycentric so Frame 1 stays at 120 FPS
+  const MAX_INIT_POINTS_PER_FRAME = 4500;
+  let initPointsBudget = MAX_INIT_POINTS_PER_FRAME;
 
   globalFrameCount++;
+
+  // Process inner/faster bodies first so Sun, Mercury..Jupiter appear immediately on Frame 1
+  bodiesToTrace.sort((a, b) => (a.data.period || 365.25) - (b.data.period || 365.25));
 
   bodiesToTrace.forEach((bodyObj, index: number) => {
     const data = bodyObj.data;
@@ -477,9 +503,11 @@ export function updateRelativeOrbits(
     }
 
     const line = relativeOrbitGroup.getObjectByName(`${data.name}_Trail`) as Line2;
+    const head = relativeOrbitGroup.getObjectByName(`${data.name}_Head`) as Line2;
 
     if (!isVisible) {
       if (line) line.visible = false;
+      if (head) head.visible = false;
       return;
     }
 
@@ -498,7 +526,7 @@ export function updateRelativeOrbits(
       baseStepDays = 4.0;
     }
 
-    const targetMaxPoints = 10000;
+    const targetMaxPoints = 3600;
     const minStepForLimit = durationDays / targetMaxPoints;
 
     const stepDays = Math.max(baseStepDays, minStepForLimit);
@@ -511,6 +539,12 @@ export function updateRelativeOrbits(
     let isNew = false;
 
     if (!state) {
+      const estPoints = Math.ceil(durationDays / stepDays);
+      // Always initialize at least one body per frame even if > budget; defer additional heavy outer bodies to next frames
+      if (initPointsBudget < estPoints && initPointsBudget < MAX_INIT_POINTS_PER_FRAME) {
+        return;
+      }
+      initPointsBudget -= estPoints;
       state = initializeOrbitState(
         data,
         system,
@@ -556,6 +590,7 @@ export function updateRelativeOrbits(
 
     if (!lineMain) {
       const mat = getOrCreateMaterial(data, null);
+      if (mat.uniforms && mat.uniforms.uMode) mat.uniforms.uMode.value = 1.0;
       lineMain = new Line2(new LineGeometry(), mat);
       lineMain.name = `${data.name}_Trail`;
       relativeOrbitGroup.add(lineMain);
@@ -572,7 +607,12 @@ export function updateRelativeOrbits(
       // Ensure Mode 1 (Geocentric)
       if (mat.uniforms && mat.uniforms.uMode) mat.uniforms.uMode.value = 1.0;
 
-      lineHead = new Line2(new LineGeometry(), mat);
+      // Pre-allocate 1-segment GPU buffers once so per-frame head updates are 100% zero-allocation
+      const headGeo = new LineGeometry();
+      headGeo.setPositions([0, 0, 0, 0, 0, 0]);
+      lineHead = new Line2(headGeo, mat);
+      lineHead.computeLineDistances();
+      lineHead.frustumCulled = false;
       lineHead.name = `${data.name}_Head`;
       relativeOrbitGroup.add(lineHead);
     } else {
@@ -582,6 +622,11 @@ export function updateRelativeOrbits(
 
     lineMain.visible = true;
     lineHead.visible = true;
+
+    // Fast path when paused and trail already up to date (zero ephemeris & zero GPU uploads)
+    if (!isNew && state.lastRenderTime === currentSimTime) {
+      return;
+    }
 
     // --- Update Static Trail (Only if Grid Changed or New) ---
     // We assume state.points has been updated by logic above if needed.
@@ -630,30 +675,46 @@ export function updateRelativeOrbits(
     }
 
     // --- Update Dynamic Head (Every Frame) ---
-    // From last cached point -> currentHead
+    // Use exact ephemeris (no coarse sampler!) so the glowing trail head matches the planet's
+    // live position to sub-kilometer precision even for slow outer planets like Neptune/Pluto.
     const currentHead = calculateRelativePosition(
       data,
       currentSimTime,
       system,
       allBodiesData,
-      earthCache,
-      state.sampler
+      earthCache
     );
 
     if (state.points.length > 0) {
       const lastP = state.points[state.points.length - 1];
 
-      // Head Segment Geometry
-      // 0: Last Cached
-      // 1: Current Realtime
-      const headPos = [lastP.x, lastP.y, lastP.z, currentHead.x, currentHead.y, currentHead.z];
-      lineHead.geometry.setPositions(headPos);
-      lineHead.computeLineDistances();
-
+      // Zero-allocation in-place GPU buffer update for 1-segment Head (last cached -> live planet pos)
       const dx = currentHead.x - lastP.x;
       const dy = currentHead.y - lastP.y;
       const dz = currentHead.z - lastP.z;
       const headLen = Math.sqrt(dx * dx + dy * dy + dz * dz);
+
+      const instStart = lineHead.geometry.getAttribute('instanceStart') as
+        | THREE.InterleavedBufferAttribute
+        | undefined;
+      const instDist = lineHead.geometry.getAttribute('instanceDistanceStart') as
+        | THREE.InterleavedBufferAttribute
+        | undefined;
+      if (instStart && instDist) {
+        const posArr = instStart.data.array as Float32Array;
+        posArr[0] = lastP.x;
+        posArr[1] = lastP.y;
+        posArr[2] = lastP.z;
+        posArr[3] = currentHead.x;
+        posArr[4] = currentHead.y;
+        posArr[5] = currentHead.z;
+        instStart.data.needsUpdate = true;
+
+        const distArr = instDist.data.array as Float32Array;
+        distArr[0] = 0;
+        distArr[1] = headLen;
+        instDist.data.needsUpdate = true;
+      }
 
       const totalLen = lineMain.userData.worldLen + headLen;
 
@@ -679,6 +740,7 @@ export function updateRelativeOrbits(
 
       updateUniforms(lineMain, 0, totalLen);
       updateUniforms(lineHead, lineMain.userData.worldLen, totalLen);
+      state.lastRenderTime = currentSimTime;
     } else {
       lineHead.visible = false;
     }

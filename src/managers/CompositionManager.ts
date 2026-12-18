@@ -30,8 +30,8 @@ export class CompositionManager {
     // 1. Background Layer
     this.backgroundScene = new THREE.Scene();
     this.backgroundCamera = worldCamera.clone();
-    this.backgroundCamera.near = 1e-7; // Keep consistent with world for stars?
-    this.backgroundCamera.far = 1e12; // Far enough for stars
+    this.backgroundCamera.near = 1e-7; // Keep consistent with world for stars
+    this.backgroundCamera.far = 1e14; // Far enough for Milky Way / 100+ kly scale
 
     // 2. World Layer (We will assign the existing scene to this later or use this one)
     this.worldScene = new THREE.Scene();

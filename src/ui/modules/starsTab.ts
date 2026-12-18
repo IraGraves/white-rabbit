@@ -241,6 +241,7 @@ export function setupStarsTab(
     (active) => {
       config.showMilkyWay = active;
       starsRef.value?.userData?.milkyWay?.setVisible(active);
+      starsRef.value?.userData?.milkyWay3D?.setVisible(active);
     }
   );
 
@@ -253,6 +254,7 @@ export function setupStarsTab(
       const val = sliderVal / 1000;
       config.milkyWayBrightness = val;
       starsRef.value?.userData?.milkyWay?.setBrightness(val);
+      starsRef.value?.userData?.milkyWay3D?.setBrightness(val);
     },
     () => `${Math.round((config.milkyWayBrightness ?? 0.45) * 100)}%`
   );

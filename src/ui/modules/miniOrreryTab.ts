@@ -1,11 +1,36 @@
+import * as THREE from 'three';
+import { AU_TO_SCENE, config, PARSEC_TO_SCENE } from '../../config';
+import {
+  getGalacticCenterLocalPos,
+  getNorthGalacticPoleLocalDir,
+} from '../../core/milkyWay3D';
 import type { PlanetWrapper } from '../../types';
-import { MiniOrrery } from '../components/MiniOrrery';
+import { MiniOrrery, type MiniOrreryScale } from '../components/MiniOrrery';
 
-// Interface for controls that provide virtual position and target
+// Interface for controls that provide virtual position and target (with optional jump support)
 interface VirtualPositionProvider {
   getVirtualPosition(): { x: number; y: number; z: number };
   getVirtualTarget(): { x: number; y: number; z: number };
+  setVirtualPosition?(pos: THREE.Vector3): void;
+  setVirtualTarget?(target: THREE.Vector3): void;
+  syncGalacticPivot?(pivot: THREE.Vector3): void;
+  resetMomentum?(): void;
 }
+
+const SCALE_STAGES: Array<{
+  id: MiniOrreryScale;
+  label: string;
+  range: string;
+  jumpAU: number;
+}> = [
+  { id: 'terrestrial', label: 'Earth Orbit', range: '0 – 1 AU', jumpAU: 0.65 },
+  { id: 'planetary', label: 'Planetary System', range: '1 – 50 AU', jumpAU: 14 },
+  { id: 'solar', label: 'Inner Solar System', range: '50 – 2,500 AU', jumpAU: 320 },
+  { id: 'interstellar', label: 'Outer Solar System', range: '2,500 – 100k AU', jumpAU: 22000 },
+  { id: 'neighborhood', label: 'Solar Neighborhood', range: '1.6 – 80 ly', jumpAU: 950000 },
+  { id: 'orionArm', label: 'Orion Arm', range: '80 – 4,000 ly', jumpAU: 42000000 },
+  { id: 'milkyWay', label: 'Milky Way Galaxy', range: 'Sgr A* • 200 kly', jumpAU: 10500000000 },
+];
 
 export function setupMiniOrreryTab(
   container: HTMLElement,
@@ -20,50 +45,193 @@ export function setupMiniOrreryTab(
   container.style.alignItems = 'center';
   container.style.height = '100%';
   container.style.minHeight = '300px';
-  container.style.background = '#000'; // Black background for radar
+  container.style.background = 'transparent'; // Let unified .ui-window dark glass shine through seamlessly
   container.style.overflow = 'hidden';
 
   // 2. MiniOrrery Instance
   const miniOrrery = new MiniOrrery();
   miniOrrery.init(container);
 
-  // 3. UI Overlays (Scale Indicator)
+  // 3. UI Overlay (Scale Label + Subtle 7-Dot Scale Ladder)
+  const hud = document.createElement('div');
+  hud.style.position = 'absolute';
+  hud.style.top = '10px';
+  hud.style.left = '10px';
+  hud.style.display = 'flex';
+  hud.style.flexDirection = 'column';
+  hud.style.gap = '5px';
+  hud.style.pointerEvents = 'none';
+
   const scaleIndicator = document.createElement('div');
   scaleIndicator.className = 'mini-orrery-scale';
   scaleIndicator.textContent = 'Planetary System';
-
-  // Style the indicator (Holographic look)
-  scaleIndicator.style.position = 'absolute';
-  scaleIndicator.style.top = '10px';
-  scaleIndicator.style.left = '10px';
   scaleIndicator.style.color = '#00ffff';
   scaleIndicator.style.fontFamily = "'Courier New', monospace";
   scaleIndicator.style.fontSize = '12px';
   scaleIndicator.style.textShadow = '0 0 5px #00ffff';
-  scaleIndicator.style.pointerEvents = 'none'; // Click-through
-  scaleIndicator.style.opacity = '0.8';
+  scaleIndicator.style.opacity = '0.85';
+  hud.appendChild(scaleIndicator);
 
-  container.appendChild(scaleIndicator);
+  const dotsRow = document.createElement('div');
+  dotsRow.className = 'mini-orrery-scale-dots';
+  dotsRow.style.display = 'flex';
+  dotsRow.style.alignItems = 'center';
+  dotsRow.style.gap = '5px';
+  dotsRow.style.pointerEvents = 'auto';
 
-  // 4. Set up scale change callback to update label
-  miniOrrery.setOnScaleChange((scale) => {
-    switch (scale) {
-      case 'terrestrial':
-        scaleIndicator.textContent = 'Earth Orbit';
-        break;
-      case 'planetary':
-        scaleIndicator.textContent = 'Planetary System';
-        break;
-      case 'solar':
-        scaleIndicator.textContent = 'Inner Solar System';
-        break;
-      case 'interstellar':
-        scaleIndicator.textContent = 'Outer Solar System';
-        break;
+  const dotElements = new Map<MiniOrreryScale, HTMLButtonElement>();
+
+  const updateActiveScale = (activeScale: MiniOrreryScale) => {
+    const stage = SCALE_STAGES.find((s) => s.id === activeScale);
+    if (stage) {
+      scaleIndicator.textContent = stage.label;
     }
+    for (const s of SCALE_STAGES) {
+      const dot = dotElements.get(s.id);
+      if (!dot) continue;
+      const isActive = s.id === activeScale;
+      dot.style.background = isActive ? '#00ffff' : 'rgba(0, 255, 255, 0.22)';
+      dot.style.boxShadow = isActive ? '0 0 6px rgba(0, 255, 255, 0.95)' : 'none';
+      dot.style.transform = isActive ? 'scale(1.25)' : 'scale(1)';
+      dot.setAttribute('aria-current', isActive ? 'true' : 'false');
+    }
+  };
+
+  for (const stage of SCALE_STAGES) {
+    const dot = document.createElement('button');
+    dot.type = 'button';
+    dot.title = `${stage.label} (${stage.range})`;
+    dot.setAttribute('aria-label', `${stage.label} (${stage.range})`);
+    dot.style.width = '6px';
+    dot.style.height = '6px';
+    dot.style.padding = '0';
+    dot.style.borderRadius = '50%';
+    dot.style.border = '1px solid rgba(0, 255, 255, 0.45)';
+    dot.style.background = 'rgba(0, 255, 255, 0.22)';
+    dot.style.cursor = 'pointer';
+    dot.style.transition = 'background 0.2s ease, transform 0.2s ease, box-shadow 0.2s ease';
+
+    dot.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (!controls.setVirtualPosition) return;
+      controls.resetMomentum?.();
+
+      if (stage.id === 'milkyWay') {
+        // Center on Sagittarius A* with an angled overview above the North Galactic Pole (~165 kly)
+        const tiltX = config.referencePlane === 'Ecliptic' ? THREE.MathUtils.degToRad(-23.44) : 0;
+        const rot = new THREE.Euler(tiltX, 0, 0);
+        const sgrA = getGalacticCenterLocalPos().applyEuler(rot);
+        const ngp = getNorthGalacticPoleLocalDir().applyEuler(rot);
+        // Slightly tilt ~28° from NGP toward the Sun side so disk + bar + LMC/SMC frame cleanly
+        const toSun = sgrA.clone().negate().normalize();
+        const viewDir = ngp.clone().multiplyScalar(0.88).add(toSun.multiplyScalar(0.47)).normalize();
+        const distScene = (165000 / 3.261563777) * PARSEC_TO_SCENE;
+        controls.setVirtualTarget?.(sgrA);
+        controls.syncGalacticPivot?.(sgrA);
+        controls.setVirtualPosition(sgrA.clone().addScaledVector(viewDir, distScene));
+        return;
+      }
+
+      const cur = controls.getVirtualPosition();
+      const dir = new THREE.Vector3(cur.x, cur.y, cur.z);
+      if (dir.lengthSq() < 1e-6) {
+        dir.set(0, 0.45, 0.89);
+      }
+      dir.normalize().multiplyScalar(stage.jumpAU * AU_TO_SCENE);
+      controls.setVirtualTarget?.(new THREE.Vector3(0, 0, 0));
+      controls.setVirtualPosition(dir);
+    });
+
+    dotsRow.appendChild(dot);
+    dotElements.set(stage.id, dot);
+  }
+
+  hud.appendChild(dotsRow);
+  container.appendChild(hud);
+
+  // Subtle bottom-right icon toggles (leaves top-right completely clear for unified Hover-Chrome close button)
+  const togglesBar = document.createElement('div');
+  togglesBar.className = 'mini-orrery-toggles';
+  togglesBar.style.position = 'absolute';
+  togglesBar.style.bottom = '10px';
+  togglesBar.style.right = '10px';
+  togglesBar.style.display = 'flex';
+  togglesBar.style.gap = '4px';
+  togglesBar.style.zIndex = '12';
+
+  const createRadarIconToggle = (
+    svgMarkup: string,
+    title: string,
+    initial: boolean,
+    onChange: (active: boolean) => void
+  ) => {
+    let active = initial;
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.innerHTML = svgMarkup;
+    btn.title = title;
+    btn.setAttribute('aria-label', title);
+    btn.setAttribute('aria-pressed', String(active));
+    btn.style.width = '22px';
+    btn.style.height = '22px';
+    btn.style.padding = '0';
+    btn.style.display = 'flex';
+    btn.style.alignItems = 'center';
+    btn.style.justifyContent = 'center';
+    btn.style.borderRadius = '4px';
+    btn.style.cursor = 'pointer';
+    btn.style.transition = 'all 0.15s ease';
+    btn.style.userSelect = 'none';
+
+    const syncStyle = () => {
+      btn.style.color = active ? '#00ffff' : 'rgba(0, 255, 255, 0.32)';
+      btn.style.background = active ? 'rgba(0, 255, 255, 0.12)' : 'rgba(0, 20, 30, 0.35)';
+      btn.style.border = active
+        ? '1px solid rgba(0, 255, 255, 0.42)'
+        : '1px solid rgba(0, 255, 255, 0.14)';
+      btn.setAttribute('aria-pressed', String(active));
+    };
+    syncStyle();
+
+    btn.addEventListener('mousedown', (e) => e.stopPropagation());
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      active = !active;
+      syncStyle();
+      onChange(active);
+    });
+    return btn;
+  };
+
+  const sphereSvg = `<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><circle cx="8" cy="8" r="6.2"/><ellipse cx="8" cy="8" rx="2.9" ry="6.2"/><line x1="1.8" y1="8" x2="14.2" y2="8"/></svg>`;
+  const gridSvg = `<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><circle cx="8" cy="8" r="6.2"/><circle cx="8" cy="8" r="3.1"/><line x1="8" y1="1.8" x2="8" y2="14.2"/><line x1="1.8" y1="8" x2="14.2" y2="8"/></svg>`;
+
+  togglesBar.appendChild(
+    createRadarIconToggle(sphereSvg, 'Toggle 3D Hologram Sphere', false, (v) =>
+      miniOrrery.setShowSphere(v)
+    )
+  );
+  togglesBar.appendChild(
+    createRadarIconToggle(gridSvg, 'Toggle Polar Grid & Labels', true, (v) =>
+      miniOrrery.setShowGrid(v)
+    )
+  );
+  container.appendChild(togglesBar);
+
+  updateActiveScale('planetary');
+
+  // 4. Sync HUD label + 7-dot bar when MiniOrrery switches scales
+  miniOrrery.setOnScaleChange(updateActiveScale);
+
+  // 5. Clicking the Solar System beacon in Stage 7 (Sgr A*-centered) flies straight home to Orion Arm / Sun
+  miniOrrery.setOnSelectSolarSystem(() => {
+    if (!controls.setVirtualPosition) return;
+    controls.resetMomentum?.();
+    controls.setVirtualTarget?.(new THREE.Vector3(0, 0, 0));
+    const homeDir = new THREE.Vector3(0, 0.45, 0.89).normalize();
+    controls.setVirtualPosition(homeDir.multiplyScalar(14 * AU_TO_SCENE));
   });
 
-  // Return update hook
   return {
     update: () => {
       miniOrrery.update(planets, controls);

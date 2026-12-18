@@ -49,6 +49,7 @@ export const config: Config = {
   showPlanetOrbits: true,
   showDwarfPlanetOrbits: true,
   showMoonOrbits: true,
+  orbitTrailLength: 0.62, // Fraction of full orbit shown as fading trail (0.05..1.0)
   showAxes: false,
   objectInfoMode: 'window', // 'tooltip', 'window', 'off'
   coordinateSystem: 'Heliocentric', // 'Heliocentric', 'Geocentric', 'Barycentric', 'Tychonic'

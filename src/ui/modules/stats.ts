@@ -171,8 +171,8 @@ export function setupStatsFolder(gui: GUI, starsRef?: { value: THREE.Group | nul
     });
 
   // Add DOM Container
-  // lil-gui hacks: append to .children
-  const childrenEl = statsFolder.domElement.querySelector('.children');
+  // lil-gui v0.21 renamed .children -> .lil-children and .closed -> .lil-closed
+  const childrenEl = statsFolder.domElement.querySelector('.lil-children, .children');
   if (childrenEl) {
     childrenEl.appendChild(container);
     childrenEl.appendChild(starContainer);
@@ -182,7 +182,12 @@ export function setupStatsFolder(gui: GUI, starsRef?: { value: THREE.Group | nul
   if (starsRef) {
     setInterval(() => {
       // Only update if folder is open? Optimization.
-      if (statsFolder.domElement.classList.contains('closed')) return;
+      if (
+        statsFolder.domElement.classList.contains('lil-closed') ||
+        statsFolder.domElement.classList.contains('closed')
+      ) {
+        return;
+      }
 
       const stars = starsRef.value;
       if (stars?.userData.manager) {

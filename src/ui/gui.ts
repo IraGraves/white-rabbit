@@ -222,7 +222,9 @@ export function setupGUI(
   const explorerWindow = new TabbedWindow('explorer-window', 'Explorer', {
     width: '500px', // Wider for side-by-side details
     height: 'auto',
-    snap: { x: 'right', y: 'bottom' },
+    x: 340, // Right of Object Info (20px + 300px width + 20px gap)
+    y: 20,
+    snap: { y: 'top' },
     tabOrder: ['find', 'missions', 'events'],
   });
 
@@ -249,18 +251,30 @@ export function setupGUI(
     setupEventsControlsCustom(container, camera, controls, planets, scaleCtrl.setScalePreset)
   );
 
-  createExplorerTab('radar', 'Radar', '📡', (container: HTMLElement) => {
-    const { update } = setupMiniOrreryTab(container, planets, controls);
-    uiState.updateMiniOrrery = update;
+  // --- STANDALONE RADAR / MINI-ORRERY WINDOW ---
+  const radarWindow = windowManager.createWindow('radar-window', 'Radar', {
+    width: '360px',
+    height: '360px',
+    snap: { x: 'right', y: 'bottom' },
   });
-
-  // Swapped order: Explorer icon first, then Visuals
-  // Actually, user just said "Swap the icons". Currently 'visuals' was first (line 190ish in original logic implied), but let's see current file state.
-  // In the file read, line 171 was 'visuals', then Explorer window creation, then Explorer icon.
-  // So 'visuals' was first. Swapping means 'explorer' should come before 'visuals'.
+  // Seamless edge-to-edge transparent hologram directly on the unified .ui-window dark glass
+  radarWindow.content.style.padding = '0';
+  radarWindow.content.style.overflow = 'hidden';
+  radarWindow.content.style.borderRadius = '12px';
+  const radarContainer = document.createElement('div');
+  radarContainer.style.width = '100%';
+  radarContainer.style.height = '100%';
+  radarWindow.content.appendChild(radarContainer);
+  const { update: updateRadar } = setupMiniOrreryTab(radarContainer, planets, controls);
+  uiState.updateMiniOrrery = updateRadar;
+  windowManager.hideWindow('radar-window');
 
   menuDock.addItem('explorer', '🧭', 'Explorer', () => {
     explorerWindow.toggle();
+  });
+
+  menuDock.addItem('radar', '📡', 'Radar (Mini-Orrery)', () => {
+    windowManager.toggleWindow('radar-window');
   });
 
   menuDock.addItem('visuals', '👁️', 'Visual Tools', () => {
@@ -455,9 +469,13 @@ export function updateUI(uiState: UIState, controls: GUIControls): void {
     uiState.explorerWindow = explorerWin.element.style.display !== 'none';
     if (uiState.explorerWindow) {
       updateMissionTimeline(config);
-      if (typeof uiState.updateMiniOrrery === 'function') {
-        (uiState.updateMiniOrrery as () => void)();
-      }
+    }
+  }
+
+  const radarWin = windowManager.getWindow('radar-window');
+  if (radarWin && radarWin.element.style.display !== 'none') {
+    if (typeof uiState.updateMiniOrrery === 'function') {
+      (uiState.updateMiniOrrery as () => void)();
     }
   }
 }

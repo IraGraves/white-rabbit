@@ -59,9 +59,8 @@ export function setupSystemUI(gui: GUI, renderer: THREE.WebGLRenderer) {
 
   container.innerHTML = infoHTML;
 
-  // Add to the folder
-  // lil-gui folders have a .children element where we can append custom DOM
-  const childrenEl = systemFolder.domElement.querySelector('.children');
+  // Add to the folder (lil-gui v0.21 uses .lil-children)
+  const childrenEl = systemFolder.domElement.querySelector('.lil-children, .children');
   if (childrenEl) childrenEl.appendChild(container);
 
   systemFolder.close();

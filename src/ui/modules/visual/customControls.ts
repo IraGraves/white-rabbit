@@ -1,5 +1,6 @@
 import type * as THREE from 'three';
 import { config } from '../../../config';
+import { setOrbitTrailLength } from '../../../materials/OrbitLineMaterial';
 import type { Config, PlanetWrapper } from '../../../types';
 import {
   updateAsterismsVisibility,
@@ -291,6 +292,45 @@ export function setupOrbitsControlsCustom(
 
     list.appendChild(el);
   });
+
+  // Orbit Trail Length Slider (5% short comet tail .. 100% full closed loop)
+  const trailRow = document.createElement('div');
+  trailRow.className = 'system-row';
+  trailRow.style.marginTop = '8px';
+  trailRow.style.paddingTop = '8px';
+  trailRow.style.borderTop = '1px solid rgba(255, 255, 255, 0.08)';
+
+  const trailLabel = document.createElement('div');
+  trailLabel.className = 'system-label';
+  trailLabel.textContent = 'Trail Length';
+  trailRow.appendChild(trailLabel);
+
+  const trailSliderCont = document.createElement('div');
+  trailSliderCont.className = 'system-slider-container';
+
+  const trailInput = document.createElement('input');
+  trailInput.type = 'range';
+  trailInput.className = 'system-slider';
+  trailInput.min = '5';
+  trailInput.max = '100';
+  trailInput.step = '1';
+  trailInput.value = Math.round(config.orbitTrailLength * 100).toString();
+
+  const trailVal = document.createElement('span');
+  trailVal.className = 'system-value';
+  const formatTrail = (pct: number) => (pct >= 100 ? 'Full' : `${pct}%`);
+  trailVal.textContent = formatTrail(Math.round(config.orbitTrailLength * 100));
+
+  trailInput.addEventListener('input', (e) => {
+    const pct = parseInt((e.target as HTMLInputElement).value, 10);
+    setOrbitTrailLength(pct / 100);
+    trailVal.textContent = formatTrail(pct);
+  });
+
+  trailSliderCont.appendChild(trailInput);
+  trailSliderCont.appendChild(trailVal);
+  trailRow.appendChild(trailSliderCont);
+  list.appendChild(trailRow);
 
   container.appendChild(list);
 }

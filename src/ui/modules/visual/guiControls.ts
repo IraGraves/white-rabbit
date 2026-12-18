@@ -1,6 +1,7 @@
 import type GUI from 'lil-gui';
 import type * as THREE from 'three';
 import { config } from '../../../config';
+import { setOrbitTrailLength } from '../../../materials/OrbitLineMaterial';
 import type { PlanetWrapper, UIState } from '../../../types';
 import { menuDock } from '../../MenuDock';
 import {
@@ -174,6 +175,13 @@ export function setupOrbitsControls(
     });
   capMoonOrbitsCtrl.domElement.classList.add('checkbox-left');
   capMoonOrbitsCtrl.domElement.classList.add('child-control'); // Indent it
+
+  gui
+    .add(config, 'orbitTrailLength', 0.05, 1.0, 0.01)
+    .name('Trail Length')
+    .onChange((val: number) => {
+      setOrbitTrailLength(val);
+    });
 }
 
 export function setupMagneticFieldsControls(

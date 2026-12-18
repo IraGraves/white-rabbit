@@ -21,9 +21,9 @@ import Stats from 'stats.js';
 import * as THREE from 'three';
 import { SimulationControl } from '../api/SimulationControl';
 import { attachSimDebugHarness } from '../api/debugHarness';
-import { config } from '../config';
+import { AU_TO_SCENE, config, PARSEC_TO_SCENE } from '../config';
 import { OriginAwareArcballControls } from '../controls/OriginAwareArcballControls';
-import { setupFocusMode, updateFocusMode } from '../features/focusMode';
+import { getFocusedObject, setupFocusMode, updateFocusMode } from '../features/focusMode';
 import {
   initializeMissions,
   resizeMissionVisuals,
@@ -56,6 +56,11 @@ import { updateReferencePlane } from '../ui/modules/visual/sceneUpdates';
 import { Logger } from '../utils/logger';
 import { createDeepSkyObjects } from './deepSky';
 import { createMilkyWayBackdrop, type MilkyWayController } from './milkyWay';
+import {
+  createMilkyWay3D,
+  getGalacticCenterLocalPos,
+  type MilkyWay3DController,
+} from './milkyWay3D';
 import { createPlanets, resizePlanets, updatePlanets } from './planets';
 import { createScene } from './scene';
 import { createAsterisms, createConstellations, createStarfield } from './stars';
@@ -69,6 +74,8 @@ export class Simulation {
 
   controls: OriginAwareArcballControls | null;
   universeGroup: THREE.Group | null;
+  skyBackdropGroup: THREE.Group | null;
+  deepSpace3DGroup: THREE.Group | null;
   config: typeof config;
   planets: PlanetWrapper[];
   sun: THREE.Mesh | null;
@@ -77,6 +84,7 @@ export class Simulation {
   zodiacGroup: THREE.Group | null;
   starsRef: { value: THREE.Group | null };
   milkyWay: MilkyWayController | null;
+  milkyWay3D: MilkyWay3DController | null;
   deepSkyGroup: THREE.Group | null;
   uiControls: GUIControls | null;
   rabbit: RabbitSystem | null;
@@ -98,6 +106,8 @@ export class Simulation {
   private sunFieldCache: THREE.Object3D | null;
   private sunFieldBasicCache: THREE.Object3D | null;
   private tempSunWorldPos: THREE.Vector3;
+  private galacticCenterLocal: THREE.Vector3;
+  private tempGalacticPivot: THREE.Vector3;
 
   constructor() {
     this.scene = null;
@@ -107,6 +117,8 @@ export class Simulation {
     this.renderer = null;
     this.controls = null;
     this.universeGroup = null;
+    this.skyBackdropGroup = null;
+    this.deepSpace3DGroup = null;
     this.config = config;
     this.planets = [];
     this.sun = null;
@@ -115,6 +127,7 @@ export class Simulation {
     this.zodiacGroup = null;
     this.starsRef = { value: null };
     this.milkyWay = null;
+    this.milkyWay3D = null;
     this.deepSkyGroup = null;
     this.uiControls = null;
     this.rabbit = null;
@@ -136,6 +149,8 @@ export class Simulation {
     this.sunFieldCache = null;
     this.sunFieldBasicCache = null;
     this.tempSunWorldPos = new THREE.Vector3();
+    this.galacticCenterLocal = getGalacticCenterLocalPos();
+    this.tempGalacticPivot = new THREE.Vector3();
 
     // Note: controls created later as OriginAwareArcballControls after universeGroup exists
   }
@@ -202,24 +217,27 @@ export class Simulation {
 
       // Create Universe Group (Root for all celestial objects)
       this.universeGroup = new THREE.Group();
-      // scene.add(this.universeGroup); // OLD: Added to single scene
-      this.composition.worldScene.add(this.universeGroup); // NEW: Add to World Scene
+      this.composition.worldScene.add(this.universeGroup);
+
+      // Background Scene groups:
+      // - skyBackdropGroup: infinite-distance backdrop (Milky Way, DSO reticles, Zodiac icons) -> rotated with Ecliptic/Equatorial, locked at origin
+      // - deepSpace3DGroup: true 3D interstellar space (867k Gaia stars, asterisms, constellations) -> synced 1:1 with universeGroup position & tilt!
+      this.skyBackdropGroup = new THREE.Group();
+      this.skyBackdropGroup.name = 'SkyBackdropGroup';
+      this.composition.backgroundScene.add(this.skyBackdropGroup);
+
+      this.deepSpace3DGroup = new THREE.Group();
+      this.deepSpace3DGroup.name = 'DeepSpace3DGroup';
+      this.composition.backgroundScene.add(this.deepSpace3DGroup);
 
       // Add lights to universeGroup
       this.universeGroup.add(sunLight);
       this.universeGroup.add(shadowLight);
-      // Ambient light doesn't depend on position usually, but if we want it to be part of the "Universe" for some reason we can add it.
-      // However, ambient light is usually global.
-      // But scene.ts added it to scene.
-      // Wait, if we use CompositionManager, we have worldScene and backgroundScene.
-      // AmbientLight in scene.ts was added to 'scene' which is now 'worldScene'.
-      // So it should be fine. It acts globally on that scene.
-      // But let's keep a reference in this.ambientLight for GUI.
+      // AmbientLight in scene.ts was added to worldScene and acts globally on layers 0 & 1.
 
-      // Add groups to universe
+      // Add groups to universe / background
       this.universeGroup.add(orbitGroup);
-      // this.universeGroup.add(zodiacGroup); // OLD: Zodiacs in World
-      this.composition.backgroundScene.add(zodiacGroup); // NEW: Zodiacs in Background
+      this.deepSpace3DGroup.add(zodiacGroup);
 
       // Create OriginAwareArcballControls - extends ArcballControls with origin-aware positioning
       // Intercepts camera movement and moves universe group instead for float32 precision
@@ -243,24 +261,18 @@ export class Simulation {
       if (this.controls) (window as unknown as CustomWindow).controls = this.controls; // Expose for debugging
 
       const asterismsGroup = new THREE.Group();
-      // this.universeGroup.add(asterismsGroup); // OLD
-      this.composition.backgroundScene.add(asterismsGroup); // NEW
+      this.deepSpace3DGroup.add(asterismsGroup);
       asterismsGroup.visible = config.showAsterisms;
 
       zodiacGroup.visible = config.showZodiacs;
 
       const constellationsGroup = new THREE.Group();
-      // this.universeGroup.add(constellationsGroup); // OLD
-      this.composition.backgroundScene.add(constellationsGroup); // NEW
+      this.deepSpace3DGroup.add(constellationsGroup);
       constellationsGroup.visible = config.showConstellations;
 
       // 1.5 Create Zodiac Signs
       const textureLoader = new THREE.TextureLoader();
-      // Pass backgroundScene instead of universeGroup?
-      // Zodiac Signs (images) should probably be in Background too?
-      // Existing: createZodiacSigns(this.universeGroup...
-      // Let's put them in Background for now as they are usually backdrop.
-      const zodiacSignsGroup = createZodiacSigns(this.composition.backgroundScene, textureLoader);
+      const zodiacSignsGroup = createZodiacSigns(this.skyBackdropGroup, textureLoader);
 
       // 1.6 Create Habitable Zone
       const habitableZone = createHabitableZone(this.universeGroup);
@@ -414,15 +426,17 @@ export class Simulation {
         musicSystem.init();
       }, 100);
 
-      // 7. Load Milky Way Backdrop, Deep-Sky Objects (Messier 110+), Stars & Constellations (Background)
-      this.milkyWay = createMilkyWayBackdrop(this.composition.backgroundScene);
-      const dsoPromise = createDeepSkyObjects(this.composition.backgroundScene);
+      // 7. Load Milky Way Backdrop (inner skybox) + 3D Milky Way Galaxy (outer crossfade) + Deep-Sky Objects + 3D Gaia Stars
+      this.milkyWay = createMilkyWayBackdrop(this.skyBackdropGroup);
+      this.milkyWay3D = createMilkyWay3D(this.deepSpace3DGroup);
+      const dsoPromise = createDeepSkyObjects(this.skyBackdropGroup);
 
-      Promise.all([createStarfield(this.composition.backgroundScene), dsoPromise])
+      Promise.all([createStarfield(this.deepSpace3DGroup), dsoPromise])
         .then(([{ stars, rawData, manager }, { group: deepSkyGroup }]) => {
           this.deepSkyGroup = deepSkyGroup;
           if (stars) {
             stars.userData.milkyWay = this.milkyWay;
+            stars.userData.milkyWay3D = this.milkyWay3D;
             stars.userData.deepSkyGroup = deepSkyGroup;
             this.starsRef.value = stars;
             manager.setEpoch(config.date);
@@ -548,6 +562,65 @@ export class Simulation {
     if (this.controls) {
       if (this.camera) {
         updateFocusMode(this.camera, this.controls);
+      }
+
+      // Adaptive deep-space zoom speed + seamless Sun <-> Sagittarius A* pivot glide
+      // when not focused on a celestial body: zooming out centers rotation on Sgr A*,
+      // and zooming back in smoothly glides straight back into the Orion Spur & Sun!
+      if (!getFocusedObject()) {
+        const orbitDistScene = this.controls
+          .getVirtualPosition()
+          .distanceTo(this.controls.target);
+        const orbitDistLy = (orbitDistScene / PARSEC_TO_SCENE) * 3.261563777;
+
+        if (this.universeGroup) {
+          const p = Math.max(0, Math.min(1, (orbitDistLy - 12000) / (75000 - 12000)));
+          const pivotBlend = p * p * (3 - 2 * p);
+          this.tempGalacticPivot
+            .copy(this.galacticCenterLocal)
+            .applyEuler(this.universeGroup.rotation)
+            .multiplyScalar(pivotBlend);
+          this.controls.applyGalacticPivot(this.tempGalacticPivot);
+        }
+
+        const distAU = orbitDistScene / AU_TO_SCENE;
+        if (distAU > 250000000) {
+          this.controls.scaleFactor = 1.66;
+        } else if (distAU > 5000000) {
+          this.controls.scaleFactor = 1.56;
+        } else if (distAU > 100000) {
+          this.controls.scaleFactor = 1.46;
+        } else if (distAU > 2500) {
+          this.controls.scaleFactor = 1.35;
+        } else if (distAU > 50) {
+          this.controls.scaleFactor = 1.22;
+        } else {
+          this.controls.scaleFactor = 1.1;
+        }
+      }
+    }
+    // Sync background sky backdrop tilt & true 3D interstellar space (stars + constellations)
+    // with universeGroup so flying past the Oort Cloud moves directly through all 867k 3D Gaia stars!
+    if (this.universeGroup) {
+      if (this.skyBackdropGroup) {
+        this.skyBackdropGroup.rotation.copy(this.universeGroup.rotation);
+      }
+      if (this.deepSpace3DGroup) {
+        this.deepSpace3DGroup.rotation.copy(this.universeGroup.rotation);
+        this.deepSpace3DGroup.position.copy(this.universeGroup.position);
+      }
+    }
+
+    // Seamless inner ESO 4K skybox <-> outer 3D Milky Way Spiral Galaxy crossfade (800 ly -> 14,000 ly)
+    if (this.controls) {
+      const camDistLy = (this.controls.getVirtualPosition().length() / PARSEC_TO_SCENE) * 3.261563777;
+      if (this.milkyWay) {
+        const t = Math.max(0, Math.min(1, (camDistLy - 1500) / (14000 - 1500)));
+        const skyFade = 1.0 - t * t * (3 - 2 * t);
+        this.milkyWay.setDistanceFade(skyFade);
+      }
+      if (this.milkyWay3D) {
+        this.milkyWay3D.updateDistance(camDistLy, this.renderer?.getPixelRatio() ?? 1);
       }
     }
     // VirtualCameraControls handles camera-at-origin internally by moving universeGroup

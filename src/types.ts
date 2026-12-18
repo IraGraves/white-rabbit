@@ -304,6 +304,7 @@ export interface Config {
   showPlanetOrbits: boolean;
   showDwarfPlanetOrbits: boolean;
   showMoonOrbits: boolean;
+  orbitTrailLength: number;
   showAxes: boolean;
   objectInfoMode: 'tooltip' | 'window' | 'off';
   coordinateSystem: 'Heliocentric' | 'Geocentric' | 'Barycentric' | 'Tychonic';

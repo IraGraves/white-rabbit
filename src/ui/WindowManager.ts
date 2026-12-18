@@ -122,7 +122,8 @@ export class WindowManager {
     win.innerHTML = `
       <div class="window-header">
         <span class="window-title">${_title || ''}</span>
-        <div class="window-close">×</div>
+        <div class="window-drag-handle" title="Drag to move"></div>
+        <div class="window-close" title="Close">×</div>
       </div>
       <div class="window-content"></div>
     `;
@@ -205,41 +206,82 @@ export class WindowManager {
 
   _setupInteractions(winObj: WindowState) {
     // Dragging
+    let pointerDown = false;
     let isDragging = false;
     let startX = 0,
       startY = 0;
     let initialWinX = 0,
       initialWinY = 0;
+    const DRAG_THRESHOLD_PX = 5;
+
+    const NON_DRAG_SELECTOR = [
+      'button',
+      'input',
+      'select',
+      'textarea',
+      'a',
+      'label',
+      'canvas',
+      '.mini-orrery-container',
+      '.control-btn',
+      '.speedometer-interaction',
+      '.object-item',
+      '.object-toggle',
+      '.system-row',
+      '.system-slider-container',
+      '.tab-button',
+      '.window-tab',
+      '.lil-gui',
+      '.find-item',
+      '.mission-item',
+      '.mission-card',
+      '.track-item',
+      '.playlist-item',
+      '.model-preview',
+    ].join(', ');
 
     const onMouseDown = (e: MouseEvent) => {
-      // Allow dragging from anywhere in the window EXCEPT interactive elements
-      // like buttons, inputs, or the close button itself.
+      // Only primary mouse button; never hijack interactive controls, sliders, lists, or embedded 3D canvases
+      // (Explicit .window-drag-handle always initiates window drag!)
+      if (e.button !== 0) return;
       const target = e.target as HTMLElement;
-      if (
-        !target ||
-        target.closest('button') ||
-        target.closest('input') ||
-        target.closest('.control-btn') || // Time controls
-        target.closest('.speedometer-interaction') || // Speedometer
-        target === winObj.closeBtn
-      ) {
+      if (!target || target === winObj.closeBtn) return;
+      const isDragHandle = Boolean(target.closest('.window-drag-handle'));
+      if (!isDragHandle && target.closest(NON_DRAG_SELECTOR)) {
         return;
       }
 
-      isDragging = true;
+      pointerDown = true;
+      isDragging = false;
       startX = e.clientX;
       startY = e.clientY;
       initialWinX = winObj.x;
       initialWinY = winObj.y;
       this.bringToFront(winObj.id);
-      document.body.style.cursor = 'default';
     };
 
     const onMouseMove = (e: MouseEvent) => {
-      if (isDragging) {
-        const dx = e.clientX - startX;
-        const dy = e.clientY - startY;
+      if (!pointerDown) return;
+      // Release automatically if mouse button was released outside the viewport/iframe
+      if (!(e.buttons & 1)) {
+        pointerDown = false;
+        isDragging = false;
+        winObj.element.classList.remove('is-dragging');
+        document.body.style.cursor = 'default';
+        return;
+      }
 
+      const dx = e.clientX - startX;
+      const dy = e.clientY - startY;
+
+      if (!isDragging) {
+        if (Math.hypot(dx, dy) < DRAG_THRESHOLD_PX) return;
+        isDragging = true;
+        winObj.element.classList.add('is-dragging');
+        document.body.style.cursor = 'grabbing';
+      }
+
+      if (isDragging) {
         let newX = initialWinX + dx;
         let newY = initialWinY + dy;
 
@@ -286,12 +328,19 @@ export class WindowManager {
     };
 
     const onMouseUp = () => {
+      if (isDragging) {
+        document.body.style.cursor = 'default';
+      }
+      winObj.element.classList.remove('is-dragging');
+      pointerDown = false;
       isDragging = false;
     };
 
     winObj.element.addEventListener('mousedown', onMouseDown as EventListener);
     document.addEventListener('mousemove', onMouseMove as EventListener);
     document.addEventListener('mouseup', onMouseUp);
+    document.addEventListener('pointercancel', onMouseUp);
+    window.addEventListener('blur', onMouseUp);
 
     // Close Button
     winObj.closeBtn.addEventListener('click', (e) => {

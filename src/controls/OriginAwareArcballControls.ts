@@ -15,7 +15,7 @@
  * while the GPU sees small coordinates for accurate rendering.
  */
 
-import type * as THREE from 'three';
+import * as THREE from 'three';
 import { ArcballControls } from 'three/examples/jsm/controls/ArcballControls.js';
 
 export class OriginAwareArcballControls extends ArcballControls {
@@ -23,6 +23,7 @@ export class OriginAwareArcballControls extends ArcballControls {
   _virtualCamera: THREE.Camera;
   universeGroup: THREE.Group;
   originAwareEnabled: boolean;
+  private _galacticPivot: THREE.Vector3 = new THREE.Vector3();
 
   // Declare properties/methods from ArcballControls that might be missing in type definitions
   // Declare properties/methods from ArcballControls that might be missing in type definitions
@@ -239,6 +240,51 @@ export class OriginAwareArcballControls extends ArcballControls {
       this._gizmoMatrixState.copy(this._gizmos.matrix);
     }
 
+    if (target.lengthSq() < 1e-6) {
+      this._galacticPivot.set(0, 0, 0);
+    }
+
+    this._syncState();
+  }
+
+  /**
+   * Synchronizes the tracked galactic pivot offset without moving the camera
+   * (used after explicit teleports like jumping directly to Galactic Center).
+   */
+  syncGalacticPivot(pivot: THREE.Vector3): void {
+    this._galacticPivot.copy(pivot);
+  }
+
+  /**
+   * Smoothly translates both camera & orbit target by the incremental shift between
+   * the previous and desired Sun <-> Sagittarius A* pivot. Preserves viewing angle,
+   * zoom radius, and ArcballControls internal state with zero snapping.
+   */
+  applyGalacticPivot(desiredPivot: THREE.Vector3): void {
+    const dx = desiredPivot.x - this._galacticPivot.x;
+    const dy = desiredPivot.y - this._galacticPivot.y;
+    const dz = desiredPivot.z - this._galacticPivot.z;
+    if (dx * dx + dy * dy + dz * dz < 1e-6) return;
+
+    this.target.x += dx;
+    this.target.y += dy;
+    this.target.z += dz;
+    this._virtualCamera.position.x += dx;
+    this._virtualCamera.position.y += dy;
+    this._virtualCamera.position.z += dz;
+    this._virtualCamera.updateMatrix();
+
+    if (this._cameraMatrixState) {
+      this._cameraMatrixState.copy(this._virtualCamera.matrix);
+    }
+
+    if (this._gizmoMatrixState && this._gizmos) {
+      this._gizmos.position.copy(this.target);
+      this._gizmos.updateMatrix();
+      this._gizmoMatrixState.copy(this._gizmos.matrix);
+    }
+
+    this._galacticPivot.copy(desiredPivot);
     this._syncState();
   }
 

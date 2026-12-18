@@ -60,7 +60,7 @@ export function createScene(): {
     60,
     window.innerWidth / window.innerHeight,
     1e-7,
-    1e12
+    1e14
   );
   camera.position.set(0, 200, 400);
   camera.up.set(0, 1, 0); // Explicitly set up vector to prevent any inversion assumptions

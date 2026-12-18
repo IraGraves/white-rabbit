@@ -118,7 +118,7 @@ function createCategoryTexture(category: DeepSkyObjectData['category']): THREE.C
   return tex;
 }
 
-export async function createDeepSkyObjects(backgroundScene: THREE.Scene): Promise<{
+export async function createDeepSkyObjects(backgroundScene: THREE.Object3D): Promise<{
   group: THREE.Group;
   data: DeepSkyObjectData[];
 }> {

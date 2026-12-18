@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { config } from '../config';
+import { AU_TO_SCENE, config, PARSEC_TO_SCENE } from '../config';
 import { focusOnObject, getFocusedObject } from '../features/focusMode';
 import { updateMissionTrajectories } from '../features/missions';
 import { getRegisteredS2Globes } from '../systems/lod/S2BodyGlobe';
@@ -117,6 +117,14 @@ export function attachSimDebugHarness(ctx: SimDebugContext): SimDebugApi {
       referencePlane: config.referencePlane,
       universeRotXDeg: Number(THREE.MathUtils.radToDeg(ctx.universeGroup.rotation.x).toFixed(2)),
       planetScale: Number(config.planetScale.toFixed(4)),
+      cameraDistAU: Number(
+        ((ctx.controls.getVirtualPosition?.().length() ?? 0) / AU_TO_SCENE).toFixed(2)
+      ),
+      cameraDistLy: Number(
+        (((ctx.controls.getVirtualPosition?.().length() ?? 0) / PARSEC_TO_SCENE) * 3.26156).toFixed(
+          4
+        )
+      ),
       focusTarget: focusName,
       zodiac: { total: ctx.zodiacSignsGroup.children.length, positioned: zodiacNonZero },
       s2Globes,
