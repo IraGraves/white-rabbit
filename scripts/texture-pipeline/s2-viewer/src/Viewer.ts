@@ -145,57 +145,41 @@ export class Viewer {
   private animate(): void {
     this.animationFrameId = requestAnimationFrame(this.animate.bind(this));
 
-    if (this.isFocusMode) {
+    if (this.isFocusMode && this.s2Tileset) {
       // Force Center
       this.controls.target.set(0, 0, 0);
 
-      // Adaptive Zoom Sensitivity
+      // Adaptive Zoom Sensitivity & Exact 3D Terrain Landing Clearance
       const dist = this.camera.position.length();
       const R = this.s2Tileset.meanRadius;
 
-      // Dynamic Height Awareness
-      let safetyBuffer = 100; // 100m default
-      if (this.hoveredTile) {
-        // Add tile max height + 100m buffer
-        safetyBuffer = Math.max(100, this.hoveredTile.maxHeight + 100);
+      const camDir = this.camera.position.clone().normalize();
+      const localEllipsoidR = camDir.clone().multiply(this.s2Tileset.ellipsoidRadii).length();
+      const approxAlt = Math.max(0, dist - localEllipsoidR);
+      const exactTerrainH = this.s2Tileset.sampleSurfaceHeightMeters(camDir, approxAlt);
+
+      let surfaceR = localEllipsoidR + 100;
+      if (exactTerrainH !== null) {
+        // Allow descending down to 5 meters above the exact 3D crater floor / ridge
+        surfaceR = localEllipsoidR + exactTerrainH + 5;
+      } else if (this.hoveredTile) {
+        surfaceR = R + Math.max(100, this.hoveredTile.maxHeight + 100);
       }
 
-      const alt = dist - R;
+      const alt = Math.max(1, dist - surfaceR);
 
       // Surface Collision Prevention
-      this.controls.minDistance = R + safetyBuffer;
+      this.controls.minDistance = surfaceR;
 
-      // Logarithmic Zoom Sensitivity
-      // OrbitControls zoomSpeed is a multiplier.
-      // We want it to get much slower as we approach the surface.
-      // Since target is at center (R distance), we need very small speed to get small steps.
-      // Logarithmic Zoom Sensitivity & Adaptive Rotation
-      // We start scaling much earlier (2000km) to maintain constant visual flow.
+      // Logarithmic Zoom Sensitivity & Adaptive Rotation (smooth all the way down to 5 m!)
       const scalingStartAlt = this.adaptiveScalingAltitude;
 
       if (alt < scalingStartAlt) {
         const ratio = alt / scalingStartAlt;
-
-        // Zoom: Maintain existing feel (User didn't complain about zoom)
-        // Zoom needs to be very slow at bottom -> Power curve
-        // But we need to adjust the base since ratio is now 10x smaller at surface
-        // Old ratio at 200km was 1.0. New ratio at 200km is 0.1.
-        // Old zoom: (alt/200k)^1.5.
-        // We want comparable zoom behavior? Or just leave zoom logic separate?
-        // Let's keep zoom logic relative to 200km for safety, or map it.
-        // Let's separate the calculations to be safe.
         const zoomRatio = Math.min(1.0, alt / 200000);
-        this.controls.zoomSpeed = Math.max(0.001, Math.pow(zoomRatio, 1.5));
-
-        // Rotation: Linear Scaling from 2000km down.
-        // This keeps "Visual Surface Velocity" approx constant during descent.
-        // At 2000km: Speed 1.0
-        // At 200km: Speed 0.1
-        // At 20km: Speed 0.01
-        this.controls.rotateSpeed = Math.max(0.001, ratio);
+        this.controls.zoomSpeed = Math.max(0.00015, Math.pow(zoomRatio, 1.35));
+        this.controls.rotateSpeed = Math.max(0.00008, ratio);
       } else {
-        this.controls.zoomSpeed = 1.0;
-        this.controls.rotateSpeed = 1.0;
         this.controls.zoomSpeed = 1.0;
         this.controls.rotateSpeed = 1.0;
       }

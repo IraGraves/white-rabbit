@@ -32,6 +32,8 @@ export interface S2HeightmapMaterialUniforms {
   uDetailMap: { value: THREE.Texture | null }; // Seamless multi-octave regolith detail map (RG=normal, B=grain)
   uHasDetailMap: { value: boolean };
   uDetailStrength: { value: number }; // Procedural landing micro-detail strength (0..1.5)
+  uSourceUvRect: { value: THREE.Vector4 }; // [subOffX, subOffY, invSub, sourceZoom] for virtual L7-11 sub-tiles
+  uProceduralStrength: { value: number }; // 3D procedural landing terrain & micro-crater amplitude (0..2.0)
 }
 
 export class S2HeightmapMaterial extends THREE.ShaderMaterial {
@@ -70,6 +72,10 @@ export class S2HeightmapMaterial extends THREE.ShaderMaterial {
       uDetailMap: { value: params.uDetailMap?.value ?? null },
       uHasDetailMap: { value: params.uHasDetailMap?.value ?? false },
       uDetailStrength: { value: params.uDetailStrength?.value ?? 0.75 },
+      uSourceUvRect: {
+        value: params.uSourceUvRect?.value ?? new THREE.Vector4(0.0, 0.0, 1.0, 0.0),
+      },
+      uProceduralStrength: { value: params.uProceduralStrength?.value ?? 1.0 },
     };
 
     super({
@@ -87,6 +93,8 @@ export class S2HeightmapMaterial extends THREE.ShaderMaterial {
         uniform vec3 uSunDirWorld;
         uniform bool uDisableHeightmap;
         uniform int uHeightEncoding; // 0=Float/8-bit, 1=RG16
+        uniform vec4 uSourceUvRect; // [subOffX, subOffY, invSub, sourceZoom]
+        uniform float uProceduralStrength;
 
         varying vec2 vUv;
         varying vec3 vTangentU;
@@ -160,6 +168,123 @@ export class S2HeightmapMaterial extends THREE.ShaderMaterial {
           return color.r;
         }
 
+        // Smooth C2 Cubic B-Spline heightmap upsampling for virtual landing sub-tiles (zoom > sourceZoom)
+        float sampleHeightBicubic(sampler2D tex, vec2 uv, float texSize) {
+          vec2 tc = uv * texSize - 0.5;
+          vec2 f = fract(tc);
+          vec2 tcBase = tc - f;
+          vec2 f2 = f * f;
+          vec2 f3 = f2 * f;
+
+          vec2 w0 = (1.0 / 6.0) * (1.0 - f) * (1.0 - f) * (1.0 - f);
+          vec2 w1 = (1.0 / 6.0) * (3.0 * f3 - 6.0 * f2 + 4.0);
+          vec2 w2 = (1.0 / 6.0) * (-3.0 * f3 + 3.0 * f2 + 3.0 * f + 1.0);
+          vec2 w3 = (1.0 / 6.0) * f3;
+
+          vec2 s0 = w0 + w1;
+          vec2 s1 = w2 + w3;
+          vec2 t0 = -1.0 + w1 / s0;
+          vec2 t1 =  1.0 + w3 / s1;
+
+          vec2 uv0 = (tcBase + 0.5 + t0) / texSize;
+          vec2 uv1 = (tcBase + 0.5 + t1) / texSize;
+
+          float h00 = unpackHeight(texture2D(tex, vec2(uv0.x, uv0.y)));
+          float h10 = unpackHeight(texture2D(tex, vec2(uv1.x, uv0.y)));
+          float h01 = unpackHeight(texture2D(tex, vec2(uv0.x, uv1.y)));
+          float h11 = unpackHeight(texture2D(tex, vec2(uv1.x, uv1.y)));
+
+          return (h00 * s0.x + h10 * s1.x) * s0.y + (h01 * s0.x + h11 * s1.x) * s1.y;
+        }
+
+        // Deterministic periodic procedural 3D landing terrain (mirrors CPU S2TerrainHeight.ts)
+        float procHash21(vec2 p) {
+          vec3 p3 = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973));
+          p3 += dot(p3, p3.yzx + 33.33);
+          return fract((p3.x + p3.y) * p3.z);
+        }
+
+        vec2 procHash22(vec2 p) {
+          return vec2(procHash21(p), procHash21(p + vec2(127.1, 311.7)));
+        }
+
+        float procValueNoise(vec2 g, float seed) {
+          vec2 i = floor(g);
+          vec2 f = g - i;
+          vec2 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+
+          vec2 i0 = mod(i, 4096.0) + seed;
+          vec2 i1 = mod(i + 1.0, 4096.0) + seed;
+
+          float n00 = procHash21(vec2(i0.x, i0.y));
+          float n10 = procHash21(vec2(i1.x, i0.y));
+          float n01 = procHash21(vec2(i0.x, i1.y));
+          float n11 = procHash21(vec2(i1.x, i1.y));
+
+          return mix(mix(n00, n10, u.x), mix(n01, n11, u.x), u.y) * 2.0 - 1.0;
+        }
+
+        float procCraterOctave(vec2 g, float seed, float depthMeters, float density) {
+          vec2 i = floor(g);
+          vec2 f = g - i;
+          float h = 0.0;
+          for (int dy = -1; dy <= 1; dy++) {
+            for (int dx = -1; dx <= 1; dx++) {
+              vec2 off = vec2(float(dx), float(dy));
+              vec2 c = mod(i + off, 4096.0) + seed;
+              if (procHash21(c + vec2(19.3, 73.7)) > density) continue;
+
+              vec2 rnd = procHash22(c);
+              vec2 center = off + vec2(0.2) + rnd * 0.6;
+              float r = 0.16 + 0.26 * procHash21(c + vec2(53.1, 91.7));
+
+              float q = length(f - center) / r;
+              if (q >= 1.65) continue;
+
+              float sizeScale = r / 0.35;
+              float bowl = (q < 1.0) ? -(1.0 - q * q) : 0.0;
+              float rimDelta = (q - 1.04) / 0.26;
+              float rim = 0.24 * exp(-rimDelta * rimDelta) * (1.0 - smoothstep(1.25, 1.65, q));
+              h += (bowl + rim) * depthMeters * sizeScale;
+            }
+          }
+          return h;
+        }
+
+        vec2 procGridCoord(float oct, float zoom, float tx, float ty, float uvX, float uvY) {
+          float shift = oct - zoom;
+          float scale = exp2(shift);
+          vec2 base = (shift >= 0.0)
+            ? vec2(mod(tx * scale, 4096.0), mod(ty * scale, 4096.0))
+            : vec2(tx * scale, ty * scale);
+          return base + vec2(uvX, uvY) * scale;
+        }
+
+        float evalProceduralLandingHeight(
+          float zoom,
+          float tx,
+          float ty,
+          float uvX,
+          float uvY,
+          float localDistMeters,
+          float strength
+        ) {
+          if (strength <= 0.001 || localDistMeters >= 48000.0) return 0.0;
+          float fade = (1.0 - smoothstep(12000.0, 48000.0, localDistMeters)) * strength;
+          if (fade <= 0.0001) return 0.0;
+
+          float fbm =
+            procValueNoise(procGridCoord(14.0, zoom, tx, ty, uvX, uvY), 11.0) * 4.5 +
+            procValueNoise(procGridCoord(16.0, zoom, tx, ty, uvX, uvY), 37.0) * 1.6 +
+            procValueNoise(procGridCoord(18.0, zoom, tx, ty, uvX, uvY), 71.0) * 0.45;
+
+          float craters =
+            procCraterOctave(procGridCoord(15.0, zoom, tx, ty, uvX, uvY), 113.0, 5.5, 0.36) +
+            procCraterOctave(procGridCoord(17.0, zoom, tx, ty, uvX, uvY), 229.0, 1.6, 0.38);
+
+          return (fbm + craters) * fade;
+        }
+
         void main() {
           vUv = uv;
           int face = int(uTileParams.x + 0.5);
@@ -170,7 +295,7 @@ export class S2HeightmapMaterial extends THREE.ShaderMaterial {
           float tileUVSize = 1.0 / pow(2.0, zoom);
           float hRange = uMaxHeight - uMinHeight;
 
-          // 1. DISPLACEMENT
+          // 1. DISPLACEMENT (Real DEM + smooth C2 upsampling & procedural 3D craters on close landing approach)
           float u = tx * tileUVSize + uv.x * tileUVSize;
           float v = ty * tileUVSize + uv.y * tileUVSize;
           vec3 spherePos;
@@ -178,10 +303,24 @@ export class S2HeightmapMaterial extends THREE.ShaderMaterial {
           vec3 dsDv;
           faceUvToXyzAndDerivs(face, u, v, spherePos, dsDu, dsDv);
 
+          vec2 srcUv = uSourceUvRect.xy + vUv * uSourceUvRect.z;
+          bool isVirtualSubTile = zoom > (uSourceUvRect.w + 0.5);
+
           float h = 0.0;
           if (!uDisableHeightmap) {
-            vec2 hUv = (vec2(vUv.x, 1.0 - vUv.y) * 256.0 + 1.5) / 259.0;
-            h = uMinHeight + unpackHeight(texture2D(uHeightMap, hUv)) * hRange;
+            vec2 hUv = (vec2(srcUv.x, 1.0 - srcUv.y) * 256.0 + 1.5) / 259.0;
+            float hNorm = isVirtualSubTile
+              ? sampleHeightBicubic(uHeightMap, hUv, 259.0)
+              : unpackHeight(texture2D(uHeightMap, hUv));
+            h = uMinHeight + hNorm * hRange;
+          }
+
+          float worldScale = length(modelViewMatrix[0].xyz);
+          vec4 baseViewPos = modelViewMatrix * vec4(spherePos * (uRadii + h), 1.0);
+          float baseLocalDist = length(baseViewPos.xyz) / max(worldScale, 1e-12);
+
+          if (!uDisableHeightmap && uProceduralStrength > 0.001 && baseLocalDist < 48000.0) {
+            h += evalProceduralLandingHeight(zoom, tx, ty, vUv.x, vUv.y, baseLocalDist, uProceduralStrength);
           }
 
           // Skirt vertices drop radially inward by 0.4% of tile arc width to seal any hairline crack
@@ -190,7 +329,6 @@ export class S2HeightmapMaterial extends THREE.ShaderMaterial {
           vec4 localPos = vec4(spherePos * (uRadii + h - skirtDrop), 1.0);
           vec4 vPosition = modelViewMatrix * localPos;
           vViewPosition = -vPosition.xyz;
-          float worldScale = length(modelViewMatrix[0].xyz);
           vLocalDist = length(vPosition.xyz) / max(worldScale, 1e-12);
           gl_Position = projectionMatrix * vPosition;
           #include <logdepthbuf_vertex>
@@ -239,6 +377,8 @@ export class S2HeightmapMaterial extends THREE.ShaderMaterial {
         uniform sampler2D uDetailMap;
         uniform bool uHasDetailMap;
         uniform float uDetailStrength;
+        uniform vec4 uSourceUvRect;
+        uniform float uProceduralStrength;
 
         varying vec3 vViewSunDir;
         varying vec2 vUv;
@@ -326,7 +466,7 @@ export class S2HeightmapMaterial extends THREE.ShaderMaterial {
           out vec3 nPerturb,
           out float grain
         ) {
-          float scale = exp2(clamp(oct - zoom, 2.0, 12.0));
+          float scale = exp2(clamp(oct - zoom, 0.0, 12.0));
           vec2 p = baseUv * scale;
           bool rot90 = parity > 0.5;
           vec2 uv = rot90 ? vec2(p.y, -p.x) : p;
@@ -339,15 +479,105 @@ export class S2HeightmapMaterial extends THREE.ShaderMaterial {
           grain = d.z;
         }
 
+        // Exact fragment-shader mirror of procedural 3D landing height (for crisp 3D crater normals)
+        float procHash21F(vec2 p) {
+          vec3 p3 = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973));
+          p3 += dot(p3, p3.yzx + 33.33);
+          return fract((p3.x + p3.y) * p3.z);
+        }
+
+        vec2 procHash22F(vec2 p) {
+          return vec2(procHash21F(p), procHash21F(p + vec2(127.1, 311.7)));
+        }
+
+        float procValueNoiseF(vec2 g, float seed) {
+          vec2 i = floor(g);
+          vec2 f = g - i;
+          vec2 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+
+          vec2 i0 = mod(i, 4096.0) + seed;
+          vec2 i1 = mod(i + 1.0, 4096.0) + seed;
+
+          float n00 = procHash21F(vec2(i0.x, i0.y));
+          float n10 = procHash21F(vec2(i1.x, i0.y));
+          float n01 = procHash21F(vec2(i0.x, i1.y));
+          float n11 = procHash21F(vec2(i1.x, i1.y));
+
+          return mix(mix(n00, n10, u.x), mix(n01, n11, u.x), u.y) * 2.0 - 1.0;
+        }
+
+        float procCraterOctaveF(vec2 g, float seed, float depthMeters, float density) {
+          vec2 i = floor(g);
+          vec2 f = g - i;
+          float h = 0.0;
+          for (int dy = -1; dy <= 1; dy++) {
+            for (int dx = -1; dx <= 1; dx++) {
+              vec2 off = vec2(float(dx), float(dy));
+              vec2 c = mod(i + off, 4096.0) + seed;
+              if (procHash21F(c + vec2(19.3, 73.7)) > density) continue;
+
+              vec2 rnd = procHash22F(c);
+              vec2 center = off + vec2(0.2) + rnd * 0.6;
+              float r = 0.16 + 0.26 * procHash21F(c + vec2(53.1, 91.7));
+
+              float q = length(f - center) / r;
+              if (q >= 1.65) continue;
+
+              float sizeScale = r / 0.35;
+              float bowl = (q < 1.0) ? -(1.0 - q * q) : 0.0;
+              float rimDelta = (q - 1.04) / 0.26;
+              float rim = 0.24 * exp(-rimDelta * rimDelta) * (1.0 - smoothstep(1.25, 1.65, q));
+              h += (bowl + rim) * depthMeters * sizeScale;
+            }
+          }
+          return h;
+        }
+
+        vec2 procGridCoordF(float oct, float zoom, float tx, float ty, float uvX, float uvY) {
+          float shift = oct - zoom;
+          float scale = exp2(shift);
+          vec2 base = (shift >= 0.0)
+            ? vec2(mod(tx * scale, 4096.0), mod(ty * scale, 4096.0))
+            : vec2(tx * scale, ty * scale);
+          return base + vec2(uvX, uvY) * scale;
+        }
+
+        float evalProceduralLandingHeightF(
+          float zoom,
+          float tx,
+          float ty,
+          float uvX,
+          float uvY,
+          float localDistMeters,
+          float strength
+        ) {
+          float fade = (1.0 - smoothstep(12000.0, 48000.0, localDistMeters)) * strength;
+          if (fade <= 0.0001) return 0.0;
+
+          float fbm =
+            procValueNoiseF(procGridCoordF(14.0, zoom, tx, ty, uvX, uvY), 11.0) * 4.5 +
+            procValueNoiseF(procGridCoordF(16.0, zoom, tx, ty, uvX, uvY), 37.0) * 1.6 +
+            procValueNoiseF(procGridCoordF(18.0, zoom, tx, ty, uvX, uvY), 71.0) * 0.45;
+
+          float craters =
+            procCraterOctaveF(procGridCoordF(15.0, zoom, tx, ty, uvX, uvY), 113.0, 5.5, 0.36) +
+            procCraterOctaveF(procGridCoordF(17.0, zoom, tx, ty, uvX, uvY), 229.0, 1.6, 0.38);
+
+          return (fbm + craters) * fade;
+        }
+
         void main() {
           #include <logdepthbuf_fragment>
 
-          // 1. PER-FRAGMENT 3x3 SCHARR NORMALS ON EXACT ANALYTICAL S2 TANGENTS
+          // Map tile-local vUv into Level-6 source tile UV space (identity for real tiles zoom <= 6)
+          vec2 srcUv = uSourceUvRect.xy + vUv * uSourceUvRect.z;
+
+          // 1. PER-FRAGMENT 3x3 SCHARR NORMALS ON EXACT ANALYTICAL S2 TANGENTS (+ 3D PROCEDURAL CRATER NORMALS)
           vec3 normal;
           if (uDisableHeightmap) {
             normal = normalize(cross(vTangentU, vTangentV));
           } else {
-            vec2 hUv = (vec2(vUv.x, 1.0 - vUv.y) * 256.0 + 1.5) / 259.0;
+            vec2 hUv = (vec2(srcUv.x, 1.0 - srcUv.y) * 256.0 + 1.5) / 259.0;
             float ts = 1.0 / 259.0;
             float hRange = uMaxHeight - uMinHeight;
 
@@ -363,30 +593,46 @@ export class S2HeightmapMaterial extends THREE.ShaderMaterial {
             float h_0_mv  = unpackHeight(texture2D(uHeightMap, hUv + vec2(0.0,  ts)));
             float h_pu_mv = unpackHeight(texture2D(uHeightMap, hUv + vec2( ts,  ts)));
 
+            // Scale base DEM slope by uSourceUvRect.z so it matches this virtual tile's tangent step size
             float du = ((3.0 * h_pu_mv + 10.0 * h_pu_0 + 3.0 * h_pu_pv) -
-                        (3.0 * h_mu_mv + 10.0 * h_mu_0 + 3.0 * h_mu_pv)) * (hRange / 32.0);
+                        (3.0 * h_mu_mv + 10.0 * h_mu_0 + 3.0 * h_mu_pv)) * (hRange / 32.0) * uSourceUvRect.z;
             float dv = ((3.0 * h_mu_pv + 10.0 * h_0_pv + 3.0 * h_pu_pv) -
-                        (3.0 * h_mu_mv + 10.0 * h_0_mv + 3.0 * h_pu_mv)) * (hRange / 32.0);
+                        (3.0 * h_mu_mv + 10.0 * h_0_mv + 3.0 * h_pu_mv)) * (hRange / 32.0) * uSourceUvRect.z;
+
+            // Add exact physical slopes from 3D procedural hills & micro-craters on close landing approach
+            if (uProceduralStrength > 0.001 && vLocalDist < 48000.0) {
+              float zoom = uTileParams.y;
+              float tx = uTileParams.z;
+              float ty = uTileParams.w;
+              float eps = 1.0 / 256.0;
+              float hp_pu = evalProceduralLandingHeightF(zoom, tx, ty, vUv.x + eps, vUv.y, vLocalDist, uProceduralStrength);
+              float hp_mu = evalProceduralLandingHeightF(zoom, tx, ty, vUv.x - eps, vUv.y, vLocalDist, uProceduralStrength);
+              float hp_pv = evalProceduralLandingHeightF(zoom, tx, ty, vUv.x, vUv.y + eps, vLocalDist, uProceduralStrength);
+              float hp_mv = evalProceduralLandingHeightF(zoom, tx, ty, vUv.x, vUv.y - eps, vLocalDist, uProceduralStrength);
+              du += (hp_pu - hp_mu) * 0.5;
+              dv += (hp_pv - hp_mv) * 0.5;
+            }
 
             vec3 dPu = vTangentU + vRadialDir * (du * uReliefStrength);
             vec3 dPv = vTangentV + vRadialDir * (dv * uReliefStrength);
             normal = normalize(cross(dPu, dPv));
           }
 
-          // Face-specific UV transformation for polar faces
+          // Face-specific UV transformation for polar faces (in source tile UV space)
           int face = int(uTileParams.x + 0.5);
           int polarMode = int(uPolarUvMode + 0.5);
-          vec2 texUv = vec2(vUv.x, 1.0 - vUv.y);
+          vec2 texUv = vec2(srcUv.x, 1.0 - srcUv.y);
+          vec2 detailUv = vec2(vUv.x, 1.0 - vUv.y);
 
           if (face == 2 || face == 5) {
-            if (polarMode == 0) texUv = vec2(vUv.x, 1.0 - vUv.y);
-            else if (polarMode == 1) texUv = vec2(vUv.x, vUv.y);
-            else if (polarMode == 2) texUv = vec2(1.0 - vUv.x, vUv.y);
-            else if (polarMode == 3) texUv = vec2(1.0 - vUv.x, 1.0 - vUv.y);
-            else if (polarMode == 4) texUv = vec2(vUv.y, vUv.x);
-            else if (polarMode == 5) texUv = vec2(1.0 - vUv.y, vUv.x);
-            else if (polarMode == 6) texUv = vec2(vUv.y, 1.0 - vUv.x);
-            else if (polarMode == 7) texUv = vec2(1.0 - vUv.y, 1.0 - vUv.x);
+            if (polarMode == 0) texUv = vec2(srcUv.x, 1.0 - srcUv.y);
+            else if (polarMode == 1) texUv = vec2(srcUv.x, srcUv.y);
+            else if (polarMode == 2) texUv = vec2(1.0 - srcUv.x, srcUv.y);
+            else if (polarMode == 3) texUv = vec2(1.0 - srcUv.x, 1.0 - srcUv.y);
+            else if (polarMode == 4) texUv = vec2(srcUv.y, srcUv.x);
+            else if (polarMode == 5) texUv = vec2(1.0 - srcUv.y, srcUv.x);
+            else if (polarMode == 6) texUv = vec2(srcUv.y, 1.0 - srcUv.x);
+            else if (polarMode == 7) texUv = vec2(1.0 - srcUv.y, 1.0 - srcUv.x);
             else if (polarMode == 8) {
               gl_FragColor = vec4(vUv.x, vUv.y, 0.0, 1.0);
               return;
@@ -468,9 +714,9 @@ export class S2HeightmapMaterial extends THREE.ShaderMaterial {
               vec3 nB; float gB;
               vec3 nC; float gC;
 
-              sampleRegolithOctave(texUv, octA, zoom, pA, tU, tV, nA, gA);
-              sampleRegolithOctave(texUv, octB, zoom, pB, tU, tV, nB, gB);
-              sampleRegolithOctave(texUv, octC, zoom, pC, tU, tV, nC, gC);
+              sampleRegolithOctave(detailUv, octA, zoom, pA, tU, tV, nA, gA);
+              sampleRegolithOctave(detailUv, octB, zoom, pB, tU, tV, nB, gB);
+              sampleRegolithOctave(detailUv, octC, zoom, pC, tU, tV, nC, gC);
 
               vec3 detailNorm = nA * wA + nB * wB + nC * wC;
               float detailGrain = gA * wA + gB * wB + gC * wC;

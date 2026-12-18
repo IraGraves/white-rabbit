@@ -212,7 +212,8 @@ export function updateFocusMode(camera: THREE.Camera, controls: OriginAwareContr
         currentScale = config.planetScale;
 
       const visualRadius = radius * currentScale;
-      const hasS2Globe = !!getS2GlobeForMesh(focusedObject.mesh);
+      const s2Globe = getS2GlobeForMesh(focusedObject.mesh);
+      const hasS2Globe = !!s2Globe;
 
       let dist = 0;
       if (controls.getVirtualPosition && controls.getVirtualTarget) {
@@ -221,15 +222,28 @@ export function updateFocusMode(camera: THREE.Camera, controls: OriginAwareContr
         dist = camera.position.distanceTo(controls.target);
       }
 
-      // Keep minDistance synced with dynamic planetScale; allow close surface descent for S2 terrain bodies
-      if (controls.minDistance !== undefined) {
-        controls.minDistance = visualRadius * (hasS2Globe && config.enableS2Terrain ? 1.007 : 1.05);
+      // Compute true local surface radius directly beneath the camera when S2 terrain is active
+      let localSurfaceRadius = visualRadius * (hasS2Globe && config.enableS2Terrain ? 1.007 : 1.05);
+      if (s2Globe && config.enableS2Terrain && s2Globe.isS2Active()) {
+        const sample = s2Globe.sampleSurfaceRadiusMultiplier(camera);
+        if (sample) {
+          // 15 meters clearance above exact 3D crater floor / ridge
+          const clearanceMult = 15.0 / sample.meanRadiusMeters;
+          localSurfaceRadius = visualRadius * (sample.surfaceMult + clearanceMult);
+        }
       }
+
+      // Keep minDistance synced with dynamic planetScale and exact local 3D terrain height
+      if (controls.minDistance !== undefined) {
+        controls.minDistance = localSurfaceRadius;
+      }
+
+      const trueAltitude = Math.max(0, dist - localSurfaceRadius);
+      const altRatio = Math.max(0.00001, trueAltitude / Math.max(visualRadius, 1e-12));
 
       if (controls.scaleFactor !== undefined) {
         if (dist < visualRadius * 2.0) {
-          const altRatio = Math.max(0.0005, (dist - visualRadius) / Math.max(visualRadius, 1e-12));
-          controls.scaleFactor = 1.0 + Math.min(0.05, Math.max(0.002, altRatio * 0.12));
+          controls.scaleFactor = 1.0 + Math.min(0.05, Math.max(0.0008, altRatio * 0.14));
         } else if (dist < visualRadius * 5.0) {
           controls.scaleFactor = 1.05; // Medium
         } else {
@@ -237,18 +251,17 @@ export function updateFocusMode(camera: THREE.Camera, controls: OriginAwareContr
         }
       }
 
-      // Smoothly slow orbit rotation when skimming close to surface relief
+      // Smoothly slow orbit rotation when skimming close to surface relief & landing altitude
       if (controls.rotateSpeed !== undefined) {
-        const altRatio = Math.max(0.001, (dist - visualRadius) / Math.max(visualRadius, 1e-12));
-        controls.rotateSpeed = altRatio < 0.35 ? Math.max(0.02, 0.5 * (altRatio / 0.35)) : 0.5;
+        controls.rotateSpeed =
+          altRatio < 0.35 ? Math.max(0.0005, 0.5 * (altRatio / 0.35)) : 0.5;
       }
 
-      // Tighten near-plane dynamically on very close approaches (prevents clipping at 1x real scale)
+      // Tighten near-plane dynamically on very close landing approaches (prevents clipping at 1x real scale)
       if (camera instanceof THREE.PerspectiveCamera) {
-        const altitude = Math.max(0, dist - visualRadius);
         const targetNear =
-          altitude > 0 && altitude < 1e-5
-            ? Math.max(1e-10, altitude * 0.1)
+          trueAltitude > 0 && trueAltitude < 1e-4
+            ? Math.max(1e-11, trueAltitude * 0.08)
             : 1e-7;
         if (Math.abs(camera.near - targetNear) > targetNear * 0.15) {
           camera.near = targetNear;

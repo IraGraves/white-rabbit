@@ -147,6 +147,34 @@ export class S2BodyGlobe {
     return this.tileset;
   }
 
+  /**
+   * Samples exact local terrain surface radius (normalized to `meanRadius`) directly beneath the camera,
+   * combining real DEM elevation + procedural 3D landing craters for accurate landing collision bounds.
+   */
+  public sampleSurfaceRadiusMultiplier(camera: THREE.Camera): {
+    surfaceMult: number;
+    meanRadiusMeters: number;
+  } | null {
+    if (!this.tileset || !this.isRevealed) return null;
+    this.group.updateWorldMatrix(true, false);
+    const inv = new THREE.Matrix4().copy(this.group.matrixWorld).invert();
+    const camLocal = new THREE.Vector3();
+    camera.getWorldPosition(camLocal).applyMatrix4(inv);
+    const camLen = camLocal.length();
+    if (camLen <= 1e-3) return null;
+
+    const dir = camLocal.clone().divideScalar(camLen);
+    const rEllipsoid = dir.clone().multiply(this.tileset.ellipsoidRadii).length();
+    const approxAlt = Math.max(0, camLen - rEllipsoid);
+    const terrainH = this.tileset.sampleSurfaceHeightMeters(dir, approxAlt);
+    if (terrainH === null) return null;
+
+    return {
+      surfaceMult: (rEllipsoid + terrainH) / this.tileset.meanRadius,
+      meanRadiusMeters: this.tileset.meanRadius,
+    };
+  }
+
   public update(
     camera: THREE.Camera,
     sunWorldPos: THREE.Vector3,

@@ -259,6 +259,15 @@ export class Interface {
       lightFolder
         .add(this.tileset.shading, 'detailStrength', 0, 1.5, 0.05)
         .name('Surface Detail (Landing)');
+      lightFolder
+        .add(this.tileset.virtualLanding, 'enabled')
+        .name('Virtual Landing (L7-11)');
+      lightFolder
+        .add(this.tileset.virtualLanding, 'maxZoom', 6, 11, 1)
+        .name('Landing Max Zoom');
+      lightFolder
+        .add(this.tileset.virtualLanding, 'displacementStrength', 0, 2.0, 0.05)
+        .name('3D Crater/Hill Relief');
 
       // Position (Direction)
       lightFolder.add(sun.position, 'x', -100, 100, 1).name('Sun X');

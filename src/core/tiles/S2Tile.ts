@@ -56,6 +56,12 @@ export class S2Tile {
   public subtreeParser: SubtreeParser | null = null;
   public loadedFrame: number = -1; // Frame count when tile finished loading
   public isSubtreeRoot: boolean = false;
+  // Virtual procedural landing sub-tile (zoom > 6, borrows L6 GPU textures with zero network/VRAM overhead)
+  public isVirtual: boolean = false;
+  public virtualSourceTile: S2Tile | null = null;
+  // Cached CPU heightmap array for O(1) landing altitude / terrain collision queries
+  public heightData: Float32Array | null = null;
+  public heightDim: number = 0;
   // Fallback Flag
   public useHorizonCulling: boolean = true;
   private isFallbackOccPoint = false;
@@ -217,6 +223,7 @@ export class S2Tile {
   }
 
   public checkContentAvailability(): boolean {
+    if (this.isVirtual) return true;
     let root: S2Tile | null = this;
     while (root && !root.subtreeParser) {
       if (root.isSubtreeRoot && !root.subtreeParser) {
@@ -478,7 +485,132 @@ export class S2Tile {
     heightMap.minFilter = THREE.LinearFilter;
     heightMap.magFilter = THREE.LinearFilter;
     heightMap.needsUpdate = true;
+    this.heightData = float32;
+    this.heightDim = dim;
     return heightMap;
+  }
+
+  /**
+   * Samples exact DEM base elevation (in meters) at tile-local UV (uLocal, vLocal in [0, 1])
+   * from this real tile's cached CPU heightmap array.
+   */
+  public sampleBaseHeightMeters(uLocal: number, vLocal: number): number | null {
+    if (!this.heightData || this.heightDim < 4) return null;
+    const dim = this.heightDim;
+    const inner = dim - 3; // 256 for 259x259 padded heightmap
+    const fx = Math.max(0, Math.min(dim - 1.001, uLocal * inner + 1.5 - 0.5));
+    const fy = Math.max(0, Math.min(dim - 1.001, (1.0 - vLocal) * inner + 1.5 - 0.5));
+    const x0 = Math.floor(fx);
+    const y0 = Math.floor(fy);
+    const x1 = Math.min(dim - 1, x0 + 1);
+    const y1 = Math.min(dim - 1, y0 + 1);
+    const tx = fx - x0;
+    const ty = fy - y0;
+
+    const h00 = this.heightData[y0 * dim + x0];
+    const h10 = this.heightData[y0 * dim + x1];
+    const h01 = this.heightData[y1 * dim + x0];
+    const h11 = this.heightData[y1 * dim + x1];
+    const hNorm = (h00 + (h10 - h00) * tx) * (1 - ty) + (h01 + (h11 - h01) * tx) * ty;
+    return this.minHeight + hNorm * (this.maxHeight - this.minHeight);
+  }
+
+  /**
+   * Synchronously constructs a lightweight virtual procedural landing sub-tile (zoom > 6)
+   * by borrowing its real Level-6 ancestor's GPU textures with a sub-tile UV remap.
+   */
+  public buildVirtualSceneObject(): boolean {
+    if (!this.isVirtual || this.state === TILE_STATE.LOADED) return false;
+    const src = this.virtualSourceTile;
+    if (!src || src.state !== TILE_STATE.LOADED || !src.sceneObject || !this.tileset.templateGeometry) {
+      return false;
+    }
+
+    const srcMat = (src.sceneObject as THREE.Mesh).material as S2HeightmapMaterial | undefined;
+    if (!srcMat?.uniforms) return false;
+
+    const dz = this.zoom - src.zoom;
+    const invSub = 1.0 / 2 ** dz;
+    const subOffX = (this.x - (src.x << dz)) * invSub;
+    const subOffY = (this.y - (src.y << dz)) * invSub;
+
+    this.minHeight = src.minHeight;
+    this.maxHeight = src.maxHeight;
+
+    const planetRadii = this.tileset.ellipsoidRadii;
+    this.boundingBox = S2Geometry.getTileBounds(
+      this.face,
+      this.x,
+      this.y,
+      this.zoom,
+      this.minHeight - 20,
+      this.maxHeight + 20,
+      planetRadii
+    );
+    this.obb = S2Geometry.getTileOBB(
+      this.face,
+      this.x,
+      this.y,
+      this.zoom,
+      this.minHeight - 20,
+      this.maxHeight + 20,
+      planetRadii
+    );
+    const dir = this.obb.center.clone().normalize();
+    const surfacePoint = dir.clone().multiply(planetRadii);
+    this.occPoint = surfacePoint.addScaledVector(dir, Math.max(0, this.maxHeight + 20));
+
+    const material = new S2HeightmapMaterial({
+      uHeightMap: { value: srcMat.uniforms.uHeightMap.value },
+      uColorMap: { value: srcMat.uniforms.uColorMap.value },
+      uAlbedoMap: { value: srcMat.uniforms.uAlbedoMap.value },
+      uHasAlbedo: { value: srcMat.uniforms.uHasAlbedo.value },
+      uMinHeight: { value: src.minHeight },
+      uMaxHeight: { value: src.maxHeight },
+      uHeightEncoding: { value: srcMat.uniforms.uHeightEncoding.value },
+      uColorUvTransform: { value: srcMat.uniforms.uColorUvTransform.value.clone() },
+      uAlbedoUvTransform: { value: srcMat.uniforms.uAlbedoUvTransform.value.clone() },
+      uColorMapSize: { value: srcMat.uniforms.uColorMapSize.value },
+      uAlbedoMapSize: { value: srcMat.uniforms.uAlbedoMapSize.value },
+      uColorSmoothness: { value: this.tileset.debug.colorSmoothness },
+      uRoughness: { value: this.tileset.shading.roughness },
+      uRegolithFactor: { value: this.tileset.shading.regolithFactor },
+      uReliefStrength: { value: this.tileset.shading.reliefStrength },
+      uMicroBumpStrength: { value: this.tileset.shading.microBumpStrength },
+      uDetailMap: { value: this.tileset.detailMap },
+      uHasDetailMap: { value: !!this.tileset.detailMap },
+      uDetailStrength: { value: this.tileset.shading.detailStrength },
+      uSourceUvRect: { value: new THREE.Vector4(subOffX, subOffY, invSub, src.zoom) },
+      uProceduralStrength: {
+        value: this.tileset.virtualLanding.enabled
+          ? this.tileset.virtualLanding.displacementStrength
+          : 0.0,
+      },
+      uRadii: { value: this.tileset.ellipsoidRadii.clone() },
+      uTileParams: { value: new THREE.Vector4(this.face, this.zoom, this.x, this.y) },
+    });
+
+    const mesh = new THREE.Mesh(this.tileset.templateGeometry, material);
+    mesh.frustumCulled = false;
+    this.sceneObject = mesh;
+
+    if (this.obb) {
+      const hitBox = new THREE.Mesh(S2Tile.HITBOX_GEO, S2Tile.HITBOX_MAT);
+      hitBox.userData.tile = this;
+      hitBox.position.copy(this.obb.center);
+      hitBox.scale.set(this.obb.halfSize.x * 2, this.obb.halfSize.y * 2, this.obb.halfSize.z * 2);
+      const rot4 = new THREE.Matrix4().setFromMatrix3(this.obb.rotation);
+      hitBox.setRotationFromMatrix(rot4);
+      mesh.add(hitBox);
+      mesh.userData.hitBox = hitBox;
+    }
+
+    this.sceneObject.userData.tile = this;
+    this.state = TILE_STATE.LOADED;
+    this.loadedFrame = this.tileset.frameCount;
+    this.tileset.onTileLoaded(this);
+    this.updateDebugVisuals(true);
+    return true;
   }
 
   private async tryHandleProprietaryGlbDirect(
@@ -703,6 +835,12 @@ export class S2Tile {
       uDetailMap: { value: this.tileset.detailMap },
       uHasDetailMap: { value: !!this.tileset.detailMap },
       uDetailStrength: { value: this.tileset.shading.detailStrength },
+      uSourceUvRect: { value: new THREE.Vector4(0.0, 0.0, 1.0, this.zoom) },
+      uProceduralStrength: {
+        value: this.tileset.virtualLanding.enabled
+          ? this.tileset.virtualLanding.displacementStrength
+          : 0.0,
+      },
       uRadii: { value: this.tileset.ellipsoidRadii.clone() },
       uTileParams: { value: new THREE.Vector4(this.face, this.zoom, this.x, this.y) },
     });
@@ -1179,7 +1317,10 @@ export class S2Tile {
   }
 
   private static getLevelHexColor(zoom: number): number {
-    const palette = [0xff4444, 0x44ff44, 0x4488ff, 0xffff44, 0xff44ff, 0x44ffff];
+    const palette = [
+      0xff4444, 0x44ff44, 0x4488ff, 0xffff44, 0xff44ff, 0x44ffff, 0xff8844, 0x88ff44, 0x44ffaa,
+      0xaa66ff, 0xff66aa, 0x66ccff,
+    ];
     return palette[zoom] ?? 0xffffff;
   }
 
@@ -1323,7 +1464,8 @@ export class S2Tile {
           const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
           mats.forEach((m: any) => {
             if (m === S2Tile.HITBOX_MAT) return;
-            if (m.uniforms) {
+            // Virtual sub-tiles borrow GPU textures from their real Level-6 ancestor: NEVER dispose borrowed textures!
+            if (!this.isVirtual && m.uniforms) {
               m.uniforms.uHeightMap?.value?.dispose?.();
               m.uniforms.uColorMap?.value?.dispose?.();
               m.uniforms.uAlbedoMap?.value?.dispose?.();
@@ -1392,6 +1534,11 @@ export class S2Tile {
         }
         if (mat.uniforms.uDetailStrength) {
           mat.uniforms.uDetailStrength.value = this.tileset.shading.detailStrength;
+        }
+        if (mat.uniforms.uProceduralStrength) {
+          mat.uniforms.uProceduralStrength.value = this.tileset.virtualLanding.enabled
+            ? this.tileset.virtualLanding.displacementStrength
+            : 0.0;
         }
         if (mat.uniforms.uHeightEncoding) {
           // Check userData from GLTF extras

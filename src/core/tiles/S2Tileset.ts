@@ -6,6 +6,7 @@ import { KTX2Loader } from 'three/examples/jsm/loaders/KTX2Loader.js';
 import { S2Tile, TILE_STATE } from './S2Tile';
 import { TileFrame } from './TileFrame';
 import { RequestScheduler } from './RequestScheduler';
+import { gltfDirToS2FaceUv, sampleProceduralLandingHeightMeters } from './S2TerrainHeight';
 
 export class S2Tileset {
   public rootTiles: S2Tile[] = [];
@@ -22,6 +23,16 @@ export class S2Tileset {
     microBumpStrength: 0.12,
     detailStrength: 0.75,
   };
+
+  // Virtual procedural landing sub-tiles (L7..L11) for close surface approach & landing
+  public virtualLanding = {
+    enabled: true,
+    maxZoom: 11,
+    displacementStrength: 1.0,
+  };
+
+  private virtualBuildsThisFrame: number = 0;
+  private readonly maxVirtualBuildsPerFrame: number = 12;
 
   public detailMap: THREE.Texture | null = null;
 
@@ -408,6 +419,7 @@ export class S2Tileset {
 
   public update() {
     this.frameCount++;
+    this.virtualBuildsThisFrame = 0;
     this.patchScoreCache.clear();
 
     // Reset frame stats (loaded and memory are persistent)
@@ -466,14 +478,25 @@ export class S2Tileset {
     const tilesToRemove: S2Tile[] = [];
     const threshold = this.frameCount - this.performance.unloadTimeFrames;
 
+    const hasLoadedVirtualDescendants = (t: S2Tile): boolean => {
+      for (const c of t.children) {
+        if (c.isVirtual && (c.state === TILE_STATE.LOADED || hasLoadedVirtualDescendants(c))) {
+          return true;
+        }
+      }
+      return false;
+    };
+
     // 1. Time-based Cleanup
     for (const tile of this.lruCache) {
       if (tile.zoom <= this.persistence.unloadThreshold) continue;
 
       // Safety: Never unload a tile that was visited in the last few seconds
-      // OR a tile that is currently marked as visible.
+      // OR a tile that is currently marked as visible
+      // OR a real Level-6 source tile whose GPU textures are still borrowed by loaded virtual children.
       const isStillVisible = tile.sceneObject && tile.sceneObject.visible;
       if (isStillVisible) continue;
+      if (!tile.isVirtual && tile.zoom === 6 && hasLoadedVirtualDescendants(tile)) continue;
 
       if (tile.lastVisitedFrame < threshold) {
         tilesToRemove.push(tile);
@@ -491,6 +514,7 @@ export class S2Tileset {
         if (tile.zoom <= this.persistence.unloadThreshold) continue;
 
         if (tile.sceneObject && tile.sceneObject.visible) continue;
+        if (!tile.isVirtual && tile.zoom === 6 && hasLoadedVirtualDescendants(tile)) continue;
 
         // Protection: Never unload a tile that was visited in the current frame (including guard tiles)
         // as this would cause immediate reloading (thrashing).
@@ -556,6 +580,62 @@ export class S2Tileset {
       tile.dispose();
       this.lruCache.delete(tile);
     }
+  }
+
+  /**
+   * Samples exact surface elevation (in meters above mean ellipsoid radius) at a planet-local
+   * unit direction (GLTF Y-up frame), combining the deepest loaded DEM heightmap with the
+   * exact CPU/GPU-matched procedural 3D landing displacement.
+   */
+  public sampleSurfaceHeightMeters(
+    localDir: THREE.Vector3,
+    localDistMeters: number = 0
+  ): number | null {
+    if (this.rootTiles.length < 6) return null;
+    const { face, u, v } = gltfDirToS2FaceUv(localDir);
+    let current: S2Tile | undefined = this.rootTiles.find((r) => r.face === face);
+    if (!current) return null;
+
+    let bestLoaded: S2Tile | null =
+      !current.isVirtual && current.heightData ? current : null;
+
+    while (current && current.children.length > 0) {
+      const nextZoom = current.zoom + 1;
+      if (nextZoom > 6) break;
+      const factor = 2 ** nextZoom;
+      const targetX = Math.min(factor - 1, Math.floor(u * factor));
+      const targetY = Math.min(factor - 1, Math.floor(v * factor));
+      const next: S2Tile | undefined = current.children.find(
+        (c) => !c.isVirtual && c.x === targetX && c.y === targetY
+      );
+      if (!next) break;
+      current = next;
+      if (next.heightData) {
+        bestLoaded = next;
+      }
+    }
+
+    if (!bestLoaded) return null;
+    const scale = 2 ** bestLoaded.zoom;
+    const uLocal = Math.max(0, Math.min(1, u * scale - bestLoaded.x));
+    const vLocal = Math.max(0, Math.min(1, v * scale - bestLoaded.y));
+
+    const baseH = bestLoaded.sampleBaseHeightMeters(uLocal, vLocal);
+    if (baseH === null) return null;
+
+    const procStrength = this.virtualLanding.enabled
+      ? this.virtualLanding.displacementStrength
+      : 0.0;
+    const procH = sampleProceduralLandingHeightMeters(
+      bestLoaded.zoom,
+      bestLoaded.x,
+      bestLoaded.y,
+      uLocal,
+      vLocal,
+      localDistMeters,
+      procStrength
+    );
+    return baseH + procH;
   }
 
   public dispose() {
@@ -645,7 +725,7 @@ export class S2Tileset {
     const threshold = tile.isCurrentlyRefined
       ? this.maxScreenSpaceError / this.maxScreenSpaceErrorHysteresis
       : this.maxScreenSpaceError;
-    const shouldRefine = sse > threshold;
+    const shouldRefine = sse > threshold && !(tile.zoom >= 6 && !this.virtualLanding.enabled);
 
     if (!shouldRefine) {
       return (
@@ -716,7 +796,7 @@ export class S2Tileset {
     const threshold = wasRefined
       ? this.maxScreenSpaceError / this.maxScreenSpaceErrorHysteresis
       : this.maxScreenSpaceError;
-    const shouldRefine = sse > threshold;
+    const shouldRefine = sse > threshold && !(tile.zoom >= 6 && !this.virtualLanding.enabled);
 
     const tileLoaded = tile.state === TILE_STATE.LOADED && !!tile.sceneObject;
     const nextLoadedAncestorZoom = tileLoaded
@@ -738,6 +818,18 @@ export class S2Tileset {
         }
         return true;
       } else {
+        if (tile.isVirtual) {
+          if (inFrustum && this.virtualBuildsThisFrame < this.maxVirtualBuildsPerFrame) {
+            if (tile.buildVirtualSceneObject()) {
+              this.virtualBuildsThisFrame++;
+              const rendered = this.renderTile(tile, visibleAllowed, sse);
+              if (!rendered) this.stats.culledSSE++;
+              return true;
+            }
+          }
+          return !inFrustum;
+        }
+
         // Schedule exact target leaf directly!
         const priority = inFrustum
           ? (tile.zoom === 0 ? 10_000_000 : 1_000_000) +
@@ -768,7 +860,18 @@ export class S2Tileset {
       // 4. Always load max-zoom leaves (1M+ with L4 patch-coalesced completion priority).
       // 5. Skip odd blurry intermediates (L1, L3, L5) when jumping past them!
       const isMaxZoomLeaf = hasSubtreeReady && tile.children.length === 0;
-      if (
+      if (tile.isVirtual) {
+        // Build virtual landing sub-tiles synchronously on-demand (zero network/VRAM overhead)
+        if (
+          !tileLoaded &&
+          inFrustum &&
+          this.virtualBuildsThisFrame < this.maxVirtualBuildsPerFrame
+        ) {
+          if (tile.buildVirtualSceneObject()) {
+            this.virtualBuildsThisFrame++;
+          }
+        }
+      } else if (
         (tile.state === TILE_STATE.UNLOADED || tile.state === TILE_STATE.LOADING) &&
         tile.checkContentAvailability()
       ) {
@@ -854,6 +957,10 @@ export class S2Tileset {
    * before we create child tiles.
    */
   private isSubtreeReady(tile: S2Tile): boolean {
+    // Virtual procedural landing sub-tiles (zoom >= 6) do not use external .subtree files
+    if (tile.zoom >= 6) {
+      return this.virtualLanding.enabled && this.tileFormat === 'proprietary_heightmap';
+    }
     // Walk up to find the subtree root that would contain this tile's children
     let current: S2Tile | null = tile;
     while (current) {
@@ -874,6 +981,43 @@ export class S2Tileset {
     const startX = tile.x * 2;
     const startY = tile.y * 2;
     const nextErr = tile.geometricError / 2;
+
+    // Virtual procedural landing sub-tiles (L7..L11) descending from a loaded real Level-6 tile
+    if (tile.zoom >= 6) {
+      if (
+        !this.virtualLanding.enabled ||
+        this.tileFormat !== 'proprietary_heightmap' ||
+        tile.zoom >= this.virtualLanding.maxZoom
+      ) {
+        return;
+      }
+
+      const sourceTile = tile.isVirtual ? tile.virtualSourceTile : tile;
+      if (!sourceTile || sourceTile.state !== TILE_STATE.LOADED || !sourceTile.sceneObject) {
+        return;
+      }
+
+      for (let i = 0; i < 4; i++) {
+        const x = startX + (i % 2);
+        const y = startY + Math.floor(i / 2);
+        const child = new S2Tile(
+          this,
+          tile,
+          tile.face,
+          nextZoom,
+          x,
+          y,
+          nextErr,
+          sourceTile.minHeight - 20,
+          sourceTile.maxHeight + 20,
+          null
+        );
+        child.isVirtual = true;
+        child.virtualSourceTile = sourceTile;
+        tile.children.push(child);
+      }
+      return;
+    }
 
     for (let i = 0; i < 4; i++) {
       const x = startX + (i % 2);
