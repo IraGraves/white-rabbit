@@ -588,8 +588,10 @@ export class S2Tileset {
     if (!shouldRefine) {
       if (tileLoaded) {
         const rendered = this.renderTile(tile, visibleAllowed, sse);
-        // Cancel off-screen children that are no longer needed
+        // Always hide all descendants recursively when this tile renders as a leaf
+        // (prevents zoomed-in children from staying visible and overlapping the parent when zooming out)
         for (const child of tile.children) {
+          this.setTileVisible(child, false, true);
           if (!this.isInFrustum(child, this.guardFrustum) || this.isHorizonOccluded(child)) {
             this.scheduler.cancel(child);
           }
@@ -682,11 +684,10 @@ export class S2Tileset {
           // Only render this tile if it is actually loaded (never force-schedule skipped intermediates!)
           const rendered = tileLoaded ? this.renderTile(tile, visibleAllowed, 0) : false;
 
-          // XOR VISIBILITY: hide children whenever parent is drawn in their place
-          if (rendered && visibleAllowed) {
-            for (const child of tile.children) {
-              this.setTileVisible(child, false, true);
-            }
+          // Strict XOR visibility: if this branch is not cleanly refined, hide ALL descendants
+          // (even through skipped intermediate levels where tileLoaded === false).
+          for (const child of tile.children) {
+            this.setTileVisible(child, false, true);
           }
 
           return rendered;
@@ -815,15 +816,16 @@ export class S2Tileset {
   }
 
   private setTileVisible(tile: S2Tile, visible: boolean, recursive: boolean = false) {
+    // RECURSIVE HIDE MUST RUN EVEN WHEN tile.sceneObject IS NULL (skipped intermediate LODs!)
+    // Otherwise hiding a parent stops at a skipped intermediate and leaves fine descendants overlapping!
+    if (!visible && recursive) {
+      for (const child of tile.children) {
+        this.setTileVisible(child, false, true);
+      }
+    }
+
     if (tile.sceneObject) {
       tile.sceneObject.visible = visible;
-
-      // RECURSIVE HIDE: Only if culled, hide the whole branch
-      if (!visible && recursive) {
-        for (const child of tile.children) {
-          this.setTileVisible(child, false, true);
-        }
-      }
 
       tile.sceneObject.traverse((obj: THREE.Object3D) => {
         if ((obj as THREE.Mesh).isMesh && (obj as THREE.Mesh).material) {
