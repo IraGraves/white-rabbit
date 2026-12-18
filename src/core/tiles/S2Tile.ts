@@ -416,9 +416,72 @@ export class S2Tile {
       this.occPoint = surfacePoint.addScaledVector(dir, Math.max(0, this.maxHeight));
     }
 
+    // Start Albedo KTX2 transcode immediately in parallel with Heightmap decompression!
+    let albedoPromise: Promise<THREE.Texture | null> = Promise.resolve(null);
+    const allTex = gltf.parser?.json?.textures;
+    let albedoIndex = -1;
+    if (allTex && Array.isArray(allTex)) {
+      if (this.tileset.debug.consoleOutput && (this.zoom === 0 || this.zoom === 1)) {
+        console.log(
+          `[S2Tile] Inspecting Textures for ${this.id}:`,
+          allTex.map((t: any) => t.name)
+        );
+      }
+
+      if (this.tileset.debug.consoleOutput && this.zoom === 0) {
+        console.groupCollapsed(`[S2Tile] Deep Debug ${this.id}`);
+        console.log('Textures:', gltf.parser?.json?.textures);
+        console.log('Images:', gltf.parser?.json?.images);
+        console.groupEnd();
+      }
+
+      // Pass 1: Look for exact 'albedo' (separate pan-sharpening detail layer)
+      for (let i = 0; i < allTex.length; i++) {
+        const name = (allTex[i].name || '').toLowerCase();
+        if (name === 'albedo') {
+          albedoIndex = i;
+          break;
+        }
+      }
+
+      // Pass 2: Fallback for unnamed multi-texture GLBs (Index 0 = Color, Index 1 = Albedo).
+      // For single-texture planets (e.g. Mars with full-res RGB color only), leave albedoMap null
+      // so colorMap stays in SRGBColorSpace and is not self-pan-sharpened.
+      if (albedoIndex === -1 && allTex.length > 0) {
+        const candidates: number[] = [];
+
+        for (let i = 0; i < allTex.length; i++) {
+          let srcIdx = allTex[i].source;
+          if (srcIdx === undefined && allTex[i].extensions?.KHR_texture_basisu) {
+            srcIdx = allTex[i].extensions.KHR_texture_basisu.source;
+          }
+          if (srcIdx !== undefined) {
+            const imgDef = gltf.parser?.json?.images?.[srcIdx];
+            if (
+              imgDef &&
+              imgDef.mimeType !== 'image/x-s2-heightmap' &&
+              imgDef.mimeType !== 'image/x-s2-heightmap-deflate'
+            ) {
+              candidates.push(i);
+            }
+          }
+        }
+
+        if (candidates.length >= 2) {
+          albedoIndex = candidates[1];
+        }
+      }
+
+      if (albedoIndex >= 0) {
+        albedoPromise = gltf.parser.getDependency('texture', albedoIndex).catch((e: any) => {
+          console.error(`[S2Tile] Failed to load albedo dependency for ${this.id}`, e);
+          return null;
+        });
+      }
+    }
+
     // BINARY HEIGHT MAPPING via Image/Texture (Standard/Robust)
-    // We look for an image with our custom mimeType "image/x-s2-heightmap".
-    // This image is likely attached to the material's emissiveTexture (or just exists in the asset).
+    // We look for an image with our custom mimeType "image/x-s2-heightmap" or "image/x-s2-heightmap-deflate".
 
     const parserImages = gltf.parser?.json?.images;
     if (parserImages && Array.isArray(parserImages)) {
@@ -569,91 +632,16 @@ export class S2Tile {
       }
     });
 
-    // Albedo Lookup
-    let albedoMap: THREE.Texture | null = null;
-    const allTex = gltf.parser?.json?.textures;
-    if (allTex && Array.isArray(allTex)) {
-      if (this.tileset.debug.consoleOutput && (this.zoom === 0 || this.zoom === 1)) {
-        console.log(
-          `[S2Tile] Inspecting Textures for ${this.id}:`,
-          allTex.map((t: any) => t.name)
-        );
-      }
-
-      // 1. Try Name Match (Prioritize 'albedo' over 'color')
-      let albedoIndex = -1;
-
-      if (this.tileset.debug.consoleOutput && this.zoom === 0) {
-        console.groupCollapsed(`[S2Tile] Deep Debug ${this.id}`);
-        console.log('Textures:', gltf.parser?.json?.textures);
-        console.log('Images:', gltf.parser?.json?.images);
-        console.groupEnd();
-      }
-
-      // Pass 1: Look for exact 'albedo' (separate pan-sharpening detail layer)
-      for (let i = 0; i < allTex.length; i++) {
-        const name = (allTex[i].name || '').toLowerCase();
-        if (name === 'albedo') {
-          albedoIndex = i;
-          break;
-        }
-      }
-
-      // Pass 2: Fallback for unnamed multi-texture GLBs (Index 0 = Color, Index 1 = Albedo).
-      // For single-texture planets (e.g. Mars with full-res RGB color only), leave albedoMap null
-      // so colorMap stays in SRGBColorSpace and is not self-pan-sharpened.
-      if (albedoIndex === -1 && allTex.length > 0) {
-        const candidates: number[] = [];
-
-        for (let i = 0; i < allTex.length; i++) {
-          let srcIdx = allTex[i].source;
-          // Handles KTX2 extension
-          if (srcIdx === undefined && allTex[i].extensions?.KHR_texture_basisu) {
-            srcIdx = allTex[i].extensions.KHR_texture_basisu.source;
-          }
-
-          if (srcIdx !== undefined) {
-            const imgDef = gltf.parser?.json?.images?.[srcIdx];
-            if (
-              imgDef &&
-              imgDef.mimeType !== 'image/x-s2-heightmap' &&
-              imgDef.mimeType !== 'image/x-s2-heightmap-deflate'
-            ) {
-              candidates.push(i);
-            }
-          }
-        }
-
-        if (candidates.length >= 2) {
-          albedoIndex = candidates[1];
-          if (this.tileset.debug.consoleOutput && (this.zoom === 0 || this.zoom === 1)) {
-            console.log(
-              `[S2Tile] Using Candidate 1 (Index ${albedoIndex}) as Albedo from candidates [${candidates.join(',')}]`
-            );
-          }
-        }
-      }
-
-      if (albedoIndex >= 0) {
-        try {
-          albedoMap = await gltf.parser.getDependency('texture', albedoIndex);
-
-          // Detailed Inspection
-          if (this.tileset.debug.consoleOutput && (this.zoom === 0 || this.zoom === 1)) {
-            const img = albedoMap?.image;
-            console.log(`[S2Tile] Loaded ALBEDO (Index ${albedoIndex}) for ${this.id}`, {
-              valid: !!albedoMap,
-              image: img
-                ? { width: img.width, height: img.height, src: typeof img.src }
-                : 'MISSING',
-              format: albedoMap?.format,
-              type: albedoMap?.type,
-            });
-          }
-        } catch (e) {
-          console.error(`[S2Tile] Failed to load albedo dependency for ${this.id}`, e);
-        }
-      }
+    // Await parallel Albedo KTX2 transcode (already started before heightmap decompression)
+    const albedoMap: THREE.Texture | null = await albedoPromise;
+    if (albedoMap && this.tileset.debug.consoleOutput && (this.zoom === 0 || this.zoom === 1)) {
+      const img = albedoMap?.image;
+      console.log(`[S2Tile] Loaded ALBEDO (Index ${albedoIndex}) for ${this.id}`, {
+        valid: !!albedoMap,
+        image: img ? { width: img.width, height: img.height, src: typeof img.src } : 'MISSING',
+        format: albedoMap?.format,
+        type: albedoMap?.type,
+      });
     }
 
     if (isProprietary && this.tileset.templateGeometry) {

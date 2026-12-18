@@ -49,6 +49,7 @@ export class S2Tileset {
   private frustum: THREE.Frustum = new THREE.Frustum();
   private guardFrustum: THREE.Frustum = new THREE.Frustum(); // Slightly larger for pre-fetching
   private projScreenMatrix: THREE.Matrix4 = new THREE.Matrix4();
+  private tempVec3: THREE.Vector3 = new THREE.Vector3();
 
   public debug = {
     showBoundingBoxes: false,
@@ -64,7 +65,7 @@ export class S2Tileset {
     enablePanSharpening: true,
     colorSmoothness: 2.0, // 0 = raw bilinear, 1 = cubic B-spline, 2 = smooth ETC1S de-blocking
     polarUvMode: 0, // 0-7: Different UV transformations for polar faces
-    cacheBust: true,
+    cacheBust: false, // Disabled by default so browser HTTP cache speeds up revisiting tiles
   };
 
   public persistence = {
@@ -80,8 +81,8 @@ export class S2Tileset {
   public onLoaded?: (tileset: S2Tileset) => void;
 
   public performance = {
-    maxActiveDownloads: 6,
-    maxCacheSize: 400,
+    maxActiveDownloads: 16,
+    maxCacheSize: 600,
     unloadTimeFrames: 300, // ~5 seconds @ 60fps
     guardFrustumRatio: 1.2, // 20% wider than screen
   };
@@ -96,7 +97,7 @@ export class S2Tileset {
     this.camera = camera;
     this.baseUrl = baseUrl;
 
-    this.scheduler = new RequestScheduler();
+    this.scheduler = new RequestScheduler(this.performance.maxActiveDownloads);
 
     // Setup Loaders
     this.gltfLoader = new GLTFLoader();
@@ -109,6 +110,7 @@ export class S2Tileset {
     ktx2Loader.setTranscoderPath(
       'https://cdn.jsdelivr.net/npm/three@0.157.0/examples/jsm/libs/basis/'
     );
+    ktx2Loader.setWorkerLimit(Math.min(navigator.hardwareConcurrency || 4, 8));
     ktx2Loader.detectSupport(renderer);
     this.gltfLoader.setKTX2Loader(ktx2Loader);
 
@@ -221,6 +223,12 @@ export class S2Tileset {
 
       // Sort roots by face index just to be deterministic
       this.rootTiles.sort((a, b) => a.face - b.face);
+
+      // Immediately prefetch all 6 tiny root subtrees in parallel (saves a full startup round-trip)
+      for (const root of this.rootTiles) {
+        root.loadSubtree();
+      }
+
       this.onLoaded?.(this);
     } catch (e) {
       console.error('Failed to load tileset.json', e);
@@ -388,10 +396,13 @@ export class S2Tileset {
     );
     this.guardFrustum.setFromProjectionMatrix(guardMatrix);
 
-    // Traverse
+    // Traverse all 6 faces before dispatching any downloads so all visible roots
+    // and center-of-screen tiles compete fairly from Frame 1 (eliminates missing faces!)
+    this.scheduler.beginBatch();
     for (const root of this.rootTiles) {
-      this.traverse(root);
+      this.traverse(root, 0, true, -1);
     }
+    this.scheduler.flush();
 
     if (this.frameCount % 120 === 0) {
       // console.log(
@@ -476,7 +487,52 @@ export class S2Tileset {
     tile.dispose();
   }
 
-  private traverse(tile: S2Tile, depth: number = 0, visibleAllowed: boolean = true): boolean {
+  private computeCenterBoost(tile: S2Tile): number {
+    this.tempVec3.copy(tile.obb.center).applyMatrix4(this.projScreenMatrix);
+    const ndcDist = Math.hypot(this.tempVec3.x, this.tempVec3.y);
+    return 1.0 + 0.5 * Math.max(0.0, 1.0 - Math.min(1.0, ndcDist));
+  }
+
+  /**
+   * Returns true if this tile branch can render seamlessly on screen (zero holes):
+   * - Off-screen / horizon-culled tiles never block on-screen refinement!
+   * - Skipped intermediate levels report ready as soon as their visible descendants are loaded!
+   */
+  private isBranchReady(tile: S2Tile): boolean {
+    if (this.isHorizonOccluded(tile)) return true;
+    if (!this.isInFrustum(tile, this.frustum)) return true;
+    if (!tile.checkContentAvailability()) return true;
+
+    const sse = this.computeScreenSpaceError(tile);
+    const threshold = tile.isCurrentlyRefined
+      ? this.maxScreenSpaceError / this.maxScreenSpaceErrorHysteresis
+      : this.maxScreenSpaceError;
+    const shouldRefine = sse > threshold;
+
+    if (!shouldRefine) {
+      return (
+        (tile.state === TILE_STATE.LOADED && !!tile.sceneObject) ||
+        tile.state === TILE_STATE.FAILED
+      );
+    }
+
+    // If children exist and all visible children are ready (even through skipped levels), this branch is ready
+    if (tile.children.length > 0 && tile.children.every((c) => this.isBranchReady(c))) {
+      return true;
+    }
+
+    return (
+      (tile.state === TILE_STATE.LOADED && !!tile.sceneObject) ||
+      tile.state === TILE_STATE.FAILED
+    );
+  }
+
+  private traverse(
+    tile: S2Tile,
+    depth: number = 0,
+    visibleAllowed: boolean = true,
+    loadedAncestorZoom: number = -1
+  ): boolean {
     const wasRefined = tile.isCurrentlyRefined;
     tile.isCurrentlyRefined = false;
 
@@ -488,7 +544,7 @@ export class S2Tileset {
     // Ensure visuals and uniforms are updated even if tile is culled later
     tile.update();
 
-    // Subtree Readiness
+    // Subtree Readiness (eagerly start loading child subtrees when approaching boundary)
     if (tile.isSubtreeRoot && !tile.subtreeParser) {
       tile.loadSubtree();
     }
@@ -517,29 +573,22 @@ export class S2Tileset {
       return false;
     }
 
-    if (!inFrustum) {
-      // visibleAllowed = false; // [FIX] Allow rendering in Guard Frustum to prevent edge holes
-    }
-
     // Screen Space Error
     const sse = this.computeScreenSpaceError(tile);
-
-    // Hysteresis: only stop refining if error is significantly below threshold
-    // and we are already successfully refined (rendering children).
     const threshold = wasRefined
       ? this.maxScreenSpaceError / this.maxScreenSpaceErrorHysteresis
       : this.maxScreenSpaceError;
+    const shouldRefine = sse > threshold;
 
-    let shouldRefine = sse > threshold;
-
-    // DEBUG: Temporarily disable refinement for polar faces to isolate the "wrong texture" issue
-    // const isPolarFace = tile.face === 2 || tile.face === 5;
-    // if (isPolarFace) shouldRefine = false;
+    const tileLoaded = tile.state === TILE_STATE.LOADED && !!tile.sceneObject;
+    const nextLoadedAncestorZoom = tileLoaded
+      ? Math.max(loadedAncestorZoom, tile.zoom)
+      : loadedAncestorZoom;
 
     if (!shouldRefine) {
-      if (tile.state === TILE_STATE.LOADED && tile.sceneObject) {
+      if (tileLoaded) {
         const rendered = this.renderTile(tile, visibleAllowed, sse);
-        // Only cancel children if they are NOT in the guard frustum (still useful for pre-fetch)
+        // Cancel off-screen children that are no longer needed
         for (const child of tile.children) {
           if (!this.isInFrustum(child, this.guardFrustum) || this.isHorizonOccluded(child)) {
             this.scheduler.cancel(child);
@@ -550,32 +599,52 @@ export class S2Tileset {
         }
         return rendered;
       } else {
-        // We aren't loaded yet, so we can't refine even if we want to.
-        // The parent will keep showing us while we load.
-        this.scheduler.schedule(tile, sse);
+        // Schedule exact target leaf directly!
+        const priority = inFrustum
+          ? (tile.zoom === 0 ? 10_000_000 : 1_000_000) + sse * this.computeCenterBoost(tile)
+          : 1.0;
+        if (tile.checkContentAvailability()) {
+          this.scheduler.schedule(tile, priority);
+        }
         return false;
       }
     } else {
       // Needs refinement
-      // Don't create children until subtree is loaded (so we have metadata)
       const hasSubtreeReady = this.isSubtreeReady(tile);
       if (tile.children.length === 0 && hasSubtreeReady) {
         this.createChildren(tile);
       }
 
+      // Skip-Levels Policy:
+      // 1. Always load Level 0 roots at top priority (10M+) for instant hole-free coverage of all faces.
+      // 2. Load Level 2 as a fast ~16-tile crisp bridge while only Level 0 covers the screen.
+      // 3. Always load max-zoom leaves (hasSubtreeReady && no children exist in the tileset, e.g. Level 6 close-up!).
+      // 4. Skip all other blurry intermediate levels (L1, L4, L5 when jumping straight to L6) once an ancestor covers the screen!
+      const isMaxZoomLeaf = hasSubtreeReady && tile.children.length === 0;
+      if (!tileLoaded && tile.checkContentAvailability()) {
+        if (tile.zoom === 0) {
+          const p0 = inFrustum ? 10_000_000 + sse * this.computeCenterBoost(tile) : 1.0;
+          this.scheduler.schedule(tile, p0);
+        } else if (isMaxZoomLeaf) {
+          const pLeaf = inFrustum ? 1_000_000 + sse * this.computeCenterBoost(tile) : 1.0;
+          this.scheduler.schedule(tile, pLeaf);
+        } else if (tile.zoom === 2 && loadedAncestorZoom < 2 && inFrustum) {
+          this.scheduler.schedule(tile, 5_000_000 + sse * this.computeCenterBoost(tile));
+        } else if (!hasSubtreeReady && loadedAncestorZoom < 0 && inFrustum) {
+          this.scheduler.schedule(tile, 2_000_000 + sse * this.computeCenterBoost(tile));
+        }
+      }
+
       if (tile.children.length > 0) {
+        // Only require ON-SCREEN (inFrustum) children/descendants to be ready — never block on off-screen guard tiles!
         let readyToRefine = true;
         if (visibleAllowed) {
           for (const child of tile.children) {
-            if (this.isHorizonOccluded(child)) continue;
-            if (!this.isInFrustum(child, this.guardFrustum)) continue;
-            if (child.state !== TILE_STATE.LOADED && child.state !== TILE_STATE.FAILED) {
+            if (!this.isBranchReady(child)) {
               readyToRefine = false;
               break;
             }
           }
-        } else {
-          readyToRefine = true; // Pass through invisible status
         }
 
         const passVisibility = visibleAllowed && readyToRefine;
@@ -583,25 +652,21 @@ export class S2Tileset {
         let anyChildRendered = false;
 
         for (const child of tile.children) {
-          const childRendered = this.traverse(child, depth + 1, passVisibility);
+          const childRendered = this.traverse(
+            child,
+            depth + 1,
+            passVisibility,
+            nextLoadedAncestorZoom
+          );
           if (childRendered) {
             anyChildRendered = true;
           }
 
           if (passVisibility) {
-            // STRICT CHECK: Since we now render guard tiles, we expect them to be ready.
-            const inGuardFrame = this.isInFrustum(child, this.guardFrustum);
-            const inMainFrustum = this.isInFrustum(child, this.frustum); // Add this back if we need it
+            const inMainFrustum = this.isInFrustum(child, this.frustum);
             const occluded = this.isHorizonOccluded(child);
-
-            // LOGIC FIX:
-            // We only care if an off-screen tile is LOADED (which we checked in readyToRefine).
-            // We do NOT care if it is RENDERED, because it might be culled (visibleAllowed=false).
-            // So we only block if it's in the MAIN FRUSTUM and not rendered.
-            if (inGuardFrame && !occluded) {
-              if (inMainFrustum && !childRendered) {
-                allVisibleChildrenRendered = false;
-              }
+            if (inMainFrustum && !occluded && !childRendered) {
+              allVisibleChildrenRendered = false;
             }
           }
         }
@@ -609,26 +674,25 @@ export class S2Tileset {
         if (passVisibility && allVisibleChildrenRendered && anyChildRendered) {
           this.setTileVisible(tile, false, false); // NOT RECURSIVE: allow children to show
           tile.isCurrentlyRefined = true;
-          if (tile.state === TILE_STATE.LOADED) {
+          if (tileLoaded) {
             this.stats.refined++;
           }
           return true;
         } else {
-          const priority = inFrustum ? sse : 1.0;
-          const rendered = this.renderTile(tile, visibleAllowed, priority);
+          // Only render this tile if it is actually loaded (never force-schedule skipped intermediates!)
+          const rendered = tileLoaded ? this.renderTile(tile, visibleAllowed, 0) : false;
 
-          // XOR VISIBILITY FIXED: FORCE HIDE CHILDREN
+          // XOR VISIBILITY: hide children whenever parent is drawn in their place
           if (rendered && visibleAllowed) {
             for (const child of tile.children) {
-              this.setTileVisible(child, false, true); // Recursive hide
+              this.setTileVisible(child, false, true);
             }
           }
 
           return rendered;
         }
       } else {
-        const priority = inFrustum ? sse : 1.0;
-        const rendered = this.renderTile(tile, visibleAllowed, priority);
+        const rendered = tileLoaded ? this.renderTile(tile, visibleAllowed, 0) : false;
         return rendered;
       }
     }
@@ -995,41 +1059,39 @@ export class S2Tileset {
     return sse;
   }
 
-  public loadTileContent(url: string, signal?: AbortSignal): Promise<GLTF> {
+  public async loadTileContent(url: string, signal?: AbortSignal): Promise<GLTF> {
+    if (signal?.aborted) {
+      throw new Error('Aborted');
+    }
+
+    const requestUrl = this.debug.cacheBust
+      ? `${url}${url.includes('?') ? '&' : '?'}t=${Date.now()}`
+      : url;
+
+    // Use native fetch with AbortSignal so cancelled tiles truly abort in-flight HTTP downloads
+    // instead of saturating network sockets and KTX2 worker threads.
+    const response = await fetch(requestUrl, { signal });
+    if (!response.ok) {
+      throw new Error(`HTTP ${response.status} loading ${requestUrl}`);
+    }
+    const arrayBuffer = await response.arrayBuffer();
+    if (signal?.aborted) {
+      throw new Error('Aborted');
+    }
+
     return new Promise((resolve, reject) => {
       const onAbort = () => reject(new Error('Aborted'));
       if (signal?.aborted) return onAbort();
-      signal?.addEventListener('abort', onAbort);
+      signal?.addEventListener('abort', onAbort, { once: true });
 
-      const requestUrl = this.debug.cacheBust
-        ? `${url}${url.includes('?') ? '&' : '?'}t=${Date.now()}`
-        : url;
-
-      this.gltfLoader.load(
-        requestUrl,
-        (gltf) => {
+      (this.gltfLoader as any).parse(
+        arrayBuffer,
+        '',
+        (gltf: GLTF) => {
           signal?.removeEventListener('abort', onAbort);
-
-          // PURE DATA TEXTURE FIX:
-          // Ensure heightmaps are treated as Linear Data (not sRGB Color) and use Nearest Filtering to avoid interpolation artifacts during debug.
-          gltf.scene.traverse((obj) => {
-            if ((obj as THREE.Mesh).isMesh) {
-              const mesh = obj as THREE.Mesh;
-              const mat = mesh.material as any;
-              if (mat && mat.uniforms && mat.uniforms.uHeightMap && mat.uniforms.uHeightMap.value) {
-                const tex = mat.uniforms.uHeightMap.value as THREE.Texture;
-                tex.colorSpace = THREE.NoColorSpace;
-                tex.minFilter = THREE.NearestFilter;
-                tex.magFilter = THREE.NearestFilter;
-                tex.needsUpdate = true;
-              }
-            }
-          });
-
           resolve(gltf);
         },
-        undefined,
-        (err) => {
+        (err: unknown) => {
           signal?.removeEventListener('abort', onAbort);
           reject(err);
         }

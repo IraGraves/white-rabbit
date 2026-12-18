@@ -7,11 +7,21 @@ export interface ISchedulable {
 export class RequestScheduler {
   private queue: Map<string, { tile: ISchedulable; priority: number }> = new Map();
   private activeRequests: Set<string> = new Set();
-  public maxActiveRequests: number = 6; // Browser limit for HTTP/1.1 is usually 6 per domain
+  public maxActiveRequests: number = 16;
   public debugMode: boolean = false;
+  private batching: boolean = false;
 
-  constructor(maxRequests: number = 8) {
+  constructor(maxRequests: number = 16) {
     this.maxActiveRequests = maxRequests;
+  }
+
+  public beginBatch() {
+    this.batching = true;
+  }
+
+  public flush() {
+    this.batching = false;
+    this.process();
   }
 
   public setLimit(max: number) {
@@ -27,14 +37,18 @@ export class RequestScheduler {
 
     const item = this.queue.get(tile.id);
     if (item) {
-      // Already queued, update priority
-      item.priority = priority;
+      // Keep the highest priority seen this frame
+      if (priority > item.priority) {
+        item.priority = priority;
+      }
     } else {
       // Add to queue
       this.queue.set(tile.id, { tile, priority });
     }
 
-    this.process();
+    if (!this.batching) {
+      this.process();
+    }
   }
 
   public cancel(tile: ISchedulable) {
@@ -75,12 +89,10 @@ export class RequestScheduler {
         }
 
         // CONCURRENCY CAP for low-priority (Guard Band) tiles
-        // If it's a pre-fetch tile (priority <= 1.0), only allow 2 active at once.
+        // Keep most slots free for high-priority on-screen tiles discovered next frame
         if (item.priority <= 1.0) {
-          // If we already have 2+ things loading, don't start a low-priority one.
-          // This keeps the remaining slots (up to 32) free for high-priority tiles
-          // that might be discovered later in the same frame.
-          if (this.activeRequests.size >= 2) {
+          const guardCap = Math.max(2, Math.floor(this.maxActiveRequests / 4));
+          if (this.activeRequests.size >= guardCap) {
             break;
           }
         }
