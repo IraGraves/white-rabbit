@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { attachMcpClientBridge } from '../../../../src/api/mcpClientBridge';
+import type { S2PlanetId } from '../../../../src/config/tilesetUrls';
 import type { S2Tileset } from '../../../../src/core/tiles/S2Tileset';
 import { TILE_STATE, type S2Tile } from '../../../../src/core/tiles/S2Tile';
 import type { Viewer } from './Viewer';
@@ -61,6 +62,7 @@ export interface S2DebugApi {
   setDebug: (patch: Partial<S2Tileset['debug']>) => void;
   setShading: (patch: Partial<S2Tileset['shading']>) => void;
   setVirtualLanding: (patch: Partial<S2Tileset['virtualLanding']>) => void;
+  loadPlanet: (planetId: S2PlanetId) => void;
   getTileSummary: () => S2TileSummary;
   waitUntilSettled: (
     timeoutMs?: number,
@@ -125,11 +127,14 @@ function nextFrame(): Promise<void> {
 
 export function attachS2DebugApi(
   viewer: Viewer,
-  tileset: S2Tileset,
+  initialTileset: S2Tileset,
   camera: THREE.PerspectiveCamera,
   controls: OrbitControls
 ): S2DebugApi {
+  const getTileset = (): S2Tileset => viewer.getTileset() ?? initialTileset;
+
   const getCameraInfo = (): S2TileSummary['camera'] => {
+    const tileset = getTileset();
     const distFromCenter = camera.position.length();
     const dir = camera.position.clone().normalize();
     const { latDeg, lonDeg } = gltfDirToLatLon(dir);
@@ -155,6 +160,7 @@ export function attachS2DebugApi(
     tiltDeg: number = 0,
     headingDeg: number = 0
   ) => {
+    const tileset = getTileset();
     const dir = latLonToGltfDir(latDeg, lonDeg);
     const localEllipsoidR = dir.clone().multiply(tileset.ellipsoidRadii).length();
     const terrainH = tileset.sampleSurfaceHeightMeters(dir, Math.max(0, altMeters)) ?? 0;
@@ -208,6 +214,7 @@ export function attachS2DebugApi(
   };
 
   const setSunAngles = (azimuthDeg: number, elevationDeg: number) => {
+    const tileset = getTileset();
     const dir = latLonToGltfDir(elevationDeg, azimuthDeg);
     if (viewer.dirLight) {
       viewer.dirLight.position.copy(dir).multiplyScalar(100);
@@ -216,6 +223,7 @@ export function attachS2DebugApi(
   };
 
   const getTileSummary = (): S2TileSummary => {
+    const tileset = getTileset();
     const visibleByZoom: Record<number, number> = {};
     const loadedByZoom: Record<number, number> = {};
     const loadingByZoom: Record<number, number> = {};
@@ -284,6 +292,7 @@ export function attachS2DebugApi(
     let stableFrames = 0;
     while (performance.now() - t0 < timeoutMs) {
       await nextFrame();
+      const tileset = getTileset();
       const s = tileset.scheduler.stats;
       const pending = onScreenOnly
         ? s.onScreenActive + s.onScreenQueued
@@ -336,7 +345,7 @@ export function attachS2DebugApi(
 
   const api: S2DebugApi = {
     viewer,
-    tileset,
+    tileset: initialTileset,
     camera,
     controls,
     getCameraInfo,
@@ -344,9 +353,10 @@ export function attachS2DebugApi(
     setAltitude,
     panDeg,
     setSunAngles,
-    setDebug: (patch) => Object.assign(tileset.debug, patch),
-    setShading: (patch) => Object.assign(tileset.shading, patch),
-    setVirtualLanding: (patch) => Object.assign(tileset.virtualLanding, patch),
+    setDebug: (patch) => Object.assign(getTileset().debug, patch),
+    setShading: (patch) => Object.assign(getTileset().shading, patch),
+    setVirtualLanding: (patch) => Object.assign(getTileset().virtualLanding, patch),
+    loadPlanet: (planetId) => viewer.loadPlanet(planetId),
     getTileSummary,
     waitUntilSettled,
     benchmarkPan,
@@ -386,9 +396,10 @@ export function attachS2DebugApi(
     },
     s2_set_sun: (args) => {
       setSunAngles(Number(args.azimuthDeg) || 45, Number(args.elevationDeg) || 20);
-      return { sunDirection: tileset.sunDirection.toArray() };
+      return { sunDirection: getTileset().sunDirection.toArray() };
     },
     s2_set_options: (args) => {
+      const tileset = getTileset();
       if (args.debug && typeof args.debug === 'object') {
         Object.assign(tileset.debug, args.debug);
       }
@@ -410,6 +421,7 @@ export function attachS2DebugApi(
       };
     },
     s2_inspect_tile: (args) => {
+      const tileset = getTileset();
       const face = Number(args.face);
       const zoom = Number(args.zoom);
       const x = Number(args.x);
@@ -467,8 +479,8 @@ export function attachS2DebugApi(
   const benchParam = params.get('bench');
   const showHud = params.get('hud') === '1' || !!benchParam;
 
-  if (params.get('colorByLevel') === '1') tileset.debug.colorByLevel = true;
-  if (params.get('wireframe') === '1') tileset.debug.wireframe = true;
+  if (params.get('colorByLevel') === '1') initialTileset.debug.colorByLevel = true;
+  if (params.get('wireframe') === '1') initialTileset.debug.wireframe = true;
   if (sunAzParam !== null && sunElParam !== null) {
     setSunAngles(sunAzParam, sunElParam);
   }
@@ -545,8 +557,8 @@ export function attachS2DebugApi(
   };
 
   if (latParam !== null || altParam !== null || benchParam) {
-    const prevOnLoaded = tileset.onLoaded;
-    tileset.onLoaded = (ts) => {
+    const prevOnLoaded = initialTileset.onLoaded;
+    initialTileset.onLoaded = (ts) => {
       prevOnLoaded?.(ts);
       void applyUrlCameraAndBench();
     };

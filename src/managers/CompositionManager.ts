@@ -105,6 +105,21 @@ export class CompositionManager {
    * Main render loop.
    */
   render() {
+    // WebXR Stereoscopic Path: use worldCamera (which Three.js replaces with ArrayCamera for L/R eyes!)
+    if (this.renderer.xr.isPresenting) {
+      this.renderer.clear();
+      this.renderer.render(this.backgroundScene, this.worldCamera);
+
+      this.renderer.clearDepth();
+      this.renderer.render(this.worldScene, this.worldCamera);
+
+      if (this.hasVisibleForegroundRenderables()) {
+        this.renderer.clearDepth();
+        this.renderer.render(this.foregroundScene, this.worldCamera);
+      }
+      return;
+    }
+
     this.updateCameras();
 
     // 1. Clear Screen

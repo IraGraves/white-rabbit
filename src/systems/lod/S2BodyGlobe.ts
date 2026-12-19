@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { config } from '../../config';
 import { getS2TilesetUrl, type S2PlanetId } from '../../config/tilesetUrls';
 import { S2Tileset } from '../../core/tiles/S2Tileset';
+import { warmupS2Shaders } from '../../materials/S2ShaderCache';
+import { getS2AtmospherePreset, S2AtmosphereLayer } from './S2AtmosphereLayer';
 
 export interface S2BodyGlobeOptions {
   planetId: S2PlanetId;
@@ -10,7 +12,7 @@ export interface S2BodyGlobeOptions {
   renderer: THREE.WebGLRenderer;
 }
 
-interface PlanetShadingPreset {
+export interface PlanetShadingPreset {
   defaultMeanRadiusMeters: number;
   roughness: number;
   regolithFactor: number;
@@ -18,6 +20,7 @@ interface PlanetShadingPreset {
   microBumpStrength: number;
   detailStrength: number;
   sunIntensity: number;
+  surfaceMode: 0 | 1 | 2;
 }
 
 const SHADING_PRESETS: Record<S2PlanetId, PlanetShadingPreset> = {
@@ -29,20 +32,208 @@ const SHADING_PRESETS: Record<S2PlanetId, PlanetShadingPreset> = {
     microBumpStrength: 0.34,
     detailStrength: 0.75,
     sunIntensity: 2.2,
+    surfaceMode: 0,
   },
   mars: {
     defaultMeanRadiusMeters: 3389500,
+    roughness: 0.95,
+    regolithFactor: 0.2,
+    reliefStrength: 1.0,
+    microBumpStrength: 0.34,
+    detailStrength: 1.05,
+    sunIntensity: 2.0,
+    surfaceMode: 0,
+  },
+  mercury: {
+    defaultMeanRadiusMeters: 2439700,
+    roughness: 0.96,
+    regolithFactor: 0.34,
+    reliefStrength: 1.0,
+    microBumpStrength: 0.3,
+    detailStrength: 0.72,
+    sunIntensity: 2.2,
+    surfaceMode: 0,
+  },
+  venus: {
+    defaultMeanRadiusMeters: 6051800,
+    roughness: 0.9,
+    regolithFactor: 0.12,
+    reliefStrength: 1.0,
+    microBumpStrength: 0.2,
+    detailStrength: 0.45,
+    sunIntensity: 1.9,
+    surfaceMode: 2,
+  },
+  earth: {
+    defaultMeanRadiusMeters: 6371000,
+    roughness: 0.82,
+    regolithFactor: 0.02,
+    reliefStrength: 1.85,
+    microBumpStrength: 0.34,
+    detailStrength: 0.88,
+    sunIntensity: 2.0,
+    surfaceMode: 1,
+  },
+  ceres: {
+    defaultMeanRadiusMeters: 469700,
+    roughness: 0.94,
+    regolithFactor: 0.26,
+    reliefStrength: 1.0,
+    microBumpStrength: 0.28,
+    detailStrength: 0.7,
+    sunIntensity: 2.1,
+    surfaceMode: 0,
+  },
+  vesta: {
+    defaultMeanRadiusMeters: 262700,
     roughness: 0.92,
+    regolithFactor: 0.24,
+    reliefStrength: 1.0,
+    microBumpStrength: 0.26,
+    detailStrength: 0.68,
+    sunIntensity: 2.1,
+    surfaceMode: 0,
+  },
+  pluto: {
+    defaultMeanRadiusMeters: 1188300,
+    roughness: 0.74,
+    regolithFactor: 0.08,
+    reliefStrength: 1.0,
+    microBumpStrength: 0.24,
+    detailStrength: 0.5,
+    sunIntensity: 2.0,
+    surfaceMode: 0,
+  },
+  charon: {
+    defaultMeanRadiusMeters: 606000,
+    roughness: 0.82,
+    regolithFactor: 0.14,
+    reliefStrength: 1.0,
+    microBumpStrength: 0.26,
+    detailStrength: 0.58,
+    sunIntensity: 2.0,
+    surfaceMode: 0,
+  },
+  phobos: {
+    defaultMeanRadiusMeters: 11267,
+    roughness: 0.96,
+    regolithFactor: 0.32,
+    reliefStrength: 1.0,
+    microBumpStrength: 0.32,
+    detailStrength: 0.68,
+    sunIntensity: 2.1,
+    surfaceMode: 0,
+  },
+  io: {
+    defaultMeanRadiusMeters: 1821600,
+    roughness: 0.88,
+    regolithFactor: 0.1,
+    reliefStrength: 1.0,
+    microBumpStrength: 0.22,
+    detailStrength: 0.42,
+    sunIntensity: 2.0,
+    surfaceMode: 2,
+  },
+  europa: {
+    defaultMeanRadiusMeters: 1560800,
+    roughness: 0.48,
+    regolithFactor: 0.04,
+    reliefStrength: 1.0,
+    microBumpStrength: 0.2,
+    detailStrength: 0.38,
+    sunIntensity: 2.0,
+    surfaceMode: 2,
+  },
+  ganymede: {
+    defaultMeanRadiusMeters: 2634100,
+    roughness: 0.76,
+    regolithFactor: 0.12,
+    reliefStrength: 1.0,
+    microBumpStrength: 0.24,
+    detailStrength: 0.52,
+    sunIntensity: 2.0,
+    surfaceMode: 0,
+  },
+  callisto: {
+    defaultMeanRadiusMeters: 2410300,
+    roughness: 0.86,
+    regolithFactor: 0.22,
+    reliefStrength: 1.0,
+    microBumpStrength: 0.26,
+    detailStrength: 0.62,
+    sunIntensity: 2.1,
+    surfaceMode: 0,
+  },
+  mimas: {
+    defaultMeanRadiusMeters: 198200,
+    roughness: 0.72,
     regolithFactor: 0.16,
     reliefStrength: 1.0,
-    microBumpStrength: 0.12,
-    detailStrength: 0.65,
+    microBumpStrength: 0.28,
+    detailStrength: 0.55,
     sunIntensity: 2.0,
+    surfaceMode: 0,
+  },
+  enceladus: {
+    defaultMeanRadiusMeters: 252100,
+    roughness: 0.44,
+    regolithFactor: 0.04,
+    reliefStrength: 1.0,
+    microBumpStrength: 0.22,
+    detailStrength: 0.4,
+    sunIntensity: 1.9,
+    surfaceMode: 0,
+  },
+  tethys: {
+    defaultMeanRadiusMeters: 531100,
+    roughness: 0.58,
+    regolithFactor: 0.1,
+    reliefStrength: 1.0,
+    microBumpStrength: 0.24,
+    detailStrength: 0.48,
+    sunIntensity: 2.0,
+    surfaceMode: 0,
+  },
+  dione: {
+    defaultMeanRadiusMeters: 561400,
+    roughness: 0.64,
+    regolithFactor: 0.12,
+    reliefStrength: 1.0,
+    microBumpStrength: 0.24,
+    detailStrength: 0.5,
+    sunIntensity: 2.0,
+    surfaceMode: 0,
+  },
+  rhea: {
+    defaultMeanRadiusMeters: 763800,
+    roughness: 0.76,
+    regolithFactor: 0.18,
+    reliefStrength: 1.0,
+    microBumpStrength: 0.26,
+    detailStrength: 0.56,
+    sunIntensity: 2.0,
+    surfaceMode: 0,
+  },
+  iapetus: {
+    defaultMeanRadiusMeters: 734500,
+    roughness: 0.84,
+    regolithFactor: 0.18,
+    reliefStrength: 1.0,
+    microBumpStrength: 0.26,
+    detailStrength: 0.55,
+    sunIntensity: 2.0,
+    surfaceMode: 0,
   },
 };
 
-const ACTIVATE_RADIUS_MULT = 28; // Activate S2 tiles when camera < 28x visual radius (~60px diameter)
-const DEACTIVATE_RADIUS_MULT = 42; // Hysteresis: revert to lightweight sphere above 42x radius
+export function getS2ShadingPreset(planetId: S2PlanetId): PlanetShadingPreset {
+  return SHADING_PRESETS[planetId];
+}
+
+const ACTIVATE_RADIUS_MULT = 48; // Activate S2 tiles when camera < 48x visual radius (~70px on 1440p)
+const DEACTIVATE_RADIUS_MULT = 68; // Hysteresis: revert to lightweight sphere above 68x radius
+const EARTH_ACTIVATE_RADIUS_MULT = 85; // Earth has atmosphere/glint/night-lights: activate S2 Z0 early (~45px) for invisible swap
+const EARTH_DEACTIVATE_RADIUS_MULT = 115;
 
 const registeredGlobes: S2BodyGlobe[] = [];
 const meshToGlobe = new WeakMap<THREE.Object3D, S2BodyGlobe>();
@@ -52,6 +243,13 @@ const tempBodyScale = new THREE.Vector3();
 const tempCamPos = new THREE.Vector3();
 const tempSunPos = new THREE.Vector3();
 const tempSunDir = new THREE.Vector3();
+const tempOccWorldPos = new THREE.Vector3();
+const tempOccScale = new THREE.Vector3();
+const tempOccLocalPos = new THREE.Vector3();
+const tempInvGroupMat = new THREE.Matrix4();
+const tempGroupScale = new THREE.Vector3();
+const tempSunDirLocal = new THREE.Vector3();
+const REAL_SUN_ANG_RADIUS_RAD = 0.004654; // ~0.2666 deg at 1 AU
 const tempInvWorld = new THREE.Matrix4();
 const tempCamLocal = new THREE.Vector3();
 const tempDir = new THREE.Vector3();
@@ -75,8 +273,10 @@ export class S2BodyGlobe {
   private readonly renderer: THREE.WebGLRenderer;
   private readonly preset: PlanetShadingPreset;
   private tileset: S2Tileset | null = null;
+  private atmosphereLayer: S2AtmosphereLayer | null = null;
   private isActive: boolean = false;
   private isRevealed: boolean = false;
+  public atmosphereEnabledOverride: boolean | null = null;
 
   constructor(options: S2BodyGlobeOptions) {
     this.planetId = options.planetId;
@@ -106,17 +306,35 @@ export class S2BodyGlobe {
 
     const baseUrl = getS2TilesetUrl(this.planetId);
     const ts = new S2Tileset(this.group, camera, baseUrl, this.renderer);
+
+    // Ensure S2 shaders are warmed and pinned on this renderer so switching worlds never recompiles
+    let rootObj: THREE.Object3D = this.group;
+    while (rootObj.parent) rootObj = rootObj.parent;
+    const targetScene = (rootObj as THREE.Scene).isScene ? (rootObj as THREE.Scene) : null;
+    void warmupS2Shaders(this.renderer, camera, targetScene, {
+      prioritySurfaceMode: this.preset.surfaceMode,
+      priorityHasAlbedo: this.planetId === 'moon',
+      landingDelayMs: 1200,
+      includeLanding: true,
+    });
     ts.shading.roughness = this.preset.roughness;
     ts.shading.regolithFactor = this.preset.regolithFactor;
     ts.shading.reliefStrength = this.preset.reliefStrength;
     ts.shading.microBumpStrength = this.preset.microBumpStrength;
     ts.shading.detailStrength = this.preset.detailStrength;
+    ts.shading.surfaceMode = this.preset.surfaceMode;
     ts.sunIntensity = this.preset.sunIntensity;
+
+    if (!this.atmosphereLayer && getS2AtmospherePreset(this.planetId)) {
+      this.atmosphereLayer = new S2AtmosphereLayer(this.planetId, ts.ellipsoidRadii);
+      this.group.add(this.atmosphereLayer.group);
+    }
 
     ts.onLoaded = (loadedTs) => {
       if (loadedTs.meanRadius > 1000) {
         this.group.scale.setScalar(this.bodyRadius / loadedTs.meanRadius);
       }
+      this.atmosphereLayer?.setEllipsoidRadii(loadedTs.ellipsoidRadii);
     };
 
     this.tileset = ts;
@@ -131,6 +349,14 @@ export class S2BodyGlobe {
       }
     } else if (mat) {
       mat.visible = visible;
+    }
+    // Hide the coarse low-res proxy cloud mesh on Earth while high-res S2AtmosphereLayer is active
+    // (or whenever the user disabled Earth clouds globally)
+    if (this.atmosphereLayer?.preset.hasClouds || this.planetId === 'earth') {
+      const proxyClouds = this.parentMesh.getObjectByName('EarthProxyClouds');
+      if (proxyClouds) {
+        proxyClouds.visible = visible && config.earthClouds;
+      }
     }
   }
 
@@ -149,6 +375,14 @@ export class S2BodyGlobe {
 
   public getTileset(): S2Tileset | null {
     return this.tileset;
+  }
+
+  public getAtmosphereLayer(): S2AtmosphereLayer | null {
+    return this.atmosphereLayer;
+  }
+
+  public hasAtmosphere(): boolean {
+    return getS2AtmospherePreset(this.planetId) !== null;
   }
 
   /**
@@ -202,13 +436,18 @@ export class S2BodyGlobe {
     const camDist = tempCamPos.distanceTo(tempBodyPos);
     const distInRadii = camDist / Math.max(visualRadius, 1e-12);
 
+    const activateMult =
+      this.planetId === 'earth' ? EARTH_ACTIVATE_RADIUS_MULT : ACTIVATE_RADIUS_MULT;
+    const deactivateMult =
+      this.planetId === 'earth' ? EARTH_DEACTIVATE_RADIUS_MULT : DEACTIVATE_RADIUS_MULT;
+
     if (!this.isActive) {
-      if (distInRadii > ACTIVATE_RADIUS_MULT) {
+      if (distInRadii > activateMult) {
         return;
       }
       this.isActive = true;
       this.isRevealed = false;
-    } else if (distInRadii > DEACTIVATE_RADIUS_MULT) {
+    } else if (distInRadii > deactivateMult) {
       this.deactivate();
       return;
     }
@@ -227,7 +466,62 @@ export class S2BodyGlobe {
       ts.ambientIntensity = Math.min(0.35, Math.max(0.004, ambientLight.intensity * 0.016));
     }
 
+    // Update analytical eclipse occluder (Moon -> Earth solar eclipse, Earth -> Moon lunar eclipse)
+    this.updateEclipseShadow(ts, sunWorldPos);
+
+    // Sync Earth's 12-month NASA seasonal phase & cloud drift directly from simulation calendar date
+    let simCloudDriftCycles = 0.0;
+    if (this.planetId === 'earth') {
+      const year = config.date.getUTCFullYear();
+      const yearStart = Date.UTC(year, 0, 1);
+      const yearEnd = Date.UTC(year + 1, 0, 1);
+      const yearFrac = (config.date.getTime() - yearStart) / Math.max(yearEnd - yearStart, 1);
+      // Offset by -0.5 months so mid-January = 0.0 (world.200401) and mid-July = 6.0 (world.200407 base)
+      ts.seasonMonth = (((yearFrac * 12.0 - 0.5) % 12.0) + 12.0) % 12.0;
+
+      // Couple cloud drift & surface cloud shadows identically to simulation time
+      // (240 simulated hours = 10 sim days per revolution, matching EarthProxyClouds in planets.ts)
+      const j2000Ms = Date.UTC(2000, 0, 1, 12, 0, 0);
+      const hoursSinceJ2000 = (config.date.getTime() - j2000Ms) / 3600000;
+      simCloudDriftCycles = -hoursSinceJ2000 / 240.0;
+      ts.cloudDriftCycles = ((simCloudDriftCycles % 1.0) + 1.0) % 1.0;
+      ts.useLiveClouds = config.earthLiveClouds;
+      ts.seasonsEnabled = config.earthSeasons;
+      ts.nightLightsIntensity = config.earthNightLights ? 1.0 : 0.0;
+      if (this.atmosphereLayer) {
+        this.atmosphereLayer.cloudsEnabled = config.earthClouds;
+        this.atmosphereLayer.atmosphereEnabled = config.earthAtmosphere;
+      }
+      ts.cloudShadowStrength =
+        this.atmosphereLayer && config.earthClouds && config.earthCloudShadows
+          ? this.atmosphereLayer.cloudOpacity
+          : 0.0;
+    } else if (this.atmosphereLayer && this.atmosphereEnabledOverride !== null) {
+      this.atmosphereLayer.atmosphereEnabled = this.atmosphereEnabledOverride;
+    }
+
     ts.update();
+    if (this.atmosphereLayer && this.isRevealed) {
+      if (this.planetId === 'earth' && ts.earthCloudMap) {
+        this.atmosphereLayer.setCloudTexture(ts.earthCloudMap, true);
+      }
+      if (this.planetId === 'earth') {
+        this.atmosphereLayer.setLiveCloudTexture(ts.earthLiveCloudMap, ts.useLiveClouds);
+      }
+      this.atmosphereLayer.setEclipseOccluder(
+        ts.eclipseOccluder,
+        ts.eclipseParams.x,
+        ts.eclipseParams.z
+      );
+      this.atmosphereLayer.update(
+        camera,
+        ts.sunDirection,
+        ts.sunIntensity,
+        ts.ambientIntensity,
+        ts.elapsedTime,
+        simCloudDriftCycles
+      );
+    }
 
     // Wait for visible Level-0 root coverage before hiding the proxy sphere (zero flash!)
     if (!this.isRevealed && ts.hasInitialCoverage()) {
@@ -238,6 +532,68 @@ export class S2BodyGlobe {
       this.group.visible = true;
       this.setProxyVisible(false);
     }
+  }
+
+  /**
+   * Computes real-time analytical eclipse umbra/penumbra parameters in this globe's local meter frame.
+   * Supports Moon -> Earth solar eclipses (total & annular) and Earth -> Moon lunar eclipses (Blood Moon),
+   * scaling cleanly at both 1:1 physical scale and enlarged overview `planetScale`.
+   */
+  private updateEclipseShadow(ts: S2Tileset, _sunWorldPos: THREE.Vector3): void {
+    if (config.eclipseShadowMode === 'off') {
+      ts.eclipseOccluder.set(0, 0, 0, 0);
+      ts.eclipseParams.z = 0.0;
+      return;
+    }
+
+    const occluderId: S2PlanetId | null =
+      this.planetId === 'earth' ? 'moon' : this.planetId === 'moon' ? 'earth' : null;
+    if (!occluderId) {
+      ts.eclipseOccluder.set(0, 0, 0, 0);
+      return;
+    }
+
+    const occGlobe = registeredGlobes.find((g) => g.planetId === occluderId);
+    if (!occGlobe) {
+      ts.eclipseOccluder.set(0, 0, 0, 0);
+      return;
+    }
+
+    this.group.updateWorldMatrix(true, false);
+    occGlobe.parentMesh.updateWorldMatrix(true, false);
+
+    tempOccWorldPos.setFromMatrixPosition(occGlobe.parentMesh.matrixWorld);
+    tempOccScale.setFromMatrixScale(occGlobe.parentMesh.matrixWorld);
+    const occVisualRadius = occGlobe.bodyRadius * Math.max(tempOccScale.x, 1e-12);
+
+    tempInvGroupMat.copy(this.group.matrixWorld).invert();
+    tempGroupScale.setFromMatrixScale(this.group.matrixWorld);
+    const groupScale = Math.max(tempGroupScale.x, 1e-12);
+
+    // Occluder center & radius in this globe's local physical meter coordinate system
+    tempOccLocalPos.copy(tempOccWorldPos).applyMatrix4(tempInvGroupMat);
+    const occRadiusLocal = occVisualRadius / groupScale;
+    tempSunDirLocal.copy(ts.sunDirection).transformDirection(tempInvGroupMat).normalize();
+
+    const distLocal = tempOccLocalPos.length();
+    const occAng = distLocal > 1e-3 ? occRadiusLocal / distLocal : 0.0;
+
+    // At 1:1 scale, occAng ~0.0046 rad (Moon on Earth) -> uses exact real solar angular radius (0.004654 rad),
+    // preserving the true physical distinction between Total and Annular eclipses!
+    // At enlarged overview `planetScale`, scales the penumbra smoothly with visual occluder angle so
+    // the shadow cone always stays natural and soft behind the enlarged Moon/Earth sphere.
+    const isLunarEclipse = this.planetId === 'moon';
+    const sunAngRad = isLunarEclipse
+      ? Math.min(Math.max(REAL_SUN_ANG_RADIUS_RAD, occAng * 0.28), 0.12)
+      : Math.min(Math.max(REAL_SUN_ANG_RADIUS_RAD, occAng * 0.72), 0.12);
+
+    ts.eclipseOccluder.set(tempOccLocalPos.x, tempOccLocalPos.y, tempOccLocalPos.z, occRadiusLocal);
+    ts.eclipseSunDirLocal.copy(tempSunDirLocal);
+    ts.eclipseParams.set(
+      sunAngRad,
+      isLunarEclipse ? 1.0 : 0.0,
+      config.eclipseShadowMode === 'highlight' ? 1.0 : 0.0
+    );
   }
 
   public getStatus(): {
@@ -262,6 +618,8 @@ export class S2BodyGlobe {
 
   public dispose(): void {
     this.deactivate();
+    this.atmosphereLayer?.dispose();
+    this.atmosphereLayer = null;
     this.tileset?.dispose();
     this.tileset = null;
     if (this.group.parent) {

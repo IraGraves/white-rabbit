@@ -12,7 +12,15 @@ import { DSO_SHELL_RADIUS } from '../../core/deepSky';
 import { getActiveStarCloseup } from '../../core/starCloseup';
 import { CONSTELLATION_NAMES } from '../../data/constellationNames';
 import { sunData } from '../../data/sun';
-import { exitFocusMode, focusOnObject, isFocusModeActive } from '../../features/focusMode';
+import {
+  exitFocusMode,
+  FOCUS_CHANGE_EVENT,
+  focusOnObject,
+  isFocusModeActive,
+  isStationaryFocusActive,
+  toggleStationaryFocus,
+} from '../../features/focusMode';
+import { getS2GlobeForMesh } from '../../systems/lod/S2BodyGlobe';
 import { calculatePlanetLiveData, calculateSunLiveData } from '../../systems/tooltips/calculations';
 import type {
   CelestialBodyData,
@@ -32,6 +40,7 @@ import {
   getLocalTextureUrl,
   getSpectralColor,
 } from './finderMedia';
+import { DISPLAY_SYNC_EVENT, emitDisplaySyncEvent, updateEarthDisplay } from './visual';
 
 type FinderCategory = 'all' | 'planets' | 'moons' | 'stars' | 'dso';
 type FinderKind = 'sun' | 'planet' | 'dwarf' | 'moon' | 'star' | 'dso';
@@ -60,6 +69,18 @@ interface FinderEntry {
   spectralType?: string;
   dsoType?: string;
   scoreBoost?: number;
+  planetWrapper?: PlanetWrapper;
+  moonData?: MoonData;
+}
+
+interface BodyToggleSpec {
+  id: string;
+  icon: string;
+  label: string;
+  title?: string;
+  isActive: () => boolean;
+  isDimmed?: () => boolean;
+  toggle: () => void;
 }
 
 function escapeHtml(str: string): string {
@@ -329,6 +350,7 @@ export function setupFindControlsCustom(
       fallbackSummary: `${p.data.name} is a ${badge.toLowerCase()} in our Solar System with a radius of ${formatDecimal(p.data.radius * 6371)} km.`,
       object: { mesh: p.mesh, data: p.data, type: 'planet' },
       getFacts: () => formatPlanetFacts(p.data),
+      planetWrapper: p,
     };
   }
 
@@ -344,6 +366,7 @@ export function setupFindControlsCustom(
       fallbackSummary: `${m.data.name} is a natural satellite orbiting ${parentName} with an orbital period of ${m.data.period.toFixed(2)} days.`,
       object: { mesh: m.mesh, data: m.data, type: 'moon' },
       getFacts: () => formatMoonFacts(m.data, parentName),
+      moonData: m.data,
     };
   }
 
@@ -457,18 +480,18 @@ export function setupFindControlsCustom(
       });
     }
 
-    // 3. Moons
+    // 3. Moons (search ALL moons including major/small moons even if currently hidden; Go To auto-reveals them!)
     if (category === 'all' || category === 'moons') {
       planets.forEach((p) => {
         if (!p.moons) return;
         p.moons.forEach((m) => {
-          if (!m.mesh.visible) return;
           const sc = Math.max(
             scoreText(m.data.name),
             query ? scoreText(p.data.name) * 0.5 : 0
           );
           if (sc > 0) {
-            matches.push({ entry: buildMoonEntry(m, p.data.name), rank: sc + 10 });
+            const catBoost = m.data.category === 'largest' ? 14 : m.data.category === 'major' ? 10 : 6;
+            matches.push({ entry: buildMoonEntry(m, p.data.name), rank: sc + catBoost });
           }
         });
       });
@@ -599,6 +622,7 @@ export function setupFindControlsCustom(
   function renderResultsList(): void {
     const query = searchInput.value.trim();
     const shouldShowHighlights = !selectedEntry && query.length === 0 && activeCategory === 'all';
+    root.classList.toggle('has-detail', Boolean(selectedEntry));
 
     highlightsEl.style.display = shouldShowHighlights ? 'block' : 'none';
     if (shouldShowHighlights) {
@@ -682,8 +706,25 @@ export function setupFindControlsCustom(
       </div>`;
   }
 
+  function ensureEntryVisible(entry: FinderEntry): void {
+    const mesh = entry.object?.mesh;
+    if (!mesh) return;
+    if (entry.kind === 'moon') {
+      mesh.visible = true;
+      if (mesh.parent) mesh.parent.visible = true;
+      const cat = (entry.object.data as { category?: string })?.category;
+      if (cat === 'major') config.showMajorMoons = true;
+      else if (cat === 'small') config.showSmallMoons = true;
+      else config.showLargestMoons = true;
+    } else if (entry.kind === 'dwarf') {
+      mesh.visible = true;
+      config.showDwarfPlanets = true;
+    }
+  }
+
   function performLookAt(entry: FinderEntry): void {
     if (!camera || !controls) return;
+    ensureEntryVisible(entry);
     if (isFocusModeActive()) {
       exitFocusMode(controls);
     }
@@ -727,6 +768,7 @@ export function setupFindControlsCustom(
 
   function performGoTo(entry: FinderEntry): void {
     if (!camera || !controls) return;
+    ensureEntryVisible(entry);
     if (entry.kind === 'star' && entry.starData) {
       const closeup = getActiveStarCloseup();
       if (closeup) {
@@ -738,8 +780,256 @@ export function setupFindControlsCustom(
     focusOnObject(entry.object as FocusableObject, camera, controls);
   }
 
+  let activeToggleSync: (() => void) | null = null;
+  window.addEventListener(DISPLAY_SYNC_EVENT, () => {
+    activeToggleSync?.();
+  });
+  window.addEventListener(FOCUS_CHANGE_EVENT, () => {
+    activeToggleSync?.();
+  });
+
+  function buildBodyToggles(entry: FinderEntry): BodyToggleSpec[] {
+    const toggles: BodyToggleSpec[] = [];
+    const mesh = entry.object?.mesh;
+
+    // 1. Earth-specific photorealistic layers (synced with Visual Tools -> Earth tab)
+    if (entry.kind === 'planet' && entry.name === 'Earth') {
+      toggles.push(
+        {
+          id: 'earth-clouds',
+          icon: '☁️',
+          label: 'Clouds',
+          title: 'Toggle Earth 8K 3D cloud deck & proxy clouds',
+          isActive: () => config.earthClouds,
+          toggle: () => {
+            config.earthClouds = !config.earthClouds;
+            updateEarthDisplay(planets);
+            emitDisplaySyncEvent();
+          },
+        },
+        {
+          id: 'earth-cloud-shadows',
+          icon: '🌤️',
+          label: 'Cloud Shadows',
+          title: 'Toggle parallax cloud shadows cast onto Earth surface & oceans',
+          isActive: () => config.earthClouds && config.earthCloudShadows,
+          isDimmed: () => !config.earthClouds,
+          toggle: () => {
+            if (!config.earthClouds) {
+              config.earthClouds = true;
+              config.earthCloudShadows = true;
+            } else {
+              config.earthCloudShadows = !config.earthCloudShadows;
+            }
+            updateEarthDisplay(planets);
+            emitDisplaySyncEvent();
+          },
+        },
+        {
+          id: 'earth-live-clouds',
+          icon: '🛰️',
+          label: 'Live Weather',
+          title: 'Use live global satellite weather clouds mirrored on tiles.whiterabbit.vision (updated every 3h)',
+          isActive: () => config.earthClouds && config.earthLiveClouds,
+          isDimmed: () => !config.earthClouds,
+          toggle: () => {
+            const next = !config.earthLiveClouds;
+            config.earthLiveClouds = next;
+            if (next && !config.earthClouds) {
+              config.earthClouds = true;
+            }
+            updateEarthDisplay(planets);
+            emitDisplaySyncEvent();
+          },
+        },
+        {
+          id: 'earth-seasons',
+          icon: '🍂',
+          label: 'Seasons',
+          title: 'Toggle 12-month NASA seasonal snow & vegetation cycle',
+          isActive: () => config.earthSeasons,
+          toggle: () => {
+            config.earthSeasons = !config.earthSeasons;
+            updateEarthDisplay(planets);
+            emitDisplaySyncEvent();
+          },
+        },
+        {
+          id: 'earth-night-lights',
+          icon: '✨',
+          label: 'Night Lights',
+          title: 'Toggle 500m NASA Black Marble city lights on Earth night side',
+          isActive: () => config.earthNightLights,
+          toggle: () => {
+            config.earthNightLights = !config.earthNightLights;
+            updateEarthDisplay(planets);
+            emitDisplaySyncEvent();
+          },
+        },
+        {
+          id: 'earth-atmosphere',
+          icon: '🔵',
+          label: 'Atmosphere',
+          title: 'Toggle Earth Rayleigh blue horizon halo & atmospheric scattering',
+          isActive: () => config.earthAtmosphere,
+          toggle: () => {
+            config.earthAtmosphere = !config.earthAtmosphere;
+            updateEarthDisplay(planets);
+            emitDisplaySyncEvent();
+          },
+        }
+      );
+    } else if (mesh && (entry.kind === 'planet' || entry.kind === 'dwarf' || entry.kind === 'moon')) {
+      // S2 atmosphere toggle for Mars & Venus
+      const s2Globe = getS2GlobeForMesh(mesh);
+      if (s2Globe?.hasAtmosphere()) {
+        toggles.push({
+          id: 's2-atmosphere',
+          icon: '🌫️',
+          label: 'Atmosphere',
+          title: `Toggle ${entry.name} atmospheric halo`,
+          isActive: () =>
+            s2Globe.atmosphereEnabledOverride !== null
+              ? s2Globe.atmosphereEnabledOverride
+              : (s2Globe.getAtmosphereLayer()?.atmosphereEnabled ?? true),
+          toggle: () => {
+            const current =
+              s2Globe.atmosphereEnabledOverride !== null
+                ? s2Globe.atmosphereEnabledOverride
+                : (s2Globe.getAtmosphereLayer()?.atmosphereEnabled ?? true);
+            const next = !current;
+            s2Globe.atmosphereEnabledOverride = next;
+            const layer = s2Globe.getAtmosphereLayer();
+            if (layer) layer.atmosphereEnabled = next;
+          },
+        });
+      }
+    }
+
+    // 2. Sun magnetic field & solar wind toggles
+    if (entry.kind === 'sun') {
+      const parentGroup = sun.parent;
+      const sunFieldBasic = parentGroup?.getObjectByName('SunMagneticFieldBasic');
+      if (sunFieldBasic) {
+        toggles.push({
+          id: 'sun-mag-basic',
+          icon: '🔆',
+          label: 'Magnetic Field',
+          title: 'Toggle solar coronal magnetic dipole field',
+          isActive: () => sunFieldBasic.visible,
+          toggle: () => {
+            const next = !sunFieldBasic.visible;
+            sunFieldBasic.visible = next;
+            config.showSunMagneticFieldBasic = next;
+          },
+        });
+      }
+      const solarWind = parentGroup?.getObjectByName('MagneticField');
+      if (solarWind) {
+        toggles.push({
+          id: 'sun-solar-wind',
+          icon: '🌬️',
+          label: 'Solar Wind',
+          title: 'Toggle heliospheric Parker spiral magnetic field',
+          isActive: () => solarWind.visible,
+          toggle: () => {
+            const next = !solarWind.visible;
+            solarWind.visible = next;
+            config.showSunMagneticField = next;
+          },
+        });
+      }
+      const sunAxis = (sun as unknown as { axisLine?: THREE.Object3D }).axisLine;
+      if (sunAxis) {
+        toggles.push({
+          id: 'sun-axis',
+          icon: '🧭',
+          label: 'Axis',
+          title: 'Toggle Sun rotational axis',
+          isActive: () => sunAxis.visible,
+          toggle: () => {
+            sunAxis.visible = !sunAxis.visible;
+          },
+        });
+      }
+    }
+
+    // 3. Per-body Magnetic Field, Rings, Orbit & Axis for Planets, Dwarf Planets & Moons
+    if (mesh && (entry.kind === 'planet' || entry.kind === 'dwarf' || entry.kind === 'moon')) {
+      const magField = mesh.getObjectByName('MagneticField');
+      if (magField) {
+        toggles.push({
+          id: 'body-magnetic-field',
+          icon: '🧲',
+          label: 'Magnetic Field',
+          title: `Toggle ${entry.name} magnetosphere`,
+          isActive: () => magField.visible,
+          toggle: () => {
+            magField.visible = !magField.visible;
+          },
+        });
+      }
+
+      const ringMesh = mesh.getObjectByName('PlanetaryRing');
+      if (ringMesh) {
+        toggles.push({
+          id: 'body-rings',
+          icon: '🪐',
+          label: 'Rings',
+          title: `Toggle ${entry.name} ring system`,
+          isActive: () => ringMesh.visible,
+          toggle: () => {
+            ringMesh.visible = !ringMesh.visible;
+          },
+        });
+      }
+
+      const orbitObj = entry.planetWrapper?.orbitLine ?? entry.moonData?.orbitLine ?? null;
+      if (orbitObj) {
+        const planetData = entry.planetWrapper?.data;
+        const isOrbitShown = (): boolean => {
+          if (planetData && planetData.orbitVisibleOverride !== undefined) {
+            return planetData.orbitVisibleOverride;
+          }
+          return orbitObj.visible;
+        };
+        toggles.push({
+          id: 'body-orbit',
+          icon: '⭕',
+          label: 'Orbit',
+          title: `Toggle ${entry.name} orbital path`,
+          isActive: isOrbitShown,
+          toggle: () => {
+            const next = !isOrbitShown();
+            if (planetData) {
+              planetData.orbitVisibleOverride = next;
+            }
+            orbitObj.visible = next;
+          },
+        });
+      }
+
+      const axisObj = entry.planetWrapper?.data.axisLine ?? entry.moonData?.axisLine ?? null;
+      if (axisObj) {
+        toggles.push({
+          id: 'body-axis',
+          icon: '🧭',
+          label: 'Axis',
+          title: `Toggle ${entry.name} rotational axis`,
+          isActive: () => axisObj.visible,
+          toggle: () => {
+            axisObj.visible = !axisObj.visible;
+          },
+        });
+      }
+    }
+
+    return toggles;
+  }
+
   function selectEntry(entry: FinderEntry): void {
     selectedEntry = entry;
+    root.classList.add('has-detail');
     entry.object.onSelect?.();
     searchInput.value = entry.name;
     clearBtn.style.display = 'flex';
@@ -758,6 +1048,30 @@ export function setupFindControlsCustom(
       )
       .join('');
 
+    const bodyToggles = buildBodyToggles(entry);
+    const togglesSectionHtml =
+      bodyToggles.length > 0
+        ? `
+      <div class="finder-toggles-section">
+        <div class="finder-section-label">Display Layers</div>
+        <div class="finder-toggles-row"></div>
+      </div>`
+        : '';
+
+    const supportsStationary =
+      entry.kind === 'planet' ||
+      entry.kind === 'dwarf' ||
+      entry.kind === 'moon' ||
+      entry.kind === 'sun';
+    const stationaryLabel = entry.name === 'Earth' ? '🛰️ Geostationary' : '🛰️ Stationary';
+    const stationaryTitle =
+      entry.name === 'Earth'
+        ? "Lock camera to Earth's rotation (hover stationary above one location)"
+        : `Lock camera to ${entry.name}'s rotation (surface-stationary orbit)`;
+    const stationaryBtnHtml = supportsStationary
+      ? `<button type="button" id="btn-stationary" class="finder-btn finder-btn-stationary" title="${escapeHtml(stationaryTitle)}">${stationaryLabel}</button>`
+      : '';
+
     detailEl.innerHTML = `
       <div class="finder-detail-topbar">
         <button type="button" class="finder-back-btn">← Browse</button>
@@ -775,11 +1089,66 @@ export function setupFindControlsCustom(
           <div class="finder-actions">
             <button type="button" id="btn-look-at" class="finder-btn">👁 Look At</button>
             <button type="button" id="btn-go-to" class="finder-btn finder-btn-primary">🚀 Go To</button>
+            ${stationaryBtnHtml}
           </div>
         </div>
       </div>
+      ${togglesSectionHtml}
       <div class="finder-stats-grid">${factsHtml}</div>
     `;
+
+    const stationaryBtn = detailEl.querySelector('#btn-stationary') as HTMLButtonElement | null;
+    const syncStationaryBtn = () => {
+      if (!stationaryBtn) return;
+      const active = isStationaryFocusActive(entry.object.mesh);
+      stationaryBtn.classList.toggle('active', active);
+    };
+    if (stationaryBtn) {
+      stationaryBtn.onclick = () => {
+        if (!camera || !controls) return;
+        ensureEntryVisible(entry);
+        toggleStationaryFocus(entry.object as FocusableObject, camera, controls);
+        syncStationaryBtn();
+      };
+      syncStationaryBtn();
+    }
+
+    const togglesRow = detailEl.querySelector('.finder-toggles-row') as HTMLDivElement | null;
+    const syncBodyUiParts: Array<() => void> = [];
+    if (stationaryBtn) syncBodyUiParts.push(syncStationaryBtn);
+    if (togglesRow && bodyToggles.length > 0) {
+      const btnEntries: Array<{ btn: HTMLButtonElement; spec: BodyToggleSpec }> = [];
+      for (const spec of bodyToggles) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'finder-toggle-pill';
+        btn.dataset.toggleId = spec.id;
+        if (spec.title) btn.title = spec.title;
+        btn.innerHTML = `<span class="finder-toggle-icon">${spec.icon}</span><span>${escapeHtml(spec.label)}</span>`;
+        btn.onclick = () => {
+          spec.toggle();
+          syncToggles();
+        };
+        togglesRow.appendChild(btn);
+        btnEntries.push({ btn, spec });
+      }
+      const syncToggles = () => {
+        for (const { btn, spec } of btnEntries) {
+          btn.classList.toggle('active', spec.isActive());
+          btn.classList.toggle('dimmed', Boolean(spec.isDimmed?.()));
+        }
+      };
+      syncToggles();
+      syncBodyUiParts.push(syncToggles);
+    }
+    activeToggleSync =
+      syncBodyUiParts.length > 0
+        ? () => {
+            if (document.body.contains(detailEl)) {
+              syncBodyUiParts.forEach((fn) => fn());
+            }
+          }
+        : null;
 
     const backBtn = detailEl.querySelector('.finder-back-btn') as HTMLButtonElement;
     const lookBtn = detailEl.querySelector('#btn-look-at') as HTMLButtonElement;

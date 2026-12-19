@@ -81,6 +81,7 @@ export interface CelestialBodyData {
   visible?: boolean;
   cloudMesh?: THREE.Mesh;
   axisLine?: THREE.Line | Line2;
+  orbitVisibleOverride?: boolean;
   [key: string]: unknown;
 }
 
@@ -326,6 +327,13 @@ export interface Config {
   showSmallMoons: boolean;
   showDwarfPlanets: boolean;
   enableS2Terrain: boolean;
+  earthClouds: boolean;
+  earthCloudShadows: boolean;
+  earthLiveClouds: boolean;
+  earthSeasons: boolean;
+  earthNightLights: boolean;
+  earthAtmosphere: boolean;
+  eclipseShadowMode: 'realistic' | 'highlight' | 'off';
   showFPS: boolean;
   showMissions: MissionVisibility;
   date: Date;
@@ -353,6 +361,7 @@ export interface OriginAwareControls {
   getVirtualPosition?: () => THREE.Vector3;
   setVirtualPosition?: (position: THREE.Vector3) => void;
   offsetVirtualCamera?: (delta: THREE.Vector3) => void;
+  rotateVirtualCameraAroundTarget?: (deltaQuat: THREE.Quaternion, pivot?: THREE.Vector3) => void;
   localToWorld?: (vector: THREE.Vector3) => THREE.Vector3;
   resetMomentum?: () => void;
   scaleFactor?: number; // ArcballControls zoom sensitivity (default ~1.1)

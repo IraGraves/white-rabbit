@@ -7,6 +7,8 @@
  */
 
 import type * as THREE from 'three';
+import { config } from '../../config';
+import { DISPLAY_SYNC_EVENT, emitDisplaySyncEvent } from './visual';
 import {
   events,
   formatEventName,
@@ -168,6 +170,7 @@ export function setupEventsControlsCustom(
           <div class="finder-hero-desc">${escapeHtml(ev.highlight)}</div>
           <div class="finder-actions">
             <button type="button" id="btn-go-to-event" class="finder-btn finder-btn-primary">🌒 Jump to Eclipse</button>
+            <button type="button" id="btn-toggle-shadow" class="finder-btn" title="Toggle Moon eclipse shadow: Realistic → Highlight (umbra/penumbra rings) → Off"></button>
           </div>
         </div>
       </div>
@@ -201,6 +204,34 @@ export function setupEventsControlsCustom(
 
     const backBtn = detailEl.querySelector('.finder-back-btn') as HTMLButtonElement;
     const goToBtn = detailEl.querySelector('#btn-go-to-event') as HTMLButtonElement;
+    const shadowBtn = detailEl.querySelector('#btn-toggle-shadow') as HTMLButtonElement;
+
+    const syncShadowBtn = (): void => {
+      const mode = config.eclipseShadowMode;
+      if (mode === 'highlight') {
+        shadowBtn.textContent = '🎯 Shadow: Highlight';
+        shadowBtn.classList.add('active');
+      } else if (mode === 'off') {
+        shadowBtn.textContent = '☀️ Shadow: Off';
+        shadowBtn.classList.remove('active');
+      } else {
+        shadowBtn.textContent = '🌑 Shadow: Realistic';
+        shadowBtn.classList.remove('active');
+      }
+    };
+    syncShadowBtn();
+
+    shadowBtn.onclick = () => {
+      const order: Array<'realistic' | 'highlight' | 'off'> = ['realistic', 'highlight', 'off'];
+      const next = order[(order.indexOf(config.eclipseShadowMode) + 1) % order.length];
+      config.eclipseShadowMode = next;
+      syncShadowBtn();
+      emitDisplaySyncEvent();
+    };
+    const onSync = () => {
+      if (document.body.contains(shadowBtn)) syncShadowBtn();
+    };
+    window.addEventListener(DISPLAY_SYNC_EVENT, onSync);
 
     backBtn.onclick = () => {
       selectedEvent = null;

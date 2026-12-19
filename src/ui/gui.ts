@@ -36,6 +36,7 @@ import { TabbedWindow } from './modules/TabbedWindow';
 import { setupTimeFolder } from './modules/time';
 import {
   setupAsterismsControlsCustom,
+  setupEarthControlsCustom,
   setupGuidesControlsCustom,
   setupMagneticFieldsControlsCustom,
   setupObjectsControlsCustom,
@@ -148,7 +149,7 @@ export function setupGUI(
     width: '320px',
     height: 'auto',
     snap: { x: 'right', y: 'top' },
-    tabOrder: ['objects', 'orbits', 'magnetic', 'guides', 'stars', 'asterisms', 'system'],
+    tabOrder: ['objects', 'earth', 'orbits', 'magnetic', 'guides', 'stars', 'asterisms', 'system'],
   });
 
   // Helper to create a tab with an embedded lil-gui
@@ -186,6 +187,10 @@ export function setupGUI(
 
   createCustomTab('objects', 'Bodies', '🪐', (container: HTMLElement) =>
     setupObjectsControlsCustom(container, planets, sun)
+  );
+
+  createCustomTab('earth', 'Earth', '🌍', (container: HTMLElement) =>
+    setupEarthControlsCustom(container, planets)
   );
 
   createCustomTab('orbits', 'Orbits', '💫', (container: HTMLElement) =>
@@ -260,6 +265,10 @@ export function setupGUI(
   ) => {
     const container = document.createElement('div');
     container.style.width = '100%';
+    container.style.height = '100%';
+    container.style.display = 'flex';
+    container.style.flexDirection = 'column';
+    container.style.minHeight = '0';
     setupFn(container);
     explorerWindow.addTab(id, title, container, icon);
   };
@@ -324,6 +333,10 @@ export function setupGUI(
   };
 
   menuDock.addItem('home', '🏠', 'Reset View (Home)', resetHomeView);
+
+  menuDock.addItem('vr', '🥽', 'VR Mode (Pico 4 / WebXR)', () => {
+    window.dispatchEvent(new CustomEvent('toggle-vr-mode'));
+  });
 
   window.addEventListener('keydown', (e: KeyboardEvent) => {
     if (e.key !== 'Home') return;

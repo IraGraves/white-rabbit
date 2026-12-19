@@ -71,6 +71,13 @@ export const config: Config = {
   showSmallMoons: false,
   showDwarfPlanets: false,
   enableS2Terrain: true,
+  earthClouds: true,
+  earthCloudShadows: true,
+  earthLiveClouds: false,
+  earthSeasons: true,
+  earthNightLights: true,
+  earthAtmosphere: true,
+  eclipseShadowMode: 'realistic' as 'realistic' | 'highlight' | 'off',
   showFPS: false,
   showMissions: {
     voyager1: false,

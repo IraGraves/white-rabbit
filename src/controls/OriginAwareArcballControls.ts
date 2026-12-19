@@ -359,6 +359,43 @@ export class OriginAwareArcballControls extends ArcballControls {
   }
 
   /**
+   * Co-rotates the virtual camera (position, orientation, and up-vector) around a world-space pivot
+   * by `deltaQuat`. Used for Geostationary / Surface-Stationary Focus Mode so the camera hovers
+   * fixed above one latitude/longitude on a rotating body while allowing smooth free drag & zoom.
+   */
+  rotateVirtualCameraAroundTarget(deltaQuat: THREE.Quaternion, pivot?: THREE.Vector3): void {
+    const center = pivot ?? this.target;
+    const cam = this.originAwareEnabled ? this._virtualCamera : this._realCamera;
+
+    // 1. Rotate camera position around the planet's center
+    const offset = cam.position.clone().sub(center).applyQuaternion(deltaQuat);
+    cam.position.copy(center).add(offset);
+
+    // 2. If orbit target is slightly offset from the pivot, rotate target consistently too
+    if (pivot) {
+      const targetOffset = this.target.clone().sub(center).applyQuaternion(deltaQuat);
+      this.target.copy(center).add(targetOffset);
+    }
+
+    // 3. Rotate camera orientation & up-vector seamlessly (preserves exact horizon tilt without roll snap)
+    cam.quaternion.premultiply(deltaQuat).normalize();
+    cam.up.applyQuaternion(deltaQuat).normalize();
+    cam.updateMatrix();
+
+    // 4. Keep ArcballControls internal state synced so subsequent drag/zoom never snaps back
+    if (this._cameraMatrixState) {
+      this._cameraMatrixState.copy(cam.matrix);
+    }
+    if (this._gizmoMatrixState && this._gizmos) {
+      this._gizmos.position.copy(this.target);
+      this._gizmos.updateMatrix();
+      this._gizmoMatrixState.copy(this._gizmos.matrix);
+    }
+
+    this._syncState();
+  }
+
+  /**
    * Manually resets momentum and animation state.
    * Useful when externally setting camera position to prevent "jumps" or residual velocity.
    */

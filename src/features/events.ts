@@ -1,4 +1,4 @@
-import type * as THREE from 'three';
+import * as THREE from 'three';
 import { config } from '../config';
 import type { OriginAwareControls, PlanetWrapper } from '../types';
 import { Logger } from '../utils/logger';
@@ -183,8 +183,36 @@ export function navigateToEvent(
       return;
     }
 
-    // Use existing focus mode to center on Earth at 0.75 screen coverage for eclipse shadow viewing
-    focusOnObject({ ...earth, type: 'planet' }, camera, controls, 0.75);
+    // Position camera on the sunlit eclipse side of Earth: during a solar eclipse, Earth -> Moon
+    // points directly along the Sun-Earth eclipse axis in every coordinate system & Floating Origin!
+    earth.mesh.updateWorldMatrix(true, false);
+    const earthPos = new THREE.Vector3().setFromMatrixPosition(earth.mesh.matrixWorld);
+    const moon = earth.moons?.find((m) => m.data.name === 'Moon');
+    let toSun: THREE.Vector3;
+    if (moon?.mesh) {
+      moon.mesh.updateWorldMatrix(true, false);
+      const moonPos = new THREE.Vector3().setFromMatrixPosition(moon.mesh.matrixWorld);
+      toSun = moonPos.sub(earthPos);
+    } else {
+      // Fallback: Earth's local position relative to heliocentric origin (Sun at 0,0,0)
+      toSun = earth.mesh.position.clone().negate();
+    }
+    let viewDir: THREE.Vector3 | undefined;
+    if (toSun.lengthSq() > 1e-12) {
+      toSun.normalize();
+      const up = new THREE.Vector3(0, 1, 0);
+      const side = new THREE.Vector3().crossVectors(up, toSun).normalize();
+      // Gently offset ~20 deg sideways & ~10 deg up so the Moon sits gracefully off-center
+      // while the sunlit continents, clouds, and dark lunar eclipse shadow are framed dead center!
+      viewDir = toSun
+        .clone()
+        .addScaledVector(side, 0.36)
+        .addScaledVector(up, 0.18)
+        .normalize();
+    }
+
+    // Use existing focus mode to center on Earth at 0.72 screen coverage for eclipse shadow viewing
+    focusOnObject({ ...earth, type: 'planet' }, camera, controls, 0.72, viewDir);
 
     Logger.log(`Navigating to event: ${event.type} - ${event.date.toISOString()}`);
   }, 100);

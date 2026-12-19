@@ -58,10 +58,17 @@ from pygltflib import (
     TextureInfo,
 )
 
-# Ensure texture-pipeline root is importable
+# Ensure texture-pipeline root & tools dir are importable
 PIPELINE_ROOT = Path(__file__).resolve().parent.parent
-if str(PIPELINE_ROOT) not in sys.path:
-    sys.path.insert(0, str(PIPELINE_ROOT))
+TOOLS_DIR = Path(__file__).resolve().parent
+for _p in (str(PIPELINE_ROOT), str(TOOLS_DIR)):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
+
+from paths import TILES_DIR, raw_body_dir, work_body_dir
+
+MOON_RAW_DIR = raw_body_dir("Moon")
+MOON_ROI_DIR = MOON_RAW_DIR / "ROI"
 
 from tiler.compression import encode_ktx2_bytes
 from tiler.implicit_tiling import BinarySubtreeEncoder
@@ -99,8 +106,8 @@ ROI_CATALOG: Dict[str, List[Dict[str, Any]]] = {
     "Apollo11": [
         {
             "id": "apollo11_nac",
-            "dtm": r"E:\Moon\ROI\Apollo11\NAC_DTM_APOLLO11.TIF",
-            "ortho": r"E:\Moon\ROI\Apollo11\NAC_DTM_APOLLO11_M150361817_50CM.TIF",
+            "dtm": str(MOON_ROI_DIR / "Apollo11" / "NAC_DTM_APOLLO11.TIF"),
+            "ortho": str(MOON_ROI_DIR / "Apollo11" / "NAC_DTM_APOLLO11_M150361817_50CM.TIF"),
             "max_zoom": 12,
             "feather_m": 450.0,
             "ortho_strength": 0.65,
@@ -109,8 +116,8 @@ ROI_CATALOG: Dict[str, List[Dict[str, Any]]] = {
     "Apollo12": [
         {
             "id": "apollo12_nac",
-            "dtm": r"E:\Moon\ROI\Apollo12\NAC_DTM_APOLLO12.TIF",
-            "ortho": r"E:\Moon\ROI\Apollo12\NAC_DTM_APOLLO12_M120005333_50CM.TIF",
+            "dtm": str(MOON_ROI_DIR / "Apollo12" / "NAC_DTM_APOLLO12.TIF"),
+            "ortho": str(MOON_ROI_DIR / "Apollo12" / "NAC_DTM_APOLLO12_M120005333_50CM.TIF"),
             "max_zoom": 12,
             "feather_m": 350.0,
             "ortho_strength": 0.65,
@@ -119,8 +126,8 @@ ROI_CATALOG: Dict[str, List[Dict[str, Any]]] = {
     "Apollo14": [
         {
             "id": "apollo14_nac",
-            "dtm": r"E:\Moon\ROI\Apollo14\NAC_DTM_APOLLO14.TIF",
-            "ortho": r"E:\Moon\ROI\Apollo14\NAC_DTM_APOLLO14_M150633128_50CM.TIF",
+            "dtm": str(MOON_ROI_DIR / "Apollo14" / "NAC_DTM_APOLLO14.TIF"),
+            "ortho": str(MOON_ROI_DIR / "Apollo14" / "NAC_DTM_APOLLO14_M150633128_50CM.TIF"),
             "max_zoom": 12,
             "feather_m": 450.0,
             "ortho_strength": 0.65,
@@ -129,8 +136,8 @@ ROI_CATALOG: Dict[str, List[Dict[str, Any]]] = {
     "Apollo15": [
         {
             "id": "apollo15_nac",
-            "dtm": r"E:\Moon\ROI\Apollo15\NAC_DTM_APOLLO15.TIF",
-            "ortho": r"E:\Moon\ROI\Apollo15\NAC_DTM_APOLLO15_M111571816_50CM.TIF",
+            "dtm": str(MOON_ROI_DIR / "Apollo15" / "NAC_DTM_APOLLO15.TIF"),
+            "ortho": str(MOON_ROI_DIR / "Apollo15" / "NAC_DTM_APOLLO15_M111571816_50CM.TIF"),
             "max_zoom": 12,
             "feather_m": 450.0,
             "ortho_strength": 0.60,
@@ -139,8 +146,8 @@ ROI_CATALOG: Dict[str, List[Dict[str, Any]]] = {
     "Apollo16": [
         {
             "id": "apollo16_nac",
-            "dtm": r"E:\Moon\ROI\Apollo16\NAC_DTM_APOLLO16.TIF",
-            "ortho": r"E:\Moon\ROI\Apollo16\NAC_DTM_APOLLO16_E091S0155.TIF",
+            "dtm": str(MOON_ROI_DIR / "Apollo16" / "NAC_DTM_APOLLO16.TIF"),
+            "ortho": str(MOON_ROI_DIR / "Apollo16" / "NAC_DTM_APOLLO16_E091S0155.TIF"),
             "max_zoom": 11,
             "core_zoom": 12,
             "core_bbox": (-9.15, 15.30, -8.80, 15.70),
@@ -152,8 +159,8 @@ ROI_CATALOG: Dict[str, List[Dict[str, Any]]] = {
         # Outer Taurus-Littrow 5 m LROC mosaic (50x58 km) up to Z10
         {
             "id": "apollo17_outer_5m",
-            "dtm": r"E:\Moon\ROI\Apollo17\NAC_DTM_APOLLO17.TIF",
-            "ortho": r"E:\Moon\ROI\Apollo17\NAC_DTM_APOLLO17_E203N0308.TIF",
+            "dtm": str(MOON_ROI_DIR / "Apollo17" / "NAC_DTM_APOLLO17.TIF"),
+            "ortho": str(MOON_ROI_DIR / "Apollo17" / "NAC_DTM_APOLLO17_E203N0308.TIF"),
             "max_zoom": 10,
             "feather_m": 1200.0,
             "ortho_strength": 0.55,
@@ -161,8 +168,8 @@ ROI_CATALOG: Dict[str, List[Dict[str, Any]]] = {
         # Inner Taurus-Littrow USGS 1.5 m DTM + 50 cm Orthomosaic (14x12 km) up to Z12!
         {
             "id": "apollo17_core_150cm",
-            "dtm": r"E:\Moon\ROI\Apollo17\APOLLO17_DTM_150CM.TIFF",
-            "ortho": r"E:\Moon\ROI\Apollo17\APOLLO17_ORTHOMOSAIC_50CM.TIFF",
+            "dtm": str(MOON_ROI_DIR / "Apollo17" / "APOLLO17_DTM_150CM.TIFF"),
+            "ortho": str(MOON_ROI_DIR / "Apollo17" / "APOLLO17_ORTHOMOSAIC_50CM.TIFF"),
             "max_zoom": 12,
             "feather_m": 600.0,
             "ortho_strength": 0.65,
@@ -172,8 +179,8 @@ ROI_CATALOG: Dict[str, List[Dict[str, Any]]] = {
         # Full Tycho floor & central peak (24.5x61.8 km) at Z10 + summit/central peak core at Z12!
         {
             "id": "tycho_peak_2m",
-            "dtm": r"E:\Moon\ROI\TychoPeak\NAC_DTM_TYCHOPK.TIF",
-            "ortho": r"E:\Moon\ROI\TychoPeak\NAC_DTM_TYCHOPK_E434S3486.TIF",
+            "dtm": str(MOON_ROI_DIR / "TychoPeak" / "NAC_DTM_TYCHOPK.TIF"),
+            "ortho": str(MOON_ROI_DIR / "TychoPeak" / "NAC_DTM_TYCHOPK_E434S3486.TIF"),
             "max_zoom": 10,
             "core_zoom": 12,
             "core_bbox": (-43.52, -11.55, -43.05, -10.95),
@@ -184,8 +191,8 @@ ROI_CATALOG: Dict[str, List[Dict[str, Any]]] = {
     "Aristarchus": [
         {
             "id": "aristarchus_nac",
-            "dtm": r"E:\Moon\ROI\Aristarchus\NAC_DTM_ARISTARCHU2.TIF",
-            "ortho": r"E:\Moon\ROI\Aristarchus\NAC_DTM_ARISTARCHU2_M120168714_50CM.TIF",
+            "dtm": str(MOON_ROI_DIR / "Aristarchus" / "NAC_DTM_ARISTARCHU2.TIF"),
+            "ortho": str(MOON_ROI_DIR / "Aristarchus" / "NAC_DTM_ARISTARCHU2_M120168714_50CM.TIF"),
             "max_zoom": 12,
             "feather_m": 450.0,
             "ortho_strength": 0.60,
@@ -194,8 +201,8 @@ ROI_CATALOG: Dict[str, List[Dict[str, Any]]] = {
     "MariusHillsPit": [
         {
             "id": "mariushillspit_nac",
-            "dtm": r"E:\Moon\ROI\MariusHillsPit\NAC_DTM_MARIUSPIT01.TIF",
-            "ortho": r"E:\Moon\ROI\MariusHillsPit\NAC_DTM_MARIUSPIT01_E142N3032.TIF",
+            "dtm": str(MOON_ROI_DIR / "MariusHillsPit" / "NAC_DTM_MARIUSPIT01.TIF"),
+            "ortho": str(MOON_ROI_DIR / "MariusHillsPit" / "NAC_DTM_MARIUSPIT01_E142N3032.TIF"),
             "max_zoom": 11,
             "feather_m": 650.0,
             "ortho_strength": 0.58,
@@ -204,8 +211,8 @@ ROI_CATALOG: Dict[str, List[Dict[str, Any]]] = {
     "InaCaldera": [
         {
             "id": "inacaldera_nac",
-            "dtm": r"E:\Moon\ROI\InaCaldera\NAC_DTM_INACALDERA.TIF",
-            "ortho": r"E:\Moon\ROI\InaCaldera\NAC_DTM_INACALDERA_E187N0051.TIF",
+            "dtm": str(MOON_ROI_DIR / "InaCaldera" / "NAC_DTM_INACALDERA.TIF"),
+            "ortho": str(MOON_ROI_DIR / "InaCaldera" / "NAC_DTM_INACALDERA_E187N0051.TIF"),
             "max_zoom": 11,
             "feather_m": 800.0,
             "ortho_strength": 0.58,
@@ -214,8 +221,8 @@ ROI_CATALOG: Dict[str, List[Dict[str, Any]]] = {
     "ReinerGamma": [
         {
             "id": "reinergamma_nac",
-            "dtm": r"E:\Moon\ROI\ReinerGamma\NAC_DTM_REINER_2M.TIF",
-            "ortho": r"E:\Moon\ROI\ReinerGamma\NAC_DTM_REINER_2M_E073N3014.TIF",
+            "dtm": str(MOON_ROI_DIR / "ReinerGamma" / "NAC_DTM_REINER_2M.TIF"),
+            "ortho": str(MOON_ROI_DIR / "ReinerGamma" / "NAC_DTM_REINER_2M_E073N3014.TIF"),
             "max_zoom": 11,
             "feather_m": 700.0,
             "ortho_strength": 0.62,
@@ -224,8 +231,8 @@ ROI_CATALOG: Dict[str, List[Dict[str, Any]]] = {
     "Change4": [
         {
             "id": "change4_nac",
-            "dtm": r"E:\Moon\ROI\Change4\NAC_DTM_CHANGE4.TIF",
-            "ortho": r"E:\Moon\ROI\Change4\NAC_DTM_CHANGE4_E458S1775.TIF",
+            "dtm": str(MOON_ROI_DIR / "Change4" / "NAC_DTM_CHANGE4.TIF"),
+            "ortho": str(MOON_ROI_DIR / "Change4" / "NAC_DTM_CHANGE4_E458S1775.TIF"),
             "max_zoom": 11,
             "feather_m": 600.0,
             "ortho_strength": 0.58,
@@ -234,7 +241,7 @@ ROI_CATALOG: Dict[str, List[Dict[str, Any]]] = {
     "ShackletonSouthPole": [
         {
             "id": "shackleton_4m",
-            "dtm": r"E:\Moon\ROI\ShackletonSouthPole\MOON_LRO_NAC_DEM_89S210E_4mp.tif",
+            "dtm": str(MOON_ROI_DIR / "ShackletonSouthPole" / "MOON_LRO_NAC_DEM_89S210E_4mp.tif"),
             "ortho": None,
             "max_zoom": 10,
             "feather_m": 1200.0,
@@ -242,8 +249,8 @@ ROI_CATALOG: Dict[str, List[Dict[str, Any]]] = {
         },
         {
             "id": "artemis3_ridge_350cm",
-            "dtm": r"E:\Moon\ROI\ShackletonSouthPole\NAC_DTM_SHACKRDGE02.TIF",
-            "ortho": r"E:\Moon\ROI\ShackletonSouthPole\NAC_DTM_SHACKRDGE02_P895S2245.TIF",
+            "dtm": str(MOON_ROI_DIR / "ShackletonSouthPole" / "NAC_DTM_SHACKRDGE02.TIF"),
+            "ortho": str(MOON_ROI_DIR / "ShackletonSouthPole" / "NAC_DTM_SHACKRDGE02_P895S2245.TIF"),
             "max_zoom": 12,
             "feather_m": 450.0,
             "ortho_strength": 0.50,
@@ -1336,10 +1343,10 @@ def main() -> int:
         default=["Apollo11", "Apollo17", "TychoPeak"],
         help="Site names from ROI_CATALOG or 'all'",
     )
-    parser.add_argument("--tileset", type=Path, default=Path(r"E:\Moon\tiles_out_z6"), help="Target Moon tileset dir")
-    parser.add_argument("--cache", type=Path, default=Path(r"E:\Moon\ROI\_cache"), help="Preprocessed ROI cache dir")
-    parser.add_argument("--dem-prefix", default=r"E:\Moon\dem_s2\moon_dem")
-    parser.add_argument("--albedo-prefix", default=r"E:\Moon\albedo_s2\moon_albedo")
+    parser.add_argument("--tileset", type=Path, default=TILES_DIR / "moon_z6", help="Target Moon tileset dir")
+    parser.add_argument("--cache", type=Path, default=work_body_dir("Moon") / "roi_cache", help="Preprocessed ROI cache dir")
+    parser.add_argument("--dem-prefix", default=str(MOON_RAW_DIR / "dem_s2" / "moon_dem"))
+    parser.add_argument("--albedo-prefix", default=str(MOON_RAW_DIR / "albedo_s2" / "moon_albedo"))
     parser.add_argument(
         "--color-prefix",
         default=str(PIPELINE_ROOT / "input" / "moon" / "color" / "moon_color"),

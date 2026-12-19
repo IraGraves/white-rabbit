@@ -248,6 +248,7 @@ export function updateOrbitsVisibility(
 
   // Planet Orbits
   planets.forEach((p: PlanetWrapper) => {
+    p.data.orbitVisibleOverride = undefined;
     if (p.data.type !== 'dwarf') {
       if (p.orbitLine) {
         // Visible if Planet Orbits are ON AND the Planet itself is visible
@@ -280,13 +281,32 @@ export function updateOrbitsVisibility(
   if (capMoonOrbitsCtrl) {
     capMoonOrbitsCtrl.domElement.style.display = config.showMoonOrbits ? '' : 'none';
   }
+  window.dispatchEvent(new CustomEvent('whiterabbit:display-changed'));
+}
+
+export function updateEarthDisplay(planets: PlanetWrapper[]): void {
+  const earth = planets.find((p) => p.data.name === 'Earth');
+  if (!earth) return;
+  const s2 = earth.mesh.userData.s2Globe as
+    | { getStatus?: () => { revealed: boolean } }
+    | undefined;
+  const s2Revealed = !!s2?.getStatus?.().revealed;
+  if (earth.data.cloudMesh) {
+    earth.data.cloudMesh.visible = config.showPlanets && config.earthClouds && !s2Revealed;
+  }
 }
 
 export function updatePlanetVisibility(val: boolean, planets: PlanetWrapper[]) {
   planets.forEach((p: PlanetWrapper) => {
     if (p.data.type !== 'dwarf') {
       p.mesh.visible = val;
-      if (p.data.cloudMesh) p.data.cloudMesh.visible = val;
+      if (p.data.cloudMesh) {
+        const s2 = p.mesh.userData.s2Globe as
+          | { getStatus?: () => { revealed: boolean } }
+          | undefined;
+        const s2Revealed = !!s2?.getStatus?.().revealed;
+        p.data.cloudMesh.visible = val && config.earthClouds && !s2Revealed;
+      }
 
       // Toggle planet orbit line
       if (p.orbitLine) {

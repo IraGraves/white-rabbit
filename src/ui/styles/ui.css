@@ -389,12 +389,16 @@
 .tab-content-area {
   padding: 16px 0 0 0;
   flex: 1;
+  min-height: 0;
   display: grid;
   grid-template-areas: "stack";
 }
 
 .tab-content {
   grid-area: stack;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
   visibility: hidden; /* Hide generally... */
   opacity: 0;
   transition: opacity 0.2s;
@@ -406,6 +410,15 @@
   opacity: 1;
   pointer-events: auto;
   z-index: 1;
+}
+
+/* Let Explorer hug its active tab height (Find detail card stays compact so Time fits cleanly below) */
+#explorer-window .tab-content-area {
+  padding-top: 10px;
+}
+
+#explorer-window .tab-content:not(.active-content) {
+  display: none !important;
 }
 
 /* Embedded lil-gui in tabs */
@@ -794,9 +807,16 @@ body:not(.lil-dragging) .lil-gui.main-gui.lil-closed > .lil-title:hover,
 .finder-root {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 6px 2px 4px;
+  flex: 1;
+  min-height: 0;
+  height: 100%;
+  gap: 6px;
+  padding: 4px 2px 2px;
   color: #e8eef5;
+}
+
+.finder-root.has-detail .finder-filters {
+  display: none;
 }
 
 .finder-search-row {
@@ -816,12 +836,12 @@ body:not(.lil-dragging) .lil-gui.main-gui.lil-closed > .lil-title:hover,
 
 .finder-input {
   width: 100%;
-  padding: 8px 32px 8px 34px;
+  padding: 6px 30px 6px 32px;
   background: rgba(4, 8, 14, 0.55);
   border: 1px solid rgba(255, 255, 255, 0.1);
-  border-radius: 8px;
+  border-radius: 7px;
   color: #f0f6fc;
-  font-size: 13px;
+  font-size: 12.5px;
   font-family: var(--font-family);
   outline: none;
   transition: border-color 0.18s ease, box-shadow 0.18s ease, background 0.18s ease;
@@ -893,15 +913,16 @@ body:not(.lil-dragging) .lil-gui.main-gui.lil-closed > .lil-title:hover,
 .finder-body {
   display: flex;
   flex-direction: column;
+  flex: 1;
   min-height: 80px;
 }
 
 .finder-section-label {
-  font-size: 10px;
-  letter-spacing: 0.7px;
+  font-size: 9.5px;
+  letter-spacing: 0.65px;
   text-transform: uppercase;
   color: rgba(160, 200, 230, 0.5);
-  margin-bottom: 7px;
+  margin-bottom: 5px;
 }
 
 .finder-chips {
@@ -932,8 +953,9 @@ body:not(.lil-dragging) .lil-gui.main-gui.lil-closed > .lil-title:hover,
 .finder-list {
   display: none;
   flex-direction: column;
+  flex: 1 1 0;
+  min-height: 250px;
   gap: 3px;
-  max-height: 250px;
   overflow-y: auto;
   padding-right: 2px;
 }
@@ -1014,7 +1036,7 @@ body:not(.lil-dragging) .lil-gui.main-gui.lil-closed > .lil-title:hover,
 /* --- Object Detail Card --- */
 .finder-detail {
   flex-direction: column;
-  gap: 10px;
+  gap: 7px;
   animation: finderFadeIn 0.16s ease;
 }
 
@@ -1061,16 +1083,16 @@ body:not(.lil-dragging) .lil-gui.main-gui.lil-closed > .lil-title:hover,
 
 .finder-hero {
   display: flex;
-  gap: 13px;
+  gap: 10px;
   align-items: stretch;
 }
 
 .finder-media-box {
   position: relative;
-  width: 128px;
-  height: 128px;
+  width: 92px;
+  height: 92px;
   flex-shrink: 0;
-  border-radius: 10px;
+  border-radius: 9px;
   overflow: hidden;
   background: radial-gradient(circle at 50% 45%, rgba(16, 26, 44, 0.9), rgba(2, 4, 8, 0.96));
   border: 1px solid rgba(255, 255, 255, 0.1);
@@ -1119,8 +1141,8 @@ body:not(.lil-dragging) .lil-gui.main-gui.lil-closed > .lil-title:hover,
 
 /* Instant local visual fallbacks */
 .finder-globe-fallback {
-  width: 92px;
-  height: 92px;
+  width: 68px;
+  height: 68px;
   border-radius: 50%;
   background-size: 200% 100%;
   background-position: 35% 50%;
@@ -1185,42 +1207,44 @@ body:not(.lil-dragging) .lil-gui.main-gui.lil-closed > .lil-title:hover,
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  gap: 6px;
+  gap: 4px;
 }
 
 .finder-hero-title {
-  font-size: 16px;
+  font-size: 14.5px;
   font-weight: 700;
   color: #ffffff;
-  line-height: 1.2;
+  line-height: 1.15;
 }
 
 .finder-hero-desc {
-  font-size: 11.5px;
-  line-height: 1.45;
+  font-size: 11px;
+  line-height: 1.35;
   color: rgba(205, 222, 238, 0.78);
   display: -webkit-box;
-  -webkit-line-clamp: 3;
+  -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
 }
 
 .finder-actions {
   display: flex;
-  gap: 8px;
-  margin-top: 2px;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 1px;
 }
 
 .finder-btn {
-  flex: 1;
-  padding: 6px 10px;
-  border-radius: 7px;
+  flex: 1 1 auto;
+  padding: 5px 7px;
+  border-radius: 6px;
   border: 1px solid rgba(255, 255, 255, 0.14);
   background: rgba(255, 255, 255, 0.05);
   color: #e6f2ff;
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 500;
   font-family: var(--font-family);
+  white-space: nowrap;
   cursor: pointer;
   transition: all 0.16s ease;
 }
@@ -1243,32 +1267,101 @@ body:not(.lil-dragging) .lil-gui.main-gui.lil-closed > .lil-title:hover,
   box-shadow: 0 0 12px rgba(0, 255, 255, 0.24);
 }
 
+.finder-btn-stationary.active {
+  background: rgba(255, 196, 64, 0.2);
+  border-color: rgba(255, 206, 86, 0.72);
+  color: #ffe8a3;
+  box-shadow: 0 0 10px rgba(255, 196, 64, 0.26);
+}
+
+.finder-toggles-section {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 8px;
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.025);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.finder-toggles-section .finder-section-label {
+  margin-bottom: 0;
+  font-size: 9px;
+}
+
+.finder-toggles-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.finder-toggle-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 7px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.04);
+  color: rgba(210, 225, 240, 0.72);
+  font-size: 10.5px;
+  font-weight: 500;
+  font-family: var(--font-family);
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.finder-toggle-pill:hover {
+  background: rgba(255, 255, 255, 0.1);
+  border-color: rgba(255, 255, 255, 0.28);
+  color: #fff;
+}
+
+.finder-toggle-pill.active {
+  background: rgba(0, 225, 255, 0.16);
+  border-color: rgba(0, 225, 255, 0.55);
+  color: #a8fcff;
+  box-shadow: 0 0 8px rgba(0, 225, 255, 0.18);
+}
+
+.finder-toggle-pill.dimmed {
+  opacity: 0.48;
+}
+
+.finder-toggle-icon {
+  font-size: 11.5px;
+  line-height: 1;
+}
+
 .finder-stats-grid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 6px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
 }
 
 .finder-stat {
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  padding: 6px 9px;
-  border-radius: 7px;
+  gap: 1px;
+  padding: 4px 6px;
+  border-radius: 6px;
   background: rgba(255, 255, 255, 0.03);
   border: 1px solid rgba(255, 255, 255, 0.06);
   min-width: 0;
 }
 
 .finder-stat-label {
-  font-size: 9.5px;
-  letter-spacing: 0.45px;
+  font-size: 8.5px;
+  letter-spacing: 0.4px;
   text-transform: uppercase;
   color: rgba(160, 195, 225, 0.55);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .finder-stat-value {
-  font-size: 11.5px;
+  font-size: 10.5px;
   font-family: var(--font-mono);
   color: #eef5fc;
   white-space: nowrap;

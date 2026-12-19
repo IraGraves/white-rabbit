@@ -120,10 +120,12 @@ app.listen(port, '127.0.0.1', () => {
   console.log(`- Project Root: ${ROOT_DIR}`);
   console.log(`- Tiler Script: ${SCRIPT_PATH}`);
 
-  // Open in browser
-  import('open')
-    .then((open) => {
-      open.default(`http://localhost:${port}`);
-    })
-    .catch((err) => console.error('Failed to open browser:', err));
+  // Only open an external browser window when explicitly requested (OPEN_BROWSER=1)
+  if (process.env.OPEN_BROWSER === '1') {
+    import('open')
+      .then((open) => {
+        open.default(`http://localhost:${port}`);
+      })
+      .catch((err) => console.error('Failed to open browser:', err));
+  }
 });

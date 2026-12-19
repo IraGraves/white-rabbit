@@ -29,7 +29,10 @@ const SCREEN_HIT_RADIUS = 15; // Pixels on screen for hit detection
 const ANIMATION_DURATION = 2000; // ms for camera transition
 const TARGET_SCREEN_FRACTION = 0.35; // Target screen coverage fraction
 
+export const FOCUS_CHANGE_EVENT = 'whiterabbit:focus-changed';
+
 let focusedObject: FocusableObject | null = null;
+let stationaryLock = false;
 let isAnimating = false;
 let animationStartTime = 0;
 const animationStartPosition = new THREE.Vector3();
@@ -37,6 +40,15 @@ const animationStartTarget = new THREE.Vector3();
 const animationEndPosition = new THREE.Vector3();
 const animationEndTarget = new THREE.Vector3();
 const previousObjectPosition = new THREE.Vector3(); // Tracks object's virtual position
+const previousObjectQuat = new THREE.Quaternion();
+const tempCurrQuat = new THREE.Quaternion();
+const tempInvPrevQuat = new THREE.Quaternion();
+const tempDeltaQuat = new THREE.Quaternion();
+let hasPreviousQuat = false;
+
+function emitFocusChange(): void {
+  window.dispatchEvent(new CustomEvent(FOCUS_CHANGE_EVENT));
+}
 
 /**
  * Sets up the focus mode system with double-click detection
@@ -214,6 +226,9 @@ export function updateFocusMode(camera: THREE.Camera, controls: OriginAwareContr
         } else {
           previousObjectPosition.copy(getObjectVirtualPosition(focusedObject.mesh, controls));
         }
+        focusedObject.mesh.updateWorldMatrix(true, false);
+        focusedObject.mesh.getWorldQuaternion(previousObjectQuat);
+        hasPreviousQuat = true;
       }
 
       // Reset momentum to prevent jumps
@@ -363,6 +378,26 @@ export function updateFocusMode(camera: THREE.Camera, controls: OriginAwareContr
     }
 
     previousObjectPosition.copy(currentObjectPosition);
+
+    // Co-rotate camera with the focused body's spin when Geostationary / Stationary Mode is active
+    focusedObject.mesh.updateWorldMatrix(true, false);
+    focusedObject.mesh.getWorldQuaternion(tempCurrQuat);
+    if (stationaryLock && hasPreviousQuat) {
+      tempInvPrevQuat.copy(previousObjectQuat).invert();
+      tempDeltaQuat.copy(tempCurrQuat).multiply(tempInvPrevQuat).normalize();
+      if (Math.abs(tempDeltaQuat.w) < 0.99999999999) {
+        if (controls.rotateVirtualCameraAroundTarget) {
+          controls.rotateVirtualCameraAroundTarget(tempDeltaQuat, currentObjectPosition);
+        } else {
+          const off = camera.position.clone().sub(currentObjectPosition).applyQuaternion(tempDeltaQuat);
+          camera.position.copy(currentObjectPosition).add(off);
+          camera.up.applyQuaternion(tempDeltaQuat).normalize();
+          camera.quaternion.premultiply(tempDeltaQuat).normalize();
+        }
+      }
+    }
+    previousObjectQuat.copy(tempCurrQuat);
+    hasPreviousQuat = true;
   }
 }
 
@@ -394,14 +429,17 @@ export function focusOnObject(
   targetObject: FocusableObject,
   camera: THREE.Camera,
   controls: OriginAwareControls,
-  screenFraction: number = TARGET_SCREEN_FRACTION
+  screenFraction: number = TARGET_SCREEN_FRACTION,
+  viewDirection?: THREE.Vector3
 ): void {
   if (!targetObject) return;
   if (focusedObject && focusedObject !== targetObject) {
     disableHighRes(focusedObject);
+    stationaryLock = false;
   }
 
   focusedObject = targetObject;
+  hasPreviousQuat = false;
 
   if (targetObject.type !== 'probe' && targetObject.type !== 'star') {
     enableHighRes(focusedObject);
@@ -479,6 +517,9 @@ export function focusOnObject(
       .multiplyScalar(-backDist)
       .addScaledVector(right, sideDist)
       .addScaledVector(orthoUp, upDist);
+  } else if (viewDirection && viewDirection.lengthSq() > 1e-12) {
+    // Explicit hero view direction (e.g. sunlit eclipse side of Earth)
+    offset = viewDirection.clone().normalize().multiplyScalar(distance);
   } else {
     // Standard Diagonal view for planets
     const angle = Math.PI / 6;
@@ -541,6 +582,58 @@ export function focusOnObject(
   }
 
   showFocusNotification(objectName);
+  emitFocusChange();
+}
+
+export function isStationaryFocusActive(mesh?: THREE.Object3D): boolean {
+  if (!focusedObject || !stationaryLock) return false;
+  if (mesh && focusedObject.mesh !== mesh) return false;
+  return true;
+}
+
+export function setStationaryFocus(enabled: boolean): void {
+  if (!focusedObject) {
+    stationaryLock = false;
+    emitFocusChange();
+    return;
+  }
+  stationaryLock = enabled;
+  if (enabled) {
+    focusedObject.mesh.updateWorldMatrix(true, false);
+    focusedObject.mesh.getWorldQuaternion(previousObjectQuat);
+    hasPreviousQuat = true;
+  }
+  const name = (focusedObject.data as Partial<CelestialBodyData>).name || 'Object';
+  const modeLabel = name === 'Earth' ? 'Geostationary' : 'Stationary';
+  showFocusNotification(enabled ? `${modeLabel} Lock: ${name}` : `Free Orbit: ${name}`);
+  emitFocusChange();
+}
+
+/**
+ * Toggles Geostationary / Surface-Stationary co-rotation for a celestial body.
+ * If not yet focused on that body, flies straight to it and activates stationary lock on arrival.
+ */
+export function toggleStationaryFocus(
+  targetObject: FocusableObject,
+  camera: THREE.Camera,
+  controls: OriginAwareControls
+): boolean {
+  const alreadyFocused = focusedObject && focusedObject.mesh === targetObject.mesh;
+  if (alreadyFocused) {
+    setStationaryFocus(!stationaryLock);
+    return stationaryLock;
+  }
+
+  focusOnObject(targetObject, camera, controls);
+  stationaryLock = true;
+  targetObject.mesh.updateWorldMatrix(true, false);
+  targetObject.mesh.getWorldQuaternion(previousObjectQuat);
+  hasPreviousQuat = true;
+  const name = (targetObject.data as Partial<CelestialBodyData>).name || 'Object';
+  const modeLabel = name === 'Earth' ? 'Geostationary' : 'Stationary';
+  showFocusNotification(`${modeLabel}: ${name}`);
+  emitFocusChange();
+  return true;
 }
 
 /**
@@ -623,6 +716,9 @@ export function exitFocusMode(
     disableHighRes(focusedObject);
     focusedObject = null;
   }
+  stationaryLock = false;
+  hasPreviousQuat = false;
+  emitFocusChange();
   controls.enabled = true;
   if (controls.enablePan !== undefined) controls.enablePan = true;
 

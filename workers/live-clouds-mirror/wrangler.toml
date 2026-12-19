@@ -1,0 +1,11 @@
+name = "whiterabbit-live-clouds-mirror"
+main = "src/index.ts"
+compatibility_date = "2026-01-01"
+
+[triggers]
+# Refresh mirrored global satellite clouds every 3 hours (8 runs/day, well within free tier)
+crons = ["0 */3 * * *"]
+
+[[r2_buckets]]
+binding = "TILES_BUCKET"
+bucket_name = "white-rabbit-tiles"

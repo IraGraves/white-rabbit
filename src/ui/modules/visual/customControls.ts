@@ -7,6 +7,7 @@ import {
   updateAxesVisibility,
   updateConstellationsBoundariesVisibility,
   updateDwarfVisibility,
+  updateEarthDisplay,
   updateHabitableZoneVisibility,
   updateMagneticFieldScales,
   updateMagneticFieldsVisibility,
@@ -514,4 +515,161 @@ export function setupGuidesControlsCustom(
   });
 
   container.appendChild(list);
+}
+
+export const DISPLAY_SYNC_EVENT = 'whiterabbit:display-changed';
+
+export function emitDisplaySyncEvent(): void {
+  window.dispatchEvent(new CustomEvent(DISPLAY_SYNC_EVENT));
+}
+
+export function setupEarthControlsCustom(container: HTMLElement, planets: PlanetWrapper[]) {
+  const cfg = config as unknown as Config;
+  const items: ControlItem[] = [
+    {
+      configKey: 'earthClouds',
+      label: 'Clouds',
+      icon: '☁️',
+      updateFn: () => updateEarthDisplay(planets),
+      childToggle: {
+        configKey: 'earthCloudShadows',
+        label: 'Shadows',
+        updateFn: () => updateEarthDisplay(planets),
+      },
+    },
+    {
+      configKey: 'earthLiveClouds',
+      label: 'Live Weather',
+      icon: '🛰️',
+      updateFn: (val: boolean) => {
+        if (val && !config.earthClouds) {
+          config.earthClouds = true;
+        }
+        updateEarthDisplay(planets);
+      },
+    },
+    {
+      configKey: 'earthSeasons',
+      label: 'Seasons',
+      icon: '🍂',
+      updateFn: () => updateEarthDisplay(planets),
+    },
+    {
+      configKey: 'earthNightLights',
+      label: 'Night Lights',
+      icon: '✨',
+      updateFn: () => updateEarthDisplay(planets),
+    },
+    {
+      configKey: 'earthAtmosphere',
+      label: 'Atmosphere',
+      icon: '🔵',
+      updateFn: () => updateEarthDisplay(planets),
+    },
+  ];
+
+  const list = document.createElement('div');
+  list.className = 'object-list';
+
+  const syncCallbacks: Array<() => void> = [];
+
+  items.forEach((item) => {
+    const el = document.createElement('div');
+    el.className = 'object-item';
+
+    const leftPart = document.createElement('div');
+    leftPart.style.display = 'flex';
+    leftPart.style.alignItems = 'center';
+    leftPart.style.flexGrow = '1';
+    leftPart.innerHTML = `
+        <div class="object-icon">${item.icon}</div>
+        <div class="object-label">${item.label}</div>
+    `;
+    el.appendChild(leftPart);
+
+    let toggleEl: HTMLElement | null = null;
+    if (item.childToggle) {
+      toggleEl = document.createElement('div');
+      toggleEl.className = 'object-toggle';
+      toggleEl.textContent = item.childToggle.label;
+      toggleEl.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (!item.childToggle) return;
+        cfg[item.childToggle.configKey] = !cfg[item.childToggle.configKey];
+        item.childToggle.updateFn?.();
+        emitDisplaySyncEvent();
+      });
+      el.appendChild(toggleEl);
+    }
+
+    const syncRow = () => {
+      const isActive = Boolean(cfg[item.configKey]);
+      el.classList.toggle('active', isActive);
+      if (toggleEl && item.childToggle) {
+        toggleEl.style.display = isActive ? 'flex' : 'none';
+        toggleEl.classList.toggle('active', Boolean(cfg[item.childToggle.configKey]));
+      }
+    };
+    syncRow();
+    syncCallbacks.push(syncRow);
+
+    leftPart.addEventListener('click', () => {
+      cfg[item.configKey] = !cfg[item.configKey];
+      item.updateFn(Boolean(cfg[item.configKey]));
+      emitDisplaySyncEvent();
+    });
+
+    list.appendChild(el);
+  });
+
+  // 3-state Eclipse Shadow cycle row (synced with Eclipse Events detail card!)
+  const eclipseEl = document.createElement('div');
+  eclipseEl.className = 'object-item';
+  const eclipseLeft = document.createElement('div');
+  eclipseLeft.style.display = 'flex';
+  eclipseLeft.style.alignItems = 'center';
+  eclipseLeft.style.flexGrow = '1';
+  const eclipseIcon = document.createElement('div');
+  eclipseIcon.className = 'object-icon';
+  const eclipseLabel = document.createElement('div');
+  eclipseLabel.className = 'object-label';
+  eclipseLabel.textContent = 'Eclipse Shadow';
+  eclipseLeft.appendChild(eclipseIcon);
+  eclipseLeft.appendChild(eclipseLabel);
+  const eclipseBadge = document.createElement('div');
+  eclipseBadge.className = 'object-toggle';
+  eclipseBadge.style.display = 'flex';
+  eclipseEl.appendChild(eclipseLeft);
+  eclipseEl.appendChild(eclipseBadge);
+
+  const syncEclipseRow = () => {
+    const mode = config.eclipseShadowMode;
+    eclipseEl.classList.toggle('active', mode !== 'off');
+    eclipseBadge.classList.toggle('active', mode === 'highlight');
+    if (mode === 'highlight') {
+      eclipseIcon.textContent = '🎯';
+      eclipseBadge.textContent = 'Highlight';
+    } else if (mode === 'off') {
+      eclipseIcon.textContent = '☀️';
+      eclipseBadge.textContent = 'Off';
+    } else {
+      eclipseIcon.textContent = '🌑';
+      eclipseBadge.textContent = 'Realistic';
+    }
+  };
+  syncEclipseRow();
+  syncCallbacks.push(syncEclipseRow);
+
+  eclipseEl.addEventListener('click', () => {
+    const order: Array<'realistic' | 'highlight' | 'off'> = ['realistic', 'highlight', 'off'];
+    config.eclipseShadowMode = order[(order.indexOf(config.eclipseShadowMode) + 1) % order.length];
+    emitDisplaySyncEvent();
+  });
+
+  list.appendChild(eclipseEl);
+  container.appendChild(list);
+
+  window.addEventListener(DISPLAY_SYNC_EVENT, () => {
+    syncCallbacks.forEach((fn) => fn());
+  });
 }

@@ -6,6 +6,7 @@ Generates tileset.json files for explicit and implicit tiling modes.
 import os
 import json
 import math
+import time
 
 from .utils import log
 from .implicit_tiling import BinarySubtreeEncoder
@@ -17,7 +18,7 @@ from .implicit_tiling import BinarySubtreeEncoder
 
 
 
-def generate_s2_json(all_meta, output_dir, radii, h_min, h_max, root_error, max_zoom, max_zoom_pole=None, debug=False, bake_metadata=True, heightmap_mode=False, face_max_zooms=None):
+def generate_s2_json(all_meta, output_dir, radii, h_min, h_max, root_error, max_zoom, max_zoom_pole=None, debug=False, bake_metadata=True, heightmap_mode=False, face_max_zooms=None, has_night_lights=False):
     """Generates a tileset.json for S2 Tiling (6 Roots, Implicit)."""
     log("Writing S2 tileset.json (3D Tiles 1.1 + S2 Extension)...")
     max_r = max(radii)
@@ -49,9 +50,10 @@ def generate_s2_json(all_meta, output_dir, radii, h_min, h_max, root_error, max_
     
     # Calculate Height Offset
     # We now use h_offset=0 to target the primary ellipsoid of the body.
-    # Add 1000m safety buffer to prevent culling due to floating point precision
-    safe_h_min = h_min - 1000.0
-    safe_h_max = h_max + 1000.0
+    # Add radius-scaled safety buffer (1000m on Moon/Earth, proportionally tighter on tiny moons like Phobos)
+    h_buf = min(1000.0, max_r * 0.03)
+    safe_h_min = h_min - h_buf
+    safe_h_max = h_max + h_buf
     h_offset = 0.0
 
     # Precise Lat/Lon Regions for S2 Faces (in Radians)
@@ -192,7 +194,9 @@ def generate_s2_json(all_meta, output_dir, radii, h_min, h_max, root_error, max_
             "extras": {
                 "ellipsoidRadii": [radii[0], radii[1], radii[2]],
                 "tileFormat": "proprietary_heightmap" if heightmap_mode else "standard_3d_tiles",
-                "demUvLayout": "exact_259"
+                "demUvLayout": "exact_259",
+                "buildStamp": int(time.time()),
+                **({"hasPerTileNightLights": True} if has_night_lights else {}),
             }
         },
         "schema": {

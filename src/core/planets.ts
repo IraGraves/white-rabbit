@@ -28,6 +28,7 @@ import { patchMaterialForOrigin } from '../materials/MaterialFactory';
 import { createSunMaterial } from '../materials/SunMaterial';
 import { calculateKeplerianPosition } from '../physics/orbits';
 import { createMoons, updateMoonPositions } from '../systems/moons';
+import { resolveS2PlanetId } from '../config/tilesetUrls';
 import { S2BodyGlobe } from '../systems/lod/S2BodyGlobe';
 import { createOrbitLine } from '../systems/orbits';
 import { createRing } from '../systems/rings';
@@ -154,10 +155,11 @@ export function createPlanets(
     // Apply initial scale
     mesh.scale.setScalar(config.planetScale);
 
-    // Mount hybrid S2 3D Tiles LOD globe for Mars (activates lazily on close approach)
-    if (data.name === 'Mars' && renderer) {
+    // Mount hybrid S2 3D Tiles LOD globe for all S2-enabled planets & dwarf planets (lazy on close approach)
+    const s2PlanetId = resolveS2PlanetId(data.name);
+    if (s2PlanetId && renderer) {
       mesh.userData.s2Globe = new S2BodyGlobe({
-        planetId: 'mars',
+        planetId: s2PlanetId,
         parentMesh: mesh,
         bodyRadius: radius,
         renderer,
@@ -206,12 +208,15 @@ export function createPlanets(
 
     // Add atmosphere and clouds for Earth
     if (data.name === 'Earth') {
-      // 2. Cloud layer
+      // 2. Cloud layer (64x64 segments matching proxy Earth sphere + 1.008 radius to prevent chord-sag Z-fighting!)
       if (data.cloudTexture && data.radius) {
-        const cloudGeometry = new THREE.SphereGeometry(data.radius * 1.01, 32, 32);
+        const cloudGeometry = new THREE.SphereGeometry(data.radius * 1.008, 64, 64);
         const cloudMaterial = new THREE.MeshStandardMaterial({
+          color: 0xf2f7ff,
           transparent: true,
-          opacity: 1.0,
+          opacity: 0.45,
+          roughness: 0.95,
+          metalness: 0.0,
           depthWrite: false,
         });
 
@@ -219,6 +224,7 @@ export function createPlanets(
         patchMaterialForOrigin(cloudMaterial);
 
         const cloudMesh = new THREE.Mesh(cloudGeometry, cloudMaterial);
+        cloudMesh.name = 'EarthProxyClouds';
         cloudMesh.visible = false; // Hide until loaded
         cloudMesh.layers.set(1); // Clouds also need shadows
 
@@ -231,7 +237,10 @@ export function createPlanets(
           null,
           'alphaMap',
           () => {
-            if (cloudMesh) cloudMesh.visible = true;
+            const s2 = mesh.userData.s2Globe as S2BodyGlobe | undefined;
+            if (cloudMesh && !s2?.getStatus().revealed) {
+              cloudMesh.visible = config.showPlanets && config.earthClouds;
+            }
           }
         );
 

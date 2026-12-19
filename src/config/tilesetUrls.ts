@@ -1,19 +1,117 @@
 /**
- * Centralized URL resolution for planetary S2 3D Tilesets.
+ * Centralized URL resolution for planetary S2 3D Tilesets across all 20 solid Solar System bodies.
  *
  * - In local development (when `VITE_TILESET_BASE_URL` is unset), tilesets resolve
- *   against Vite's local pipeline output junctions (`/scripts/texture-pipeline/output/<id>`).
+ *   against Vite's local pipeline output junctions (`/scripts/texture-pipeline/output/<folder>`).
  * - In production (e.g. GitHub Pages backed by Cloudflare R2), set `VITE_TILESET_BASE_URL`
  *   to your public R2 domain (e.g. `https://tiles.example.com`) so all planets stream directly
  *   from R2 with zero egress cost.
  */
 
-export type S2PlanetId = 'moon' | 'mars';
+export type S2PlanetId =
+  | 'moon'
+  | 'mars'
+  | 'mercury'
+  | 'venus'
+  | 'earth'
+  | 'ceres'
+  | 'vesta'
+  | 'pluto'
+  | 'charon'
+  | 'phobos'
+  | 'io'
+  | 'europa'
+  | 'ganymede'
+  | 'callisto'
+  | 'mimas'
+  | 'enceladus'
+  | 'tethys'
+  | 'dione'
+  | 'rhea'
+  | 'iapetus';
+
+export interface S2PlanetMeta {
+  id: S2PlanetId;
+  label: string;
+  folder: string;
+}
+
+export const S2_PLANETS: readonly S2PlanetMeta[] = [
+  { id: 'mercury', label: 'Mercury', folder: 'mercury_z6' },
+  { id: 'venus', label: 'Venus', folder: 'venus_z4' },
+  { id: 'earth', label: 'Earth', folder: 'earth_z6' },
+  { id: 'moon', label: 'Moon (Earth)', folder: 'moon_z6' },
+  { id: 'mars', label: 'Mars', folder: 'mars_z6' },
+  { id: 'phobos', label: 'Phobos (Mars)', folder: 'phobos_z3' },
+  { id: 'vesta', label: 'Vesta', folder: 'vesta_z4' },
+  { id: 'ceres', label: 'Ceres', folder: 'ceres_z4' },
+  { id: 'io', label: 'Io (Jupiter)', folder: 'io_z4' },
+  { id: 'europa', label: 'Europa (Jupiter)', folder: 'europa_z4' },
+  { id: 'ganymede', label: 'Ganymede (Jupiter)', folder: 'ganymede_z4' },
+  { id: 'callisto', label: 'Callisto (Jupiter)', folder: 'callisto_z4' },
+  { id: 'mimas', label: 'Mimas (Saturn)', folder: 'mimas_z3' },
+  { id: 'enceladus', label: 'Enceladus (Saturn)', folder: 'enceladus_z4' },
+  { id: 'tethys', label: 'Tethys (Saturn)', folder: 'tethys_z3' },
+  { id: 'dione', label: 'Dione (Saturn)', folder: 'dione_z4' },
+  { id: 'rhea', label: 'Rhea (Saturn)', folder: 'rhea_z4' },
+  { id: 'iapetus', label: 'Iapetus (Saturn)', folder: 'iapetus_z3' },
+  { id: 'pluto', label: 'Pluto', folder: 'pluto_z4' },
+  { id: 'charon', label: 'Charon (Pluto)', folder: 'charon_z4' },
+];
 
 const TILESET_FOLDERS: Record<S2PlanetId, string> = {
   moon: 'moon_z6',
   mars: 'mars_z6',
+  mercury: 'mercury_z6',
+  venus: 'venus_z4',
+  earth: 'earth_z6',
+  ceres: 'ceres_z4',
+  vesta: 'vesta_z4',
+  pluto: 'pluto_z4',
+  charon: 'charon_z4',
+  phobos: 'phobos_z3',
+  io: 'io_z4',
+  europa: 'europa_z4',
+  ganymede: 'ganymede_z4',
+  callisto: 'callisto_z4',
+  mimas: 'mimas_z3',
+  enceladus: 'enceladus_z4',
+  tethys: 'tethys_z3',
+  dione: 'dione_z4',
+  rhea: 'rhea_z4',
+  iapetus: 'iapetus_z3',
 };
+
+export function isS2PlanetId(value: string | null | undefined): value is S2PlanetId {
+  return typeof value === 'string' && value in TILESET_FOLDERS;
+}
+
+const BODY_NAME_TO_S2_ID: Record<string, S2PlanetId> = {
+  Moon: 'moon',
+  Mars: 'mars',
+  Mercury: 'mercury',
+  Venus: 'venus',
+  Earth: 'earth',
+  Ceres: 'ceres',
+  Vesta: 'vesta',
+  Pluto: 'pluto',
+  Charon: 'charon',
+  Phobos: 'phobos',
+  Io: 'io',
+  Europa: 'europa',
+  Ganymede: 'ganymede',
+  Callisto: 'callisto',
+  Mimas: 'mimas',
+  Enceladus: 'enceladus',
+  Tethys: 'tethys',
+  Dione: 'dione',
+  Rhea: 'rhea',
+  Iapetus: 'iapetus',
+};
+
+export function resolveS2PlanetId(bodyName: string): S2PlanetId | null {
+  return BODY_NAME_TO_S2_ID[bodyName] ?? null;
+}
 
 export function getS2TilesetUrl(planet: S2PlanetId): string {
   const folder = TILESET_FOLDERS[planet];

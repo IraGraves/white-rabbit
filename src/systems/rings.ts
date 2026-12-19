@@ -73,6 +73,7 @@ export function createRing(data: CelestialBodyData, mesh: THREE.Mesh): void {
     });
   }
   const ring = new THREE.Mesh(ringGeo, ringMat);
+  ring.name = 'PlanetaryRing';
   ring.rotation.x = Math.PI / 2;
   mesh.add(ring);
 }

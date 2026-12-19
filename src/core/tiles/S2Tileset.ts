@@ -7,6 +7,91 @@ import { S2Tile, TILE_STATE } from './S2Tile';
 import { TileFrame } from './TileFrame';
 import { RequestScheduler } from './RequestScheduler';
 import { gltfDirToS2FaceUv, sampleProceduralLandingHeightMeters } from './S2TerrainHeight';
+import { resetS2ShaderCache } from '../../materials/S2ShaderCache';
+
+interface SharedS2RendererPool {
+  dracoLoader: DRACOLoader;
+  ktx2Loader: KTX2Loader;
+  templateGeometry: THREE.BufferGeometry | null;
+  detailMap: THREE.Texture | null;
+  detailMapLoading: boolean;
+  detailListeners: Array<(tex: THREE.Texture) => void>;
+  nightLightsMap: THREE.Texture | null;
+  nightLightsLoading: boolean;
+  nightLightsListeners: Array<(tex: THREE.Texture) => void>;
+  earthCloudMap: THREE.Texture | null;
+  earthCloudLoading: boolean;
+  earthCloudListeners: Array<(tex: THREE.Texture) => void>;
+  earthLiveCloudMap: THREE.Texture | null;
+  earthLiveCloudLoading: boolean;
+  earthLiveCloudListeners: Array<(tex: THREE.Texture) => void>;
+  earthSeasonsMap: THREE.Texture | null;
+  earthSeasonsLoading: boolean;
+  earthSeasonsListeners: Array<(tex: THREE.Texture) => void>;
+}
+
+const sharedRendererPools = new WeakMap<THREE.WebGLRenderer, SharedS2RendererPool>();
+
+function getSharedRendererPool(renderer: THREE.WebGLRenderer): SharedS2RendererPool {
+  let pool = sharedRendererPools.get(renderer);
+  if (!pool) {
+    const dracoLoader = new DRACOLoader();
+    dracoLoader.setDecoderPath('/draco/');
+
+    const ktx2Loader = new KTX2Loader();
+    ktx2Loader.setTranscoderPath('/basis/');
+    ktx2Loader.setWorkerLimit(Math.min(navigator.hardwareConcurrency || 4, 12));
+    ktx2Loader.detectSupport(renderer);
+
+    pool = {
+      dracoLoader,
+      ktx2Loader,
+      templateGeometry: null,
+      detailMap: null,
+      detailMapLoading: false,
+      detailListeners: [],
+      nightLightsMap: null,
+      nightLightsLoading: false,
+      nightLightsListeners: [],
+      earthCloudMap: null,
+      earthCloudLoading: false,
+      earthCloudListeners: [],
+      earthLiveCloudMap: null,
+      earthLiveCloudLoading: false,
+      earthLiveCloudListeners: [],
+      earthSeasonsMap: null,
+      earthSeasonsLoading: false,
+      earthSeasonsListeners: [],
+    };
+    sharedRendererPools.set(renderer, pool);
+  }
+  return pool;
+}
+
+function resetSharedRendererGpuResources(renderer: THREE.WebGLRenderer): void {
+  const pool = sharedRendererPools.get(renderer);
+  if (pool) {
+    // Drop old GPU references after context loss without calling .dispose() on dead handles
+    pool.templateGeometry = null;
+    pool.detailMap = null;
+    pool.detailMapLoading = false;
+    pool.detailListeners = [];
+    pool.nightLightsMap = null;
+    pool.nightLightsLoading = false;
+    pool.nightLightsListeners = [];
+    pool.earthCloudMap = null;
+    pool.earthCloudLoading = false;
+    pool.earthCloudListeners = [];
+    pool.earthLiveCloudMap = null;
+    pool.earthLiveCloudLoading = false;
+    pool.earthLiveCloudListeners = [];
+    pool.earthSeasonsMap = null;
+    pool.earthSeasonsLoading = false;
+    pool.earthSeasonsListeners = [];
+    pool.ktx2Loader.detectSupport(renderer);
+  }
+  resetS2ShaderCache(renderer);
+}
 
 export class S2Tileset {
   public rootTiles: S2Tile[] = [];
@@ -24,7 +109,9 @@ export class S2Tileset {
     microBumpStrength: 0.34,
     selfShadowStrength: 0.85,
     detailStrength: 0.75,
+    surfaceMode: 0, // 0 = cratered rock/regolith, 1 = Earth (ocean + craterless land), 2 = craterless volcanic/ice
   };
+  public elapsedTime: number = 0;
 
   // Virtual procedural landing sub-tiles (L7..L11) for close surface approach & landing
   public virtualLanding = {
@@ -42,6 +129,21 @@ export class S2Tileset {
   private lastUniformSig: string = '';
 
   public detailMap: THREE.Texture | null = null;
+  public nightLightsMap: THREE.Texture | null = null;
+  public hasPerTileNightLights: boolean = false;
+  public nightLightsIntensity: number = 1.0;
+  public earthCloudMap: THREE.Texture | null = null;
+  public earthLiveCloudMap: THREE.Texture | null = null;
+  public useLiveClouds: boolean = false;
+  public cloudDriftCycles: number = 0.0;
+  public cloudShadowStrength: number = 0.88;
+  public earthSeasonsMap: THREE.Texture | null = null;
+  public seasonMonth: number = 6.0; // Continuous month [0..12): 0.0=Jan 15, 6.0=Jul 15 (matches world.200407 base)
+  public seasonsEnabled: boolean = true;
+  public eclipseOccluder: THREE.Vector4 = new THREE.Vector4(0, 0, 0, 0);
+  public eclipseSunDirLocal: THREE.Vector3 = new THREE.Vector3(1, 0, 0);
+  public eclipseParams: THREE.Vector3 = new THREE.Vector3(0.00465, 0.0, 0.0);
+  private tilesetJsonLoaded: boolean = false;
 
   public scheduler: RequestScheduler;
 
@@ -141,20 +243,14 @@ export class S2Tileset {
 
     this.scheduler = new RequestScheduler(this.performance.maxActiveDownloads);
 
-    // Setup Loaders
+    // Reuse shared per-renderer KTX2/DRACO WASM worker pools so switching planets never
+    // tears down and respawns up to 12 Basis transcoder workers or reloads shared GPU assets.
+    const pool = getSharedRendererPool(renderer);
     this.gltfLoader = new GLTFLoader();
-
-    const dracoLoader = new DRACOLoader();
-    dracoLoader.setDecoderPath('/draco/');
-    this.dracoLoader = dracoLoader;
-    this.gltfLoader.setDRACOLoader(dracoLoader);
-
-    const ktx2Loader = new KTX2Loader();
-    ktx2Loader.setTranscoderPath('/basis/');
-    ktx2Loader.setWorkerLimit(Math.min(navigator.hardwareConcurrency || 4, 12));
-    ktx2Loader.detectSupport(renderer);
-    this.ktx2Loader = ktx2Loader;
-    this.gltfLoader.setKTX2Loader(ktx2Loader);
+    this.dracoLoader = pool.dracoLoader;
+    this.ktx2Loader = pool.ktx2Loader;
+    this.gltfLoader.setDRACOLoader(this.dracoLoader);
+    this.gltfLoader.setKTX2Loader(this.ktx2Loader);
 
     // Register custom extension to handle heightmap textures without errors
     // This prevents GLTFLoader from trying to decode our raw binary heightmap as an image
@@ -198,14 +294,26 @@ export class S2Tileset {
   }
 
   private loadDetailTexture() {
+    const pool = getSharedRendererPool(this.renderer);
+    if (pool.detailMap) {
+      this.detailMap = pool.detailMap;
+      return;
+    }
+
+    const onReady = (tex: THREE.Texture) => {
+      if (!this.disposed) {
+        this.detailMap = tex;
+      }
+    };
+    pool.detailListeners.push(onReady);
+
+    if (pool.detailMapLoading) return;
+    pool.detailMapLoading = true;
+
     const loader = new THREE.TextureLoader();
     loader.load(
       '/assets/textures/regolith_detail.webp',
       (tex) => {
-        if (this.disposed) {
-          tex.dispose();
-          return;
-        }
         tex.wrapS = THREE.RepeatWrapping;
         tex.wrapT = THREE.RepeatWrapping;
         tex.minFilter = THREE.LinearMipmapLinearFilter;
@@ -214,11 +322,203 @@ export class S2Tileset {
         tex.anisotropy = 8;
         tex.colorSpace = THREE.NoColorSpace;
         tex.needsUpdate = true;
-        this.detailMap = tex;
+        pool.detailMap = tex;
+        pool.detailMapLoading = false;
+        const listeners = pool.detailListeners.splice(0);
+        for (const fn of listeners) fn(tex);
       },
       undefined,
       (err) => {
+        pool.detailMapLoading = false;
+        pool.detailListeners.length = 0;
         console.warn('S2Tileset: Optional regolith detail texture unavailable', err);
+      }
+    );
+  }
+
+  private ensureNightLightsTexture() {
+    if (this.nightLightsMap || this.disposed) return;
+    const pool = getSharedRendererPool(this.renderer);
+    if (pool.nightLightsMap) {
+      this.nightLightsMap = pool.nightLightsMap;
+      return;
+    }
+
+    const onReady = (tex: THREE.Texture) => {
+      if (!this.disposed) {
+        this.nightLightsMap = tex;
+      }
+    };
+    if (!pool.nightLightsListeners.includes(onReady)) {
+      pool.nightLightsListeners.push(onReady);
+    }
+
+    if (pool.nightLightsLoading) return;
+    pool.nightLightsLoading = true;
+
+    pool.ktx2Loader.load(
+      '/assets/textures/highres/earth_lights_8k.ktx2',
+      (tex) => {
+        tex.wrapS = THREE.RepeatWrapping;
+        tex.wrapT = THREE.ClampToEdgeWrapping;
+        tex.minFilter = THREE.LinearMipmapLinearFilter;
+        tex.magFilter = THREE.LinearFilter;
+        tex.anisotropy = 8;
+        tex.colorSpace = THREE.NoColorSpace;
+        tex.flipY = false;
+        tex.needsUpdate = true;
+        pool.nightLightsMap = tex;
+        pool.nightLightsLoading = false;
+        const listeners = pool.nightLightsListeners.splice(0);
+        for (const fn of listeners) fn(tex);
+      },
+      undefined,
+      (err) => {
+        pool.nightLightsLoading = false;
+        pool.nightLightsListeners.length = 0;
+        console.warn('S2Tileset: Optional 8K Earth night-lights KTX2 unavailable', err);
+      }
+    );
+  }
+
+  private ensureEarthCloudTexture() {
+    if (this.earthCloudMap || this.disposed) return;
+    const pool = getSharedRendererPool(this.renderer);
+    if (pool.earthCloudMap) {
+      this.earthCloudMap = pool.earthCloudMap;
+      return;
+    }
+
+    const onReady = (tex: THREE.Texture) => {
+      if (!this.disposed) {
+        this.earthCloudMap = tex;
+      }
+    };
+    if (!pool.earthCloudListeners.includes(onReady)) {
+      pool.earthCloudListeners.push(onReady);
+    }
+
+    if (pool.earthCloudLoading) return;
+    pool.earthCloudLoading = true;
+
+    pool.ktx2Loader.load(
+      '/assets/textures/highres/earth_clouds_8k.ktx2',
+      (tex) => {
+        tex.wrapS = THREE.RepeatWrapping;
+        tex.wrapT = THREE.ClampToEdgeWrapping;
+        tex.minFilter = THREE.LinearMipmapLinearFilter;
+        tex.magFilter = THREE.LinearFilter;
+        tex.anisotropy = 8;
+        tex.colorSpace = THREE.NoColorSpace;
+        tex.flipY = false;
+        tex.needsUpdate = true;
+        pool.earthCloudMap = tex;
+        pool.earthCloudLoading = false;
+        const listeners = pool.earthCloudListeners.splice(0);
+        for (const fn of listeners) fn(tex);
+      },
+      undefined,
+      (err) => {
+        pool.earthCloudLoading = false;
+        pool.earthCloudListeners.length = 0;
+        console.warn('S2Tileset: Optional 8K Earth clouds KTX2 unavailable', err);
+      }
+    );
+  }
+
+  private ensureEarthLiveCloudTexture() {
+    if (this.earthLiveCloudMap || this.disposed) return;
+    const pool = getSharedRendererPool(this.renderer);
+    if (pool.earthLiveCloudMap) {
+      this.earthLiveCloudMap = pool.earthLiveCloudMap;
+      return;
+    }
+
+    const onReady = (tex: THREE.Texture) => {
+      if (!this.disposed) {
+        this.earthLiveCloudMap = tex;
+      }
+    };
+    if (!pool.earthLiveCloudListeners.includes(onReady)) {
+      pool.earthLiveCloudListeners.push(onReady);
+    }
+
+    if (pool.earthLiveCloudLoading) return;
+    pool.earthLiveCloudLoading = true;
+
+    // Served from our own Cloudflare R2 mirror (refreshed every 3h by Cron Worker);
+    // cache-bucketed per 30 min so browser CDN stays fast while picking up fresh passes automatically.
+    const cacheBucket = Math.floor(Date.now() / (30 * 60 * 1000));
+    const url = `https://tiles.whiterabbit.vision/live/earth_clouds_live.jpg?t=${cacheBucket}`;
+    const loader = new THREE.TextureLoader();
+    loader.setCrossOrigin('anonymous');
+    loader.load(
+      url,
+      (tex) => {
+        tex.wrapS = THREE.RepeatWrapping;
+        tex.wrapT = THREE.ClampToEdgeWrapping;
+        tex.minFilter = THREE.LinearMipmapLinearFilter;
+        tex.magFilter = THREE.LinearFilter;
+        tex.generateMipmaps = true;
+        tex.anisotropy = 8;
+        tex.colorSpace = THREE.NoColorSpace;
+        tex.flipY = true;
+        tex.needsUpdate = true;
+        pool.earthLiveCloudMap = tex;
+        pool.earthLiveCloudLoading = false;
+        const listeners = pool.earthLiveCloudListeners.splice(0);
+        for (const fn of listeners) fn(tex);
+      },
+      undefined,
+      (err) => {
+        pool.earthLiveCloudLoading = false;
+        pool.earthLiveCloudListeners.length = 0;
+        console.warn('S2Tileset: Live mirrored Earth clouds unavailable, keeping NASA 8K clouds', err);
+      }
+    );
+  }
+
+  private ensureEarthSeasonsTexture() {
+    if (this.earthSeasonsMap || this.disposed) return;
+    const pool = getSharedRendererPool(this.renderer);
+    if (pool.earthSeasonsMap) {
+      this.earthSeasonsMap = pool.earthSeasonsMap;
+      return;
+    }
+
+    const onReady = (tex: THREE.Texture) => {
+      if (!this.disposed) {
+        this.earthSeasonsMap = tex;
+      }
+    };
+    if (!pool.earthSeasonsListeners.includes(onReady)) {
+      pool.earthSeasonsListeners.push(onReady);
+    }
+
+    if (pool.earthSeasonsLoading) return;
+    pool.earthSeasonsLoading = true;
+
+    pool.ktx2Loader.load(
+      '/assets/textures/highres/earth_seasons_12m.ktx2',
+      (tex) => {
+        tex.wrapS = THREE.ClampToEdgeWrapping;
+        tex.wrapT = THREE.ClampToEdgeWrapping;
+        tex.minFilter = THREE.LinearFilter;
+        tex.magFilter = THREE.LinearFilter;
+        tex.generateMipmaps = false;
+        tex.colorSpace = THREE.SRGBColorSpace;
+        tex.flipY = false;
+        tex.needsUpdate = true;
+        pool.earthSeasonsMap = tex;
+        pool.earthSeasonsLoading = false;
+        const listeners = pool.earthSeasonsListeners.splice(0);
+        for (const fn of listeners) fn(tex);
+      },
+      undefined,
+      (err) => {
+        pool.earthSeasonsLoading = false;
+        pool.earthSeasonsListeners.length = 0;
+        console.warn('S2Tileset: Optional 12-month Earth seasons KTX2 unavailable', err);
       }
     );
   }
@@ -226,8 +526,17 @@ export class S2Tileset {
   private async loadTileset() {
     try {
       const response = await fetch(`${this.baseUrl}/tileset.json`);
+      const contentType = response.headers.get('content-type') || '';
+      if (!response.ok || contentType.includes('text/html')) {
+        // Tileset not yet built or deployed -> stay silently on the fallback sphere
+        return;
+      }
       const json = await response.json();
       if (this.disposed) return;
+      this.tilesetJsonLoaded = true;
+      if (json.asset?.extras?.hasPerTileNightLights) {
+        this.hasPerTileNightLights = true;
+      }
 
       // Read planetary ellipsoid radii from tileset.json (ECEF [Rx, Ry, Rz] -> GLTF Y-up [Rx, Rz, Ry])
       const rawRadii = json.asset?.extras?.ellipsoidRadii;
@@ -241,12 +550,20 @@ export class S2Tileset {
 
       // Check for proprietary format & exact 259-px DEM sub-pixel layout in extras
       this.demUvExact = json.asset?.extras?.demUvLayout === 'exact_259';
-      this.tileCacheQuery = this.demUvExact ? '?v=exact259' : '';
+      const buildStamp = json.asset?.extras?.buildStamp;
+      this.tileCacheQuery = buildStamp
+        ? `?v=${buildStamp}`
+        : this.demUvExact
+          ? '?v=exact259'
+          : '';
       if (json.asset?.extras?.tileFormat === 'proprietary_heightmap') {
         this.tileFormat = 'proprietary_heightmap';
-        // Initialize shared template geometry (128x128 quads + lightweight outer edge skirts):
-        // 4x fewer vertices/triangles than 256x256 while preserving full 259x259 per-fragment Scharr normals.
-        this.templateGeometry = S2Tileset.createTemplateGeometryWithSkirts(128);
+        // Reuse shared template geometry (128x128 quads + outer edge skirts) per renderer
+        const pool = getSharedRendererPool(this.renderer);
+        if (!pool.templateGeometry) {
+          pool.templateGeometry = S2Tileset.createTemplateGeometryWithSkirts(128);
+        }
+        this.templateGeometry = pool.templateGeometry;
       }
 
       const children = json.root.children as any[];
@@ -315,13 +632,8 @@ export class S2Tileset {
 
       this.onLoaded?.(this);
     } catch (e) {
-      console.error('Failed to load tileset.json', e);
-      // Fallback to hardcoded if JSON load fails?
-      // For now, let's assume it works or fail hard to alert dev.
-      // But maybe we should keep the fallback logic just in case?
-      // User said "storing in tileset... so they never have to be calculated".
-      // So assuming JSON is the source of truth.
-      this.initRootsFallback();
+      // Missing/unavailable tileset -> stay gracefully on fallback sphere without spamming errors
+      console.warn(`S2Tileset unavailable at ${this.baseUrl}:`, e);
     }
   }
 
@@ -419,10 +731,13 @@ export class S2Tileset {
     // to clear our JS references.
     this.rootTiles = [];
     this.lruCache.clear();
-    if (this.detailMap) {
-      this.detailMap.dispose();
-      this.detailMap = null;
-    }
+    this.detailMap = null;
+    this.nightLightsMap = null;
+    this.earthCloudMap = null;
+    this.earthLiveCloudMap = null;
+    this.earthSeasonsMap = null;
+    this.templateGeometry = null;
+    resetSharedRendererGpuResources(this.renderer);
     this.stats.loaded = 0;
     this.stats.visible = 0;
     this.stats.memory = 0;
@@ -430,26 +745,6 @@ export class S2Tileset {
     // Restart
     this.loadDetailTexture();
     this.loadTileset();
-  }
-
-  private initRootsFallback() {
-    console.warn('Using fallback root initialization');
-    const rootErr = 434350.0;
-    for (let i = 0; i < 6; i++) {
-      const rootTile = new S2Tile(this, null, i, 0, 0, 0, rootErr);
-      // Manually calculate OccPoint as before (copied logic)
-      const R_body = this.meanRadius;
-      const maxH = 11000;
-      const cosTheta = 1.0 / Math.sqrt(3.0);
-      const vDist = (R_body + maxH) / cosTheta;
-      // Note: rootTile.obb uses S2Geometry values which are swizzled.
-      // So this calculation is compatible with Scene Coordinates.
-      if (rootTile.obb) {
-        rootTile.occPoint = rootTile.obb.center.clone().normalize().multiplyScalar(vDist);
-      }
-      rootTile.isSubtreeRoot = true;
-      this.rootTiles.push(rootTile);
-    }
   }
 
   public frameCount: number = 0;
@@ -467,17 +762,22 @@ export class S2Tileset {
     this.stats.culledFrustum = 0;
     this.stats.culledSSE = 0;
 
-    // Refresh uniformVersion only when shared sun/shading/debug uniforms actually change
-    const uSig =
-      `${this.sunDirection.x.toFixed(5)},${this.sunDirection.y.toFixed(5)},${this.sunDirection.z.toFixed(5)}|` +
-      `${this.sunIntensity}|${this.ambientIntensity}|${this.debug.disableHeightmap}|${this.debug.colorSmoothness}|` +
-      `${this.debug.enablePanSharpening}|${this.debug.polarUvMode}|${this.debug.showNormals}|${this.debug.showOccPoints}|` +
-      `${this.debug.colorByLevel}|${this.shading.roughness}|${this.shading.regolithFactor}|${this.shading.reliefStrength}|` +
-      `${this.shading.normalSharpness}|${this.shading.microBumpStrength}|${this.shading.selfShadowStrength}|${this.shading.detailStrength}|${this.detailMap ? 1 : 0}|` +
-      `${this.virtualLanding.enabled ? this.virtualLanding.displacementStrength : 0}`;
-    if (uSig !== this.lastUniformSig) {
-      this.lastUniformSig = uSig;
-      this.uniformVersion++;
+    this.elapsedTime = performance.now() * 0.001;
+
+    // On-demand load Earth-only global KTX2 layers (8K clouds + 12-month seasons + optional live clouds & 8K night fallback)
+    if (this.shading.surfaceMode === 1) {
+      if (!this.earthCloudMap) {
+        this.ensureEarthCloudTexture();
+      }
+      if (this.useLiveClouds && !this.earthLiveCloudMap) {
+        this.ensureEarthLiveCloudTexture();
+      }
+      if (!this.earthSeasonsMap) {
+        this.ensureEarthSeasonsTexture();
+      }
+      if (this.tilesetJsonLoaded && !this.hasPerTileNightLights && !this.nightLightsMap) {
+        this.ensureNightLightsTexture();
+      }
     }
 
     // Compute planet-local camera pose and view-projection matrices (update ancestors only,
@@ -485,6 +785,25 @@ export class S2Tileset {
     this.scene.updateWorldMatrix(true, false);
     this.camera.updateWorldMatrix(true, false);
     this.invWorldMatrix.copy(this.scene.matrixWorld).invert();
+    // Always keep planet-local Sun direction synced for Earth cloud-shadow parallax & eclipses
+    this.eclipseSunDirLocal.copy(this.sunDirection).transformDirection(this.invWorldMatrix).normalize();
+
+    // Refresh uniformVersion only when shared sun/shading/debug uniforms actually change
+    const uSig =
+      `${this.sunDirection.x.toFixed(5)},${this.sunDirection.y.toFixed(5)},${this.sunDirection.z.toFixed(5)}|` +
+      `${this.sunIntensity}|${this.ambientIntensity}|${this.debug.disableHeightmap}|${this.debug.colorSmoothness}|` +
+      `${this.debug.enablePanSharpening}|${this.debug.polarUvMode}|${this.debug.showNormals}|${this.debug.showOccPoints}|` +
+      `${this.debug.colorByLevel}|${this.shading.roughness}|${this.shading.regolithFactor}|${this.shading.reliefStrength}|` +
+      `${this.shading.normalSharpness}|${this.shading.microBumpStrength}|${this.shading.selfShadowStrength}|${this.shading.detailStrength}|${this.shading.surfaceMode}|${this.detailMap ? 1 : 0}|${this.nightLightsMap ? 1 : 0}|${this.hasPerTileNightLights ? 1 : 0}|${this.nightLightsIntensity}|` +
+      `${this.earthCloudMap ? 1 : 0}|${this.useLiveClouds && this.earthLiveCloudMap ? 1 : 0}|${this.cloudShadowStrength.toFixed(3)}|${this.earthSeasonsMap ? 1 : 0}|${this.seasonsEnabled ? this.seasonMonth.toFixed(3) : '6.000'}|` +
+      `${this.eclipseSunDirLocal.x.toFixed(4)},${this.eclipseSunDirLocal.y.toFixed(4)},${this.eclipseSunDirLocal.z.toFixed(4)}|` +
+      `${this.eclipseOccluder.w > 0 ? `${this.eclipseOccluder.x.toFixed(0)},${this.eclipseOccluder.y.toFixed(0)},${this.eclipseOccluder.z.toFixed(0)},${this.eclipseOccluder.w.toFixed(0)}|${this.eclipseParams.x.toFixed(5)},${this.eclipseParams.y.toFixed(2)},${this.eclipseParams.z.toFixed(2)}` : '0'}|` +
+      `${this.virtualLanding.enabled ? this.virtualLanding.displacementStrength : 0}`;
+    if (uSig !== this.lastUniformSig) {
+      this.lastUniformSig = uSig;
+      this.uniformVersion++;
+    }
+
     this.localCamPos
       .setFromMatrixPosition(this.camera.matrixWorld)
       .applyMatrix4(this.invWorldMatrix);
@@ -695,7 +1014,8 @@ export class S2Tileset {
       vLocal,
       effectiveDist,
       procStrength,
-      bestLoaded.zoom
+      bestLoaded.zoom,
+      this.meanRadius / 1737400.0
     );
     return baseH + procH;
   }
@@ -708,16 +1028,14 @@ export class S2Tileset {
     }
     this.rootTiles = [];
     this.lruCache.clear();
-    if (this.detailMap) {
-      this.detailMap.dispose();
-      this.detailMap = null;
-    }
-    if (this.templateGeometry) {
-      this.templateGeometry.dispose();
-      this.templateGeometry = null;
-    }
-    this.ktx2Loader.dispose();
-    this.dracoLoader.dispose();
+    // Keep shared per-renderer detailMap, nightLightsMap, earthCloudMap, earthSeasonsMap, templateGeometry,
+    // KTX2Loader & DRACOLoader alive so subsequent planet switches / S2BodyGlobe instances stay hot.
+    this.detailMap = null;
+    this.nightLightsMap = null;
+    this.earthCloudMap = null;
+    this.earthLiveCloudMap = null;
+    this.earthSeasonsMap = null;
+    this.templateGeometry = null;
     this.stats.loaded = 0;
     this.stats.visible = 0;
   }
@@ -1431,48 +1749,53 @@ export class S2Tileset {
   private isHorizonOccluded(tile: S2Tile): boolean {
     if (!this.debug.enableHorizonCulling) return false;
     if (!tile.occPoint || !tile.useHorizonCulling) return false;
-    // Use an inscribed horizon sphere 12 km below meanRadius so deep craters/basins
-    // (Tycho -3 km, South Pole-Aitken -8 km, Mars Hellas -7 km) never disable horizon culling!
-    const R = Math.max(1000.0, this.meanRadius - 12000.0);
 
-    // Planet-local camera position in physical meters
-    const camPos = this.localCamPos;
+    // Exact Cesium Unit-Ellipsoid Horizon Culling:
+    // Normalizing by each ellipsoid semi-axis makes horizon culling exact for strongly oblate
+    // or triaxial worlds (Vesta 286x279x223 km, Phobos 13x11.4x9.1 km) while keeping a safe
+    // topography margin so deep basins (Rheasilvia, South Pole-Aitken, Hellas) never over-cull.
+    const rxRaw = Math.max(this.ellipsoidRadii.x, 100.0);
+    const ryRaw = Math.max(this.ellipsoidRadii.y, 100.0);
+    const rzRaw = Math.max(this.ellipsoidRadii.z, 100.0);
+    const minAxis = Math.min(rxRaw, ryRaw, rzRaw);
+    const reliefMargin = Math.min(0.08, 12000.0 / minAxis);
+    const invRx = 1.0 / (rxRaw * (1.0 - reliefMargin));
+    const invRy = 1.0 / (ryRaw * (1.0 - reliefMargin));
+    const invRz = 1.0 / (rzRaw * (1.0 - reliefMargin));
 
-    const distCamSq = camPos.lengthSq();
-    // Safety check for being inside the inscribed sphere
-    if (distCamSq <= R * R) return false;
+    // Scaled camera & occlusion point in unit-ellipsoid space (horizon sphere has radius R = 1.0)
+    const cx = this.localCamPos.x * invRx;
+    const cy = this.localCamPos.y * invRy;
+    const cz = this.localCamPos.z * invRz;
+    const distCamSq = cx * cx + cy * cy + cz * cz;
+    if (distCamSq <= 1.0) return false;
+
+    const ox = tile.occPoint.x * invRx;
+    const oy = tile.occPoint.y * invRy;
+    const oz = tile.occPoint.z * invRz;
+    const distOccSq = ox * ox + oy * oy + oz * oz;
+    if (distOccSq <= 1e-12) return false;
 
     const distCam = Math.sqrt(distCamSq);
-    const distOcc = tile.occPoint.length();
+    const distOcc = Math.sqrt(distOccSq);
+    if (Number.isNaN(distCam) || Number.isNaN(distOcc)) return false;
 
-    // Safety: division by zero or NaN
-    if (distCam === 0 || distOcc === 0 || Number.isNaN(distCam) || Number.isNaN(distOcc))
-      return false;
+    const angleCam = Math.acos(1.0 / distCam);
+    const angleOcc = Math.acos(Math.min(1.0, 1.0 / distOcc));
 
-    // Precise Horizon Occlusion (Cozzi / Cesium)
-    const angleCam = Math.acos(R / distCam);
-    const angleOcc = Math.acos(Math.min(1.0, R / distOcc));
-
-    // Correction for Tile Width (Angular Size)
-    // We treat the tile as a sphere at the OccPoint.
-    // The radius is the OBB extent.
-    // Use exact math (asin) + configurable safety factor for precision.
-    const tileRadius = tile.obb.halfSize.length();
+    // Conservative angular bounding radius in unit-ellipsoid space (uses smallest axis divisor)
+    const invMin = 1.0 / (minAxis * (1.0 - reliefMargin));
+    const tileRadiusUnit = tile.obb.halfSize.length() * invMin;
     const safetyFactor = this.debug.horizonCullSafetyFactor;
-    const angleSize = Math.asin(Math.min(1.0, tileRadius / distOcc)) * safetyFactor;
+    const angleSize = Math.asin(Math.min(1.0, tileRadiusUnit / distOcc)) * safetyFactor;
 
-    // Rigorous Limit: Horizon + HeightBuffer + BoundingSphereAngularRadius
     const limitAngle = angleCam + angleOcc + angleSize;
+    if (Number.isNaN(limitAngle) || limitAngle >= Math.PI) return false;
 
-    const dot = camPos.dot(tile.occPoint);
+    const dot = cx * ox + cy * oy + cz * oz;
     const cosTheta = dot / (distCam * distOcc);
 
-    // If limitAngle is very small or NaN, avoid false positives
-    if (Number.isNaN(limitAngle)) return false;
-
-    const shouldCull = cosTheta < Math.cos(limitAngle);
-
-    return shouldCull;
+    return cosTheta < Math.cos(limitAngle);
   }
 
   private isInFrustum(tile: S2Tile, frustum: THREE.Frustum): boolean {

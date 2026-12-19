@@ -613,41 +613,62 @@ export class S2Tile {
     const surfacePoint = dir.clone().multiply(planetRadii);
     this.occPoint = surfacePoint.addScaledVector(dir, Math.max(0, this.maxHeight + 20));
 
-    const material = new S2HeightmapMaterial({
-      uHeightMap: { value: srcMat.uniforms.uHeightMap.value },
-      uColorMap: { value: srcMat.uniforms.uColorMap.value },
-      uAlbedoMap: { value: srcMat.uniforms.uAlbedoMap.value },
-      uHasAlbedo: { value: srcMat.uniforms.uHasAlbedo.value },
-      uMinHeight: { value: src.minHeight },
-      uMaxHeight: { value: src.maxHeight },
-      uHeightMapSize: { value: srcMat.uniforms.uHeightMapSize?.value ?? 259.0 },
-      uDemUvExact: { value: this.tileset.demUvExact },
-      uHeightEncoding: { value: srcMat.uniforms.uHeightEncoding.value },
-      uEnablePanSharpening: { value: this.tileset.debug.enablePanSharpening },
-      uPolarUvMode: { value: this.tileset.debug.polarUvMode },
-      uColorUvTransform: { value: srcMat.uniforms.uColorUvTransform.value.clone() },
-      uAlbedoUvTransform: { value: srcMat.uniforms.uAlbedoUvTransform.value.clone() },
-      uColorMapSize: { value: srcMat.uniforms.uColorMapSize.value },
-      uAlbedoMapSize: { value: srcMat.uniforms.uAlbedoMapSize.value },
-      uColorSmoothness: { value: this.tileset.debug.colorSmoothness },
-      uRoughness: { value: this.tileset.shading.roughness },
-      uRegolithFactor: { value: this.tileset.shading.regolithFactor },
-      uReliefStrength: { value: this.tileset.shading.reliefStrength },
-      uNormalSharpness: { value: this.tileset.shading.normalSharpness },
-      uMicroBumpStrength: { value: this.tileset.shading.microBumpStrength },
-      uSelfShadowStrength: { value: this.tileset.shading.selfShadowStrength },
-      uDetailMap: { value: this.tileset.detailMap },
-      uHasDetailMap: { value: !!this.tileset.detailMap },
-      uDetailStrength: { value: this.tileset.shading.detailStrength },
-      uSourceUvRect: { value: new THREE.Vector4(subOffX, subOffY, invSub, src.zoom) },
-      uProceduralStrength: {
-        value: this.tileset.virtualLanding.enabled
-          ? this.tileset.virtualLanding.displacementStrength
-          : 0.0,
+    const material = new S2HeightmapMaterial(
+      {
+        uHeightMap: { value: srcMat.uniforms.uHeightMap.value },
+        uColorMap: { value: srcMat.uniforms.uColorMap.value },
+        uAlbedoMap: { value: srcMat.uniforms.uAlbedoMap.value },
+        uHasAlbedo: { value: srcMat.uniforms.uHasAlbedo.value },
+        uMinHeight: { value: src.minHeight },
+        uMaxHeight: { value: src.maxHeight },
+        uHeightMapSize: { value: srcMat.uniforms.uHeightMapSize?.value ?? 259.0 },
+        uDemUvExact: { value: this.tileset.demUvExact },
+        uHeightEncoding: { value: srcMat.uniforms.uHeightEncoding.value },
+        uEnablePanSharpening: { value: this.tileset.debug.enablePanSharpening },
+        uPolarUvMode: { value: this.tileset.debug.polarUvMode },
+        uColorUvTransform: { value: srcMat.uniforms.uColorUvTransform.value.clone() },
+        uAlbedoUvTransform: { value: srcMat.uniforms.uAlbedoUvTransform.value.clone() },
+        uColorMapSize: { value: srcMat.uniforms.uColorMapSize.value },
+        uAlbedoMapSize: { value: srcMat.uniforms.uAlbedoMapSize.value },
+        uColorSmoothness: { value: this.tileset.debug.colorSmoothness },
+        uRoughness: { value: this.tileset.shading.roughness },
+        uRegolithFactor: { value: this.tileset.shading.regolithFactor },
+        uReliefStrength: { value: this.tileset.shading.reliefStrength },
+        uNormalSharpness: { value: this.tileset.shading.normalSharpness },
+        uMicroBumpStrength: { value: this.tileset.shading.microBumpStrength },
+        uSelfShadowStrength: { value: this.tileset.shading.selfShadowStrength },
+        uDetailMap: { value: this.tileset.detailMap },
+        uHasDetailMap: { value: !!this.tileset.detailMap },
+        uDetailStrength: { value: this.tileset.shading.detailStrength },
+        uSurfaceMode: { value: this.tileset.shading.surfaceMode },
+        uTime: { value: this.tileset.elapsedTime },
+        uNightLightsMap: { value: this.tileset.nightLightsMap },
+        uHasNightLights: { value: !!this.tileset.nightLightsMap },
+        uHasPerTileNightLights: { value: this.tileset.hasPerTileNightLights },
+        uNightLightsIntensity: { value: this.tileset.nightLightsIntensity },
+        uCloudMap: { value: this.tileset.earthCloudMap },
+        uHasCloudMap: { value: !!this.tileset.earthCloudMap },
+        uLiveCloudMap: { value: this.tileset.earthLiveCloudMap },
+        uUseLiveClouds: { value: this.tileset.useLiveClouds && !!this.tileset.earthLiveCloudMap },
+        uCloudDrift: { value: this.tileset.cloudDriftCycles },
+        uCloudShadowStrength: { value: this.tileset.cloudShadowStrength },
+        uSeasonsMap: { value: this.tileset.earthSeasonsMap },
+        uHasSeasonsMap: { value: !!this.tileset.earthSeasonsMap },
+        uSeasonMonth: { value: this.tileset.seasonsEnabled ? this.tileset.seasonMonth : 6.0 },
+        uEclipseOccluder: { value: this.tileset.eclipseOccluder.clone() },
+        uEclipseSunDirLocal: { value: this.tileset.eclipseSunDirLocal.clone() },
+        uEclipseParams: { value: this.tileset.eclipseParams.clone() },
+        uSourceUvRect: { value: new THREE.Vector4(subOffX, subOffY, invSub, src.zoom) },
+        uProceduralStrength: {
+          value: this.tileset.virtualLanding.enabled
+            ? this.tileset.virtualLanding.displacementStrength
+            : 0.0,
+        },
+        uRadii: { value: this.tileset.ellipsoidRadii.clone() },
+        uTileParams: { value: new THREE.Vector4(this.face, this.zoom, this.x, this.y) },
       },
-      uRadii: { value: this.tileset.ellipsoidRadii.clone() },
-      uTileParams: { value: new THREE.Vector4(this.face, this.zoom, this.x, this.y) },
-    });
+      { landingDetail: true }
+    );
 
     const mesh = new THREE.Mesh(this.tileset.templateGeometry, material);
     mesh.frustumCulled = false;
@@ -858,6 +879,9 @@ export class S2Tile {
     if (albedoMap) {
       albedoMap.colorSpace = THREE.NoColorSpace;
       albedoMap.needsUpdate = true;
+      if (this.tileset.shading.surfaceMode === 1 && !this.tileset.hasPerTileNightLights) {
+        this.tileset.hasPerTileNightLights = true;
+      }
     }
 
     // Eagerly upload decoded textures to VRAM immediately so group swaps never stall a frame
@@ -883,41 +907,62 @@ export class S2Tile {
     const colorUvTransform = getUvTransform(colorMap, 256);
     const albedoUvTransform = getUvTransform(albedoMap, 1024);
 
-    const material = new S2HeightmapMaterial({
-      uHeightMap: { value: heightMap },
-      uColorMap: { value: colorMap },
-      uAlbedoMap: { value: albedoMap },
-      uHasAlbedo: { value: !!albedoMap },
-      uMinHeight: { value: this.minHeight },
-      uMaxHeight: { value: this.maxHeight },
-      uHeightMapSize: { value: heightMapSize },
-      uDemUvExact: { value: this.tileset.demUvExact },
-      uHeightEncoding: { value: encoding },
-      uEnablePanSharpening: { value: this.tileset.debug.enablePanSharpening },
-      uPolarUvMode: { value: this.tileset.debug.polarUvMode },
-      uColorUvTransform: { value: colorUvTransform },
-      uAlbedoUvTransform: { value: albedoUvTransform },
-      uColorMapSize: { value: colorMapSize },
-      uAlbedoMapSize: { value: albedoMapSize },
-      uColorSmoothness: { value: this.tileset.debug.colorSmoothness },
-      uRoughness: { value: this.tileset.shading.roughness },
-      uRegolithFactor: { value: this.tileset.shading.regolithFactor },
-      uReliefStrength: { value: this.tileset.shading.reliefStrength },
-      uNormalSharpness: { value: this.tileset.shading.normalSharpness },
-      uMicroBumpStrength: { value: this.tileset.shading.microBumpStrength },
-      uSelfShadowStrength: { value: this.tileset.shading.selfShadowStrength },
-      uDetailMap: { value: this.tileset.detailMap },
-      uHasDetailMap: { value: !!this.tileset.detailMap },
-      uDetailStrength: { value: this.tileset.shading.detailStrength },
-      uSourceUvRect: { value: new THREE.Vector4(0.0, 0.0, 1.0, this.zoom) },
-      uProceduralStrength: {
-        value: this.tileset.virtualLanding.enabled
-          ? this.tileset.virtualLanding.displacementStrength
-          : 0.0,
+    const material = new S2HeightmapMaterial(
+      {
+        uHeightMap: { value: heightMap },
+        uColorMap: { value: colorMap },
+        uAlbedoMap: { value: albedoMap },
+        uHasAlbedo: { value: !!albedoMap },
+        uMinHeight: { value: this.minHeight },
+        uMaxHeight: { value: this.maxHeight },
+        uHeightMapSize: { value: heightMapSize },
+        uDemUvExact: { value: this.tileset.demUvExact },
+        uHeightEncoding: { value: encoding },
+        uEnablePanSharpening: { value: this.tileset.debug.enablePanSharpening },
+        uPolarUvMode: { value: this.tileset.debug.polarUvMode },
+        uColorUvTransform: { value: colorUvTransform },
+        uAlbedoUvTransform: { value: albedoUvTransform },
+        uColorMapSize: { value: colorMapSize },
+        uAlbedoMapSize: { value: albedoMapSize },
+        uColorSmoothness: { value: this.tileset.debug.colorSmoothness },
+        uRoughness: { value: this.tileset.shading.roughness },
+        uRegolithFactor: { value: this.tileset.shading.regolithFactor },
+        uReliefStrength: { value: this.tileset.shading.reliefStrength },
+        uNormalSharpness: { value: this.tileset.shading.normalSharpness },
+        uMicroBumpStrength: { value: this.tileset.shading.microBumpStrength },
+        uSelfShadowStrength: { value: this.tileset.shading.selfShadowStrength },
+        uDetailMap: { value: this.tileset.detailMap },
+        uHasDetailMap: { value: !!this.tileset.detailMap },
+        uDetailStrength: { value: this.tileset.shading.detailStrength },
+        uSurfaceMode: { value: this.tileset.shading.surfaceMode },
+        uTime: { value: this.tileset.elapsedTime },
+        uNightLightsMap: { value: this.tileset.nightLightsMap },
+        uHasNightLights: { value: !!this.tileset.nightLightsMap },
+        uHasPerTileNightLights: { value: this.tileset.hasPerTileNightLights },
+        uNightLightsIntensity: { value: this.tileset.nightLightsIntensity },
+        uCloudMap: { value: this.tileset.earthCloudMap },
+        uHasCloudMap: { value: !!this.tileset.earthCloudMap },
+        uLiveCloudMap: { value: this.tileset.earthLiveCloudMap },
+        uUseLiveClouds: { value: this.tileset.useLiveClouds && !!this.tileset.earthLiveCloudMap },
+        uCloudDrift: { value: this.tileset.cloudDriftCycles },
+        uCloudShadowStrength: { value: this.tileset.cloudShadowStrength },
+        uSeasonsMap: { value: this.tileset.earthSeasonsMap },
+        uHasSeasonsMap: { value: !!this.tileset.earthSeasonsMap },
+        uSeasonMonth: { value: this.tileset.seasonsEnabled ? this.tileset.seasonMonth : 6.0 },
+        uEclipseOccluder: { value: this.tileset.eclipseOccluder.clone() },
+        uEclipseSunDirLocal: { value: this.tileset.eclipseSunDirLocal.clone() },
+        uEclipseParams: { value: this.tileset.eclipseParams.clone() },
+        uSourceUvRect: { value: new THREE.Vector4(0.0, 0.0, 1.0, this.zoom) },
+        uProceduralStrength: {
+          value: this.tileset.virtualLanding.enabled
+            ? this.tileset.virtualLanding.displacementStrength
+            : 0.0,
+        },
+        uRadii: { value: this.tileset.ellipsoidRadii.clone() },
+        uTileParams: { value: new THREE.Vector4(this.face, this.zoom, this.x, this.y) },
       },
-      uRadii: { value: this.tileset.ellipsoidRadii.clone() },
-      uTileParams: { value: new THREE.Vector4(this.face, this.zoom, this.x, this.y) },
-    });
+      { landingDetail: this.zoom >= 5 }
+    );
 
     const mesh = new THREE.Mesh(this.tileset.templateGeometry!, material);
     mesh.frustumCulled = false;
@@ -1212,43 +1257,64 @@ export class S2Tile {
       const colorUvTransform = getUvTransform(colorMap, 256);
       const albedoUvTransform = getUvTransform(albedoMap, 1024);
 
-      const material = new S2HeightmapMaterial({
-        uHeightMap: { value: heightMap },
-        uColorMap: { value: colorMap },
-        uAlbedoMap: { value: albedoMap },
-        uHasAlbedo: { value: !!albedoMap },
-        uMinHeight: { value: minH ?? -10000 },
-        uMaxHeight: { value: maxH ?? 10000 },
-        uDemUvExact: { value: this.tileset.demUvExact },
-        uHeightEncoding: { value: encoding },
-        uColorUvTransform: { value: colorUvTransform },
-        uAlbedoUvTransform: { value: albedoUvTransform },
-        uColorMapSize: { value: colorMapSize },
-        uAlbedoMapSize: { value: albedoMapSize },
-        uColorSmoothness: { value: this.tileset.debug.colorSmoothness },
-        uRoughness: { value: this.tileset.shading.roughness },
-        uRegolithFactor: { value: this.tileset.shading.regolithFactor },
-        uReliefStrength: { value: this.tileset.shading.reliefStrength },
-        uNormalSharpness: { value: this.tileset.shading.normalSharpness },
-        uMicroBumpStrength: { value: this.tileset.shading.microBumpStrength },
-        uSelfShadowStrength: { value: this.tileset.shading.selfShadowStrength },
-        uDetailMap: { value: this.tileset.detailMap },
-        uHasDetailMap: { value: !!this.tileset.detailMap },
-        uDetailStrength: { value: this.tileset.shading.detailStrength },
-        // Swizzle Radii for GLTF Y-up scene (X=Eq, Y=Polar, Z=Eq in GLTF space? NO.)
-        // ECEF(X, Y, Z) -> GLTF(X, Z, -Y).
-        // Radius X (Eq) matches GLTF X.
-        // Radius Y (Eq) matches GLTF -Z.
-        // Radius Z (Polar) matches GLTF Y.
-        // So we pass (Rx, Rz, Ry) to the shader, which calculates spherePos in (x, z, -y) frame.
-        // Wait, spherePos * uRadii.
-        // spherePos.x is X_eq. uRadii.x should be R_eq.
-        // spherePos.y is Z_eq (from North Pole). uRadii.y should be R_polar.
-        // spherePos.z is -Y_eq. uRadii.z should be R_eq.
-        // Radii Vector: (1738140, 1735970, 1738140)
-        uRadii: { value: this.tileset.ellipsoidRadii.clone() },
-        uTileParams: { value: new THREE.Vector4(this.face, this.zoom, this.x, this.y) },
-      });
+      const material = new S2HeightmapMaterial(
+        {
+          uHeightMap: { value: heightMap },
+          uColorMap: { value: colorMap },
+          uAlbedoMap: { value: albedoMap },
+          uHasAlbedo: { value: !!albedoMap },
+          uMinHeight: { value: minH ?? -10000 },
+          uMaxHeight: { value: maxH ?? 10000 },
+          uDemUvExact: { value: this.tileset.demUvExact },
+          uHeightEncoding: { value: encoding },
+          uColorUvTransform: { value: colorUvTransform },
+          uAlbedoUvTransform: { value: albedoUvTransform },
+          uColorMapSize: { value: colorMapSize },
+          uAlbedoMapSize: { value: albedoMapSize },
+          uColorSmoothness: { value: this.tileset.debug.colorSmoothness },
+          uRoughness: { value: this.tileset.shading.roughness },
+          uRegolithFactor: { value: this.tileset.shading.regolithFactor },
+          uReliefStrength: { value: this.tileset.shading.reliefStrength },
+          uNormalSharpness: { value: this.tileset.shading.normalSharpness },
+          uMicroBumpStrength: { value: this.tileset.shading.microBumpStrength },
+          uSelfShadowStrength: { value: this.tileset.shading.selfShadowStrength },
+          uDetailMap: { value: this.tileset.detailMap },
+          uHasDetailMap: { value: !!this.tileset.detailMap },
+          uDetailStrength: { value: this.tileset.shading.detailStrength },
+          uSurfaceMode: { value: this.tileset.shading.surfaceMode },
+          uTime: { value: this.tileset.elapsedTime },
+          uNightLightsMap: { value: this.tileset.nightLightsMap },
+          uHasNightLights: { value: !!this.tileset.nightLightsMap },
+          uHasPerTileNightLights: { value: this.tileset.hasPerTileNightLights },
+          uNightLightsIntensity: { value: this.tileset.nightLightsIntensity },
+          uCloudMap: { value: this.tileset.earthCloudMap },
+          uHasCloudMap: { value: !!this.tileset.earthCloudMap },
+          uLiveCloudMap: { value: this.tileset.earthLiveCloudMap },
+          uUseLiveClouds: { value: this.tileset.useLiveClouds && !!this.tileset.earthLiveCloudMap },
+          uCloudDrift: { value: this.tileset.cloudDriftCycles },
+          uCloudShadowStrength: { value: this.tileset.cloudShadowStrength },
+          uSeasonsMap: { value: this.tileset.earthSeasonsMap },
+          uHasSeasonsMap: { value: !!this.tileset.earthSeasonsMap },
+          uSeasonMonth: { value: this.tileset.seasonsEnabled ? this.tileset.seasonMonth : 6.0 },
+          uEclipseOccluder: { value: this.tileset.eclipseOccluder.clone() },
+          uEclipseSunDirLocal: { value: this.tileset.eclipseSunDirLocal.clone() },
+          uEclipseParams: { value: this.tileset.eclipseParams.clone() },
+          // Swizzle Radii for GLTF Y-up scene (X=Eq, Y=Polar, Z=Eq in GLTF space? NO.)
+          // ECEF(X, Y, Z) -> GLTF(X, Z, -Y).
+          // Radius X (Eq) matches GLTF X.
+          // Radius Y (Eq) matches GLTF -Z.
+          // Radius Z (Polar) matches GLTF Y.
+          // So we pass (Rx, Rz, Ry) to the shader, which calculates spherePos in (x, z, -y) frame.
+          // Wait, spherePos * uRadii.
+          // spherePos.x is X_eq. uRadii.x should be R_eq.
+          // spherePos.y is Z_eq (from North Pole). uRadii.y should be R_polar.
+          // spherePos.z is -Y_eq. uRadii.z should be R_eq.
+          // Radii Vector: (1738140, 1735970, 1738140)
+          uRadii: { value: this.tileset.ellipsoidRadii.clone() },
+          uTileParams: { value: new THREE.Vector4(this.face, this.zoom, this.x, this.y) },
+        },
+        { landingDetail: this.zoom >= 5 }
+      );
 
       const mesh = new THREE.Mesh(this.tileset.templateGeometry, material);
       mesh.frustumCulled = false; // Vertex displacement in shader, bounds handled by OBB
@@ -1503,6 +1569,16 @@ export class S2Tile {
     }
     const version = this.tileset.uniformVersion;
     if (this.lastUniformVersion === version) {
+      // Animate subtle ocean ripples & cloud-shadow drift on Earth without busting uniformVersion for rocky worlds
+      if (this.tileset.shading.surfaceMode === 1) {
+        const mat = (this.sceneObject as THREE.Mesh).material as any;
+        if (mat?.uniforms?.uTime) {
+          mat.uniforms.uTime.value = this.tileset.elapsedTime;
+        }
+        if (mat?.uniforms?.uCloudDrift) {
+          mat.uniforms.uCloudDrift.value = this.tileset.cloudDriftCycles;
+        }
+      }
       return;
     }
     this.lastUniformVersion = version;
@@ -1560,6 +1636,72 @@ export class S2Tile {
         }
         if (mat.uniforms.uDetailStrength) {
           mat.uniforms.uDetailStrength.value = this.tileset.shading.detailStrength;
+        }
+        if (mat.uniforms.uSurfaceMode) {
+          mat.uniforms.uSurfaceMode.value = this.tileset.shading.surfaceMode;
+        }
+        if (mat.uniforms.uTime) {
+          mat.uniforms.uTime.value = this.tileset.elapsedTime;
+        }
+        if (
+          mat.uniforms.uNightLightsMap &&
+          mat.uniforms.uNightLightsMap.value !== this.tileset.nightLightsMap
+        ) {
+          mat.uniforms.uNightLightsMap.value = this.tileset.nightLightsMap;
+        }
+        if (mat.uniforms.uHasNightLights) {
+          mat.uniforms.uHasNightLights.value = !!this.tileset.nightLightsMap;
+        }
+        if (mat.uniforms.uHasPerTileNightLights) {
+          mat.uniforms.uHasPerTileNightLights.value = this.tileset.hasPerTileNightLights;
+        }
+        if (mat.uniforms.uNightLightsIntensity) {
+          mat.uniforms.uNightLightsIntensity.value = this.tileset.nightLightsIntensity;
+        }
+        if (mat.uniforms.uCloudMap && mat.uniforms.uCloudMap.value !== this.tileset.earthCloudMap) {
+          mat.uniforms.uCloudMap.value = this.tileset.earthCloudMap;
+        }
+        if (mat.uniforms.uHasCloudMap) {
+          mat.uniforms.uHasCloudMap.value = !!this.tileset.earthCloudMap;
+        }
+        if (
+          mat.uniforms.uLiveCloudMap &&
+          mat.uniforms.uLiveCloudMap.value !== this.tileset.earthLiveCloudMap
+        ) {
+          mat.uniforms.uLiveCloudMap.value = this.tileset.earthLiveCloudMap;
+        }
+        if (mat.uniforms.uUseLiveClouds) {
+          mat.uniforms.uUseLiveClouds.value =
+            this.tileset.useLiveClouds && !!this.tileset.earthLiveCloudMap;
+        }
+        if (mat.uniforms.uCloudDrift) {
+          mat.uniforms.uCloudDrift.value = this.tileset.cloudDriftCycles;
+        }
+        if (mat.uniforms.uCloudShadowStrength) {
+          mat.uniforms.uCloudShadowStrength.value = this.tileset.cloudShadowStrength;
+        }
+        if (
+          mat.uniforms.uSeasonsMap &&
+          mat.uniforms.uSeasonsMap.value !== this.tileset.earthSeasonsMap
+        ) {
+          mat.uniforms.uSeasonsMap.value = this.tileset.earthSeasonsMap;
+        }
+        if (mat.uniforms.uHasSeasonsMap) {
+          mat.uniforms.uHasSeasonsMap.value = !!this.tileset.earthSeasonsMap;
+        }
+        if (mat.uniforms.uSeasonMonth) {
+          mat.uniforms.uSeasonMonth.value = this.tileset.seasonsEnabled
+            ? this.tileset.seasonMonth
+            : 6.0;
+        }
+        if (mat.uniforms.uEclipseOccluder) {
+          mat.uniforms.uEclipseOccluder.value.copy(this.tileset.eclipseOccluder);
+        }
+        if (mat.uniforms.uEclipseSunDirLocal) {
+          mat.uniforms.uEclipseSunDirLocal.value.copy(this.tileset.eclipseSunDirLocal);
+        }
+        if (mat.uniforms.uEclipseParams) {
+          mat.uniforms.uEclipseParams.value.copy(this.tileset.eclipseParams);
         }
         if (mat.uniforms.uProceduralStrength) {
           mat.uniforms.uProceduralStrength.value = this.tileset.virtualLanding.enabled

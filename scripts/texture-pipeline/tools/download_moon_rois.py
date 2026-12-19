@@ -1,5 +1,5 @@
 """Resumable parallel downloader for verified NASA LROC PDS4 & USGS Astropedia
-high-resolution Moon Region-of-Interest (ROI) datasets into E:\\Moon\\ROI\\<Site>\\.
+high-resolution Moon Region-of-Interest (ROI) datasets into <DATA_ROOT>/raw/Moon/ROI/<Site>/.
 
 Covers all 6 Apollo landing sites (Apollo 11, 12, 14, 15, 16, 17 — down to 25-50 cm/px
 orthophotos and 1.5-2 m/px NAC DTMs) plus iconic lunar landmarks (Tycho Central Peak,
@@ -27,6 +27,11 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import Dict, List, Tuple
+
+TOOLS_DIR = Path(__file__).resolve().parent
+if str(TOOLS_DIR) not in sys.path:
+    sys.path.insert(0, str(TOOLS_DIR))
+from paths import raw_body_dir
 
 HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) WhiteRabbitMoonROIDownloader/1.0"}
 
@@ -231,7 +236,7 @@ def download_one(
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Download verified high-res Moon ROI GeoTIFFs.")
-    parser.add_argument("--root", type=Path, default=Path(r"E:\Moon\ROI"), help="Output root directory")
+    parser.add_argument("--root", type=Path, default=raw_body_dir("Moon") / "ROI", help="Output root directory")
     parser.add_argument("--workers", type=int, default=6, help="Parallel download workers")
     parser.add_argument("--sites", nargs="*", help="Optional subset of site folders to download")
     args = parser.parse_args()

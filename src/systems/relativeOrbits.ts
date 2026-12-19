@@ -420,20 +420,20 @@ export function updateRelativeOrbits(
     relativeOrbitGroup.visible = false;
 
     orbitGroup.children.forEach((child) => {
-      const isDwarf = planets.some(
-        (p) => p.data.type === 'dwarf' && child.name === `${p.data.name}_Orbit`
-      );
-      const isPlanet = planets.some(
-        (p) => p.data.type !== 'dwarf' && child.name === `${p.data.name}_Orbit`
-      );
+      const bodyMatch = planets.find((p) => child.name === `${p.data.name}_Orbit`);
       const isTesla = child.name === 'Tesla Roadster_Orbit';
 
       if (isTesla) {
         child.visible = config.showMissions.teslaRoadster;
-      } else if (isDwarf) {
-        child.visible = config.showDwarfPlanetOrbits && config.showDwarfPlanets;
-      } else if (isPlanet) {
-        child.visible = config.showPlanetOrbits && config.showPlanets;
+      } else if (bodyMatch) {
+        const isDwarf = bodyMatch.data.type === 'dwarf';
+        const bodyShown = isDwarf ? config.showDwarfPlanets : config.showPlanets;
+        const baseOrbits = isDwarf ? config.showDwarfPlanetOrbits : config.showPlanetOrbits;
+        const orbitWanted =
+          bodyMatch.data.orbitVisibleOverride !== undefined
+            ? bodyMatch.data.orbitVisibleOverride
+            : baseOrbits;
+        child.visible = orbitWanted && bodyShown;
       } else {
         child.visible = true;
       }
@@ -483,16 +483,24 @@ export function updateRelativeOrbits(
   bodiesToTrace.forEach((bodyObj, index: number) => {
     const data = bodyObj.data;
 
-    // Check Visibility
+    // Check Visibility (respect per-body Finder override when set)
     let isVisible = true;
     if (data.name === 'Tesla Roadster') {
       isVisible = config.showMissions.teslaRoadster;
     } else if (data.type === 'dwarf') {
-      isVisible = config.showDwarfPlanetOrbits && config.showDwarfPlanets;
+      const orbitWanted =
+        data.orbitVisibleOverride !== undefined
+          ? data.orbitVisibleOverride
+          : config.showDwarfPlanetOrbits;
+      isVisible = orbitWanted && config.showDwarfPlanets;
     } else if (data.name === 'Sun') {
       isVisible = config.showSunOrbits && config.showSun;
     } else {
-      isVisible = config.showPlanetOrbits && config.showPlanets;
+      const orbitWanted =
+        data.orbitVisibleOverride !== undefined
+          ? data.orbitVisibleOverride
+          : config.showPlanetOrbits;
+      isVisible = orbitWanted && config.showPlanets;
     }
 
     if ((system === 'Geocentric' || system === 'Tychonic') && data.name === 'Earth') {

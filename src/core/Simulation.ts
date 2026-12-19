@@ -24,6 +24,7 @@ import { attachSimDebugHarness } from '../api/debugHarness';
 import { AU_TO_SCENE, config, PARSEC_TO_SCENE } from '../config';
 import { OriginAwareArcballControls } from '../controls/OriginAwareArcballControls';
 import { getFocusedObject, setupFocusMode, updateFocusMode } from '../features/focusMode';
+import { VRModeController } from '../features/vrMode';
 import {
   initializeMissions,
   resizeMissionVisuals,
@@ -44,6 +45,7 @@ import {
 } from '../systems/magneticFields';
 import { resizeMoons, updateAllMoonOrbitGradients } from '../systems/moons';
 import { updateAllS2Globes } from '../systems/lod/S2BodyGlobe';
+import { warmupS2Shaders } from '../materials/S2ShaderCache';
 import { musicSystem } from '../systems/music';
 import { resizeHeliocentricOrbits, updateAllOrbitGradients } from '../systems/orbits';
 import { createRabbit } from '../systems/rabbit';
@@ -90,6 +92,7 @@ export class Simulation {
   deepSkyGroup: THREE.Group | null;
   uiControls: GUIControls | null;
   rabbit: RabbitSystem | null;
+  vrMode: VRModeController | null;
   clock: THREE.Clock;
   magneticFieldTime: number;
   shadowLight: THREE.SpotLight | null;
@@ -134,6 +137,7 @@ export class Simulation {
     this.deepSkyGroup = null;
     this.uiControls = null;
     this.rabbit = null;
+    this.vrMode = null;
     this.clock = new THREE.Clock();
     this.magneticFieldTime = 0;
     this.shadowLight = null;
@@ -418,8 +422,21 @@ export class Simulation {
         });
       }
 
-      // 3.5 Setup Rabbit Intro
+      // 3.5 Setup Rabbit Intro & Pico 4 WebXR VR Mode
       this.rabbit = createRabbit(renderer);
+      if (this.controls && this.composition && this.sun) {
+        this.vrMode = new VRModeController({
+          renderer,
+          worldScene: this.composition.worldScene,
+          camera,
+          controls: this.controls,
+          planets,
+          sun: this.sun,
+        });
+        window.addEventListener('toggle-vr-mode', () => {
+          void this.vrMode?.toggleVR();
+        });
+      }
 
       // 4. Remove Loading Screen (Immediate)
       if (loading) {
@@ -454,8 +471,26 @@ export class Simulation {
         })
         .catch((err) => Logger.error('Error loading stars / deep-sky catalog:', err));
 
-      // Start Animation Loop
-      this.animate();
+      // Start Animation Loop via Three.js setAnimationLoop (seamless WebXR 72/90Hz + desktop rAF)
+      renderer.setAnimationLoop(() => {
+        this.update();
+      });
+
+      // Asynchronously pre-warm S2 terrain & atmosphere shaders during post-startup idle time
+      // so focusing any S2 body (Moon, Mars, Earth, Venus, etc.) has zero shader compile stutter.
+      if (config.enableS2Terrain) {
+        const targetScene = this.scene;
+        setTimeout(() => {
+          if (this.renderer && this.camera && config.enableS2Terrain) {
+            void warmupS2Shaders(this.renderer, this.camera, targetScene, {
+              prioritySurfaceMode: 1,
+              priorityHasAlbedo: false,
+              landingDelayMs: 2500,
+              includeLanding: true,
+            });
+          }
+        }, 2500);
+      }
     } catch (error) {
       Logger.error('Initialization error:', error);
       const loadingEl = document.getElementById('loading');
@@ -561,6 +596,7 @@ export class Simulation {
     }
     updateAllMoonOrbitGradients(this.planets);
     this.rabbit?.update(delta);
+    this.vrMode?.update(delta);
 
     // Update controls first to ensure universe position is final for this frame
     this.controls?.update();

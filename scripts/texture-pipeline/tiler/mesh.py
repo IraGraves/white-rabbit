@@ -459,11 +459,14 @@ def create_glb_s2(face, tx, ty, zoom, ds_dem_list, resolved_texture_datasets, re
     # and KTX2/ETC1S block compression edges fall outside the visible tile boundary.
     tex_padding = 4 if heightmap_mode else 0
     texture_png_bytes_list = []
+    kept_texture_meta = []
     
     # Iterate over all provided textures
     for idx, (ds_list, meta) in enumerate(zip(resolved_texture_datasets, resolved_texture_meta)):
         tex_size = meta['size']
         tex_n = meta['name']
+        is_night_layer = str(tex_n).lower() == "night"
+        sample_alg = gdal.GRA_Bilinear if is_night_layer else gdal.GRA_Lanczos
         
         if tex_padding > 0 and tex_size >= 64:
             inner_tex = tex_size - 2 * tex_padding
@@ -473,10 +476,10 @@ def create_glb_s2(face, tx, ty, zoom, ds_dem_list, resolved_texture_datasets, re
                 u0 - pad_uv, v0 - pad_uv,
                 u1 + pad_uv, v1 + pad_uv,
                 tex_size, tex_size,
-                alg=gdal.GRA_Lanczos
+                alg=sample_alg
             )
         else:
-            col_data, _ = sample_s2_atlas(ds_list, face, u0, v0, u1, v1, tex_size, tex_size, alg=gdal.GRA_Lanczos)
+            col_data, _ = sample_s2_atlas(ds_list, face, u0, v0, u1, v1, tex_size, tex_size, alg=sample_alg)
         
         if len(col_data.shape) == 2: 
             col_data = np.stack((col_data, col_data, col_data), axis=-1)
@@ -484,6 +487,11 @@ def create_glb_s2(face, tx, ty, zoom, ds_dem_list, resolved_texture_datasets, re
             # Handle Alpha if present (keep it? or strip? usually terrain is opaque)
             # Prop mode usually 3 channels. Let's keep alpha if present.
             pass
+
+        # Sparse optimization for Earth night-lights layer: skip encoding completely dark ocean/desert/polar tiles
+        # (saves ~65-70% KTX2 work, disk size, and GPU VRAM while keeping every single lit city/oil-rig tile!).
+        if is_night_layer and zoom >= 1 and int(np.max(col_data)) < 2:
+            continue
             
         tex_img = Image.fromarray(np.clip(col_data, 0, 255).astype(np.uint8))
         
@@ -498,6 +506,7 @@ def create_glb_s2(face, tx, ty, zoom, ds_dem_list, resolved_texture_datasets, re
         img_byte_arr = io.BytesIO()
         tex_img.save(img_byte_arr, format='PNG')
         texture_png_bytes_list.append(img_byte_arr.getvalue())
+        kept_texture_meta.append(meta)
 
     timer.mark('IO_Tex')
 
@@ -543,9 +552,9 @@ def create_glb_s2(face, tx, ty, zoom, ds_dem_list, resolved_texture_datasets, re
         # 1. Resolve Texture Names & Optional Direct KTX2 Compression
         tex_names = []
         for i in range(len(texture_png_bytes_list)):
-            t_name = resolved_texture_meta[i].get('name')
+            t_name = kept_texture_meta[i].get('name')
             if not t_name:
-                t_path = resolved_texture_meta[i].get('path', '')
+                t_path = kept_texture_meta[i].get('path', '')
                 if t_path:
                     t_name = os.path.splitext(os.path.basename(t_path))[0]
             if i == 0 and (not t_name or t_name.lower().startswith("texture")):
@@ -564,17 +573,23 @@ def create_glb_s2(face, tx, ty, zoom, ds_dem_list, resolved_texture_datasets, re
             for i, png_bytes in enumerate(texture_png_bytes_list):
                 t_name = tex_names[i]
                 is_albedo = t_name.lower() == "albedo"
+                is_night = t_name.lower() == "night"
                 base_q = int(ktx2_options.get("quality", 128))
                 layer_q = max(base_q, 160) if is_albedo else base_q
+                # Use crisp UASTC + Zstd for 500m night-lights tiles so 1-pixel villages & highways
+                # stay pinpoint-sharp with zero ETC1S 4x4 endpoint smearing!
+                layer_mode = "uastc" if is_night else ktx2_options.get("mode", "etc1s")
+                layer_uastc_q = 1 if is_night else int(ktx2_options.get("uastc_quality", 2))
+                layer_zstd = 12 if is_night else int(ktx2_options.get("zstd", 0))
                 ktx_bytes = encode_ktx2_bytes(
                     png_bytes,
-                    ktx2_mode=ktx2_options.get("mode", "etc1s"),
+                    ktx2_mode=layer_mode,
                     ktx2_quality=layer_q,
                     ktx2_compression=int(ktx2_options.get("compression", 1)),
-                    ktx2_uastc_quality=int(ktx2_options.get("uastc_quality", 2)),
-                    ktx2_zstd=int(ktx2_options.get("zstd", 0)),
+                    ktx2_uastc_quality=layer_uastc_q,
+                    ktx2_zstd=layer_zstd,
                     gen_mipmap=True,
-                    is_linear=is_albedo,
+                    is_linear=(is_albedo or is_night),
                     threads=1,
                 )
                 if ktx_bytes is not None:

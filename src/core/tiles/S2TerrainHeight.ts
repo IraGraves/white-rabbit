@@ -173,9 +173,12 @@ export function sampleProceduralLandingHeightMeters(
   uvY: number,
   localDistMeters: number,
   strength: number,
-  realSourceZoom: number = 6.0
+  realSourceZoom: number = 6.0,
+  radiusScale: number = 1.0
 ): number {
-  if (strength <= 0.001 || localDistMeters >= PROCEDURAL_FADE_FAR_METERS) {
+  const safeScale = Math.max(radiusScale, 1e-4);
+  const eqDist = localDistMeters / safeScale;
+  if (strength <= 0.001 || eqDist >= PROCEDURAL_FADE_FAR_METERS) {
     return 0.0;
   }
 
@@ -199,7 +202,7 @@ export function sampleProceduralLandingHeightMeters(
 
   // Band 0: Coarse organic lunar hummocks & medium-large bridging craters (~90-260 m, 333 m/cell)
   // Directly bridges blurry Z6 DEM (166 m/texel) on close-to-mid orbital zoom (115 km -> 22 km).
-  const wMeso = (1.0 - smoothstep(22000.0, 115000.0, localDistMeters)) * strength * octMask(13.0);
+  const wMeso = (1.0 - smoothstep(22000.0, 115000.0, eqDist)) * strength * octMask(13.0);
   if (wMeso > 0.0005) {
     const [g13x, g13y] = gridCoord(13);
     warpX = valueNoisePeriodic(g13x, g13y, 7.0);
@@ -210,7 +213,7 @@ export function sampleProceduralLandingHeightMeters(
   }
 
   // Band 1: Domain-warped mid-scale ejecta mounds & craters (~45-130 m, 166 m/cell, 55 km -> 12 km)
-  const wBroad = (1.0 - smoothstep(12000.0, 55000.0, localDistMeters)) * strength * octMask(14.0);
+  const wBroad = (1.0 - smoothstep(12000.0, 55000.0, eqDist)) * strength * octMask(14.0);
   if (wBroad > 0.0005) {
     const [g14x, g14y] = gridCoord(14);
     const n14 = valueNoisePeriodic(g14x + warpY * 0.65, g14y - warpX * 0.65, 11.0);
@@ -222,7 +225,7 @@ export function sampleProceduralLandingHeightMeters(
 
   // Band 1b: Domain-warped rocky swells & secondary craters (~22-65 m, 83 m/cell, 32 km -> 6 km)
   const wMedCrater =
-    (1.0 - smoothstep(6000.0, 32000.0, localDistMeters)) * strength * octMask(15.0);
+    (1.0 - smoothstep(6000.0, 32000.0, eqDist)) * strength * octMask(15.0);
   if (wMedCrater > 0.0005) {
     const [g15x, g15y] = gridCoord(15);
     const n15 = valueNoisePeriodic(g15x + warpX * 0.6, g15y + warpY * 0.6, 43.0);
@@ -232,7 +235,7 @@ export function sampleProceduralLandingHeightMeters(
   }
 
   // Band 2: Medium-fine regolith hummocks & craters (~10-32 m, 41.6 m/cell, 16 km -> 2.2 km)
-  const wMid = (1.0 - smoothstep(2200.0, 16000.0, localDistMeters)) * strength * octMask(16.0);
+  const wMid = (1.0 - smoothstep(2200.0, 16000.0, eqDist)) * strength * octMask(16.0);
   if (wMid > 0.0005) {
     const [g16x, g16y] = gridCoord(16);
     const n16 = valueNoisePeriodic(g16x + warpY * 0.55, g16y + warpX * 0.55, 37.0);
@@ -242,7 +245,7 @@ export function sampleProceduralLandingHeightMeters(
 
   // Band 2b: Small craters & regolith soil undulations (~5-16 m, 20.8 m/cell, 7.5 km -> 1.2 km)
   const wSmallCrater =
-    (1.0 - smoothstep(1200.0, 7500.0, localDistMeters)) * strength * octMask(17.0);
+    (1.0 - smoothstep(1200.0, 7500.0, eqDist)) * strength * octMask(17.0);
   if (wSmallCrater > 0.0005) {
     const [g17x, g17y] = gridCoord(17);
     const n17 = valueNoisePeriodic(g17x + warpX * 0.5, g17y - warpY * 0.5, 53.0);
@@ -252,7 +255,7 @@ export function sampleProceduralLandingHeightMeters(
   }
 
   // Band 3: Fine landing hummocks (~10.4 m/cell, 3.5 km -> 250 m)
-  const wFine = (1.0 - smoothstep(250.0, 3500.0, localDistMeters)) * strength * octMask(18.0);
+  const wFine = (1.0 - smoothstep(250.0, 3500.0, eqDist)) * strength * octMask(18.0);
   if (wFine > 0.0005) {
     const [g18x, g18y] = gridCoord(18);
     total += valueNoisePeriodic(g18x + warpX * 0.45, g18y + warpY * 0.45, 71.0) * 0.42 * wFine;
@@ -260,7 +263,7 @@ export function sampleProceduralLandingHeightMeters(
 
   // Band 3b: Touchdown micro-craterlets & fine regolith gravel (~1.5-5 m, 2.2 km -> 200 m)
   const wMicroCrater =
-    (1.0 - smoothstep(200.0, 2200.0, localDistMeters)) * strength * octMask(19.0);
+    (1.0 - smoothstep(200.0, 2200.0, eqDist)) * strength * octMask(19.0);
   if (wMicroCrater > 0.0005) {
     const [g19x, g19y] = gridCoord(19);
     total += valueNoisePeriodic(g19x + warpY * 0.4, g19y + warpX * 0.4, 97.0) * 0.16 * wMicroCrater;
@@ -269,14 +272,14 @@ export function sampleProceduralLandingHeightMeters(
 
   // Band 4: Decimeter touchdown micro-relief (~0.5-1.5 m, 450 m -> 35 m) for Z11-Z12 ROI landings
   const wTouchdown =
-    (1.0 - smoothstep(35.0, 450.0, localDistMeters)) * strength * octMask(20.0);
+    (1.0 - smoothstep(35.0, 450.0, eqDist)) * strength * octMask(20.0);
   if (wTouchdown > 0.0005) {
     const [g20x, g20y] = gridCoord(20);
     total += valueNoisePeriodic(g20x, g20y, 137.0) * 0.06 * wTouchdown;
     total += craterOctavePeriodic(g20x, g20y, 509.0, 0.09, 0.20) * wTouchdown;
   }
 
-  return total;
+  return total * safeScale;
 }
 
 /**

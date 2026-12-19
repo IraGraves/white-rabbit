@@ -36,12 +36,13 @@ except ImportError:  # Optional for --dry-run and unit tests
     Config = None
 
 
-REPO_ROOT = Path(__file__).resolve().parents[3]
+TOOLS_DIR = Path(__file__).resolve().parent
+if str(TOOLS_DIR) not in sys.path:
+    sys.path.insert(0, str(TOOLS_DIR))
 
-DEFAULT_DATASETS: Dict[str, Tuple[Path, str]] = {
-    "moon": (Path(r"E:\Moon\tiles_out_z6"), "moon_z6"),
-    "mars": (Path(r"E:\Mars_Tianwen_clean\tiles_out_z6"), "mars_z6"),
-}
+from paths import REPO_ROOT, discover_tilesets
+
+DEFAULT_DATASETS: Dict[str, Tuple[Path, str]] = discover_tilesets()
 
 
 def load_env_file(env_path: Path) -> None:
@@ -261,7 +262,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Upload S2 3D Tilesets to Cloudflare R2")
     parser.add_argument(
         "--planet",
-        choices=["moon", "mars", "all"],
+        choices=sorted(DEFAULT_DATASETS.keys()) + ["all"],
         default="all",
         help="Which dataset to upload (default: all)",
     )
@@ -314,7 +315,7 @@ def main() -> int:
     else:
         bucket = bucket or "<R2_BUCKET>"
 
-    targets = ["moon", "mars"] if args.planet == "all" else [args.planet]
+    targets = sorted(DEFAULT_DATASETS.keys()) if args.planet == "all" else [args.planet]
     if (args.local_dir or args.prefix) and len(targets) > 1:
         print("--local-dir / --prefix can only be used with a single --planet.", file=sys.stderr)
         return 2

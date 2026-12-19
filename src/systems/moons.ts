@@ -39,6 +39,7 @@ import { textureManager } from '../managers/TextureManager';
 import { patchMaterialForOrigin } from '../materials/MaterialFactory';
 import { createOrbitLineMaterial } from '../materials/OrbitLineMaterial';
 import type { CelestialBodyData, MoonData, MoonWrapper, PlanetWrapper } from '../types';
+import { resolveS2PlanetId } from '../config/tilesetUrls';
 import { S2BodyGlobe } from './lod/S2BodyGlobe';
 
 // Global resolution for Line2 materials
@@ -247,10 +248,11 @@ function createMoonMesh(
     moonMesh.rotation.z = tiltRadians;
   }
 
-  // Mount hybrid S2 3D Tiles LOD globe for Earth's Moon (activates lazily on close approach)
-  if (moonData.name === 'Moon' && renderer) {
+  // Mount hybrid S2 3D Tiles LOD globe for all S2-enabled moons (lazy on close approach)
+  const s2MoonId = resolveS2PlanetId(moonData.name);
+  if (s2MoonId && renderer) {
     moonMesh.userData.s2Globe = new S2BodyGlobe({
-      planetId: 'moon',
+      planetId: s2MoonId,
       parentMesh: moonMesh,
       bodyRadius: moonData.radius,
       renderer,
@@ -291,9 +293,12 @@ function addAxisLine(moonMesh: THREE.Mesh, moonData: MoonData): void {
 function generateMoonOrbitGeometry(moonData: MoonData): void {
   const orbitLine = moonData.orbitLine as Line2;
   const period = moonData.period || 27.3; // Default period in days
+  const periodMs = period * 24 * 60 * 60 * 1000;
 
-  // Align start time to current sim time so index 0 = Now
-  const startTime = config.date.getTime();
+  // Center the 1-orbit sampling window on current sim time (s = 0.5 is Now, spanning [-0.5P .. +0.5P])
+  // so the Moon always sits in the untouched true-ephemeris center and any apsidal/nodal closure seam
+  // stays 180 deg opposite the Moon instead of right behind it!
+  const startTime = config.date.getTime() - 0.5 * periodMs;
 
   let points: number[] = [];
   const steps = 120; // Resolution
@@ -303,14 +308,15 @@ function generateMoonOrbitGeometry(moonData: MoonData): void {
     (moonData.type === 'jovian' && moonData.moonIndex !== undefined) ||
     (moonData.type === 'real' && moonData.body === 'Moon');
 
+  const rawControlPoints: Array<{ pos: THREE.Vector3; vel: THREE.Vector3; time: number }> = [];
+
   if (useHermite) {
-    // Sample 8 control points with state vectors
+    // Sample 8 control points with state vectors across [Now - 0.5P .. Now + 0.5P]
     const numControlPoints = 8;
-    const controlPoints: Array<{ pos: THREE.Vector3; vel: THREE.Vector3; time: number }> = [];
 
     for (let i = 0; i <= numControlPoints; i++) {
       const tNorm = i / numControlPoints;
-      const tOffset = tNorm * period * 24 * 60 * 60 * 1000;
+      const tOffset = tNorm * periodMs;
       const t = new Date(startTime + tOffset);
 
       let pos: THREE.Vector3;
@@ -354,16 +360,16 @@ function generateMoonOrbitGeometry(moonData: MoonData): void {
         vel = new THREE.Vector3(geoVx * AU_TO_SCENE, geoVz * AU_TO_SCENE, -geoVy * AU_TO_SCENE);
       }
 
-      controlPoints.push({ pos, vel, time: startTime + tOffset });
+      rawControlPoints.push({ pos, vel, time: startTime + tOffset });
     }
 
     // Generate dense output via Hermite interpolation
-    points = generateHermiteOrbit(controlPoints, steps);
+    points = generateHermiteOrbit(rawControlPoints, steps);
   } else {
     // Original point-by-point sampling for simple circular moons
     for (let i = 0; i <= steps; i++) {
       const tNorm = i / steps;
-      const tOffset = tNorm * period * 24 * 60 * 60 * 1000;
+      const tOffset = tNorm * periodMs;
       const t = new Date(startTime + tOffset);
 
       let x: number, y: number, z: number;
@@ -392,9 +398,49 @@ function generateMoonOrbitGeometry(moonData: MoonData): void {
     }
   }
 
+  // Smooth C2 loop closure for perturbed orbits (Earth's Moon apsidal/nodal precession causes
+  // a ~4,000-12,000 km radial/inclination mismatch after 1 sidereal month). Distribute that
+  // endpoint offset smoothly across the far quarter arcs [0..0.25] & [0.75..1.0] ONLY, leaving
+  // the entire 180-deg center arc [0.25..0.75] around the Moon 100% exact true ephemeris!
+  const numVerts = points.length / 3;
+  if (numVerts >= 8) {
+    const lastIdx = (numVerts - 1) * 3;
+    const dx = points[lastIdx] - points[0];
+    const dy = points[lastIdx + 1] - points[1];
+    const dz = points[lastIdx + 2] - points[2];
+    if (dx * dx + dy * dy + dz * dz > 1e-18) {
+      for (let i = 0; i < numVerts; i++) {
+        const s = i / (numVerts - 1);
+        let w = 0.0;
+        if (s < 0.25) {
+          const u = 1.0 - s / 0.25; // 1 at s=0 -> 0 at s=0.25
+          const smooth = u * u * u * (u * (u * 6.0 - 15.0) + 10.0);
+          w = 0.5 * smooth;
+        } else if (s > 0.75) {
+          const u = (s - 0.75) / 0.25; // 0 at s=0.75 -> 1 at s=1
+          const smooth = u * u * u * (u * (u * 6.0 - 15.0) + 10.0);
+          w = -0.5 * smooth;
+        }
+        if (w !== 0.0) {
+          const p3 = i * 3;
+          points[p3] += dx * w;
+          points[p3 + 1] += dy * w;
+          points[p3 + 2] += dz * w;
+        }
+      }
+      // Guarantee exact endpoint identity to floating-point precision
+      points[lastIdx] = points[0];
+      points[lastIdx + 1] = points[1];
+      points[lastIdx + 2] = points[2];
+    }
+  }
+
   const geometry = orbitLine.geometry as LineGeometry;
   geometry.setPositions(points);
   orbitLine.computeLineDistances();
+
+  // Force immediate gradient/connector refresh after geometry rebuild
+  orbitLine.userData.lastLocalPos = undefined;
 
   // Calculate cumulative length for fast interpolation
   const cumulativeDistances = [0];
@@ -444,63 +490,16 @@ function generateMoonOrbitGeometry(moonData: MoonData): void {
   moonData.totalOrbitalLength = totalLen;
   moonData.orbitPoints = points; // Store raw points for position-based lookup
 
-  // For Hermite moons: store control points with SCALED velocities for arc length calculation
-  const storeHermite =
-    (moonData.type === 'jovian' && moonData.moonIndex !== undefined) ||
-    (moonData.type === 'real' && moonData.body === 'Moon');
-
-  if (storeHermite) {
-    // Rebuild control points with scaled velocities for arc length
-    const numControlPoints = 8;
-    const hermiteData: HermiteControlPoint[] = [];
+  if (useHermite && rawControlPoints.length > 1) {
+    // Reuse sampled control points with scaled velocities for arc length
+    const numControlPoints = rawControlPoints.length - 1;
+    const dtDays = period / numControlPoints;
+    const hermiteData: HermiteControlPoint[] = rawControlPoints.map((cp) => ({
+      pos: cp.pos,
+      vel: cp.vel.clone().multiplyScalar(dtDays),
+      time: cp.time,
+    }));
     const segmentArcLengths: number[] = [];
-
-    for (let i = 0; i <= numControlPoints; i++) {
-      const tNorm = i / numControlPoints;
-      const tOffset = tNorm * period * 24 * 60 * 60 * 1000;
-      const t = new Date(startTime + tOffset);
-
-      let pos: THREE.Vector3;
-      let velRaw: THREE.Vector3;
-
-      if (moonData.type === 'jovian' && moonData.moonIndex !== undefined) {
-        const jm = Astronomy.JupiterMoons(t);
-        const moonStates = [jm.io, jm.europa, jm.ganymede, jm.callisto];
-        const moonState = moonStates[moonData.moonIndex];
-
-        pos = new THREE.Vector3(
-          moonState.x * AU_TO_SCENE,
-          moonState.z * AU_TO_SCENE,
-          -moonState.y * AU_TO_SCENE
-        );
-
-        velRaw = new THREE.Vector3(
-          moonState.vx * AU_TO_SCENE,
-          moonState.vz * AU_TO_SCENE,
-          -moonState.vy * AU_TO_SCENE
-        );
-      } else {
-        // Earth's Moon - use HelioState subtraction for geocentric position + velocity
-        const moonHelio = Astronomy.HelioState(Astronomy.Body.Moon, t);
-        const earthHelio = Astronomy.HelioState(Astronomy.Body.Earth, t);
-
-        const geoX = moonHelio.x - earthHelio.x;
-        const geoY = moonHelio.y - earthHelio.y;
-        const geoZ = moonHelio.z - earthHelio.z;
-        const geoVx = moonHelio.vx - earthHelio.vx;
-        const geoVy = moonHelio.vy - earthHelio.vy;
-        const geoVz = moonHelio.vz - earthHelio.vz;
-
-        pos = new THREE.Vector3(geoX * AU_TO_SCENE, geoZ * AU_TO_SCENE, -geoY * AU_TO_SCENE);
-        velRaw = new THREE.Vector3(geoVx * AU_TO_SCENE, geoVz * AU_TO_SCENE, -geoVy * AU_TO_SCENE);
-      }
-
-      // Scale velocity by segment time interval (period / numControlPoints days)
-      const dtDays = period / numControlPoints;
-      const vel = velRaw.clone().multiplyScalar(dtDays);
-
-      hermiteData.push({ pos, vel, time: startTime + tOffset });
-    }
 
     // Pre-compute arc lengths for each segment
     for (let seg = 0; seg < numControlPoints; seg++) {
@@ -638,10 +637,10 @@ function updateOrbitGeometry(moonData: MoonData, moonMesh?: THREE.Mesh): void {
     const timeSinceStart = config.date.getTime() - orbitStartMs;
     const tNorm = timeSinceStart / periodMs;
 
-    // Check if we need to regenerate (orbit wrapped around)
-    if (tNorm >= 1.0 || tNorm < 0) {
+    // Keep the Moon permanently inside the untouched [0.25..0.75] true-ephemeris center window;
+    // do NOT return early so uCenterDistance & connector immediately re-snap on the same frame!
+    if (tNorm > 0.74 || tNorm < 0.26) {
       generateMoonOrbitGeometry(moonData);
-      return;
     }
   }
 

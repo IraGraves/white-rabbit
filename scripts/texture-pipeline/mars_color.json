@@ -1,8 +1,8 @@
 {
-  "pre_input_file": "E:\\Mars_Tianwen_clean\\mars_color_clean.vrt",
+  "pre_input_file": "E:\\WhiteRabbit\\data\\raw\\Mars\\mars_color_clean.vrt",
   "pre_input_north": "",
   "pre_input_south": "",
-  "pre_output_prefix": "E:\\Mars_Tianwen_clean\\color_s2\\mars_color",
+  "pre_output_prefix": "E:\\WhiteRabbit\\data\\raw\\Mars\\color_s2\\mars_color",
   "pre_clean_output": false,
   "pre_max_zoom": 6,
   "pre_max_zoom_pole": 6,

@@ -1,5 +1,5 @@
 """Resumable parallel downloader for verified NASA / USGS / NOAA global raw datasets
-across all mapped solid Solar System bodies into E:\\Planets\\<Body>\\.
+across all mapped solid Solar System bodies into <DATA_ROOT>/raw/<Body>/.
 
 Features:
 - Skips files that already exist with matching Content-Length.
@@ -8,7 +8,7 @@ Features:
 
 Usage:
   python scripts/texture-pipeline/tools/download_solar_system_raw.py
-  python scripts/texture-pipeline/tools/download_solar_system_raw.py --root E:\\Planets --workers 6
+  python scripts/texture-pipeline/tools/download_solar_system_raw.py --workers 6
 """
 
 from __future__ import annotations
@@ -21,6 +21,11 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import Dict, List, Tuple
+
+TOOLS_DIR = Path(__file__).resolve().parent
+if str(TOOLS_DIR) not in sys.path:
+    sys.path.insert(0, str(TOOLS_DIR))
+from paths import RAW_DIR
 
 HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) WhiteRabbitDownloader/1.0"}
 
@@ -246,7 +251,7 @@ def write_earth_bluemarble_vrt(earth_dir: Path) -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Download raw NASA/USGS/NOAA planetary datasets")
-    parser.add_argument("--root", type=Path, default=Path(r"E:\Planets"), help="Target root directory")
+    parser.add_argument("--root", type=Path, default=RAW_DIR, help="Target root directory")
     parser.add_argument("--workers", type=int, default=6, help="Concurrent downloads (default: 6)")
     parser.add_argument("--bodies", nargs="*", help="Optional subset of body names")
     args = parser.parse_args()

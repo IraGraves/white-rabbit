@@ -1,5 +1,6 @@
 import GUI from 'lil-gui';
 import * as THREE from 'three';
+import { S2_PLANETS, type S2PlanetId } from '../../../../src/config/tilesetUrls';
 import type { S2Tile } from '../../../../src/core/tiles/S2Tile';
 import type { S2Tileset } from '../../../../src/core/tiles/S2Tileset';
 import type { Viewer } from './Viewer';
@@ -9,6 +10,7 @@ export class Interface {
   private tileset: S2Tileset;
   private viewer: Viewer;
   private mouseInfo = { face: -1, zoom: -1, x: -1, y: -1 };
+  private folders: Map<string, GUI> = new Map();
 
   constructor(tileset: S2Tileset, viewer: Viewer) {
     this.tileset = tileset;
@@ -18,8 +20,107 @@ export class Interface {
     this.init();
   }
 
+  public setTileset(tileset: S2Tileset): void {
+    const folderStates = new Map<string, boolean>();
+    for (const [name, folder] of this.folders.entries()) {
+      folderStates.set(name, folder._closed);
+    }
+    const rootClosed = this.gui._closed;
+
+    this.gui.destroy();
+    this.folders.clear();
+    this.tileset = tileset;
+    this.gui = new GUI({ title: 'S2 Viewer' });
+    this.init();
+
+    for (const [name, wasClosed] of folderStates.entries()) {
+      const folder = this.folders.get(name);
+      if (folder) {
+        if (wasClosed) folder.close();
+        else folder.open();
+      }
+    }
+    if (rootClosed) this.gui.close();
+  }
+
+  private addTrackedFolder(title: string): GUI {
+    const folder = this.gui.addFolder(title);
+    this.folders.set(title, folder);
+    return folder;
+  }
+
+  private cyclePlanet(delta: number): void {
+    const idx = S2_PLANETS.findIndex((p) => p.id === this.viewer.currentPlanet);
+    const baseIdx = idx >= 0 ? idx : 0;
+    const nextIdx = (baseIdx + delta + S2_PLANETS.length) % S2_PLANETS.length;
+    this.viewer.loadPlanet(S2_PLANETS[nextIdx].id);
+  }
+
   private init() {
-    const debugFolder = this.gui.addFolder('Debug').close();
+    // --- Celestial Body Selector (collapsible folder at top) ---
+    const bodyFolder = this.addTrackedFolder('Body');
+    const bodyOptions: Record<string, string> = {};
+    if (this.viewer.currentPlanet === 'custom') {
+      bodyOptions['Custom URL'] = 'custom';
+    }
+    for (const planet of S2_PLANETS) {
+      bodyOptions[planet.label] = planet.id;
+    }
+
+    const bodyState = {
+      body: this.viewer.currentPlanet,
+    };
+
+    bodyFolder
+      .add(bodyState, 'body', bodyOptions)
+      .name('Target')
+      .onChange((value: string) => {
+        if (value !== 'custom') {
+          this.viewer.loadPlanet(value as S2PlanetId);
+        }
+      });
+
+    // Single compact action row: ◀ Prev | Next ▶ | ↺ Reset (styled natively like lil-gui function buttons)
+    const actionRow = document.createElement('div');
+    actionRow.className = 'controller function';
+    actionRow.style.display = 'flex';
+    actionRow.style.gap = '4px';
+
+    const makeBtn = (label: string, title: string, onClick: () => void): HTMLButtonElement => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.textContent = label;
+      btn.title = title;
+      Object.assign(btn.style, {
+        flex: '1',
+        height: 'var(--widget-height)',
+        lineHeight: 'var(--widget-height)',
+        padding: '0 4px',
+        border: '0',
+        borderRadius: 'var(--widget-border-radius)',
+        background: 'var(--widget-color)',
+        color: 'var(--text-color)',
+        fontFamily: 'var(--font-family)',
+        fontSize: 'var(--font-size)',
+        cursor: 'pointer',
+        textAlign: 'center',
+      });
+      btn.addEventListener('mouseenter', () => {
+        btn.style.background = 'var(--hover-color)';
+      });
+      btn.addEventListener('mouseleave', () => {
+        btn.style.background = 'var(--widget-color)';
+      });
+      btn.addEventListener('click', onClick);
+      return btn;
+    };
+
+    actionRow.appendChild(makeBtn('◀ Prev', 'Previous celestial body', () => this.cyclePlanet(-1)));
+    actionRow.appendChild(makeBtn('Next ▶', 'Next celestial body', () => this.cyclePlanet(1)));
+    actionRow.appendChild(makeBtn('↺ Reset', 'Reset orbit view', () => this.viewer.resetView()));
+    bodyFolder.$children.appendChild(actionRow);
+
+    const debugFolder = this.addTrackedFolder('Debug').close();
 
     this.gui
       .add(this.viewer, 'isFocusMode')
@@ -165,7 +266,7 @@ export class Interface {
       .name('Log Heightmap Pixels');
 
     // --- Refinement & Camera ---
-    const tuningFolder = this.gui.addFolder('Refinement & Camera');
+    const tuningFolder = this.addTrackedFolder('Refinement & Camera');
 
     tuningFolder.add(this.tileset, 'maxScreenSpaceError', 0, 100).name('Max SSE');
 
@@ -186,7 +287,7 @@ export class Interface {
       .name('Camera Scaling Alt');
 
     // --- Stats ---
-    const statsFolder = this.gui.addFolder('Stats');
+    const statsFolder = this.addTrackedFolder('Stats');
     statsFolder.add(this.tileset.stats, 'visible').name('Visible Tiles').listen().disable();
     statsFolder.add(this.tileset.stats, 'loaded').name('Loaded Tiles').listen().disable();
     statsFolder.add(this.tileset.stats, 'refined').name('Refined (Parents)').listen().disable();
@@ -195,7 +296,7 @@ export class Interface {
     statsFolder.add(this.tileset.stats, 'culledSSE').name('SSE Reached').listen().disable();
 
     // Scheduler Stats
-    const schedulerFolder = this.gui.addFolder('Scheduler');
+    const schedulerFolder = this.addTrackedFolder('Scheduler');
     schedulerFolder.add(this.tileset.scheduler.stats, 'queued').name('Queued').listen().disable();
     schedulerFolder.add(this.tileset.scheduler.stats, 'active').name('Active').listen().disable();
     schedulerFolder.close();
@@ -203,7 +304,7 @@ export class Interface {
     statsFolder.close();
 
     // --- Persistence ---
-    const perfFolder = this.gui.addFolder('Persistence').close();
+    const perfFolder = this.addTrackedFolder('Persistence').close();
     perfFolder
       .add(this.tileset.persistence, 'priorityLoadLevel', 0, 5, 1)
       .name('Priority Load Lvl')
@@ -217,7 +318,7 @@ export class Interface {
     perfFolder.add(this.tileset.persistence, 'unloadThreshold', 0, 5, 1).name('Memory Persist Lvl');
 
     // --- Performance ---
-    const perfFolder2 = this.gui.addFolder('Performance').close();
+    const perfFolder2 = this.addTrackedFolder('Performance').close();
     perfFolder2
       .add(this.tileset.performance, 'maxActiveDownloads', 1, 32, 1)
       .name('Max Downloads')
@@ -237,7 +338,7 @@ export class Interface {
 
     // --- Lighting & Shading ---
     if (this.viewer.dirLight) {
-      const lightFolder = this.gui.addFolder('Lighting');
+      const lightFolder = this.addTrackedFolder('Lighting');
       const sun = this.viewer.dirLight;
 
       // Intensity & Exposure
@@ -277,7 +378,20 @@ export class Interface {
       lightFolder.add(sun.position, 'z', -100, 100, 1).name('Sun Z');
     }
 
-    const mouseFolder = this.gui.addFolder('Mouse Over').close();
+    // --- Atmosphere & Clouds (shown for Earth, Mars, Venus) ---
+    if (this.viewer.atmosphereLayer) {
+      const atmo = this.viewer.atmosphereLayer;
+      const atmoFolder = this.addTrackedFolder('Atmosphere & Clouds');
+      atmoFolder.add(atmo, 'atmosphereEnabled').name('Atmosphere Halo');
+      atmoFolder.add(atmo, 'atmosphereIntensity', 0, 2.0, 0.05).name('Halo Intensity');
+      if (atmo.preset.hasClouds) {
+        atmoFolder.add(atmo, 'cloudsEnabled').name('Cloud Layer');
+        atmoFolder.add(atmo, 'cloudOpacity', 0, 1.0, 0.02).name('Cloud Opacity');
+        atmoFolder.add(atmo, 'cloudDriftSpeed', 0, 0.02, 0.0005).name('Cloud Drift');
+      }
+    }
+
+    const mouseFolder = this.addTrackedFolder('Mouse Over').close();
     this.mouseInfo = {
       face: -1,
       zoom: -1,
@@ -290,7 +404,7 @@ export class Interface {
     mouseFolder.add(this.mouseInfo, 'y').name('Y').listen().disable();
 
     // --- Tile Inspector ---
-    const inspectorFolder = this.gui.addFolder('Tile Inspector').close();
+    const inspectorFolder = this.addTrackedFolder('Tile Inspector').close();
     const inspector = {
       face: 0,
       zoom: 0,
