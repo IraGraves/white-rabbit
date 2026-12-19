@@ -1,0 +1,226 @@
+{
+  "fetchedAtUtc": "2026-12-19T13:41:08.221833+00:00",
+  "source": "CelesTrak NORAD GP TLE + NASA/JPL Horizons & PDS",
+  "tles": {
+    "iss": {
+      "noradId": 25544,
+      "name": "ISS (ZARYA)",
+      "line1": "1 25544U 98067A   26353.12609834  .00003584  00000+0  70952-4 0  9998",
+      "line2": "2 25544  51.6317 104.7647 0006919 144.0649 216.0806 15.49920572600426"
+    },
+    "hubble": {
+      "noradId": 20580,
+      "name": "HST",
+      "line1": "1 20580U 90037B   26353.05439417  .00002856  00000+0  80775-4 0  9997",
+      "line2": "2 20580  28.4727 255.2639 0002294  43.8294 316.2485 15.32657268816948"
+    },
+    "tiangong": {
+      "noradId": 48274,
+      "name": "CSS (TIANHE)",
+      "line1": "1 48274U 21035A   26353.26179590  .00009335  00000+0  11909-3 0  9996",
+      "line2": "2 48274  41.4699 277.2352 0005353  73.6389 286.5038 15.59329943322076"
+    },
+    "chandra": {
+      "noradId": 25867,
+      "name": "CXO",
+      "line1": "1 25867U 99040B   26354.48992681  .00000763  00000+0  00000+0 0  9991",
+      "line2": "2 25867  58.7119 111.8968 7557170 308.2660   0.3488  0.37806008 18039"
+    }
+  },
+  "lagrangeOrbits": {
+    "jwst": {
+      "point": "L2",
+      "activeFrom": "2021-12-25T12:20:00Z",
+      "l2Arrival": "2022-01-24T19:00:00Z",
+      "haloSemiAxesKm": [
+        250000,
+        800000,
+        380000
+      ],
+      "periodDays": 182.625,
+      "sunShieldFacesSun": true,
+      "realSizeMeters": 21.2
+    },
+    "soho": {
+      "point": "L1",
+      "activeFrom": "1995-12-02T08:08:00Z",
+      "haloSemiAxesKm": [
+        206448,
+        666672,
+        120000
+      ],
+      "periodDays": 178.0,
+      "realSizeMeters": 9.5
+    },
+    "dscovr": {
+      "point": "L1",
+      "activeFrom": "2015-02-11T23:03:00Z",
+      "haloSemiAxesKm": [
+        150000,
+        320000,
+        140000
+      ],
+      "periodDays": 180.0,
+      "realSizeMeters": 1.9
+    }
+  },
+  "planetaryOrbiters": {
+    "tess": {
+      "parentBody": "Earth",
+      "activeFrom": "2018-04-18T22:51:31Z",
+      "orbitArrival": "2018-05-30T00:00:00Z",
+      "semiMajorAxisKm": 242400.0,
+      "eccentricity": 0.55,
+      "inclinationDeg": 37.0,
+      "periodMinutes": 19728.0,
+      "realSizeMeters": 3.7
+    },
+    "lro": {
+      "parentBody": "Moon",
+      "activeFrom": "2009-06-18T21:32:00Z",
+      "orbitArrival": "2009-06-23T09:47:00Z",
+      "semiMajorAxisKm": 1805.0,
+      "eccentricity": 0.032,
+      "inclinationDeg": 90.0,
+      "periodMinutes": 113.0,
+      "realSizeMeters": 2.7
+    },
+    "mro": {
+      "parentBody": "Mars",
+      "activeFrom": "2005-08-12T11:43:00Z",
+      "orbitArrival": "2006-03-10T21:24:00Z",
+      "semiMajorAxisKm": 3675.0,
+      "eccentricity": 0.009,
+      "inclinationDeg": 92.6,
+      "periodMinutes": 112.0,
+      "realSizeMeters": 13.6
+    },
+    "messenger": {
+      "parentBody": "Mercury",
+      "activeFrom": "2004-08-03T06:15:56Z",
+      "orbitArrival": "2011-03-18T00:45:00Z",
+      "activeUntil": "2015-04-30T19:26:00Z",
+      "semiMajorAxisKm": 7640.0,
+      "eccentricity": 0.65,
+      "inclinationDeg": 82.5,
+      "periodMinutes": 480.0,
+      "realSizeMeters": 6.0
+    },
+    "magellan": {
+      "parentBody": "Venus",
+      "activeFrom": "1989-05-04T18:46:59Z",
+      "orbitArrival": "1990-08-10T16:32:00Z",
+      "activeUntil": "1994-10-13T10:02:00Z",
+      "semiMajorAxisKm": 10424.0,
+      "eccentricity": 0.39,
+      "inclinationDeg": 85.5,
+      "periodMinutes": 195.0,
+      "realSizeMeters": 6.4
+    },
+    "dawn": {
+      "parentBody": "Ceres",
+      "activeFrom": "2007-09-27T11:34:00Z",
+      "vestaArrival": "2011-07-16T04:47:00Z",
+      "ceresArrival": "2015-03-06T12:39:00Z",
+      "activeUntil": "2018-11-01T00:00:00Z",
+      "persistsInOrbit": true,
+      "semiMajorAxisKm": 1950.0,
+      "eccentricity": 0.74,
+      "inclinationDeg": 90.0,
+      "periodMinutes": 1630.0,
+      "realSizeMeters": 19.7
+    }
+  },
+  "surfaceLandmarks": {
+    "apollo11": {
+      "name": "Apollo 11 (Tranquility Base)",
+      "parentBody": "Moon",
+      "latDeg": 0.67408,
+      "lonDeg": 23.47297,
+      "activeFrom": "1969-07-20T20:17:40Z",
+      "persistsOnSurface": true,
+      "model": "apollo_lm.glb",
+      "realSizeMeters": 9.4
+    },
+    "apollo17": {
+      "name": "Apollo 17 (Taurus-Littrow)",
+      "parentBody": "Moon",
+      "latDeg": 20.1908,
+      "lonDeg": 30.7717,
+      "activeFrom": "1972-12-11T19:54:57Z",
+      "persistsOnSurface": true,
+      "model": "apollo_lm.glb",
+      "realSizeMeters": 9.4
+    },
+    "perseverance": {
+      "name": "Perseverance Rover (Jezero Crater)",
+      "parentBody": "Mars",
+      "latDeg": 18.38,
+      "lonDeg": 77.58,
+      "activeFrom": "2021-02-18T20:55:00Z",
+      "persistsOnSurface": true,
+      "model": "perseverance.glb",
+      "realSizeMeters": 3.0
+    },
+    "ingenuity": {
+      "name": "Ingenuity Helicopter (Jezero Crater)",
+      "parentBody": "Mars",
+      "latDeg": 18.42,
+      "lonDeg": 77.45,
+      "activeFrom": "2021-02-18T20:55:00Z",
+      "activeUntil": "2024-01-18T00:00:00Z",
+      "persistsOnSurface": true,
+      "model": "ingenuity.glb",
+      "realSizeMeters": 1.2
+    },
+    "viking1": {
+      "name": "Viking 1 Lander (Chryse Planitia)",
+      "parentBody": "Mars",
+      "latDeg": 22.27,
+      "lonDeg": -47.95,
+      "activeFrom": "1976-07-20T11:53:06Z",
+      "activeUntil": "1982-11-13T00:00:00Z",
+      "persistsOnSurface": true,
+      "model": "viking_lander.glb",
+      "realSizeMeters": 3.0
+    }
+  },
+  "smallBodies": {
+    "apophis": {
+      "name": "99942 Apophis",
+      "a": 0.9224383,
+      "e": 0.1911953,
+      "i": 3.3313695,
+      "Omega": 204.4460289,
+      "w": 126.4018795,
+      "M": 215.54,
+      "epochJd": 2460600.5,
+      "closestEarthFlybyUtc": "2029-04-13T21:46:00Z",
+      "flybyAltitudeKm": 31600.0,
+      "diameterMeters": 370.0
+    },
+    "bennu": {
+      "name": "101955 Bennu",
+      "a": 1.126391,
+      "e": 0.203745,
+      "i": 6.03494,
+      "Omega": 2.06087,
+      "w": 66.22307,
+      "M": 101.70395,
+      "epochJd": 2455562.5,
+      "diameterMeters": 490.0,
+      "model": "bennu.glb"
+    },
+    "halley": {
+      "name": "1P/Halley",
+      "a": 17.834144,
+      "e": 0.9671429,
+      "i": 162.26269,
+      "Omega": 58.42008,
+      "w": 111.33249,
+      "M": 38.38426,
+      "epochJd": 2449400.5,
+      "diameterMeters": 11000.0
+    }
+  }
+}

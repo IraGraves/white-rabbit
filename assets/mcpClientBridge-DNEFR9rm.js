@@ -1,0 +1,1953 @@
+import{A as e,B as t,C as n,Ct as r,F as i,G as a,H as o,K as s,R as c,St as l,T as u,U as d,V as f,W as p,X as m,Z as h,b as g,c as _,dt as v,f as y,ft as b,h as x,j as S,k as C,l as w,lt as T,m as E,o as D,ot as O,p as k,rt as A,s as j,st as M,ut as N,v as P,vt as F,xt as I,z as L}from"./vendor-three-CowCffG2.js";(function(){let e=document.createElement(`link`).relList;if(e&&e.supports&&e.supports(`modulepreload`))return;for(let e of document.querySelectorAll(`link[rel="modulepreload"]`))t(e);new MutationObserver(e=>{for(let n of e)if(n.type===`childList`)for(let e of n.addedNodes)e.tagName===`LINK`&&e.rel===`modulepreload`&&t(e)}).observe(document,{childList:!0,subtree:!0});function t(e){var t;if(e.ep)return;e.ep=!0;let n=(t={},e.integrity&&(t.integrity=e.integrity),e.referrerPolicy&&(t.referrerPolicy=e.referrerPolicy),t.credentials=e.crossOrigin===`use-credentials`?`include`:e.crossOrigin===`anonymous`?`omit`:`same-origin`,t);fetch(e.href,n)}})();var ee=0x9d5e22,R={speedExponent:0,simulationSpeed:1,planetScale:1,sunScale:1,capMoonOrbits:!0,capMagneticFields:!0,starBrightness:.6,starSaturation:.3,magnitudeLimit:6,showMilkyWay:!0,milkyWayBrightness:.45,showDeepSky:!1,enableProperMotion:!0,gamma:1,showOrbits:!0,showSunOrbits:!0,showPlanetOrbits:!0,showDwarfPlanetOrbits:!0,showMoonOrbits:!0,orbitTrailLength:.62,showAxes:!1,objectInfoMode:`window`,coordinateSystem:`Heliocentric`,referencePlane:`Ecliptic`,showZodiacs:!1,showConstellations:!1,showAsterisms:!1,showZodiacSigns:!1,showHabitableZone:!1,showMagneticFields:!1,showSunMagneticFieldBasic:!1,showSunMagneticField:!1,showPlanetColors:!1,showDwarfPlanetColors:!1,showSun:!0,showPlanets:!0,showLargestMoons:!0,showMajorMoons:!1,showSmallMoons:!1,showDwarfPlanets:!1,enableS2Terrain:!0,earthClouds:!0,earthCloudShadows:!0,earthLiveClouds:!1,earthSeasons:!0,earthNightLights:!0,earthAtmosphere:!0,eclipseShadowMode:`realistic`,showFPS:!1,showMissions:{voyager1:!1,voyager2:!1,pioneer10:!1,pioneer11:!1,galileo:!1,cassini:!1,newHorizons:!1,parkerSolarProbe:!1,juno:!1,rosetta:!1,ulysses:!1,teslaRoadster:!1},date:new Date,stop:!1,music:{enabled:!1,volume:.5,playlist:[],currentTrackName:`---`,shuffle:!1},debug:!1},te=[{id:`mercury`,label:`Mercury`,folder:`mercury_z6`},{id:`venus`,label:`Venus`,folder:`venus_z4`},{id:`earth`,label:`Earth`,folder:`earth_z6`},{id:`moon`,label:`Moon (Earth)`,folder:`moon_z6`},{id:`mars`,label:`Mars`,folder:`mars_z6`},{id:`phobos`,label:`Phobos (Mars)`,folder:`phobos_z3`},{id:`vesta`,label:`Vesta`,folder:`vesta_z4`},{id:`ceres`,label:`Ceres`,folder:`ceres_z4`},{id:`io`,label:`Io (Jupiter)`,folder:`io_z4`},{id:`europa`,label:`Europa (Jupiter)`,folder:`europa_z4`},{id:`ganymede`,label:`Ganymede (Jupiter)`,folder:`ganymede_z4`},{id:`callisto`,label:`Callisto (Jupiter)`,folder:`callisto_z4`},{id:`mimas`,label:`Mimas (Saturn)`,folder:`mimas_z3`},{id:`enceladus`,label:`Enceladus (Saturn)`,folder:`enceladus_z4`},{id:`tethys`,label:`Tethys (Saturn)`,folder:`tethys_z3`},{id:`dione`,label:`Dione (Saturn)`,folder:`dione_z4`},{id:`rhea`,label:`Rhea (Saturn)`,folder:`rhea_z4`},{id:`iapetus`,label:`Iapetus (Saturn)`,folder:`iapetus_z3`},{id:`pluto`,label:`Pluto`,folder:`pluto_z4`},{id:`charon`,label:`Charon (Pluto)`,folder:`charon_z4`}],ne={moon:`moon_z6`,mars:`mars_z6`,mercury:`mercury_z6`,venus:`venus_z4`,earth:`earth_z6`,ceres:`ceres_z4`,vesta:`vesta_z4`,pluto:`pluto_z4`,charon:`charon_z4`,phobos:`phobos_z3`,io:`io_z4`,europa:`europa_z4`,ganymede:`ganymede_z4`,callisto:`callisto_z4`,mimas:`mimas_z3`,enceladus:`enceladus_z4`,tethys:`tethys_z3`,dione:`dione_z4`,rhea:`rhea_z4`,iapetus:`iapetus_z3`};function re(e){return typeof e==`string`&&e in ne}var ie={Moon:`moon`,Mars:`mars`,Mercury:`mercury`,Venus:`venus`,Earth:`earth`,Ceres:`ceres`,Vesta:`vesta`,Pluto:`pluto`,Charon:`charon`,Phobos:`phobos`,Io:`io`,Europa:`europa`,Ganymede:`ganymede`,Callisto:`callisto`,Mimas:`mimas`,Enceladus:`enceladus`,Tethys:`tethys`,Dione:`dione`,Rhea:`rhea`,Iapetus:`iapetus`};function ae(e){return ie[e]??null}function oe(e){let t=ne[e];return`${`https://tiles.whiterabbit.vision`.replace(/\/+$/,``)}/${t}`}function se(e,t,n,r){let i=e=>e>=.5?1/3*(4*e*e-1):1/3*(1-4*(1-e)**2),a=i(t),o=i(n),s=0,c=0,l=0;switch(e){case 0:s=1,c=a,l=o;break;case 1:s=-a,c=1,l=o;break;case 2:s=-a,c=-o,l=1;break;case 3:s=-1,c=-o,l=-a;break;case 4:s=o,c=-1,l=-a;break;case 5:s=o,c=a,l=-1}let u=Math.sqrt(s*s+c*c+l*l);return r.set(s/u,l/u,-c/u),r}var z={faceUvToXyz:se,getTileBounds:function(e,t,n,r,i,a,o){if(r===0){if(e===2){let e=new l;typeof o==`number`?e.set(o,o,o):Array.isArray(o)?e.set(o[0],o[1]||o[0],o[2]||o[0]):e.copy(o);let t=new y,n=Math.max(e.x,e.z)+a,r=e.y*Math.sin(35*Math.PI/180)+i;return t.min.set(-n,r,-n),t.max.set(n,e.y+a,n),t}if(e===5){let e=new l;typeof o==`number`?e.set(o,o,o):Array.isArray(o)?e.set(o[0],o[1]||o[0],o[2]||o[0]):e.copy(o);let t=new y,n=Math.max(e.x,e.z)+a,r=e.y*Math.sin(-35*Math.PI/180)+a;return t.min.set(-n,-e.y+i,-n),t.max.set(n,r,n),t}}let s=new l;typeof o==`number`?s.set(o,o,o):Array.isArray(o)?s.set(o[0],o[1]||o[0],o[2]||o[0]):s.copy(o);let c=1/(1<<r),u=t*c,d=n*c,f=new y,p=new l;for(let t=0;t<=4;t++)for(let n=0;n<=4;n++){se(e,u+t/4*c,d+n/4*c,p);let r=p.clone();r.x*=s.x+i,r.y*=s.y+i,r.z*=s.z+i,f.expandByPoint(r);let o=p.clone();o.x*=s.x+a,o.y*=s.y+a,o.z*=s.z+a,f.expandByPoint(o)}let m=Math.max(s.x,s.y,s.z);return f.expandByScalar(m*.05)},getTileOBB:function(e,t,n,r,i,a,s){let c=new D,u=new l;typeof s==`number`?u.set(s,s,s):Array.isArray(s)?u.set(s[0],s[1]||s[0],s[2]||s[0]):u.copy(s);let d=1/(1<<r),f=(t+.5)*d,p=(n+.5)*d,m=new l;se(e,f,p,m);let h=(i+a)/2;c.center.copy(m).multiply(u).addScaledVector(m,h);let g=m.clone().normalize(),_=new l(0,0,1);Math.abs(g.z)>.99&&_.set(1,0,0);let v=new l().crossVectors(_,g).normalize(),y=new l().crossVectors(g,v).normalize(),b=new o;b.set(v.x,y.x,g.x,v.y,y.y,g.y,v.z,y.z,g.z),c.rotation.copy(b);let x=[{u:t*d,v:n*d},{u:(t+1)*d,v:n*d},{u:t*d,v:(n+1)*d},{u:(t+1)*d,v:(n+1)*d}],S=0,C=0,w=1/0,T=-1/0,E=new l,O=b.clone().transpose(),k=m.clone().multiply(u).addScaledVector(m,a);k.sub(c.center).applyMatrix3(O),w=Math.min(w,k.z),T=Math.max(T,k.z);for(let t of x){se(e,t.u,t.v,E);let n=E.clone();n.x*=u.x+a,n.y*=u.y+a,n.z*=u.z+a;let r=E.clone();r.x*=u.x+i,r.y*=u.y+i,r.z*=u.z+i;let o=n.sub(c.center).applyMatrix3(O),s=r.sub(c.center).applyMatrix3(O);S=Math.max(S,Math.abs(o.x),Math.abs(s.x)),C=Math.max(C,Math.abs(o.y),Math.abs(s.y)),w=Math.min(w,o.z,s.z),T=Math.max(T,o.z,s.z)}let A=(w+T)/2,j=T-w,M=g.clone().multiplyScalar(A);c.center.add(M);let N=j/2;return c.halfSize.set(S*1.05,C*1.05,N+100),c}},ce=class{buffer;header;json;binaryChunk;tileAvailability=null;contentAvailability=null;childSubtreeAvailability=null;constructor(){}async parse(e){if(this.buffer=e,this.header=this.parseHeader(e),this.header.magic!==`subt`){console.error(`Invalid Subtree Magic:`,this.header.magic,`Ascii codes:`,this.header.magic.split(``).map(e=>e.charCodeAt(0)),`Buffer length:`,e.byteLength);let t=new TextDecoder().decode(new Uint8Array(e).slice(0,20));throw console.error(`Buffer Preview (Text):`,t),Error(`Invalid Subtree Magic`)}if(24+this.header.jsonByteLength>e.byteLength)throw console.error(`[SubtreeParser] Buffer too small for JSON chunk`,{header:this.header,bufferSize:e.byteLength}),Error(`Buffer too small for JSON chunk`);let t=24+this.header.jsonByteLength,n=new Uint8Array(e,24,this.header.jsonByteLength),r=new TextDecoder().decode(n);this.json=JSON.parse(r);let i=t;this.binaryChunk=new DataView(e,i,this.header.binaryByteLength),this.tileAvailability=this.createBitstream(this.json.tileAvailability);let a=Array.isArray(this.json.contentAvailability)?this.json.contentAvailability[0]:this.json.contentAvailability;if(this.contentAvailability=this.createBitstream(a),this.childSubtreeAvailability=this.createBitstream(this.json.childSubtreeAvailability),this.json.propertyTables)for(let e of this.json.propertyTables)e.class===`tileMetadata`&&(this.tileMetadataTable=new de(this.buffer,this.binaryChunk,this.json.bufferViews,e))}parseHeader(e){let t=new DataView(e);return{magic:String.fromCharCode(t.getUint8(0),t.getUint8(1),t.getUint8(2),t.getUint8(3)),version:t.getUint32(4,!0),jsonByteLength:Number(t.getBigUint64(8,!0)),binaryByteLength:Number(t.getBigUint64(16,!0))}}createBitstream(e){if(!e)return null;if(typeof e.constant==`number`)return new le(e.constant===1);if(typeof e.bitstream==`number`){let t=this.json.bufferViews[e.bitstream],n=t.byteOffset||0,r=t.byteLength;return new ue(new Uint8Array(this.buffer,this.binaryChunk.byteOffset+n,r))}return null}tileMetadataTable=null;getTileMetadata(e){return this.tileMetadataTable?this.tileMetadataTable.getProperties(e):null}getTileAvailable(e){return this.tileAvailability?this.tileAvailability.get(e):!1}getContentAvailable(e){return this.contentAvailability?this.contentAvailability.get(e):!1}getChildSubtreeAvailable(e){return this.childSubtreeAvailability?this.childSubtreeAvailability.get(e):!1}},le=class{value;constructor(e){this.value=e}get(e){return this.value}},ue=class{data;constructor(e){this.data=e}get(e){let t=Math.floor(e/8),n=e%8;return t>=this.data.length?!1:(this.data[t]>>n&1)==1}},de=class{properties={};count;constructor(e,t,n,r){this.count=r.count;for(let[i,a]of Object.entries(r.properties)){let r=a;if(typeof r.values==`number`){let a=n[r.values],o=a.byteOffset||0,s=a.byteLength,c=t.byteOffset+o,l=new DataView(e,c,s);i===`minHeight`||i===`maxHeight`?this.properties[i]={type:`SCALAR`,view:l}:i===`occPoint`&&(this.properties[i]={type:`VEC3`,view:l})}}}getProperties(e){if(e>=this.count)return console.warn(`[PropertyTable] Index ${e} out of range (count=${this.count})`),null;let t={};if(this.properties.minHeight&&(t.minHeight=this.properties.minHeight.view.getFloat32(e*4,!0)),this.properties.maxHeight&&(t.maxHeight=this.properties.maxHeight.view.getFloat32(e*4,!0)),this.properties.occPoint){let n=this.properties.occPoint.view,r=e*12;try{let i=n.getFloat32(r,!0),a=n.getFloat32(r+4,!0),o=n.getFloat32(r+8,!0);Number.isNaN(i)||Number.isNaN(a)||Number.isNaN(o)?console.error(`[PropertyTable] NaN detected at index ${e}:`,{rawX:i,rawY:a,rawZ:o}):t.occPoint=new l(i,o,-a)}catch(t){console.error(`[PropertyTable] Error reading occPoint at index ${e}, offset ${r}:`,t)}}return t}},B=class e{static getMortonIndex(t,n,r){let i=0;for(let e=0;e<t;e++)i+=4**e;let a=e.morton2D(n,r);return i+a}static morton2D(e,t){return e=(e|e<<8)&0xff00ff,e=(e|e<<4)&0xf0f0f0f,e=(e|e<<2)&858993459,e=(e|e<<1)&0x55555555,t=(t|t<<8)&0xff00ff,t=(t|t<<4)&0xf0f0f0f,t=(t|t<<2)&858993459,t=(t|t<<1)&0x55555555,e|t<<1}},et=`
+        float unpackHeight(vec4 color) {
+          if (uHeightEncoding == 1) {
+            return (color.r * 65280.0 + color.g * 255.0) / 65535.0;
+          }
+          return color.r;
+        }
+
+        // Deterministic periodic procedural 3D landing terrain (mirrors CPU S2TerrainHeight.ts)
+        #if defined(USE_LANDING_DETAIL) || defined(USE_EARTH_OCEAN)
+        float procHash21(vec2 p) {
+          vec3 p3 = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973));
+          p3 += dot(p3, p3.yzx + 33.33);
+          return fract((p3.x + p3.y) * p3.z);
+        }
+
+        vec2 procHash22(vec2 p) {
+          return vec2(procHash21(p), procHash21(p + vec2(127.1, 311.7)));
+        }
+
+        float procValueNoise(vec2 g, float seed) {
+          vec2 i = floor(g);
+          vec2 f = g - i;
+          vec2 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+
+          vec2 i0 = mod(i, 4096.0) + seed;
+          vec2 i1 = mod(i + 1.0, 4096.0) + seed;
+
+          float n00 = procHash21(vec2(i0.x, i0.y));
+          float n10 = procHash21(vec2(i1.x, i0.y));
+          float n01 = procHash21(vec2(i0.x, i1.y));
+          float n11 = procHash21(vec2(i1.x, i1.y));
+
+          return mix(mix(n00, n10, u.x), mix(n01, n11, u.x), u.y) * 2.0 - 1.0;
+        }
+
+        vec2 procGridCoord(float oct, float zoom, float tx, float ty, float uvX, float uvY) {
+          float shift = oct - zoom;
+          float scale = exp2(shift);
+          vec2 base = (shift >= 0.0)
+            ? vec2(mod(tx * scale, 4096.0), mod(ty * scale, 4096.0))
+            : vec2(tx * scale, ty * scale);
+          return base + vec2(uvX, uvY) * scale;
+        }
+        #endif
+
+        #if defined(USE_LANDING_DETAIL) && defined(USE_PROC_CRATERS)
+        float procCraterOctave(vec2 g, float seed, float depthMeters, float density) {
+          vec2 i = floor(g);
+          vec2 f = g - i;
+          float h = 0.0;
+          for (int dy = -1; dy <= 1; dy++) {
+            for (int dx = -1; dx <= 1; dx++) {
+              vec2 off = vec2(float(dx), float(dy));
+              vec2 cell = mod(i + off, 4096.0);
+              vec2 c = cell + seed;
+
+              // Fast reject ~80%+ empty cells BEFORE regional cluster check
+              float prob = procHash21(c + vec2(19.3, 73.7));
+              if (prob > density) continue;
+
+              // Cell-local 8x8 regional clustering (1 hash instead of 4-hash value noise -> fast D3D11 FXC compile, zero seams)
+              float clusterVal = procHash21(floor(cell * 0.125) + vec2(5.0, 17.0));
+              float effDensity = density * (0.45 + 0.55 * smoothstep(0.32, 0.78, clusterVal));
+              if (prob > effDensity) continue;
+
+              vec2 rnd = procHash22(c);
+              vec2 center = off + vec2(0.18) + rnd * 0.64;
+              float rRnd = procHash21(c + vec2(53.1, 91.7));
+              float r = 0.10 + 0.30 * (rRnd * rRnd);
+              float ageRaw = procHash21(c + vec2(131.7, 47.3));
+              float age = 0.25 + 0.75 * (ageRaw * ageRaw);
+
+              float ecc = 0.92 + 0.16 * procHash21(c + vec2(211.3, 17.9));
+              vec2 diff = f - center;
+              vec2 scaledDiff = vec2(diff.x * ecc, diff.y / ecc);
+              float qRaw = length(scaledDiff) / r;
+              if (qRaw >= 1.92) continue;
+
+              float ang = atan(scaledDiff.y, scaledDiff.x);
+              float ph1 = rnd.x * 6.2831853;
+              float ph2 = rnd.y * 6.2831853;
+              float wobble = (0.045 * cos(3.0 * ang + ph1) + 0.03 * cos(5.0 * ang - ph2)) * smoothstep(0.15, 0.75, qRaw);
+              float q = qRaw * (1.0 + wobble);
+              if (q >= 1.75) continue;
+
+              // Physically authentic lunar simple-crater profile (Pike 1977 / Melosh 1989):
+              // Clean parabolic inner bowl meeting a gently decaying concave ejecta apron via smooth-min.
+              // Isotropic rocky irregularity comes from the multi-octave warped FBM & regolith detail map
+              // (no polar ang/q coupling, avoiding any spiral/swirl artifacts inside crater bowls).
+              float hRim = 0.13 * age * age;
+              float bowl = (1.0 + hRim) * (q * q) - 1.0;
+              float ejecta;
+              if (q < 1.0) {
+                ejecta = hRim - (4.0 * hRim) * (q - 1.0);
+              } else {
+                float tOut = clamp((q - 1.0) / 0.75, 0.0, 1.0);
+                float omt = 1.0 - tOut;
+                ejecta = hRim * omt * omt * omt;
+              }
+              float k = 0.07 + 0.26 * (1.0 - age);
+              float s = clamp(0.5 + 0.5 * (ejecta - bowl) / k, 0.0, 1.0);
+              float profile = mix(ejecta, bowl, s) - k * s * (1.0 - s);
+
+              float sizeScale = (r / 0.32) * (0.45 + 0.55 * age);
+              h += profile * depthMeters * sizeScale;
+            }
+          }
+          return h;
+        }
+        #endif
+
+        #ifdef USE_LANDING_DETAIL
+        float procOctMask(float oct, float realSourceZoom) {
+          return smoothstep(realSourceZoom + 6.0, realSourceZoom + 7.2, oct);
+        }
+
+        float evalProceduralLandingHeight(
+          float zoom,
+          float tx,
+          float ty,
+          float uvX,
+          float uvY,
+          float localDistMeters,
+          float strength,
+          float realSourceZoom,
+          float radiusScale,
+          float craterWeight
+        ) {
+          float eqDist = localDistMeters / max(radiusScale, 1e-4);
+          if (strength <= 0.001 || eqDist >= 115000.0) return 0.0;
+
+          float total = 0.0;
+          vec2 warp = vec2(0.0);
+
+          float wMeso = (1.0 - smoothstep(22000.0, 115000.0, eqDist)) * strength * procOctMask(13.0, realSourceZoom);
+          if (wMeso > 0.0005) {
+            vec2 g13 = procGridCoord(13.0, zoom, tx, ty, uvX, uvY);
+            warp = vec2(procValueNoise(g13, 7.0), procValueNoise(g13, 19.0));
+            float n13 = procValueNoise(g13 + warp * 0.55, 23.0);
+            total += n13 * 13.5 * wMeso;
+            #ifdef USE_PROC_CRATERS
+            if (craterWeight > 0.001) total += procCraterOctave(g13, 67.0, 24.0, 0.22) * wMeso * craterWeight;
+            #endif
+          }
+
+          float wBroad = (1.0 - smoothstep(12000.0, 55000.0, eqDist)) * strength * procOctMask(14.0, realSourceZoom);
+          if (wBroad > 0.0005) {
+            vec2 g14 = procGridCoord(14.0, zoom, tx, ty, uvX, uvY);
+            float n14 = procValueNoise(g14 + vec2(warp.y, -warp.x) * 0.65, 11.0);
+            total += n14 * 6.8 * wBroad;
+            #ifdef USE_PROC_CRATERS
+            if (craterWeight > 0.001) total += procCraterOctave(g14, 89.0, 14.0, 0.21) * wBroad * craterWeight;
+            #endif
+            warp = vec2(n14, procValueNoise(g14, 29.0));
+          }
+
+          float wMedCrater = (1.0 - smoothstep(6000.0, 32000.0, eqDist)) * strength * procOctMask(15.0, realSourceZoom);
+          if (wMedCrater > 0.0005) {
+            vec2 g15 = procGridCoord(15.0, zoom, tx, ty, uvX, uvY);
+            float n15 = procValueNoise(g15 + warp * 0.6, 43.0);
+            total += n15 * 3.1 * wMedCrater;
+            #ifdef USE_PROC_CRATERS
+            if (craterWeight > 0.001) total += procCraterOctave(g15, 113.0, 6.2, 0.16) * wMedCrater * craterWeight;
+            #endif
+            warp.x = n15;
+          }
+
+          float wMid = (1.0 - smoothstep(2200.0, 16000.0, eqDist)) * strength * procOctMask(16.0, realSourceZoom);
+          if (wMid > 0.0005) {
+            vec2 g16 = procGridCoord(16.0, zoom, tx, ty, uvX, uvY);
+            float n16 = procValueNoise(g16 + vec2(warp.y, warp.x) * 0.55, 37.0);
+            total += n16 * 1.35 * wMid;
+            #ifdef USE_PROC_CRATERS
+            if (craterWeight > 0.001) total += procCraterOctave(g16, 173.0, 2.5, 0.13) * wMid * craterWeight;
+            #endif
+          }
+
+          float wSmallCrater = (1.0 - smoothstep(1200.0, 7500.0, eqDist)) * strength * procOctMask(17.0, realSourceZoom);
+          if (wSmallCrater > 0.0005) {
+            vec2 g17 = procGridCoord(17.0, zoom, tx, ty, uvX, uvY);
+            float n17 = procValueNoise(g17 + vec2(warp.x, -warp.y) * 0.5, 53.0);
+            total += n17 * 0.65 * wSmallCrater;
+            #ifdef USE_PROC_CRATERS
+            if (craterWeight > 0.001) total += procCraterOctave(g17, 229.0, 1.15, 0.16) * wSmallCrater * craterWeight;
+            #endif
+            warp.y = n17;
+          }
+
+          float wFine = (1.0 - smoothstep(250.0, 3500.0, eqDist)) * strength * procOctMask(18.0, realSourceZoom);
+          if (wFine > 0.0005) {
+            vec2 g18 = procGridCoord(18.0, zoom, tx, ty, uvX, uvY);
+            total += procValueNoise(g18 + warp * 0.45, 71.0) * 0.42 * wFine;
+          }
+
+          float wMicroCrater = (1.0 - smoothstep(200.0, 2200.0, eqDist)) * strength * procOctMask(19.0, realSourceZoom);
+          if (wMicroCrater > 0.0005) {
+            vec2 g19 = procGridCoord(19.0, zoom, tx, ty, uvX, uvY);
+            total += procValueNoise(g19 + vec2(warp.y, warp.x) * 0.4, 97.0) * 0.16 * wMicroCrater;
+            #ifdef USE_PROC_CRATERS
+            if (craterWeight > 0.001) total += procCraterOctave(g19, 353.0, 0.28, 0.20) * wMicroCrater * craterWeight;
+            #endif
+          }
+
+          float wTouchdown = (1.0 - smoothstep(35.0, 450.0, eqDist)) * strength * procOctMask(20.0, realSourceZoom);
+          if (wTouchdown > 0.0005) {
+            vec2 g20 = procGridCoord(20.0, zoom, tx, ty, uvX, uvY);
+            total += procValueNoise(g20, 137.0) * 0.06 * wTouchdown;
+            #ifdef USE_PROC_CRATERS
+            if (craterWeight > 0.001) total += procCraterOctave(g20, 509.0, 0.09, 0.20) * wTouchdown * craterWeight;
+            #endif
+          }
+
+          return total * radiusScale;
+        }
+        #endif
+
+        #ifdef USE_EARTH_OCEAN
+        // Earth water classifier in linear RGB + ETOPO elevation:
+        // In NASA Blue Marble NG, ALL oceans/seas (including shallow greenish-teal seas like the
+        // English Channel, Irish Sea, North Sea & Biscay where G > B!) have near-zero Red (sRGB R <= 5)
+        // and B/R >> 2, whereas ALL land (Netherlands, Death Valley, Qattara, dark forests) has R >= B (B/R < 0.85).
+        // Relying on B/R + dark-sea rescue (instead of B/G) eliminates 100% of shallow-sea ETC1S black blocks!
+        float evalEarthWaterMask(vec3 linRgb, float elevMeters) {
+          float bSafe = max(linRgb.b, 0.0);
+          float maxCh = max(linRgb.r, max(linRgb.g, bSafe));
+          float blueOverRed = smoothstep(1.12, 1.85, bSafe / max(linRgb.r, 0.00025));
+          float notBrightLand = smoothstep(0.14, 0.032, linRgb.r);
+          float isBlueOrTealWater = blueOverRed * notBrightLand;
+          // Rescue shallow turquoise/teal coastal shoals (e.g. Gulf of Gabes, Kerkennah, Bahamas, English Channel)
+          // and silty coastal river plumes (Congo/Amazon mouths). Above sea level (+4m), require non-leaf-green
+          // B/G so dark lowland rainforest stays dry; below sea level (<-2m), silty green water stays 100% water!
+          float notForestGreen = smoothstep(0.45, 0.72, bSafe / max(linRgb.g, 0.00025));
+          float landGreenGuard = mix(1.0, notForestGreen, smoothstep(-2.0, 4.0, elevMeters));
+          float isTealShoal =
+            smoothstep(0.88, 1.30, bSafe / max(linRgb.r, 0.00025)) *
+            landGreenGuard *
+            smoothstep(0.050, 0.014, linRgb.r) *
+            smoothstep(12.0, -2.0, elevMeters);
+          // Rescue ETC1S-quantized & sand-blended dark/shallow sea pixels right along bright desert coasts
+          // (where bright sand Red bleeds into adjacent dark sea pixels). Dry below-sea-level basins on Earth
+          // (Netherlands lin R ~0.07, Death Valley ~0.36, Qattara ~0.46, Caspian ~0.20) stay >2x brighter.
+          float isShallowSea =
+            smoothstep(0.032, 0.008, linRgb.r) *
+            smoothstep(2.0, -5.0, elevMeters);
+          float isDarkCoastWater =
+            smoothstep(0.014, 0.0035, maxCh) *
+            landGreenGuard *
+            smoothstep(10.0, -2.0, elevMeters);
+          float isDarkSea = max(max(isShallowSea, isDarkCoastWater), isTealShoal);
+          // Wide regional elevation gate prevents steep coastal cliffs (Andes/Norway) in 1.85 km ETOPO
+          // cells from carving blocky steps into the 500 m Blue Marble shoreline.
+          float seaGate = smoothstep(180.0, 12.0, elevMeters);
+          // Inland lakes (Victoria, Tanganyika, Malawi, Albert, Kivu, Baikal, Superior, Titicaca):
+          // In Blue Marble NG every lake has near-zero Red (sRGB R <= 2, lin R < 0.0022) and dark maxCh
+          // (< 0.010), whereas even the darkest Congo/Amazon rainforest has lin R >= 0.006 & maxCh >= 0.015.
+          float isDarkInlandLake = smoothstep(0.0024, 0.0006, linRgb.r) * smoothstep(0.011, 0.0045, maxCh);
+          float isBlueInlandLake =
+            smoothstep(1.35, 2.20, bSafe / max(linRgb.r, 0.00025)) *
+            smoothstep(0.040, 0.010, linRgb.r);
+          float isDeepLake = max(isDarkInlandLake, isBlueInlandLake);
+          return clamp(max(max(isBlueOrTealWater * seaGate, isDarkSea), isDeepLake), 0.0, 1.0);
+        }
+        #endif
+`,V=class extends v{constructor(e={},t={}){let n={uHeightMap:{value:e.uHeightMap?.value??null},uColorMap:{value:e.uColorMap?.value??null},uAlbedoMap:{value:e.uAlbedoMap?.value??null},uHasAlbedo:{value:e.uHasAlbedo?.value??!1},uMinHeight:{value:e.uMinHeight?.value??0},uMaxHeight:{value:e.uMaxHeight?.value??0},uHeightMapSize:{value:e.uHeightMapSize?.value??259},uDemUvExact:{value:e.uDemUvExact?.value??!0},uRadii:{value:e.uRadii?.value??new l(1737400,1737400,1737400)},uTileParams:{value:e.uTileParams?.value??new r(0,0,0,0)},uSunDirWorld:{value:e.uSunDirWorld?.value??new l(1,1,1).normalize()},uSunIntensity:{value:e.uSunIntensity?.value??2.2},uAmbientIntensity:{value:e.uAmbientIntensity?.value??.008},uOpacity:{value:e.uOpacity?.value??1},uDisableHeightmap:{value:e.uDisableHeightmap?.value??!1},uHeightEncoding:{value:e.uHeightEncoding?.value??0},uShowNormals:{value:e.uShowNormals?.value??!1},uColorByLevel:{value:e.uColorByLevel?.value??!1},uLevelColor:{value:e.uLevelColor?.value??new g(1,1,1)},uEnablePanSharpening:{value:e.uEnablePanSharpening?.value??!0},uPolarUvMode:{value:e.uPolarUvMode?.value??0},uColorUvTransform:{value:e.uColorUvTransform?.value??new I(1,0)},uAlbedoUvTransform:{value:e.uAlbedoUvTransform?.value??new I(1,0)},uColorMapSize:{value:e.uColorMapSize?.value??256},uAlbedoMapSize:{value:e.uAlbedoMapSize?.value??1024},uColorSmoothness:{value:e.uColorSmoothness?.value??2},uRoughness:{value:e.uRoughness?.value??.95},uRegolithFactor:{value:e.uRegolithFactor?.value??.35},uReliefStrength:{value:e.uReliefStrength?.value??1},uNormalSharpness:{value:e.uNormalSharpness?.value??.88},uMicroBumpStrength:{value:e.uMicroBumpStrength?.value??.34},uSelfShadowStrength:{value:e.uSelfShadowStrength?.value??.85},uDetailMap:{value:e.uDetailMap?.value??null},uHasDetailMap:{value:e.uHasDetailMap?.value??!1},uDetailStrength:{value:e.uDetailStrength?.value??.75},uSourceUvRect:{value:e.uSourceUvRect?.value??new r(0,0,1,0)},uProceduralStrength:{value:e.uProceduralStrength?.value??1},uSurfaceMode:{value:e.uSurfaceMode?.value??0},uTime:{value:e.uTime?.value??0},uNightLightsMap:{value:e.uNightLightsMap?.value??null},uHasNightLights:{value:e.uHasNightLights?.value??!1},uHasPerTileNightLights:{value:e.uHasPerTileNightLights?.value??!1},uNightLightsIntensity:{value:e.uNightLightsIntensity?.value??1},uCloudMap:{value:e.uCloudMap?.value??null},uHasCloudMap:{value:e.uHasCloudMap?.value??!1},uLiveCloudMap:{value:e.uLiveCloudMap?.value??null},uUseLiveClouds:{value:e.uUseLiveClouds?.value??!1},uCloudDrift:{value:e.uCloudDrift?.value??0},uCloudShadowStrength:{value:e.uCloudShadowStrength?.value??.88},uSeasonsMap:{value:e.uSeasonsMap?.value??null},uHasSeasonsMap:{value:e.uHasSeasonsMap?.value??!1},uSeasonMonth:{value:e.uSeasonMonth?.value??6},uEclipseOccluder:{value:e.uEclipseOccluder?.value??new r(0,0,0,0)},uEclipseSunDirLocal:{value:e.uEclipseSunDirLocal?.value??new l(1,0,0)},uEclipseParams:{value:e.uEclipseParams?.value??new l(.00465,0,0)}},i=t.landingDetail??!0,a={};n.uSurfaceMode.value===1&&(a.USE_EARTH_OCEAN=1),i&&(a.USE_LANDING_DETAIL=1),i&&n.uSurfaceMode.value===0&&(a.USE_PROC_CRATERS=1),n.uHasAlbedo.value&&n.uSurfaceMode.value!==1&&(a.USE_HAS_ALBEDO=1),super({defines:a,uniforms:n,vertexShader:`
+        precision highp float;
+        #include <common>
+        #include <logdepthbuf_pars_vertex>
+        attribute float aSkirt;
+        uniform sampler2D uHeightMap;
+        uniform sampler2D uColorMap;
+        uniform vec2 uColorUvTransform;
+        uniform sampler2D uAlbedoMap;
+        uniform bool uHasAlbedo;
+        uniform vec2 uAlbedoUvTransform;
+        uniform vec4 uTileParams; // [face, zoom, tx, ty]
+        uniform float uMinHeight;
+        uniform float uMaxHeight;
+        uniform float uHeightMapSize;
+        uniform bool uDemUvExact;
+        uniform vec3 uRadii;
+        uniform vec3 uSunDirWorld;
+        uniform bool uDisableHeightmap;
+        uniform int uHeightEncoding; // 0=Float/8-bit, 1=RG16
+        uniform vec4 uSourceUvRect; // [subOffX, subOffY, invSub, sourceZoom]
+        uniform float uProceduralStrength;
+        uniform int uSurfaceMode;
+
+          varying vec3 vViewSunDir;
+          varying vec2 vUv;
+          varying vec2 vFaceUv;
+          varying vec3 vTangentU;
+          varying vec3 vTangentV;
+          varying vec3 vRadialDir;
+          varying vec3 vViewPosition;
+          varying float vLocalDist;
+          varying vec3 vLocalSurfacePos;
+          #ifdef USE_EARTH_OCEAN
+          varying vec3 vSpherePos;
+          #endif
+
+        // Quadratic S2 Warping & analytical derivative d(s2StToUv)/ds
+        float s2StToUv(float s) {
+          if (s >= 0.5) return (1.0 / 3.0) * (4.0 * s * s - 1.0);
+          return (1.0 / 3.0) * (1.0 - 4.0 * (1.0 - s) * (1.0 - s));
+        }
+
+        float s2StToUvDeriv(float s) {
+          if (s >= 0.5) return (8.0 / 3.0) * s;
+          return (8.0 / 3.0) * (1.0 - s);
+        }
+
+        void faceUvToXyzAndDerivs(int face, float u, float v, out vec3 sOut, out vec3 dsDuOut, out vec3 dsDvOut) {
+          float su = s2StToUv(u);
+          float sv = s2StToUv(v);
+          float dsu = s2StToUvDeriv(u);
+          float dsv = s2StToUvDeriv(v);
+
+          vec3 xyz;
+          vec3 dxyzDu;
+          vec3 dxyzDv;
+          if (face == 0) {
+            xyz = vec3(1.0, su, sv);
+            dxyzDu = vec3(0.0, dsu, 0.0);
+            dxyzDv = vec3(0.0, 0.0, dsv);
+          } else if (face == 1) {
+            xyz = vec3(-su, 1.0, sv);
+            dxyzDu = vec3(-dsu, 0.0, 0.0);
+            dxyzDv = vec3(0.0, 0.0, dsv);
+          } else if (face == 2) {
+            xyz = vec3(-su, -sv, 1.0);
+            dxyzDu = vec3(-dsu, 0.0, 0.0);
+            dxyzDv = vec3(0.0, -dsv, 0.0);
+          } else if (face == 3) {
+            xyz = vec3(-1.0, -sv, -su);
+            dxyzDu = vec3(0.0, 0.0, -dsu);
+            dxyzDv = vec3(0.0, -dsv, 0.0);
+          } else if (face == 4) {
+            xyz = vec3(sv, -1.0, -su);
+            dxyzDu = vec3(0.0, 0.0, -dsu);
+            dxyzDv = vec3(dsv, 0.0, 0.0);
+          } else {
+            xyz = vec3(sv, su, -1.0);
+            dxyzDu = vec3(0.0, dsu, 0.0);
+            dxyzDv = vec3(dsv, 0.0, 0.0);
+          }
+
+          float r = length(xyz);
+          vec3 n = xyz / r;
+          vec3 dnDu = (dxyzDu - n * dot(dxyzDu, n)) / r;
+          vec3 dnDv = (dxyzDv - n * dot(dxyzDv, n)) / r;
+
+          // Proper-rotation swizzle ECEF(x, y, z) -> GLTF(x, z, -y)
+          sOut = vec3(n.x, n.z, -n.y);
+          dsDuOut = vec3(dnDu.x, dnDu.z, -dnDu.y);
+          dsDvOut = vec3(dnDv.x, dnDv.z, -dnDv.y);
+        }
+
+        ${et}
+
+        // Smooth C2 Cubic B-Spline heightmap upsampling for virtual landing sub-tiles
+        #ifdef USE_LANDING_DETAIL
+        float sampleHeightBicubic(sampler2D tex, vec2 uv, float texSize) {
+          vec2 tc = uv * texSize - 0.5;
+          vec2 f = fract(tc);
+          vec2 tcBase = tc - f;
+          vec2 f2 = f * f;
+          vec2 f3 = f2 * f;
+
+          vec2 w0 = (1.0 / 6.0) * (1.0 - f) * (1.0 - f) * (1.0 - f);
+          vec2 w1 = (1.0 / 6.0) * (3.0 * f3 - 6.0 * f2 + 4.0);
+          vec2 w2 = (1.0 / 6.0) * (-3.0 * f3 + 3.0 * f2 + 3.0 * f + 1.0);
+          vec2 w3 = (1.0 / 6.0) * f3;
+
+          vec2 s0 = w0 + w1;
+          vec2 s1 = w2 + w3;
+          vec2 t0 = -1.0 + w1 / s0;
+          vec2 t1 =  1.0 + w3 / s1;
+
+          vec2 uv0 = (tcBase + 0.5 + t0) / texSize;
+          vec2 uv1 = (tcBase + 0.5 + t1) / texSize;
+
+          float h00 = unpackHeight(texture2D(tex, vec2(uv0.x, uv0.y)));
+          float h10 = unpackHeight(texture2D(tex, vec2(uv1.x, uv0.y)));
+          float h01 = unpackHeight(texture2D(tex, vec2(uv0.x, uv1.y)));
+          float h11 = unpackHeight(texture2D(tex, vec2(uv1.x, uv1.y)));
+
+          return (h00 * s0.x + h10 * s1.x) * s0.y + (h01 * s0.x + h11 * s1.x) * s1.y;
+        }
+        #endif
+
+        void main() {
+          vUv = uv;
+          int face = int(uTileParams.x + 0.5);
+          float zoom = uTileParams.y;
+          float tx = uTileParams.z;
+          float ty = uTileParams.w;
+
+          float tileUVSize = 1.0 / pow(2.0, zoom);
+          float hRange = uMaxHeight - uMinHeight;
+          float hDim = max(uHeightMapSize, 4.0);
+          float hSpan = max(hDim - 3.0, 1.0);
+          float realSourceZoom = uSourceUvRect.w;
+          // Exact sub-pixel DEMs (demUvLayout="exact_259" and all Z7-Z12 ROIs) map [0..1] to pixel 1..257 (UV 1.5/259..257.5/259);
+          // legacy pre-fix Z0-Z6 tiles resampled an integer-rounded 260-px DEM window into 259 texels (UV 2.5/259..257.5/259).
+          bool isIntPaddedDem = !uDemUvExact && realSourceZoom <= 6.5;
+          float hInner = isIntPaddedDem ? (hSpan * (hDim / (hDim + 1.0))) : hSpan;
+
+          // 1. DISPLACEMENT (Real DEM + seamless C2 upsampling & staggered procedural 3D craters on close landing approach)
+          float u = tx * tileUVSize + uv.x * tileUVSize;
+          float v = ty * tileUVSize + uv.y * tileUVSize;
+          vFaceUv = vec2(u, v);
+          vec3 spherePos;
+          vec3 dsDu;
+          vec3 dsDv;
+          faceUvToXyzAndDerivs(face, u, v, spherePos, dsDu, dsDv);
+
+          vec2 srcUv = uSourceUvRect.xy + vUv * uSourceUvRect.z;
+          vec2 hUv = isIntPaddedDem
+            ? (vec2(srcUv.x, 1.0 - srcUv.y) * (hDim - 4.0) + 2.5) / hDim
+            : (vec2(srcUv.x, 1.0 - srcUv.y) * hSpan + 1.5) / hDim;
+
+          float hNorm = 0.0;
+          float h = 0.0;
+          if (!uDisableHeightmap) {
+            hNorm = unpackHeight(texture2D(uHeightMap, hUv));
+            h = uMinHeight + hNorm * hRange;
+          }
+
+          float worldScale = length(modelViewMatrix[0].xyz);
+          vec4 baseViewPos = modelViewMatrix * vec4(spherePos * (uRadii + h), 1.0);
+          float baseLocalDist = length(baseViewPos.xyz) / max(worldScale, 1e-12);
+
+          float rAvg = (uRadii.x + uRadii.y + uRadii.z) / 3.0;
+          float radiusScale = max(rAvg / 1737400.0, 1e-4);
+          #ifdef USE_LANDING_DETAIL
+          // Blend smoothly from bilinear DEM to C2 Cubic B-Spline scaled by real DEM resolution.
+          // On sparse Z7..Z12 ROI tiles, uAlbedoMap.a carries the per-pixel procedural gate
+          // (1.0 outside ROI -> 0.0 inside NAC ROI; RGB non-ROI tiles read 1.0 automatically).
+          float procRoiGate = 1.0;
+          if (uHasAlbedo && realSourceZoom > 6.5) {
+            vec2 albUvV = vec2(srcUv.x, 1.0 - srcUv.y) * uAlbedoUvTransform.x + uAlbedoUvTransform.y;
+            procRoiGate = texture2D(uAlbedoMap, albUvV).a;
+          }
+          float effectiveSourceZoom = mix(realSourceZoom, 6.0, procRoiGate);
+          float resScale = exp2(clamp(6.0 - effectiveSourceZoom, -8.0, 4.0));
+          if (!uDisableHeightmap && zoom >= 5.5 && baseLocalDist < 90000.0 * resScale * radiusScale) {
+            float hBicubic = sampleHeightBicubic(uHeightMap, hUv, hDim);
+            float bicubicMix = 1.0 - smoothstep(35000.0 * resScale * radiusScale, 85000.0 * resScale * radiusScale, baseLocalDist);
+            // Fade out 4x4 bicubic near S2 cube-face borders (0 or 1) so the outer tap never
+            // crosses the bent grid kink into the adjacent cube face's gutter.
+            float srcTileUvSize = 1.0 / pow(2.0, realSourceZoom);
+            float faceTexelUv = srcTileUvSize / hInner;
+            float faceEdgeDist = min(min(u, 1.0 - u), min(v, 1.0 - v));
+            bicubicMix *= smoothstep(0.5 * faceTexelUv, 2.0 * faceTexelUv, faceEdgeDist);
+            h = uMinHeight + mix(hNorm, hBicubic, bicubicMix) * hRange;
+          }
+          #endif
+
+          float vWaterMask = 0.0;
+          #ifdef USE_EARTH_OCEAN
+          if (!uDisableHeightmap) {
+            vec2 colorUvV = vec2(srcUv.x, 1.0 - srcUv.y) * uColorUvTransform.x + uColorUvTransform.y;
+            vec3 cV = texture2D(uColorMap, colorUvV).rgb;
+            vWaterMask = evalEarthWaterMask(cV, h);
+            // Flatten negative ocean bathymetry up to 0m sea level, while keeping high-altitude
+            // inland lakes (Victoria +1135m, Titicaca +3812m) at their true elevation!
+            h = mix(h, max(h, 0.0), vWaterMask);
+          }
+          #endif
+
+          #ifdef USE_LANDING_DETAIL
+          if (!uDisableHeightmap && uProceduralStrength > 0.001 && baseLocalDist < 115000.0 * radiusScale && vWaterMask < 0.99) {
+            // Airless Moon gets full sharp lunar crater depth (1.0); weathered/non-albedo worlds (e.g. Mars)
+            // get softer wind-eroded craters (0.52) blended into organic rocky terrain instead of punch-out holes.
+            float craterWeightV = (uSurfaceMode == 0) ? (uHasAlbedo ? 1.0 : 0.52) : 0.0;
+            h += evalProceduralLandingHeight(zoom, tx, ty, vUv.x, vUv.y, baseLocalDist, uProceduralStrength, effectiveSourceZoom, radiusScale, craterWeightV) * (1.0 - vWaterMask);
+          }
+          #endif
+
+          // Skirt vertices drop radially inward (1.2% of tile arc width, scaled cleanly to body size) to seal
+          // any hairline crack even across Z10<->Z12 LOD transitions on steep cliffs
+          float skirtDrop = aSkirt * max(tileUVSize * rAvg * 0.012, 8.0 * radiusScale);
+          vec4 localPos = vec4(spherePos * (uRadii + h - skirtDrop), 1.0);
+          vLocalSurfacePos = spherePos * (uRadii + h);
+          vec4 vPosition = modelViewMatrix * localPos;
+          vViewPosition = -vPosition.xyz;
+          vLocalDist = length(vPosition.xyz) / max(worldScale, 1e-12);
+          gl_Position = projectionMatrix * vPosition;
+          #include <logdepthbuf_vertex>
+
+          // 2. PASS EXACT ANALYTICAL S2 TANGENT BASIS TO FRAGMENT SHADER (meters per heightmap texel)
+          // Extract pure unit-scale view-space rotation (column-normalized mat3(modelViewMatrix)) instead of
+          // Three.js normalMatrix: in Main Sim where S2 globes are scaled by ~1e-9 (meters -> AU scene units),
+          // normalMatrix has magnitude ~1e9, causing cross(dPu, dPv) and detS (~1e51) to overflow float32!
+          mat3 mvRot = mat3(
+            normalize(modelViewMatrix[0].xyz),
+            normalize(modelViewMatrix[1].xyz),
+            normalize(modelViewMatrix[2].xyz)
+          );
+          float uStep = tileUVSize / hInner;
+          vec3 rEff = uRadii + h;
+          vTangentU = mvRot * ((dsDu * uStep) * rEff);
+          vTangentV = mvRot * ((dsDv * uStep) * rEff);
+          vRadialDir = mvRot * spherePos;
+          #ifdef USE_EARTH_OCEAN
+          vSpherePos = spherePos;
+          #endif
+
+          vViewSunDir = (viewMatrix * vec4(uSunDirWorld, 0.0)).xyz;
+        }
+      `,fragmentShader:`
+        precision highp float;
+        #include <common>
+        #include <logdepthbuf_pars_fragment>
+        uniform sampler2D uHeightMap;
+        uniform sampler2D uColorMap;
+        uniform sampler2D uAlbedoMap;
+        uniform bool uHasAlbedo;
+        uniform float uMinHeight;
+        uniform float uMaxHeight;
+        uniform float uHeightMapSize;
+        uniform bool uDemUvExact;
+        uniform bool uDisableHeightmap;
+        uniform int uHeightEncoding;
+        uniform vec4 uTileParams; // [face, zoom, tx, ty]
+        uniform float uPolarUvMode; // 0-8: UV transformations for polar faces
+        uniform float uSunIntensity;
+        uniform float uAmbientIntensity;
+        uniform float uOpacity;
+        uniform bool uShowNormals;
+        uniform bool uColorByLevel;
+        uniform vec3 uLevelColor;
+        uniform bool uEnablePanSharpening;
+        uniform vec2 uColorUvTransform;
+        uniform vec2 uAlbedoUvTransform;
+        uniform float uColorMapSize;
+        uniform float uAlbedoMapSize;
+        uniform float uColorSmoothness;
+        uniform float uRoughness;
+        uniform float uRegolithFactor;
+        uniform float uReliefStrength;
+        uniform float uNormalSharpness;
+        uniform float uMicroBumpStrength;
+        uniform float uSelfShadowStrength;
+        uniform vec3 uRadii;
+        uniform sampler2D uDetailMap;
+        uniform bool uHasDetailMap;
+        uniform float uDetailStrength;
+        uniform vec4 uSourceUvRect;
+        uniform float uProceduralStrength;
+        uniform int uSurfaceMode;
+        uniform float uTime;
+        uniform vec4 uEclipseOccluder;
+        uniform vec3 uEclipseSunDirLocal;
+        uniform vec3 uEclipseParams;
+        #ifdef USE_EARTH_OCEAN
+        uniform sampler2D uNightLightsMap;
+        uniform bool uHasNightLights;
+        uniform bool uHasPerTileNightLights;
+        uniform float uNightLightsIntensity;
+        uniform sampler2D uCloudMap;
+        uniform bool uHasCloudMap;
+        uniform sampler2D uLiveCloudMap;
+        uniform bool uUseLiveClouds;
+        uniform float uCloudDrift;
+        uniform float uCloudShadowStrength;
+        uniform sampler2D uSeasonsMap;
+        uniform bool uHasSeasonsMap;
+        uniform float uSeasonMonth;
+        #endif
+
+        varying vec3 vViewSunDir;
+        varying vec2 vUv;
+        varying vec2 vFaceUv;
+        varying vec3 vTangentU;
+        varying vec3 vTangentV;
+        varying vec3 vRadialDir;
+        varying vec3 vViewPosition;
+        varying float vLocalDist;
+        varying vec3 vLocalSurfacePos;
+        #ifdef USE_EARTH_OCEAN
+        varying vec3 vSpherePos;
+        #endif
+
+        ${et}
+
+        #ifdef USE_EARTH_OCEAN
+        // Samples a single month cell (mIdx in 0..11) from the 4x3 padded 4096x2048 NASA BMNG seasonal atlas.
+        // Each 1024x512 cell has a 4-px periodic/clamped gutter (inner 1016x504) -> zero seam or cross-month bleed!
+        vec3 sampleEarthSeason(float mIdx, float eqU, float eqV) {
+          float col = mod(mIdx, 4.0);
+          float row = floor(mIdx * 0.25);
+          vec2 px = vec2(col * 1024.0 + 4.5 + eqU * 1015.0, row * 512.0 + 4.5 + eqV * 503.0);
+          return texture2D(uSeasonsMap, px / vec2(4096.0, 2048.0)).rgb;
+        }
+        #endif
+
+        // Fast 4-tap GPU Cubic B-Spline texture filter (Sigg & Hadwiger 2005)
+        vec4 sampleBicubicBSpline(sampler2D tex, vec2 uv, float texSize) {
+          vec2 tc = uv * texSize - 0.5;
+          vec2 f = fract(tc);
+          vec2 tcBase = tc - f;
+
+          vec2 f2 = f * f;
+          vec2 f3 = f2 * f;
+
+          vec2 w0 = (1.0 / 6.0) * (1.0 - f) * (1.0 - f) * (1.0 - f);
+          vec2 w1 = (1.0 / 6.0) * (3.0 * f3 - 6.0 * f2 + 4.0);
+          vec2 w2 = (1.0 / 6.0) * (-3.0 * f3 + 3.0 * f2 + 3.0 * f + 1.0);
+          vec2 w3 = (1.0 / 6.0) * f3;
+
+          vec2 s0 = w0 + w1;
+          vec2 s1 = w2 + w3;
+          vec2 t0 = -1.0 + w1 / s0;
+          vec2 t1 =  1.0 + w3 / s1;
+
+          vec2 uv0 = (tcBase + 0.5 + t0) / texSize;
+          vec2 uv1 = (tcBase + 0.5 + t1) / texSize;
+
+          vec4 c00 = texture2D(tex, vec2(uv0.x, uv0.y));
+          vec4 c10 = texture2D(tex, vec2(uv1.x, uv0.y));
+          vec4 c01 = texture2D(tex, vec2(uv0.x, uv1.y));
+          vec4 c11 = texture2D(tex, vec2(uv1.x, uv1.y));
+
+          return (c00 * s0.x + c10 * s1.x) * s0.y + (c01 * s0.x + c11 * s1.x) * s1.y;
+        }
+
+        // Smooth color sampling:
+        // 0.0      -> standard hardware bilinear
+        // 0.0..1.0 -> blend toward C2 Cubic B-Spline
+        // 1.0..3.0 -> wider shift-invariant de-blocking filter (melts 4x4 ETC1S blocks inside 4px gutter)
+        vec4 sampleColorSmooth(sampler2D tex, vec2 uv, float texSize, float smoothness) {
+          vec4 result = texture2D(tex, uv);
+          if (smoothness > 0.001) {
+            vec4 cubic = sampleBicubicBSpline(tex, uv, texSize);
+            if (smoothness < 1.0) {
+              result = mix(result, cubic, smoothness);
+            } else {
+              float extra = min(smoothness - 1.0, 2.0);
+              float r = extra * 1.25 / texSize;
+              // 4 diagonal hardware-bilinear taps match an 8-tap ring at 33% lower texture bandwidth
+              vec4 ring = (
+                texture2D(tex, uv + vec2( r,  r)) +
+                texture2D(tex, uv + vec2(-r,  r)) +
+                texture2D(tex, uv + vec2( r, -r)) +
+                texture2D(tex, uv + vec2(-r, -r))
+              ) * 0.25;
+              result = mix(cubic, ring, min(extra * 0.65, 0.8));
+            }
+          }
+          return result;
+        }
+
+        // Seamless power-of-2 detail octave sample (RG = tangent normal XY, B = zero-mean grain).
+        // Because scale = 2^(oct - zoom) is an exact integer >= 4 across every tile,
+        // both unrotated and 90-deg-rotated UVs match seamlessly across all tile and LOD borders
+        // while preserving full float32 precision down to centimeter landing altitudes.
+        void sampleRegolithOctave(
+          vec2 baseUv,
+          float oct,
+          float zoom,
+          float parity,
+          vec3 tU,
+          vec3 tV,
+          out vec3 nPerturb,
+          out float grain
+        ) {
+          float scale = exp2(clamp(oct - zoom, 0.0, 12.0));
+          vec2 p = baseUv * scale;
+          bool rot90 = parity > 0.5;
+          vec2 uv = rot90 ? vec2(p.y, -p.x) : p;
+          vec3 d = texture2D(uDetailMap, uv).rgb * 2.0 - 1.0;
+
+          // Match tangent-space derivative rotation exactly so sunlight stays physically aligned
+          float du = rot90 ? -d.y : d.x;
+          float dv = rot90 ?  d.x : d.y;
+          nPerturb = -(tU * du + tV * dv);
+          grain = d.z;
+        }
+
+        void main() {
+          #include <logdepthbuf_fragment>
+
+          // Map tile-local vUv into real source tile UV space (identity for real tiles)
+          vec2 srcUv = uSourceUvRect.xy + vUv * uSourceUvRect.z;
+
+          // Face-specific UV transformation for polar faces (computed once for albedo + color)
+          int face = int(uTileParams.x + 0.5);
+          int polarMode = int(uPolarUvMode + 0.5);
+          vec2 texUv = vec2(srcUv.x, 1.0 - srcUv.y);
+          vec2 detailUv = vec2(vUv.x, 1.0 - vUv.y);
+
+          if (face == 2 || face == 5) {
+            if (polarMode == 0) texUv = vec2(srcUv.x, 1.0 - srcUv.y);
+            else if (polarMode == 1) texUv = vec2(srcUv.x, srcUv.y);
+            else if (polarMode == 2) texUv = vec2(1.0 - srcUv.x, srcUv.y);
+            else if (polarMode == 3) texUv = vec2(1.0 - srcUv.x, 1.0 - srcUv.y);
+            else if (polarMode == 4) texUv = vec2(srcUv.y, srcUv.x);
+            else if (polarMode == 5) texUv = vec2(1.0 - srcUv.y, srcUv.x);
+            else if (polarMode == 6) texUv = vec2(srcUv.y, 1.0 - srcUv.x);
+            else if (polarMode == 7) texUv = vec2(1.0 - srcUv.y, 1.0 - srcUv.x);
+            else if (polarMode == 8) {
+              gl_FragColor = vec4(vUv.x, vUv.y, 0.0, 1.0);
+              return;
+            }
+          }
+
+          // Fetch albedo once (shared by ROI procedural gate + pan-sharpening to avoid duplicate fetch)
+          vec2 albedoUv = texUv * uAlbedoUvTransform.x + uAlbedoUvTransform.y;
+          vec4 albedoSample = uHasAlbedo ? texture2D(uAlbedoMap, albedoUv) : vec4(1.0);
+
+          // 1. PER-FRAGMENT CRISP HYBRID DEM NORMALS (Half-Texel + 3x3 Scharr) + S2 CUBE-EDGE CONTINUITY
+          vec3 normal;
+          float fHDim = max(uHeightMapSize, 4.0);
+          float fHSpan = max(fHDim - 3.0, 1.0);
+          float fRealSourceZoom = uSourceUvRect.w;
+          bool fIsIntPaddedDem = !uDemUvExact && fRealSourceZoom <= 6.5;
+          float fHInner = fIsIntPaddedDem ? (fHSpan * (fHDim / (fHDim + 1.0))) : fHSpan;
+          vec2 fHUv = fIsIntPaddedDem
+            ? (vec2(srcUv.x, 1.0 - srcUv.y) * (fHDim - 4.0) + 2.5) / fHDim
+            : (vec2(srcUv.x, 1.0 - srcUv.y) * fHSpan + 1.5) / fHDim;
+          float fTs = 1.0 / fHDim;
+          float fHRange = uMaxHeight - uMinHeight;
+          float fBaseHeightMeters = 0.0;
+          float fCurvContrast = 1.0;
+
+          if (uDisableHeightmap) {
+            normal = normalize(cross(vTangentU, vTangentV));
+          } else {
+            float hDim = fHDim;
+            float hInner = fHInner;
+            float realSourceZoomF = fRealSourceZoom;
+            vec2 hUv = fHUv;
+            float ts = fTs;
+            float hRange = fHRange;
+            float hCenterNorm = unpackHeight(texture2D(uHeightMap, hUv));
+            fBaseHeightMeters = uMinHeight + hCenterNorm * hRange;
+
+            // Note: +u is +ts in hUv.x; +v (higher vUv.y) is -ts in hUv.y
+            float h_mu_pv = unpackHeight(texture2D(uHeightMap, hUv + vec2(-ts, -ts)));
+            float h_0_pv  = unpackHeight(texture2D(uHeightMap, hUv + vec2(0.0, -ts)));
+            float h_pu_pv = unpackHeight(texture2D(uHeightMap, hUv + vec2( ts, -ts)));
+
+            float h_mu_0  = unpackHeight(texture2D(uHeightMap, hUv + vec2(-ts, 0.0)));
+            float h_pu_0  = unpackHeight(texture2D(uHeightMap, hUv + vec2( ts, 0.0)));
+
+            float h_mu_mv = unpackHeight(texture2D(uHeightMap, hUv + vec2(-ts,  ts)));
+            float h_0_mv  = unpackHeight(texture2D(uHeightMap, hUv + vec2(0.0,  ts)));
+            float h_pu_mv = unpackHeight(texture2D(uHeightMap, hUv + vec2( ts,  ts)));
+
+            // Smooth 3x3 Scharr slope (2-texel span)
+            float duScharr = ((3.0 * h_pu_mv + 10.0 * h_pu_0 + 3.0 * h_pu_pv) -
+                              (3.0 * h_mu_mv + 10.0 * h_mu_0 + 3.0 * h_mu_pv)) * (hRange / 32.0) * uSourceUvRect.z;
+            float dvScharr = ((3.0 * h_mu_pv + 10.0 * h_0_pv + 3.0 * h_pu_pv) -
+                              (3.0 * h_mu_mv + 10.0 * h_0_mv + 3.0 * h_pu_mv)) * (hRange / 32.0) * uSourceUvRect.z;
+
+            // Tight Half-Texel central difference (+/-0.5 texel = 1-texel span) + zero-fetch DEM Slope Unsharp Mask:
+            // (duHalf - duScharr) isolates real high-frequency crater rims, terrace steps & central peaks directly
+            // from LOLA/MOLA elevation data while staying 0 on flat plains!
+            float du = duScharr;
+            float dv = dvScharr;
+            float srcTileUvSizeF = 1.0 / pow(2.0, realSourceZoomF);
+            float faceTexelUvF = srcTileUvSizeF / hInner;
+            float faceEdgeC = min(min(vFaceUv.x, 1.0 - vFaceUv.x), min(vFaceUv.y, 1.0 - vFaceUv.y));
+            float curvEdgeAtten = smoothstep(0.0, 2.0 * faceTexelUvF, faceEdgeC);
+            if (uNormalSharpness > 0.001) {
+              float hs = 0.5 * ts;
+              float h_pu_h = unpackHeight(texture2D(uHeightMap, hUv + vec2( hs, 0.0)));
+              float h_mu_h = unpackHeight(texture2D(uHeightMap, hUv + vec2(-hs, 0.0)));
+              float h_pv_h = unpackHeight(texture2D(uHeightMap, hUv + vec2(0.0, -hs)));
+              float h_mv_h = unpackHeight(texture2D(uHeightMap, hUv + vec2(0.0,  hs)));
+              float duHalf = (h_pu_h - h_mu_h) * hRange * uSourceUvRect.z;
+              float dvHalf = (h_pv_h - h_mv_h) * hRange * uSourceUvRect.z;
+              float sharp = clamp(uNormalSharpness, 0.0, 1.0);
+              float unsharp = sharp * 0.52 * curvEdgeAtten;
+              du = mix(duScharr, duHalf, sharp) + (duHalf - duScharr) * unsharp;
+              dv = mix(dvScharr, dvHalf, sharp) + (dvHalf - dvScharr) * unsharp;
+            }
+
+            // S2 CUBE-FACE BOUNDARY CONTINUITY (Exact Gram-Schmidt Identity):
+            // Across any S2 cube-face edge (vFaceUv.x or .y near 0 or 1), the two faces' cross-edge
+            // tangents bend symmetrically: T_vA = T_perp + k*T_u and T_vB = T_perp - k*T_u, so the
+            // centered height difference across the shared gutter lies strictly along T_perp = 0.5*(T_vA + T_vB)!
+            // Orthogonalizing the cross-edge tangent to the edge tangent within ~1.2 source texels of
+            // each cube-face edge makes dPu, dPv, and normal 100% mathematically identical on both faces
+            // with ZERO extra texture fetches and ZERO curvature lag across crater rims.
+            float wFaceU = clamp(1.0 - min(vFaceUv.x, 1.0 - vFaceUv.x) / faceTexelUvF, 0.0, 1.0);
+            float wFaceV = clamp(1.0 - min(vFaceUv.y, 1.0 - vFaceUv.y) / faceTexelUvF, 0.0, 1.0);
+            vec3 effTanU = vTangentU;
+            vec3 effTanV = vTangentV;
+            if (wFaceV > 0.001) {
+              float uu = max(dot(vTangentU, vTangentU), 1e-12);
+              vec3 tanVPerp = vTangentV - vTangentU * (dot(vTangentV, vTangentU) / uu);
+              effTanV = mix(vTangentV, tanVPerp, wFaceV);
+            }
+            if (wFaceU > 0.001) {
+              float vv = max(dot(vTangentV, vTangentV), 1e-12);
+              vec3 tanUPerp = vTangentU - vTangentV * (dot(vTangentU, vTangentV) / vv);
+              effTanU = mix(vTangentU, tanUPerp, wFaceU);
+            }
+
+            // Add exact zoom-invariant physical slopes from 3D procedural hills & micro-craters on close landing approach
+            #ifdef USE_LANDING_DETAIL
+            float fragRadiusScale = max(((uRadii.x + uRadii.y + uRadii.z) / 3.0) / 1737400.0, 1e-4);
+            if (uProceduralStrength > 0.001 && vLocalDist < 115000.0 * fragRadiusScale) {
+              float zoom = uTileParams.y;
+              float tx = uTileParams.z;
+              float ty = uTileParams.w;
+
+              // Compute physical meters per tile-texel (scale-invariant via vRadialDir) so finite-difference
+              // normals match seamlessly across L6, L7, L8..L11 with zero subdivision pop!
+              float radialLen = max(length(vRadialDir), 1e-12);
+              float texelMetersU = max(length(vTangentU) / radialLen, 0.01 * fragRadiusScale);
+              float texelMetersV = max(length(vTangentV) / radialLen, 0.01 * fragRadiusScale);
+              float stepMeters = clamp(vLocalDist * 0.0005, 0.35 * fragRadiusScale, 16.0 * fragRadiusScale);
+              float stepTexU = stepMeters / texelMetersU;
+              float stepTexV = stepMeters / texelMetersV;
+              float epsU = stepTexU / hInner;
+              float epsV = stepTexV / hInner;
+
+              float realSourceZoom = uSourceUvRect.w;
+              float procRoiGateF = (uHasAlbedo && realSourceZoom > 6.5) ? albedoSample.a : 1.0;
+              float effectiveSourceZoom = mix(realSourceZoom, 6.0, procRoiGateF);
+              float craterWeightF = (uSurfaceMode == 0) ? (uHasAlbedo ? 1.0 : 0.52) : 0.0;
+              // 3-tap forward difference (25% smaller FXC IR & faster fragment cost than 4-tap central diff)
+              if (effectiveSourceZoom < 11.5 || vLocalDist < 2200.0 * fragRadiusScale) {
+                float hp_0  = evalProceduralLandingHeight(zoom, tx, ty, vUv.x, vUv.y, vLocalDist, uProceduralStrength, effectiveSourceZoom, fragRadiusScale, craterWeightF);
+                float hp_pu = evalProceduralLandingHeight(zoom, tx, ty, vUv.x + epsU, vUv.y, vLocalDist, uProceduralStrength, effectiveSourceZoom, fragRadiusScale, craterWeightF);
+                float hp_pv = evalProceduralLandingHeight(zoom, tx, ty, vUv.x, vUv.y + epsV, vLocalDist, uProceduralStrength, effectiveSourceZoom, fragRadiusScale, craterWeightF);
+                du += (hp_pu - hp_0) / stepTexU;
+                dv += (hp_pv - hp_0) / stepTexV;
+                // Note: do NOT add procedural crater depth into fBaseHeightMeters for uHeightMap-only
+                // raymarch selfShadow, because uHeightMap doesn't contain procedural bowls (which would
+                // cast false shadows across sunlit crater floors).
+              }
+            }
+            #endif
+
+            vec3 dPu = effTanU + vRadialDir * (du * uReliefStrength);
+            vec3 dPv = effTanV + vRadialDir * (dv * uReliefStrength);
+            normal = normalize(cross(dPu, dPv));
+
+            // Subtle zoom-invariant Crater Rim Curvature & Cavity AO (0 extra texture fetches!):
+            // Convex crater rims catch slightly more light; concave wall toes / bowl floors darken slightly.
+            float radialLenC = max(length(vRadialDir), 1e-12);
+            float srcTexelMeters = max(
+              0.5 * (length(vTangentU) + length(vTangentV)) / (radialLenC * max(uSourceUvRect.z, 1e-4)),
+              1.0
+            );
+            float laplacianM = (hCenterNorm - 0.25 * (h_pu_0 + h_mu_0 + h_0_pv + h_0_mv)) * hRange;
+            float curvNorm = clamp(laplacianM / max(srcTexelMeters * 0.20, 1.5), -1.0, 1.0);
+            fCurvContrast = 1.0 + curvNorm * 0.22 * curvEdgeAtten;
+          }
+
+          // 2. COLOR & ALBEDO PAN-SHARPENING (+ LUMINANCE MICRO-BUMP & ZOOM-ADAPTIVE CHROMA DE-BLOCKING)
+          const vec3 W = vec3(0.2126, 0.7152, 0.0722);
+          vec2 colorUv = texUv * uColorUvTransform.x + uColorUvTransform.y;
+          float zoomOversample = 1.0 / max(uSourceUvRect.z, 1e-4);
+          bool isLunarAlbedo = uHasAlbedo && (uSurfaceMode == 0);
+          float effSmooth = isLunarAlbedo ? uColorSmoothness : min(uColorSmoothness * 0.25, 0.75);
+
+          // Compute Earth water mask FIRST on unwarped colorUv so coastlines stay geographically exact!
+          // Uses a compact 4-tap (2x2) C1 Hermite filter on 4x4 ETC1S block centers + full-res 1x1
+          // luminance pinning: identical silky-smooth shorelines with 5x faster D3D11/ANGLE shader compile!
+          float waterMask = 0.0;
+          #ifdef USE_EARTH_OCEAN
+          {
+            float texSz = max(uColorMapSize, 64.0);
+            float step4 = 4.0 / texSz;
+            vec2 bc4 = (colorUv * texSz) / 4.0 - 0.5;
+            vec2 i4 = floor(bc4);
+            vec2 f4 = fract(bc4);
+            vec2 s4 = f4 * f4 * (3.0 - 2.0 * f4); // C1 smoothstep Hermite weights
+            vec2 uv00 = (i4 + 0.5) * step4;
+
+            float b00 = evalEarthWaterMask(texture2D(uColorMap, uv00).rgb, fBaseHeightMeters);
+            float b10 = evalEarthWaterMask(texture2D(uColorMap, uv00 + vec2(step4, 0.0)).rgb, fBaseHeightMeters);
+            float b01 = evalEarthWaterMask(texture2D(uColorMap, uv00 + vec2(0.0, step4)).rgb, fBaseHeightMeters);
+            float b11 = evalEarthWaterMask(texture2D(uColorMap, uv00 + vec2(step4, step4)).rgb, fBaseHeightMeters);
+            float maskBlock = mix(mix(b00, b10, s4.x), mix(b01, b11, s4.x), s4.y);
+
+            vec3 linRgbCenter = texture2D(uColorMap, colorUv).rgb;
+            float maskFine = evalEarthWaterMask(linRgbCenter, fBaseHeightMeters);
+            float coarseWeight = smoothstep(1.1, 4.0, zoomOversample);
+            float maskAvg = mix(maskFine, maskBlock, coarseWeight);
+
+            // Pin shoreline cleanly using full-res 1x1 luminance AND eliminate dark ocean-contaminated
+            // shoreline fringes (where bright desert sand bleeds Red into dark ocean pixels in ETC1S/bilinear).
+            float lum1x1 = dot(linRgbCenter, W);
+            float lumWater = smoothstep(0.062, 0.014, lum1x1);
+            float nearCoastSea = smoothstep(0.02, 0.25, max(maskBlock, maskFine)) * smoothstep(35.0, 2.0, fBaseHeightMeters);
+            float inCoastBand = smoothstep(0.02, 0.35, maskAvg) * (1.0 - smoothstep(0.65, 0.98, maskAvg));
+            float combinedMask = mix(maskAvg, lumWater, inCoastBand * 0.62 * coarseWeight);
+            // Any dark pixel (lum < ~0.045) immediately adjacent to sea at coastal elevation is ocean,
+            // preventing pitch-black jagged outlines around desert coastlines & islands (e.g. Kerkennah/Djerba).
+            combinedMask = max(combinedMask, lumWater * nearCoastSea);
+
+            float coastWobble = 0.0;
+            if (zoomOversample > 2.0 && inCoastBand > 0.01) {
+              vec2 cw1 = procGridCoord(12.0, uTileParams.y, uTileParams.z, uTileParams.w, vUv.x, vUv.y);
+              coastWobble = procValueNoise(cw1, 41.0) * 0.04 * smoothstep(2.0, 8.0, zoomOversample);
+            }
+            waterMask = smoothstep(0.20, 0.72, combinedMask + coastWobble);
+          }
+          #endif
+
+          // Mid-frequency Fractal UV Domain Warping on deep virtual zoom (L7-L11, non-albedo worlds & Earth land):
+          // Organically breaks up blurry coarse biome/geology color borders into natural fractal edges using
+          // real neighboring terrain colors so color transitions match the crispness of the micro-detail!
+          vec2 sampleColorUv = colorUv;
+          float midFbm = 0.0;
+          #if defined(USE_LANDING_DETAIL) && !defined(USE_HAS_ALBEDO)
+          if (zoomOversample > 1.35 && waterMask < 0.02) {
+            float warpFade = smoothstep(1.35, 5.5, zoomOversample);
+            float faceEdgeW = min(min(vFaceUv.x, 1.0 - vFaceUv.x), min(vFaceUv.y, 1.0 - vFaceUv.y));
+            float tileEdgeW = min(min(srcUv.x, 1.0 - srcUv.x), min(srcUv.y, 1.0 - srcUv.y));
+            float safeWarp = warpFade * smoothstep(0.0, 0.0025, faceEdgeW) * smoothstep(0.0, 0.015, tileEdgeW);
+            #ifdef USE_EARTH_OCEAN
+            safeWarp *= (1.0 - smoothstep(0.0, 0.02, waterMask));
+            #endif
+            if (safeWarp > 0.001) {
+              float zWarp = uTileParams.y;
+              float txW = uTileParams.z;
+              float tyW = uTileParams.w;
+              float baseOct = uSourceUvRect.w + 7.0;
+              vec2 gW1 = procGridCoord(baseOct, zWarp, txW, tyW, vUv.x, vUv.y);
+              vec2 gW2 = procGridCoord(baseOct + 2.0, zWarp, txW, tyW, vUv.x, vUv.y);
+              float wx1 = procValueNoise(gW1, 13.0);
+              float wy1 = procValueNoise(gW1, 29.0);
+              float wx2 = procValueNoise(gW2 + vec2(wx1, wy1) * 0.45, 57.0);
+              float wy2 = procValueNoise(gW2 + vec2(-wy1, wx1) * 0.45, 83.0);
+              vec2 warpVec = vec2(wx1 * 0.68 + wx2 * 0.32, wy1 * 0.68 + wy2 * 0.32);
+              midFbm = wx2 * 0.6 + wy1 * 0.4;
+              float maxDispUv = 0.95 / max(uColorMapSize, 64.0);
+              sampleColorUv = clamp(
+                colorUv + warpVec * (maxDispUv * safeWarp),
+                vec2(uColorUvTransform.y),
+                vec2(uColorUvTransform.y + uColorUvTransform.x)
+              );
+            }
+          }
+          #endif
+
+          vec4 texColor = sampleColorSmooth(uColorMap, sampleColorUv, uColorMapSize, effSmooth);
+          vec3 finalColor = texColor.rgb;
+          #ifdef USE_EARTH_OCEAN
+          if (waterMask > 0.001) {
+            float shoreRim = smoothstep(0.02, 0.40, waterMask) * (1.0 - smoothstep(0.40, 0.85, waterMask));
+            finalColor *= (1.0 + shoreRim * 0.85);
+          }
+          #endif
+
+          #ifdef USE_HAS_ALBEDO
+            if (uEnablePanSharpening) {
+              vec4 albedo = albedoSample;
+              float lumC = dot(finalColor, W);
+              float lumA = dot(albedo.rgb, W);
+
+              // At ultra-close landing altitudes (<45 km), gently suppress upscaled 8K ETC1S chroma blotches
+              // and lean more on the high-res linear albedo to keep L6 parent borders clean.
+              float closeBlend = 1.0 - smoothstep(5000.0, 45000.0, vLocalDist);
+              finalColor = mix(finalColor, vec3(lumC), closeBlend * 0.45);
+
+              // Albedo is linear reflectance (0..1); compress dynamic range gently and transfer detail to color
+              float detailedLuma = pow(max(lumA, 0.0), 0.55);
+              float ratio = detailedLuma / max(lumC, 0.002);
+              float panMix = mix(0.65, 0.85, closeBlend);
+              ratio = mix(1.0, ratio, panMix);
+              ratio = clamp(ratio, 0.5, 2.2);
+              finalColor *= ratio;
+            }
+
+            // High-frequency micro-bump + zero-fetch Unsharp Mask from 512px LRO WAC albedo (2x sharper than DEM!)
+            if (uMicroBumpStrength > 0.001) {
+              float aStep = 0.65 / max(uAlbedoMapSize, 64.0);
+              float a_pu = dot(texture2D(uAlbedoMap, albedoUv + vec2( aStep, 0.0)).rgb, W);
+              float a_mu = dot(texture2D(uAlbedoMap, albedoUv + vec2(-aStep, 0.0)).rgb, W);
+              float a_pv = dot(texture2D(uAlbedoMap, albedoUv + vec2(0.0, -aStep)).rgb, W);
+              float a_mv = dot(texture2D(uAlbedoMap, albedoUv + vec2(0.0,  aStep)).rgb, W);
+
+              // Attenuate right on S2 cube-face boundaries where tangent axes bend
+              float faceEdgeMin = min(min(vFaceUv.x, 1.0 - vFaceUv.x), min(vFaceUv.y, 1.0 - vFaceUv.y));
+              float edgeAtten = smoothstep(0.0, 0.0004, faceEdgeMin);
+              float dAu = (a_pu - a_mu) * uMicroBumpStrength * edgeAtten;
+              float dAv = (a_pv - a_mv) * uMicroBumpStrength * edgeAtten;
+              normal = normalize(normal - normalize(vTangentU) * dAu - normalize(vTangentV) * dAv);
+
+              // Subtle real-albedo unsharp mask (0 extra texture fetches!): sharpens crater-wall terraces & rays
+              float lumCenterA = dot(albedoSample.rgb, W);
+              float lumAvgA = 0.25 * (a_pu + a_mu + a_pv + a_mv);
+              float aSharp = clamp((lumCenterA - lumAvgA) * 1.45 * edgeAtten, -0.18, 0.22);
+              finalColor *= (1.0 + aSharp);
+            }
+          #else
+            // Non-Moon planetary bodies:
+            // 1. Zoom-adaptive Chroma De-Blocking melts 4x4 ETC1S color blotches on close virtual zoom (L7-L11)
+            //    while keeping luminance structure razor-sharp!
+            if (zoomOversample > 1.25 && uColorSmoothness > 0.25) {
+              float chromaBlend = smoothstep(1.25, 4.5, zoomOversample) * 0.88;
+              float rC = clamp(log2(zoomOversample) * 1.15, 0.8, 3.2) / max(uColorMapSize, 64.0);
+              vec3 cRing = (
+                texture2D(uColorMap, sampleColorUv + vec2( rC,  rC)).rgb +
+                texture2D(uColorMap, sampleColorUv + vec2(-rC,  rC)).rgb +
+                texture2D(uColorMap, sampleColorUv + vec2( rC, -rC)).rgb +
+                texture2D(uColorMap, sampleColorUv + vec2(-rC, -rC)).rgb
+              ) * 0.25;
+              float lumSharp = dot(finalColor, W);
+              float lumRing = dot(cRing, W);
+              vec3 chromaSharp = finalColor - vec3(lumSharp);
+              vec3 chromaSmooth = cRing - vec3(lumRing);
+              finalColor = max(vec3(0.0), vec3(lumSharp) + mix(chromaSharp, chromaSmooth, chromaBlend));
+            }
+
+            // 2. High-frequency Luminance Micro-Bump + Unsharp Mask from 512px uColorMap (brings Mars,
+            //    Mercury, Ceres, Vesta, Phobos & all moons up to lunar crispness!)
+            // On Earth, fade micro-bump cleanly out before the shoreline so land-vs-water contrast never
+            // creates an artificial embossed rim along beaches.
+            float landWeight = (uSurfaceMode == 1) ? smoothstep(0.35, 0.0, waterMask) : (1.0 - waterMask);
+            if (uMicroBumpStrength > 0.001 && landWeight > 0.01) {
+              float cStep = 0.65 / max(uColorMapSize, 64.0);
+              float c_pu = dot(texture2D(uColorMap, sampleColorUv + vec2( cStep, 0.0)).rgb, W);
+              float c_mu = dot(texture2D(uColorMap, sampleColorUv + vec2(-cStep, 0.0)).rgb, W);
+              float c_pv = dot(texture2D(uColorMap, sampleColorUv + vec2(0.0, -cStep)).rgb, W);
+              float c_mv = dot(texture2D(uColorMap, sampleColorUv + vec2(0.0,  cStep)).rgb, W);
+
+              float faceEdgeMin = min(min(vFaceUv.x, 1.0 - vFaceUv.x), min(vFaceUv.y, 1.0 - vFaceUv.y));
+              float edgeAtten = smoothstep(0.0, 0.0004, faceEdgeMin) * landWeight;
+              // Gently soften color micro-bump only at deep virtual oversampling so real L6/L5 details stay razor-sharp
+              float oversampleAtten = 1.0 - smoothstep(5.0, 22.0, zoomOversample) * 0.42;
+              float dCu = (c_pu - c_mu) * uMicroBumpStrength * edgeAtten * oversampleAtten;
+              float dCv = (c_pv - c_mv) * uMicroBumpStrength * edgeAtten * oversampleAtten;
+              normal = normalize(normal - normalize(vTangentU) * dCu - normalize(vTangentV) * dCv);
+
+              float lumCenterC = dot(texColor.rgb, W);
+              float lumAvgC = 0.25 * (c_pu + c_mu + c_pv + c_mv);
+              float cSharp = clamp((lumCenterC - lumAvgC) * 1.55 * edgeAtten * oversampleAtten, -0.18, 0.24);
+              finalColor *= (1.0 + cSharp);
+            }
+          #endif
+
+          // 2b. ALTITUDE-ADAPTIVE MULTI-OCTAVE PROCEDURAL MICRO-DETAIL (masked off Earth oceans!)
+          if (uHasDetailMap && uDetailStrength > 0.001 && waterMask < 0.99) {
+            float viewDist = vLocalDist;
+            float planetR = (uRadii.x + uRadii.y + uRadii.z) / 3.0;
+            float relDist = viewDist / max(planetR, 1.0);
+            vec3 rHatD = normalize(vRadialDir);
+            float wallSlope = sqrt(max(0.0, 1.0 - pow(clamp(dot(normal, rHatD), -1.0, 1.0), 2.0)));
+            float slopeBoost = smoothstep(0.14, 0.42, wallSlope);
+
+            // Base detail ramps in smoothly as albedo texels approach screen resolution;
+            // steep crater walls ramp in slightly earlier to eliminate smooth bilinear "clay" walls.
+            float baseFade = 1.0 - smoothstep(0.018, 0.15, relDist);
+            float wallFade = (1.0 - smoothstep(0.03, 0.22, relDist)) * slopeBoost;
+            float detailFade = max(baseFade, wallFade * 0.75) * (1.0 - waterMask);
+
+            if (detailFade > 0.001) {
+              float zoom = uTileParams.y;
+              float faceArc = planetR * 1.5707963;
+              // For non-albedo rocky worlds & Earth land, match crisp pixel-scale detail (~2.2x finer)
+              // so L7-L11 virtual views stay razor-crisp instead of clamping to coarse tile scale!
+              float freqDistMult = (!isLunarAlbedo && uSurfaceMode <= 1) ? 0.18 : 0.44;
+              float logFreq = clamp(log2(faceArc / max(viewDist * freqDistMult, 1.8)), 8.0, 22.0);
+
+              float octIdx = floor(logFreq * 0.5);
+              float octFrac = fract(logFreq * 0.5);
+              float octA = octIdx * 2.0;
+              float octB = octA + 2.0;
+              float octC = octA + 4.0;
+
+              float wA = (1.0 - octFrac) * 0.58;
+              float wB = 0.42;
+              float wC = octFrac * 0.22;
+
+              float pA = mod(octIdx, 2.0);
+              float pB = 1.0 - pA;
+              float pC = pA;
+
+              vec3 tU = normalize(vTangentU);
+              vec3 tV = normalize(vTangentV);
+
+              vec3 nA; float gA;
+              vec3 nB; float gB;
+              vec3 nC; float gC;
+
+              sampleRegolithOctave(detailUv, octA, zoom, pA, tU, tV, nA, gA);
+              sampleRegolithOctave(detailUv, octB, zoom, pB, tU, tV, nB, gB);
+              sampleRegolithOctave(detailUv, octC, zoom, pC, tU, tV, nC, gC);
+
+              vec3 detailNorm = nA * wA + nB * wB + nC * wC;
+              float detailGrain = gA * wA + gB * wB + gC * wC;
+
+              // Craterless volcanic/ice worlds (Io, Europa, Venus) use subtler grain weighting;
+              // rocky worlds & Earth land blend fine micro-relief smoothly with the domain-warped color.
+              float modeScale = (uSurfaceMode == 0) ? 1.0 : ((uSurfaceMode == 1) ? 0.72 : 0.65);
+              float virtualCrisp = (!isLunarAlbedo && uSurfaceMode <= 1)
+                ? mix(1.0, (uSurfaceMode == 1) ? 1.18 : 1.45, smoothstep(1.3, 5.5, zoomOversample))
+                : 1.0;
+              float effDetail = detailFade * uDetailStrength * modeScale * virtualCrisp * (1.0 + 0.30 * slopeBoost);
+              float normGain = (!isLunarAlbedo && uSurfaceMode <= 1) ? ((uSurfaceMode == 1) ? 0.16 : 0.28) : 0.21;
+              float grainGain = (!isLunarAlbedo && uSurfaceMode <= 1) ? ((uSurfaceMode == 1) ? 0.11 : 0.17) : 0.11;
+              normal = normalize(normal + detailNorm * (normGain * effDetail));
+              // Couple fine grain with mid-frequency fBm soil/biome variation so detail never looks
+              // like flat grey noise pasted over smooth color blobs!
+              float combinedGrain = detailGrain * (grainGain * effDetail) + midFbm * (0.065 * detailFade);
+              finalColor *= clamp(1.0 + combinedGrain, 0.80, 1.24);
+              // Subtle natural chroma richness in micro-shadows on Earth land (avoids washed-out grey grain)
+              if (uSurfaceMode == 1) {
+                float lumG = dot(finalColor, W);
+                float satLift = clamp(1.0 - combinedGrain * 0.85, 0.90, 1.14);
+                finalColor = max(vec3(0.0), mix(vec3(lumG), finalColor, satLift));
+              }
+            }
+          }
+
+          // Apply subtle DEM curvature rim contrast & cavity AO (suppressed on Earth ocean!)
+          finalColor *= mix(fCurvContrast, 1.0, waterMask);
+
+          // 2c. EARTH 12-MONTH NASA BLUE MARBLE SEASONAL CYCLE (Snowpack, Tundra & Vegetation Greening)
+          // Transfers real monthly MODIS color & winter snow cover onto our crisp 500m July base (world.200407)
+          // while preserving 100% of 500m coastlines, rivers, conifer forests & alpine ridges!
+          #ifdef USE_EARTH_OCEAN
+          vec3 earthSp = normalize(vSpherePos);
+          // GLTF(x, y, z) = ECEF(x, z, -y) -> lon = atan(-z, x), lat = asin(y)
+          float earthEqU = atan(-earthSp.z, earthSp.x) * (0.5 / PI) + 0.5;
+          // KTX2 flipY=false: row 0 (+90N) sits at v=0.0, South Pole (-90S) at v=1.0
+          float earthEqV = 0.5 - asin(clamp(earthSp.y, -1.0, 1.0)) / PI;
+
+          if (uHasSeasonsMap && waterMask < 0.99) {
+            float sm = mod(uSeasonMonth, 12.0);
+            float distFromJuly = min(abs(sm - 6.0), 12.0 - abs(sm - 6.0));
+            if (distFromJuly > 0.005) {
+              float m0 = floor(sm);
+              float m1 = mod(m0 + 1.0, 12.0);
+              float mf = sm - m0;
+              vec3 cTarget = mix(
+                sampleEarthSeason(m0, earthEqU, earthEqV),
+                sampleEarthSeason(m1, earthEqU, earthEqV),
+                mf
+              );
+              vec3 cBase = sampleEarthSeason(6.0, earthEqU, earthEqV);
+
+              float lumBase = dot(cBase, W);
+              float lumTarget = dot(cTarget, W);
+              // Ignore coarse-atlas ocean texels along narrow islands/peninsulas so 500m coasts stay pristine
+              float validAtlasLand = smoothstep(0.004, 0.014, max(lumBase, lumTarget));
+
+              // 1. Vegetation / soil seasonal hue & brightness shift (preserves 100% of 500m land detail)
+              vec3 safeBase = max(cBase, vec3(0.016));
+              vec3 colorRatio = clamp(cTarget / safeBase, vec3(0.38), vec3(2.65));
+              vec3 vegShifted = finalColor * colorRatio;
+
+              // 2. Winter snowpack accumulation (neutral-bright increase over dark forests/tundra)
+              float maxT = max(cTarget.r, max(cTarget.g, cTarget.b));
+              float minT = min(cTarget.r, min(cTarget.g, cTarget.b));
+              float satTarget = (maxT - minT) / max(maxT, 0.01);
+              float snowCover =
+                smoothstep(0.055, 0.34, lumTarget - lumBase) *
+                (1.0 - smoothstep(0.18, 0.44, satTarget));
+              // Modulate winter snow with 500m underlying canopy/ridge texture so boreal forests & peaks stay crisp
+              float fineLandLuma = dot(finalColor, W);
+              float snowRelief = clamp(0.74 + 0.36 * smoothstep(0.005, 0.060, fineLandLuma), 0.70, 1.08);
+              vec3 snowAlbedo = max(cTarget, vec3(0.24, 0.27, 0.32)) * snowRelief;
+              vec3 seasonalLand = mix(vegShifted, snowAlbedo, snowCover);
+
+              // 3. Southern-hemisphere summer snowmelt (where July had winter snow in Andes/Patagonia/NZ)
+              float maxB = max(cBase.r, max(cBase.g, cBase.b));
+              float minB = min(cBase.r, min(cBase.g, cBase.b));
+              float satBase = (maxB - minB) / max(maxB, 0.01);
+              float meltCover =
+                smoothstep(0.08, 0.36, lumBase - lumTarget) *
+                (1.0 - smoothstep(0.18, 0.44, satBase));
+              if (meltCover > 0.001) {
+                vec3 meltedAlbedo = cTarget * clamp(fineLandLuma / max(lumBase, 0.04), 0.58, 1.42);
+                seasonalLand = mix(seasonalLand, meltedAlbedo, meltCover);
+              }
+
+              float landWeightS = (1.0 - waterMask) * validAtlasLand;
+              finalColor = mix(finalColor, seasonalLand, landWeightS);
+            }
+          }
+          #endif
+
+          // Earth ocean surface: replace underwater seabed normals with smooth spherical ocean + fine waves
+          vec3 rHat = normalize(vRadialDir);
+          #ifdef USE_EARTH_OCEAN
+          if (waterMask > 0.001) {
+            // Physical Beer-Lambert optical absorption in seawater: sunlight only subtly illuminates
+            // very shallow coastal waters/reefs (0..~30 m) and decays smoothly & exponentially long
+            // before the ~200 m continental-shelf drop-off (no sharp artificial shelf outline from orbit!).
+            float depthM = max(0.0, -fBaseHeightMeters);
+            float shallow = exp(-depthM / 28.0);
+            vec3 shallowTint = vec3(0.008, 0.042, 0.068);
+            vec3 deepOcean = mix(finalColor * vec3(0.76, 0.88, 1.08), vec3(0.0035, 0.015, 0.052), 0.48);
+            vec3 oceanAlbedo = mix(deepOcean, mix(deepOcean, shallowTint, 0.28), shallow);
+            finalColor = mix(finalColor, oceanAlbedo, waterMask);
+
+            // Seamless orbital-to-LEO ocean ripples: pure smooth spherical water from high orbit (zero LOD seams),
+            // fading in continuous tile-coherent wave swells as camera descends into Low Earth Orbit (<700 km).
+            float waveAmp = smoothstep(700000.0, 35000.0, vLocalDist) * 0.028;
+            vec3 waterNormal = rHat;
+            if (waveAmp > 0.0002) {
+              vec3 tUw = normalize(vTangentU);
+              vec3 tVw = normalize(vTangentV);
+              float wZoom = uTileParams.y;
+              float wTx = uTileParams.z;
+              float wTy = uTileParams.w;
+              vec2 wpA = procGridCoord(15.0, wZoom, wTx, wTy, vUv.x, vUv.y) + vec2(uTime * 0.04, -uTime * 0.03);
+              vec2 wpB = procGridCoord(17.0, wZoom, wTx, wTy, vUv.x, vUv.y) + vec2(-uTime * 0.07, uTime * 0.05);
+              float wx = procValueNoise(wpA, 3.0) * 0.65 + procValueNoise(wpB, 17.0) * 0.35;
+              float wy = procValueNoise(wpA + vec2(11.3, 5.7), 9.0) * 0.65 + procValueNoise(wpB + vec2(4.1, 9.2), 23.0) * 0.35;
+              float faceEdgeW = min(min(vFaceUv.x, 1.0 - vFaceUv.x), min(vFaceUv.y, 1.0 - vFaceUv.y));
+              float edgeAttenW = smoothstep(0.0, 0.002, faceEdgeW);
+              waterNormal = normalize(rHat + (tUw * wx + tVw * wy) * (waveAmp * edgeAttenW));
+            }
+            normal = normalize(mix(normal, waterNormal, waterMask));
+          }
+          #endif
+
+          // Show Normals Debug Mode (after micro-bump so debug reflects exact shading normal)
+          if (uShowNormals) {
+            gl_FragColor = vec4(normal * 0.5 + 0.5, 1.0);
+            return;
+          }
+
+          vec4 color = vec4(finalColor, texColor.a);
+          if (uColorByLevel) {
+            color.rgb = mix(color.rgb, uLevelColor, 0.65);
+          }
+
+          // 3. PHYSICAL LUNAR REGOLITH LIGHTING (Oren-Nayar + Lommel-Seeliger backscatter)
+          vec3 lightDir = normalize(vViewSunDir);
+          vec3 viewDir = normalize(vViewPosition);
+
+          float NdotL = max(dot(normal, lightDir), 0.0);
+          float NdotV = max(dot(normal, viewDir), 0.0);
+
+          // Oren-Nayar rough diffuse (dusty regolith / rocky planets)
+          float sigma2 = uRoughness * uRoughness;
+          float A = 1.0 - 0.5 * (sigma2 / (sigma2 + 0.33));
+          float B = 0.45 * (sigma2 / (sigma2 + 0.09));
+
+          vec3 L_perp = lightDir - normal * NdotL;
+          vec3 V_perp = viewDir - normal * NdotV;
+          float lenL2 = dot(L_perp, L_perp);
+          float lenV2 = dot(V_perp, V_perp);
+          float cosPhi = (lenL2 > 1e-6 && lenV2 > 1e-6)
+            ? max(0.0, dot(L_perp * inversesqrt(lenL2), V_perp * inversesqrt(lenV2)))
+            : 0.0;
+
+          float minDot = min(NdotL, NdotV);
+          float maxDot = max(NdotL, NdotV);
+          float sinAlpha = sqrt(max(0.0, 1.0 - minDot * minDot));
+          float tanBeta = sqrt(max(0.0, 1.0 - maxDot * maxDot)) / max(maxDot, 0.001);
+          float orenNayar = NdotL * (A + B * cosPhi * sinAlpha * tanBeta);
+
+          // Lommel-Seeliger backscatter (authentic bright full-disk lunar regolith + sharp terminator)
+          float lommelSeeliger = (NdotL > 0.0) ? (2.0 * NdotL / max(NdotL + NdotV, 0.08)) : 0.0;
+
+          // Smooth horizon self-shadow attenuation using geometric sphere normal so steep craters on the night side stay dark
+          float geomNdotL = dot(rHat, lightDir);
+          float terminatorMask = smoothstep(-0.08, 0.04, geomNdotL);
+
+          // 3b. PHYSICAL HEIGHTMAP CRATER SELF-SHADOWING (8-step tangent-space raymarch; skipped on Earth oceans!)
+          float selfShadow = 1.0;
+          if (!uDisableHeightmap && uSelfShadowStrength > 0.001 && waterMask < 0.95 && NdotL > 0.002 && geomNdotL > 0.005 && geomNdotL < 0.72) {
+            float radialLenS = max(length(vRadialDir), 1e-12);
+            // Scale tile-space tangents into source-heightmap texel steps (for virtual L7-L11 sub-tiles)
+            vec3 tUsrc = vTangentU / max(uSourceUvRect.z, 1e-4);
+            vec3 tVsrc = vTangentV / max(uSourceUvRect.z, 1e-4);
+            float uuS = dot(tUsrc, tUsrc);
+            float vvS = dot(tVsrc, tVsrc);
+            float uvS = dot(tUsrc, tVsrc);
+            float detS = max(uuS * vvS - uvS * uvS, 1e-12);
+            vec3 lTan = lightDir - rHat * geomNdotL;
+            float luS = dot(lTan, tUsrc);
+            float lvS = dot(lTan, tVsrc);
+            // Source heightmap texels moved per unit of lightDir (note: +v is -hUv.y)
+            vec2 rayTexDir = vec2(
+              (vvS * luS - uvS * lvS) / detS,
+              (uuS * lvS - uvS * luS) / detS
+            );
+            float texSpeed = max(length(rayTexDir) * radialLenS, 1e-9);
+            vec2 rayDirNorm = rayTexDir / max(length(rayTexDir), 1e-12);
+            vec2 stepDirUv = vec2(rayDirNorm.x, -rayDirNorm.y) * fTs;
+            float dhPerTexel = geomNdotL / texSpeed; // meters of ray climb per 1 source heightmap texel
+
+            // Symmetric Z6-tile-border reach limit:
+            // Both sides of any shared tile boundary have identical distance (dEdgeU, dEdgeV) to that edge.
+            // Smoothly tapering long raymarch steps that would cross out of the tile's own heightmap ensures
+            // selfShadow is 100% C0-continuous across every tile boundary (zero straight shadow cutoffs!).
+            float dEdgeU = min(srcUv.x, 1.0 - srcUv.x) * fHInner;
+            float dEdgeV = min(srcUv.y, 1.0 - srcUv.y) * fHInner;
+            float maxSymU = dEdgeU / max(abs(rayDirNorm.x), 1e-4);
+            float maxSymV = dEdgeV / max(abs(rayDirNorm.y), 1e-4);
+            float maxSymTex = min(maxSymU, maxSymV);
+
+            // 8 exponentially spaced steps covering 0.9 .. 12.5 source heightmap texels (~150 m .. 2 km at Z6)
+            float maxOcc = 0.0;
+            float dTex = 0.9;
+            float minUv = 1.5 * fTs;
+            float maxUv = 1.0 - 1.5 * fTs;
+            for (int si = 0; si < 8; si++) {
+              vec2 sUv = fHUv + stepDirUv * dTex;
+              if (sUv.x < minUv || sUv.x > maxUv || sUv.y < minUv || sUv.y > maxUv) break;
+              float symWeight = smoothstep(dTex * 0.55, dTex * 1.35 + 1.0, maxSymTex);
+              if (symWeight > 0.001) {
+                float hSample = uMinHeight + unpackHeight(texture2D(uHeightMap, sUv)) * fHRange;
+                float hRay = fBaseHeightMeters + dhPerTexel * dTex;
+                float penumbra = 7.0 + dTex * 5.0;
+                float occ = clamp((hSample - hRay - 3.0) / penumbra, 0.0, 1.0) * symWeight;
+                maxOcc = max(maxOcc, occ);
+              }
+              dTex *= 1.46;
+            }
+            // Gently fade out near high sun so transition at 46 deg is invisible
+            float elevFade = 1.0 - smoothstep(0.55, 0.72, geomNdotL);
+            selfShadow = 1.0 - clamp(maxOcc, 0.0, 1.0) * clamp(uSelfShadowStrength, 0.0, 1.0) * elevFade;
+          }
+
+          // 3b2. ANALYTICAL PHYSICAL ECLIPSE SHADOW (Umbra / Antumbra / Penumbra + Highlight Overlay)
+          // Casts exact real-time Moon shadow on Earth (solar eclipses) & Earth shadow on Moon (Blood Moon)!
+          float eclipseFactor = 1.0;
+          float bloodMoonGlow = 0.0;
+          vec3 eclipseHighlightOverlay = vec3(0.0);
+          if (uEclipseOccluder.w > 0.0 && geomNdotL > -0.05) {
+            vec3 toOcc = uEclipseOccluder.xyz - vLocalSurfacePos;
+            float tProj = dot(toOcc, uEclipseSunDirLocal);
+            if (tProj > 0.0) {
+              float perp2 = max(dot(toOcc, toOcc) - tProj * tProj, 0.0);
+              float sepAng = sqrt(perp2) / tProj;
+              float occAng = uEclipseOccluder.w / tProj;
+              float sunAng = max(uEclipseParams.x, 1e-5);
+              float outerAng = sunAng + occAng;
+              float hl = clamp(uEclipseParams.z, 0.0, 1.0);
+              if (sepAng < outerAng * 1.04) {
+                float innerAng = abs(occAng - sunAng);
+                float pen = clamp((sepAng - innerAng) / max(outerAng - innerAng, 1e-6), 0.0, 1.0);
+                float penSmooth = pen * pen * (3.0 - 2.0 * pen);
+                float coreVis = (occAng >= sunAng)
+                  ? 0.0
+                  : clamp(1.0 - (occAng * occAng) / (sunAng * sunAng), 0.0, 1.0);
+                eclipseFactor = mix(coreVis, 1.0, penSmooth);
+
+                // Highlight Mode: amplify shadow visibility + crisp scientific umbra/penumbra rings!
+                if (hl > 0.01 && uEclipseParams.y < 0.5) {
+                  float boostedShadow = pow(clamp(eclipseFactor, 0.0, 1.0), 2.1);
+                  // Deepen core shadow spot so even annular/thin paths stand out dramatically from orbit
+                  float coreSpot = 1.0 - smoothstep(max(innerAng, outerAng * 0.08), outerAng * 0.24, sepAng);
+                  eclipseFactor = mix(eclipseFactor, boostedShadow * (1.0 - 0.72 * coreSpot), hl);
+
+                  // Crisp warm golden-amber ring marking the exact totality / annularity core
+                  float umbraRingR = max(innerAng, outerAng * 0.10);
+                  float umbraRingW = max(outerAng * 0.032, 0.00025);
+                  float umbraRing = 1.0 - smoothstep(0.0, umbraRingW, abs(sepAng - umbraRingR));
+                  // Subtle outer cyan penumbra boundary ring
+                  float penRingW = max(outerAng * 0.022, 0.00022);
+                  float penRing = 1.0 - smoothstep(0.0, penRingW, abs(sepAng - outerAng));
+                  eclipseHighlightOverlay =
+                    (vec3(1.0, 0.62, 0.14) * (umbraRing * 1.15) + vec3(0.22, 0.78, 1.0) * (penRing * 0.42)) *
+                    hl * terminatorMask;
+                }
+
+                if (uEclipseParams.y > 0.01) {
+                  bloodMoonGlow = (1.0 - eclipseFactor) * smoothstep(occAng * 1.08, occAng * 0.45, sepAng) * uEclipseParams.y;
+                }
+              }
+            }
+          }
+
+          // 3b3. EARTH PARALLAX CLOUD SHADOWS (cast by 8K NASA or live satellite cloud deck onto continents & oceans!)
+          float cloudShadow = 1.0;
+          #ifdef USE_EARTH_OCEAN
+          if (uHasCloudMap && uCloudShadowStrength > 0.005 && geomNdotL > 0.01) {
+            // Project ray from surface up to cloud deck altitude (1.0032 R) along local Sun direction
+            float sunCosC = max(dot(earthSp, uEclipseSunDirLocal), 0.24);
+            vec3 cloudHitSp = normalize(earthSp + uEclipseSunDirLocal * (0.0032 / sunCosC));
+            float baseHitU = atan(-cloudHitSp.z, cloudHitSp.x) * (0.5 / PI) + 0.5;
+            // Rely on hardware RepeatWrapping for uCloudDrift (no extra fract() wrap seam across globe!)
+            float shadowU = baseHitU + uCloudDrift;
+            float shadowV = 0.5 - asin(clamp(cloudHitSp.y, -1.0, 1.0)) / PI;
+            float wrapJumpC = step(0.35, fwidth(baseHitU));
+            // Hardware Lanczos4 mipmap LOD bias +2.0 gives a silky-soft cloud shadow penumbra in 1 tap!
+            float cloudDens = texture2D(uCloudMap, vec2(shadowU, shadowV), mix(2.0, -5.0, wrapJumpC)).r;
+            if (uUseLiveClouds) {
+              float polarBlendC = smoothstep(0.82, 0.91, abs(cloudHitSp.y));
+              if (polarBlendC < 0.999) {
+                // Live JPEG has flipY=true (+90N at v=1.0), so invert shadowV
+                float rawLiveS = texture2D(uLiveCloudMap, vec2(baseHitU, 1.0 - shadowV), mix(1.6, -5.0, wrapJumpC)).r;
+                float normLiveS = clamp((rawLiveS - 0.30) / 0.70, 0.0, 1.0);
+                float liveDens = pow(normLiveS, 3.0) * 0.82;
+                cloudDens = mix(liveDens, cloudDens, polarBlendC);
+              }
+            }
+            float shadowMask = smoothstep(0.055, 0.86, cloudDens);
+            float cloudShadowFade = smoothstep(0.01, 0.14, geomNdotL);
+            cloudShadow = 1.0 - shadowMask * clamp(uCloudShadowStrength, 0.0, 1.0) * 0.54 * cloudShadowFade;
+          }
+          #endif
+
+          float effRegolith = uRegolithFactor * (1.0 - waterMask);
+          float effSelfShadow = mix(selfShadow, 1.0, waterMask);
+          float diffuse = mix(orenNayar, lommelSeeliger, effRegolith) * terminatorMask * effSelfShadow * eclipseFactor * cloudShadow * uSunIntensity;
+          float ambient = uAmbientIntensity;
+          #ifdef USE_EARTH_OCEAN
+          // Keep Earth's unlit night side authentically deep dark (prevents bright snow/Antarctica
+          // and oceans from looking artificially grey-lit on the night hemisphere)
+          ambient *= mix(0.18, 1.0, smoothstep(-0.18, 0.10, geomNdotL));
+          #endif
+
+          vec3 litColor = color.rgb * (diffuse + ambient) + eclipseHighlightOverlay;
+          if (bloodMoonGlow > 0.001) {
+            // Refracted solar light through Earth's atmosphere during total lunar eclipse (copper-red Blood Moon)
+            litColor += color.rgb * vec3(0.11, 0.022, 0.006) * (bloodMoonGlow * NdotL * terminatorMask * uSunIntensity);
+          }
+
+          // 3c. EARTH PHYSICAL OCEAN SUN GLINT + FRESNEL SKY REFLECTION + SUBTLE AERIAL RAYLEIGH HAZE
+          #ifdef USE_EARTH_OCEAN
+          {
+            float sunlit = smoothstep(-0.06, 0.20, geomNdotL);
+            float fresnel = pow(1.0 - clamp(dot(rHat, viewDir), 0.0, 1.0), 4.8);
+
+            if (waterMask > 0.001) {
+              vec3 halfVec = normalize(lightDir + viewDir);
+              float NdotH = max(dot(normal, halfVec), 0.0);
+              // Subtle photographic DSCOVR/Apollo ocean sun glint (never a blinding white blob)
+              // with smooth distance fade-in so glint never pops on abruptly at the S2 activation boundary!
+              float glintDistFade = smoothstep(82.0 * uRadii.x, 22.0 * uRadii.x, vLocalDist);
+              float specTight = pow(NdotH, 110.0) * 0.24;
+              float specBroad = pow(NdotH, 24.0) * 0.042;
+              float glint = (specTight + specBroad) * glintDistFade * terminatorMask * eclipseFactor * mix(0.12, 1.0, cloudShadow) * uSunIntensity;
+              vec3 sunGlintColor = vec3(1.0, 0.96, 0.90) * glint;
+
+              // Schlick Fresnel reflection of Earth's sunlit Rayleigh blue sky at grazing angles
+              float waterFresnel = 0.02 + 0.98 * pow(1.0 - NdotV, 5.0);
+              vec3 skyReflect = vec3(0.14, 0.34, 0.76) * waterFresnel * (0.14 * sunlit * mix(0.22, 1.0, eclipseFactor) * mix(0.55, 1.0, cloudShadow) * uSunIntensity);
+              litColor += (sunGlintColor + skyReflect) * waterMask;
+            }
+
+            // Subtle realistic Rayleigh aerial perspective on sunlit Earth limb (pure sky-blue, no terminator stripe)
+            float limbSun = smoothstep(0.02, 0.36, geomNdotL);
+            vec3 limbColor = vec3(0.16, 0.38, 0.92);
+            litColor += limbColor * (fresnel * 0.045 * limbSun * uSunIntensity);
+
+            // 3d. EARTH NIGHT SIDE: 500m PER-TILE NASA BLACK MARBLE (uAlbedoMap) OR 8K GLOBAL FALLBACK
+            bool hasTileNight = uHasAlbedo;
+            bool useGlobalNight = !hasTileNight && !uHasPerTileNightLights && uHasNightLights;
+            if (uNightLightsIntensity > 0.001 && geomNdotL < 0.06 && (hasTileNight || useGlobalNight)) {
+              vec3 nightTex;
+              float nightTexelsPerPx = 2.0;
+              if (hasTileNight) {
+                float aTexSz = max(uAlbedoMapSize, 64.0);
+                nightTexelsPerPx = max(fwidth(albedoUv.x), fwidth(albedoUv.y)) * aTexSz;
+                // Trigger organic domain warp + C2 Cubic B-Spline whenever 500m VIIRS texels magnify on screen
+                // (works across ALL zoom levels Z0..Z11, eliminating square villages & blocky edges!)
+                float magFade = 1.0 - smoothstep(0.55, 1.65, nightTexelsPerPx);
+                vec2 sampleNightUv = albedoUv;
+                if (magFade > 0.005) {
+                  float nZoom = uTileParams.y;
+                  float nTx = uTileParams.z;
+                  float nTy = uTileParams.w;
+                  vec2 wG1 = procGridCoord(13.0, nZoom, nTx, nTy, vUv.x, vUv.y);
+                  vec2 wG2 = procGridCoord(14.0, nZoom, nTx, nTy, vUv.x, vUv.y);
+                  vec2 wG2d = vec2(wG2.x + wG2.y, wG2.x - wG2.y);
+                  vec2 nWarp = vec2(
+                    procValueNoise(wG1, 13.0) * 0.65 + procValueNoise(wG2d, 29.0) * 0.35,
+                    procValueNoise(wG1, 41.0) * 0.65 + procValueNoise(wG2d, 59.0) * 0.35
+                  );
+                  float warpAmp = (1.15 / aTexSz) * smoothstep(0.05, 0.85, magFade);
+                  sampleNightUv = clamp(
+                    albedoUv + nWarp * warpAmp,
+                    vec2(uAlbedoUvTransform.y),
+                    vec2(uAlbedoUvTransform.y + uAlbedoUvTransform.x)
+                  );
+                }
+                nightTex = texture2D(uAlbedoMap, sampleNightUv).rgb;
+                if (magFade > 0.005) {
+                  vec3 nightCubic = sampleBicubicBSpline(uAlbedoMap, sampleNightUv, aTexSz).rgb;
+                  nightTex = mix(nightTex, nightCubic, magFade);
+                }
+              } else {
+                // Fallback for earth_z5 tilesets without per-tile night lights: 8K global Black Marble KTX2
+                // Cancel coarse-mip spike across the 1-pixel +/-180 deg anti-meridian wrap column
+                float wrapJump = step(0.35, fwidth(earthEqU));
+                vec2 nightUv = vec2(earthEqU, earthEqV);
+                nightTexelsPerPx = fwidth(earthEqU) * 8192.0;
+                nightTex = texture2D(uNightLightsMap, nightUv, -5.0 * wrapJump).rgb;
+
+                // In Low Earth Orbit (<1600 km), blend smoothly into 4-tap C2 Cubic B-Spline
+                // upsampling (8192x4096) to melt bilinear texel squares into organic urban footprints!
+                float bicubicNightFade = smoothstep(1700000.0, 750000.0, vLocalDist) * (1.0 - wrapJump);
+                if (bicubicNightFade > 0.005) {
+                  vec2 nSize = vec2(8192.0, 4096.0);
+                  vec2 tc = nightUv * nSize - 0.5;
+                  vec2 f = fract(tc);
+                  vec2 tcBase = tc - f;
+                  vec2 f2 = f * f;
+                  vec2 f3 = f2 * f;
+                  vec2 w0 = (1.0 / 6.0) * (1.0 - f) * (1.0 - f) * (1.0 - f);
+                  vec2 w1 = (1.0 / 6.0) * (3.0 * f3 - 6.0 * f2 + 4.0);
+                  vec2 w2 = (1.0 / 6.0) * (-3.0 * f3 + 3.0 * f2 + 3.0 * f + 1.0);
+                  vec2 w3 = (1.0 / 6.0) * f3;
+                  vec2 s0 = w0 + w1;
+                  vec2 s1 = w2 + w3;
+                  vec2 t0 = -1.0 + w1 / s0;
+                  vec2 t1 =  1.0 + w3 / s1;
+                  vec2 uv0 = (tcBase + 0.5 + t0) / nSize;
+                  vec2 uv1 = (tcBase + 0.5 + t1) / nSize;
+                  vec3 nc00 = texture2D(uNightLightsMap, vec2(uv0.x, uv0.y)).rgb;
+                  vec3 nc10 = texture2D(uNightLightsMap, vec2(uv1.x, uv0.y)).rgb;
+                  vec3 nc01 = texture2D(uNightLightsMap, vec2(uv0.x, uv1.y)).rgb;
+                  vec3 nc11 = texture2D(uNightLightsMap, vec2(uv1.x, uv1.y)).rgb;
+                  vec3 nightCubic = (nc00 * s0.x + nc10 * s1.x) * s0.y + (nc01 * s0.x + nc11 * s1.x) * s1.y;
+                  nightTex = mix(nightTex, nightCubic, bicubicNightFade);
+                }
+              }
+
+              float cityCore = pow(nightTex.r, 1.65);
+              float cityGlow = pow(nightTex.g, 1.55);
+              float cityPeak = nightTex.b;
+
+              // ISS-grade multi-scale urban street-grid & pinpoint synthesis when zooming into cities:
+              // Activates smoothly whenever 500m VIIRS pixels magnify beyond screen resolution (below ~600 km),
+              // transforming flat cream blobs & square towns into dark roof blocks, glowing arterial boulevards,
+              // and sparkling sodium/LED streetlamp pinpoints (while preserving smooth atmospheric cityGlow!).
+              float distLeoFade = hasTileNight
+                ? smoothstep(550000.0, 95000.0, vLocalDist)
+                : smoothstep(1600000.0, 260000.0, vLocalDist);
+              float magLeoFade = 1.0 - smoothstep(0.28, 1.05, nightTexelsPerPx);
+              float leoFade = max(distLeoFade, magLeoFade * 0.85);
+              if (leoFade > 0.002 && (cityCore > 0.003 || cityPeak > 0.003)) {
+                float cZoom = uTileParams.y;
+                float cTx = uTileParams.z;
+                float cTy = uTileParams.w;
+                // Physically scaled for Earth's 10,000 km S2 face:
+                //   oct 13 (~1.2 km): major boulevards, ring roads & dark city parks
+                //   oct 15 (~300 m):  neighborhood avenues & dark rooftop blocks
+                //   oct 17 (~75 m):   crisp sparkling streetlamp & intersection clusters
+                vec2 cpAve = procGridCoord(13.0, cZoom, cTx, cTy, vUv.x, vUv.y);
+                vec2 cpStr = procGridCoord(15.0, cZoom, cTx, cTy, vUv.x, vUv.y);
+                vec2 cpLmp = procGridCoord(17.0, cZoom, cTx, cTy, vUv.x, vUv.y);
+                // Exact integer lattice rotations (45 deg & 26.5 deg) preserve 100% seamless S2 tile borders!
+                vec2 cpAveDiag = vec2(cpAve.x + cpAve.y, cpAve.x - cpAve.y);
+                vec2 cpStrSkew = vec2(2.0 * cpStr.x + cpStr.y, cpStr.x - 2.0 * cpStr.y);
+                vec2 cpLmpDiag = vec2(cpLmp.x + cpLmp.y, cpLmp.x - cpLmp.y);
+
+                // Gently curve arterial avenues so street webs look organic rather than rigid checkerboards
+                vec2 aveWarp = vec2(procValueNoise(cpAve * 0.5, 7.0), procValueNoise(cpAve * 0.5, 11.0)) * 0.42;
+                float nAveA = procValueNoise(cpAve + aveWarp, 19.0);
+                float nAveB = procValueNoise(cpAveDiag + aveWarp * 0.85, 23.0);
+                float nStrA = procValueNoise(cpStr + aveWarp * 1.4, 31.0);
+                float nStrB = procValueNoise(cpStrSkew, 47.0);
+                float nLmp  = procValueNoise(cpLmpDiag, 61.0) * 0.5 + 0.5;
+                float nLmp2 = procValueNoise(cpLmp, 79.0) * 0.5 + 0.5;
+
+                // Dark unlit parks / industrial zones / river corridors inside dense metro cores
+                float darkParks = smoothstep(-0.35, 0.25, procValueNoise(cpAve * 0.85, 97.0));
+                // Glowing arterial highways / boulevards (sharp, distinct golden veins)
+                float artery = max(pow(1.0 - abs(nAveA), 6.5), pow(1.0 - abs(nAveB), 7.5));
+                // Neighborhood street web separating dark unlit rooftops
+                float streets = max(pow(1.0 - abs(nStrA), 4.8), pow(1.0 - abs(nStrB), 5.2)) * 0.72;
+                // Crisp pinpoint streetlamp & commercial intersection sparkles
+                float lamps = pow(clamp(nLmp * 0.52 + nLmp2 * 0.48, 0.0, 1.0), 4.2) * 3.2;
+
+                // Carve authentic dark gaps between glowing roads while making arteries & pinpoints blaze!
+                float roadField = (0.06 + 1.15 * artery + 0.82 * streets) * mix(0.28, 1.0, darkParks) + 0.95 * lamps;
+                float urbanMask = clamp(roadField, 0.04, 2.85);
+                float coreMask = clamp(0.08 + 1.25 * artery + 0.58 * streets * darkParks + 1.15 * lamps, 0.05, 2.75);
+
+                // Keep warm atmospheric urban skyglow halo smooth underneath the crisp road web
+                cityGlow = max(cityGlow, cityCore * 0.52 * leoFade);
+                cityCore *= mix(1.0, urbanMask, leoFade * 0.92);
+                cityPeak *= mix(1.0, coreMask, leoFade * 0.90);
+              }
+
+              // Physical astronomical twilight fade: downtown megacity cores emerge softly in late dusk,
+              // suburban highways & skyglow emerge into true astronomical night
+              float coreNight = smoothstep(0.03, -0.14, geomNdotL);
+              float fullNight = smoothstep(-0.02, -0.20, geomNdotL);
+
+              // Subtle, photographic sodium-amber -> warm-gold ramp (clearly dimmer than sunlit clouds;
+              // gently dark-adapts up when descending into Low Earth Orbit over the night hemisphere)
+              float eyeAdapt = mix(1.0, 1.45, smoothstep(2600000.0, 650000.0, vLocalDist));
+              vec3 amberCol = mix(vec3(1.0, 0.38, 0.08), vec3(1.0, 0.66, 0.24), smoothstep(0.05, 0.78, cityCore));
+              vec3 peakCol = vec3(1.0, 0.86, 0.62);
+              vec3 glowCol = vec3(0.90, 0.38, 0.09);
+
+              // Subtle atmospheric extinction & reddening of city lights seen near the grazing Earth limb
+              float horizonAtten = mix(0.50, 1.0, smoothstep(0.0, 0.42, NdotV));
+              vec3 horizonTint = mix(vec3(1.0, 0.72, 0.48), vec3(1.0), smoothstep(0.0, 0.36, NdotV));
+
+              vec3 cityEmit =
+                (amberCol * (cityCore * 0.28 * fullNight) +
+                 peakCol * (cityPeak * 0.26 * coreNight) +
+                 glowCol * (cityGlow * 0.032 * fullNight)) *
+                horizonAtten * horizonTint * eyeAdapt * uNightLightsIntensity;
+
+              litColor += cityEmit;
+            }
+          }
+          #endif
+
+          gl_FragColor = vec4(litColor, uOpacity);
+
+          #include <tonemapping_fragment>
+          #include <colorspace_fragment>
+        }
+      `,side:0,transparent:!1,depthWrite:!0,depthTest:!0})}},H={UNLOADED:0,LOADING:1,LOADED:2,FAILED:3},tt=class e{static HITBOX_GEO=new k(1,1,1);static HITBOX_MAT=new a({visible:!0,opacity:0,transparent:!0,depthWrite:!1});static TEXT_DECODER=new TextDecoder(`utf-8`);tileset;parent;face;zoom;x;y;boundingBox;obb;geometricError;occPoint;minHeight;maxHeight;state=H.UNLOADED;sceneObject=null;isCurrentlyRefined=!1;children=[];userData={};mortonIndex;lastVisitedFrame=0;subtreeParser=null;loadedFrame=-1;isSubtreeRoot=!1;isVirtual=!1;virtualSourceTile=null;heightData=null;heightDim=0;useHorizonCulling=!0;isFallbackOccPoint=!1;subtreeLoading=!1;abortController=null;lastShowNormals=!1;lastShowOcc=!1;lastColorByLevel=!1;lastUniformVersion=-1;constructor(e,t,n,r,i,a,o,s=-1e4,c=1e4,l=null){this.tileset=e,this.parent=t,this.face=n,this.zoom=r,this.x=i,this.y=a,this.geometricError=o,this.maxHeight=c,this.minHeight=s;let u=this.tileset.ellipsoidRadii;if(this.boundingBox=z.getTileBounds(n,i,a,r,s,c,u),this.obb=z.getTileOBB(n,i,a,r,s,c,u),this.mortonIndex=0,l&&l.lengthSq()>1)this.occPoint=l,this.useHorizonCulling=!0,this.isFallbackOccPoint=!1;else{let e=Math.max(0,this.maxHeight),t=this.obb.center.clone().normalize(),n=t.clone().multiply(u);this.occPoint=n.addScaledVector(t,e),this.useHorizonCulling=!0,this.isFallbackOccPoint=!0}}get id(){return`${this.face}_${this.zoom}_${this.x}_${this.y}`}loadSubtree(){let e=`${this.tileset.baseUrl}/subtrees/face${this.face}_${this.zoom}_${this.x}_${this.y}.subtree${this.tileset.tileCacheQuery}`;return this.subtreeLoading||this.subtreeParser?Promise.resolve():(this.subtreeLoading=!0,fetch(e).then(t=>{if(!t.ok)throw Error(`Failed to load subtree ${e}`);return t.arrayBuffer()}).then(async e=>{let t=new ce;await t.parse(e),this.subtreeParser=t;let n=this.subtreeParser.getTileMetadata(0);if(n&&n.minHeight!==void 0){let e=this.tileset.ellipsoidRadii,t=n.minHeight,r=n.maxHeight;n.occPoint&&n.occPoint.lengthSq()>1?(this.occPoint=n.occPoint,this.useHorizonCulling=!0,this.isFallbackOccPoint=!1):n.occPoint&&console.warn(`[${this.id}] Ignoring Zero-length OccPoint from Subtree`),this.minHeight=t,this.maxHeight=r,this.boundingBox=z.getTileBounds(this.face,this.x,this.y,this.zoom,this.minHeight,this.maxHeight,e),this.obb=z.getTileOBB(this.face,this.x,this.y,this.zoom,t,r,e)}this.subtreeLoading=!1}).catch(e=>{this.subtreeLoading=!1,console.error(`[${this.id}] Failed to load subtree`,e)}))}checkChildAvailability(e,t,n){if(!this.subtreeParser&&this.parent)return this.parent.checkChildAvailability(e,t,n);if(this.subtreeParser){let r=n-this.zoom,i=2**r,a=this.x*i,o=this.y*i,s=e-a,c=t-o,l=B.getMortonIndex(r,s,c);return this.subtreeParser.getTileAvailable(l)}return!1}checkContentAvailability(){if(this.isVirtual)return!0;let e=this;for(;e&&!e.subtreeParser&&(!e.isSubtreeRoot||e.subtreeParser);)e=e.parent;if(e&&e.subtreeParser){let t=this.zoom-e.zoom,n=2**t,r=e.x*n,i=e.y*n,a=this.x-r,o=this.y-i,s=B.getMortonIndex(t,a,o);return e.subtreeParser.getContentAvailable(s)}return!0}checkNewSubtreeAvailability(e,t,n){let r=this;for(;r&&!r.subtreeParser;){if(r.isSubtreeRoot&&!r.subtreeParser)return!1;r=r.parent}if(r&&r.subtreeParser){let i=2**(n-r.zoom),a=r.x*i,o=r.y*i,s=e-a,c=t-o,l=B.morton2D(s,c);return r.subtreeParser.getChildSubtreeAvailable(l)}return!1}getChildMetadata(e,t,n){let r=this;for(;r&&!r.subtreeParser;){if(r.isSubtreeRoot&&!r.subtreeParser)return null;r=r.parent}if(r&&r.subtreeParser){let i=n-r.zoom,a=2**i,o=r.x*a,s=r.y*a,c=e-o,l=t-s,u=B.getMortonIndex(i,c,l);return r.subtreeParser.getTileMetadata(u)}return null}async loadContent(){if(this.state!==H.UNLOADED)return;this.state=H.LOADING;let e=new AbortController;this.abortController=e;let t=e.signal;try{let n=this.getContentUrl(),r=await this.tileset.fetchTileBuffer(n,t);if(t.aborted||this.abortController!==e){this.abortController===e&&(this.state=H.UNLOADED);return}if(this.tileset.tileFormat===`proprietary_heightmap`&&this.tileset.templateGeometry){if(await this.tryHandleProprietaryGlbDirect(r,e))return;if(t.aborted||this.abortController!==e){this.abortController===e&&(this.state=H.UNLOADED);return}}let i=await this.tileset.parseGltfBuffer(r,t);if(t.aborted||this.abortController!==e){this.abortController===e&&(this.state=H.UNLOADED);return}await this.handleLoadedGltf(i,e)}catch(n){if(this.abortController!==e)return;if(n instanceof Error&&(n.name===`AbortError`||n.message===`Aborted`)||t.aborted){this.state=H.UNLOADED;return}console.error(`Failed to load tile ${this.id}`,n),this.state=H.FAILED}finally{this.abortController===e&&(this.abortController=null)}}async decodeHeightmapBuffer(e,t,r=0,i=e.byteLength-r){let a=0,o=null;if(t===`image/x-s2-heightmap-deflate`){let t=new DataView(e,r,i),n=t.getUint16(0,!0),s=t.getUint8(2),c=t.getUint8(3);a=t.getUint16(4,!0);let l=Math.max(1,t.getUint16(6,!0)),u=t.getUint32(8,!0);if(n!==12883||s!==1||c!==1&&c!==2||a<2)throw Error(`Unsupported compressed heightmap header: magic=0x${n.toString(16)} v=${s} m=${c} dim=${a}`);let d=new Uint8Array(e,r+12,u),f=new DecompressionStream(`deflate`),p=f.writable.getWriter(),m=p.write(d).then(()=>p.close()),h=await new Response(f.readable).arrayBuffer();await m;let g=a*a,_=new Uint8Array(h);if(_.byteLength<g*2)throw Error(`Decompressed heightmap too small: got ${_.byteLength}, expected ${g*2}`);let v=new Uint16Array(g),y=1/l;o=new Float32Array(g);{let e=_[0]<<8|_[g],t=(e>>>1^-(e&1))&65535;v[0]=t,o[0]=t*y;for(let e=1;e<a;e++){let t=_[e]<<8|_[g+e],n=t>>>1^-(t&1),r=v[e-1]+n&65535;v[e]=r,o[e]=r*y}}if(c===2)for(let e=1;e<a;e++){let t=e*a,n=t-a,r=_[t]<<8|_[g+t],i=v[n]+(r>>>1^-(r&1))&65535;v[t]=i,o[t]=i*y;let s=i,c=v[n];for(let e=1;e<a;e++){let r=t+e,i=v[n+e],a=_[r]<<8|_[g+r],l=a>>>1^-(a&1),u=s>i?s:i,d=s<i?s:i,f=(c>=u?d:c<=d?u:s+i-c)+l&65535;v[r]=f,o[r]=f*y,s=f,c=i}}else for(let e=1;e<a;e++){let t=e*a,n=t-a,r=_[t]<<8|_[g+t],i=v[n]+(r>>>1^-(r&1))&65535;v[t]=i,o[t]=i*y;let s=i;for(let e=1;e<a;e++){let r=t+e,i=_[r]<<8|_[g+r],a=i>>>1^-(i&1),c=(s+v[n+e]>>>1)+a&65535;v[r]=c,o[r]=c*y,s=c}}}else{let t=Math.floor(i/2);a=Math.floor(Math.sqrt(t));let n=a*a;if(t>=n&&t<=n+2){let t=new Uint16Array(e,r,n);o=new Float32Array(n);for(let e=0;e<n;e++)o[e]=t[e]/65535}else console.error(`[S2Tile] Non-square height buffer: ${t} shorts (Dim=${a}, Req=${n})`)}if(!o||a<=0)return null;let s=new n(o,a,a,O,C);return s.wrapS=P,s.wrapT=P,s.minFilter=L,s.magFilter=L,s.needsUpdate=!0,this.heightData=o,this.heightDim=a,s}sampleBaseHeightMeters(e,t){if(!this.heightData||this.heightDim<4)return null;let n=this.heightDim,r=n-3,i=!this.tileset.demUvExact&&this.zoom<=6,a=i?(e*(n-4)+2.5)/n:(e*r+1.5)/n,o=i?((1-t)*(n-4)+2.5)/n:((1-t)*r+1.5)/n,s=Math.max(0,Math.min(n-1.001,a*n-.5)),c=Math.max(0,Math.min(n-1.001,o*n-.5)),l=Math.floor(s),u=Math.floor(c),d=Math.min(n-1,l+1),f=Math.min(n-1,u+1),p=s-l,m=c-u,h=this.heightData[u*n+l],g=this.heightData[u*n+d],_=this.heightData[f*n+l],v=this.heightData[f*n+d],y=(h+(g-h)*p)*(1-m)+(_+(v-_)*p)*m;return this.minHeight+y*(this.maxHeight-this.minHeight)}buildVirtualSceneObject(){if(!this.isVirtual||this.state===H.LOADED)return!1;let t=this.virtualSourceTile;if(!t||t.state!==H.LOADED||!t.sceneObject||!this.tileset.templateGeometry)return!1;let n=t.sceneObject.material;if(!n?.uniforms)return!1;let i=this.zoom-t.zoom,a=1/2**i,o=(this.x-(t.x<<i))*a,s=(this.y-(t.y<<i))*a;this.minHeight=t.minHeight,this.maxHeight=t.maxHeight;let c=this.tileset.ellipsoidRadii;this.boundingBox=z.getTileBounds(this.face,this.x,this.y,this.zoom,this.minHeight-20,this.maxHeight+20,c),this.obb=z.getTileOBB(this.face,this.x,this.y,this.zoom,this.minHeight-20,this.maxHeight+20,c);let l=this.obb.center.clone().normalize(),u=l.clone().multiply(c);this.occPoint=u.addScaledVector(l,Math.max(0,this.maxHeight+20));let f=new V({uHeightMap:{value:n.uniforms.uHeightMap.value},uColorMap:{value:n.uniforms.uColorMap.value},uAlbedoMap:{value:n.uniforms.uAlbedoMap.value},uHasAlbedo:{value:n.uniforms.uHasAlbedo.value},uMinHeight:{value:t.minHeight},uMaxHeight:{value:t.maxHeight},uHeightMapSize:{value:n.uniforms.uHeightMapSize?.value??259},uDemUvExact:{value:this.tileset.demUvExact},uHeightEncoding:{value:n.uniforms.uHeightEncoding.value},uEnablePanSharpening:{value:this.tileset.debug.enablePanSharpening},uPolarUvMode:{value:this.tileset.debug.polarUvMode},uColorUvTransform:{value:n.uniforms.uColorUvTransform.value.clone()},uAlbedoUvTransform:{value:n.uniforms.uAlbedoUvTransform.value.clone()},uColorMapSize:{value:n.uniforms.uColorMapSize.value},uAlbedoMapSize:{value:n.uniforms.uAlbedoMapSize.value},uColorSmoothness:{value:this.tileset.debug.colorSmoothness},uRoughness:{value:this.tileset.shading.roughness},uRegolithFactor:{value:this.tileset.shading.regolithFactor},uReliefStrength:{value:this.tileset.shading.reliefStrength},uNormalSharpness:{value:this.tileset.shading.normalSharpness},uMicroBumpStrength:{value:this.tileset.shading.microBumpStrength},uSelfShadowStrength:{value:this.tileset.shading.selfShadowStrength},uDetailMap:{value:this.tileset.detailMap},uHasDetailMap:{value:!!this.tileset.detailMap},uDetailStrength:{value:this.tileset.shading.detailStrength},uSurfaceMode:{value:this.tileset.shading.surfaceMode},uTime:{value:this.tileset.elapsedTime},uNightLightsMap:{value:this.tileset.nightLightsMap},uHasNightLights:{value:!!this.tileset.nightLightsMap},uHasPerTileNightLights:{value:this.tileset.hasPerTileNightLights},uNightLightsIntensity:{value:this.tileset.nightLightsIntensity},uCloudMap:{value:this.tileset.earthCloudMap},uHasCloudMap:{value:!!this.tileset.earthCloudMap},uLiveCloudMap:{value:this.tileset.earthLiveCloudMap},uUseLiveClouds:{value:this.tileset.useLiveClouds&&!!this.tileset.earthLiveCloudMap},uCloudDrift:{value:this.tileset.cloudDriftCycles},uCloudShadowStrength:{value:this.tileset.cloudShadowStrength},uSeasonsMap:{value:this.tileset.earthSeasonsMap},uHasSeasonsMap:{value:!!this.tileset.earthSeasonsMap},uSeasonMonth:{value:this.tileset.seasonsEnabled?this.tileset.seasonMonth:6},uEclipseOccluder:{value:this.tileset.eclipseOccluder.clone()},uEclipseSunDirLocal:{value:this.tileset.eclipseSunDirLocal.clone()},uEclipseParams:{value:this.tileset.eclipseParams.clone()},uSourceUvRect:{value:new r(o,s,a,t.zoom)},uProceduralStrength:{value:this.tileset.virtualLanding.enabled?this.tileset.virtualLanding.displacementStrength:0},uRadii:{value:this.tileset.ellipsoidRadii.clone()},uTileParams:{value:new r(this.face,this.zoom,this.x,this.y)}},{landingDetail:!0}),m=new p(this.tileset.templateGeometry,f);if(m.frustumCulled=!1,this.sceneObject=m,this.obb){let t=new p(e.HITBOX_GEO,e.HITBOX_MAT);t.userData.tile=this,t.position.copy(this.obb.center),t.scale.set(this.obb.halfSize.x*2,this.obb.halfSize.y*2,this.obb.halfSize.z*2);let n=new d().setFromMatrix3(this.obb.rotation);t.setRotationFromMatrix(n),m.add(t),m.userData.hitBox=t}return this.sceneObject.userData.tile=this,this.lastUniformVersion=-1,this.state=H.LOADED,this.loadedFrame=this.tileset.frameCount,this.tileset.onTileLoaded(this),this.updateDebugVisuals(!0),!0}async tryHandleProprietaryGlbDirect(t,n){if(t.byteLength<28)return!1;let r=new DataView(t);if(r.getUint32(0,!0)!==0x46546c67||r.getUint32(4,!0)!==2)return!1;let i=r.getUint32(12,!0);if(r.getUint32(16,!0)!==0x4e4f534a||20+i>t.byteLength)return!1;let a=20+i;if(a+8>t.byteLength)return!1;let o=r.getUint32(a,!0);if(r.getUint32(a+4,!0)!==5130562)return!1;let s=a+8;if(s+o>t.byteLength)return!1;let c=e.TEXT_DECODER.decode(new Uint8Array(t,20,i)),l=JSON.parse(c),u=l.images,d=l.bufferViews;if(!Array.isArray(u)||!Array.isArray(d))return!1;let f=null,p=null,m=null,h=[];for(let e of u)if((e.mimeType===`image/x-s2-heightmap-deflate`||e.mimeType===`image/x-s2-heightmap`)&&e.bufferView!==void 0)m=e;else if(e.mimeType===`image/ktx2`&&e.bufferView!==void 0){h.push(e);let t=(e.name||``).toLowerCase();t===`color`?f=e:t===`albedo`&&(p=e)}if(!f&&h.length>=1&&(f=h[0]),!p&&h.length>=2&&(p=h.find(e=>e!==f)??null),!m||!f)return!1;let g=e=>{let n=d[e];if(!n||n.byteLength===void 0)return null;let r=s+(n.byteOffset??0);return t.slice(r,r+n.byteLength)},_=g(f.bufferView),v=p?g(p.bufferView):null,y=d[m.bufferView];if(!_||!y)return!1;let b=n.signal,x=s+(y.byteOffset??0),S=y.byteLength,[C,w,E]=await Promise.all([this.tileset.transcodeKtx2(_,b),v?this.tileset.transcodeKtx2(v,b):Promise.resolve(null),this.decodeHeightmapBuffer(t,m.mimeType,x,S)]);if(b.aborted||this.abortController!==n)return E?.dispose(),C?.dispose(),w?.dispose(),!0;if(!E)return C?.dispose(),w?.dispose(),!1;C.colorSpace=T;let D=l.extras;return D&&(this.userData.extras||(this.userData.extras={}),Object.assign(this.userData.extras,D)),this.applyElevationMetadata(D),this.buildProprietarySceneObject(E,C,w,D),!0}applyElevationMetadata(e){let t=this.isSubtreeRoot?this.subtreeParser?.getTileMetadata(0)??null:this.parent?this.parent.getChildMetadata(this.x,this.y,this.zoom):null,n=t?.minHeight,r=t?.maxHeight;e?.minHeight!==void 0&&(n=e.minHeight),e?.maxHeight!==void 0&&(r=e.maxHeight),n!==void 0&&(this.minHeight=n),r!==void 0&&(this.maxHeight=r);let i=this.tileset.ellipsoidRadii;if(this.boundingBox=z.getTileBounds(this.face,this.x,this.y,this.zoom,this.minHeight,this.maxHeight,i),this.obb=z.getTileOBB(this.face,this.x,this.y,this.zoom,this.minHeight,this.maxHeight,i),e?.occPoint!==void 0){let t=e.occPoint;if(Array.isArray(t)&&t.length===3){let e=new l(t[0],t[2],-t[1]);this.isFallbackOccPoint&&e.lengthSq()>1&&(this.occPoint=e,this.useHorizonCulling=!0,this.isFallbackOccPoint=!1)}}if(this.isFallbackOccPoint){let e=this.obb.center.clone().normalize(),t=e.clone().multiply(i);this.occPoint=t.addScaledVector(e,Math.max(0,this.maxHeight))}return{minH:n??-1e4,maxH:r??1e4}}buildProprietarySceneObject(n,i,a,o){for(let e of[i,a])if(e){let n=Array.isArray(e.mipmaps)&&e.mipmaps.length>1;e.wrapS=P,e.wrapT=P,e.minFilter=n?t:L,e.magFilter=L,n&&(e.anisotropy=4),e.needsUpdate=!0}a&&(a.colorSpace=``,a.needsUpdate=!0,this.tileset.shading.surfaceMode===1&&!this.tileset.hasPerTileNightLights&&(this.tileset.hasPerTileNightLights=!0)),this.tileset.preUploadTextures(n,i,a);let s=Number(o?.texturePadding??0),c=(e,t)=>{let n=e?.image,r=e?.mipmaps?.[0];return n?.width||r?.width||t},l=(e,t)=>{if(!s||s<=0)return new I(1,0);let n=c(e,t);return n<=2*s?new I(1,0):new I((n-2*s)/n,s/n)},u=c(n,259),f=c(i,256),m=c(a,1024),h=l(i,256),g=l(a,1024),_=new V({uHeightMap:{value:n},uColorMap:{value:i},uAlbedoMap:{value:a},uHasAlbedo:{value:!!a},uMinHeight:{value:this.minHeight},uMaxHeight:{value:this.maxHeight},uHeightMapSize:{value:u},uDemUvExact:{value:this.tileset.demUvExact},uHeightEncoding:{value:0},uEnablePanSharpening:{value:this.tileset.debug.enablePanSharpening},uPolarUvMode:{value:this.tileset.debug.polarUvMode},uColorUvTransform:{value:h},uAlbedoUvTransform:{value:g},uColorMapSize:{value:f},uAlbedoMapSize:{value:m},uColorSmoothness:{value:this.tileset.debug.colorSmoothness},uRoughness:{value:this.tileset.shading.roughness},uRegolithFactor:{value:this.tileset.shading.regolithFactor},uReliefStrength:{value:this.tileset.shading.reliefStrength},uNormalSharpness:{value:this.tileset.shading.normalSharpness},uMicroBumpStrength:{value:this.tileset.shading.microBumpStrength},uSelfShadowStrength:{value:this.tileset.shading.selfShadowStrength},uDetailMap:{value:this.tileset.detailMap},uHasDetailMap:{value:!!this.tileset.detailMap},uDetailStrength:{value:this.tileset.shading.detailStrength},uSurfaceMode:{value:this.tileset.shading.surfaceMode},uTime:{value:this.tileset.elapsedTime},uNightLightsMap:{value:this.tileset.nightLightsMap},uHasNightLights:{value:!!this.tileset.nightLightsMap},uHasPerTileNightLights:{value:this.tileset.hasPerTileNightLights},uNightLightsIntensity:{value:this.tileset.nightLightsIntensity},uCloudMap:{value:this.tileset.earthCloudMap},uHasCloudMap:{value:!!this.tileset.earthCloudMap},uLiveCloudMap:{value:this.tileset.earthLiveCloudMap},uUseLiveClouds:{value:this.tileset.useLiveClouds&&!!this.tileset.earthLiveCloudMap},uCloudDrift:{value:this.tileset.cloudDriftCycles},uCloudShadowStrength:{value:this.tileset.cloudShadowStrength},uSeasonsMap:{value:this.tileset.earthSeasonsMap},uHasSeasonsMap:{value:!!this.tileset.earthSeasonsMap},uSeasonMonth:{value:this.tileset.seasonsEnabled?this.tileset.seasonMonth:6},uEclipseOccluder:{value:this.tileset.eclipseOccluder.clone()},uEclipseSunDirLocal:{value:this.tileset.eclipseSunDirLocal.clone()},uEclipseParams:{value:this.tileset.eclipseParams.clone()},uSourceUvRect:{value:new r(0,0,1,this.zoom)},uProceduralStrength:{value:this.tileset.virtualLanding.enabled?this.tileset.virtualLanding.displacementStrength:0},uRadii:{value:this.tileset.ellipsoidRadii.clone()},uTileParams:{value:new r(this.face,this.zoom,this.x,this.y)}},{landingDetail:this.zoom>=5}),v=new p(this.tileset.templateGeometry,_);if(v.frustumCulled=!1,this.sceneObject=v,this.obb){let t=new p(e.HITBOX_GEO,e.HITBOX_MAT);t.userData.tile=this,t.position.copy(this.obb.center),t.scale.set(this.obb.halfSize.x*2,this.obb.halfSize.y*2,this.obb.halfSize.z*2);let n=new d().setFromMatrix3(this.obb.rotation);t.setRotationFromMatrix(n),v.add(t),v.userData.hitBox=t}this.sceneObject.userData.tile=this,this.lastUniformVersion=-1,this.state=H.LOADED,this.loadedFrame=this.tileset.frameCount,this.tileset.onTileLoaded(this),this.updateDebugVisuals(!0)}async handleLoadedGltf(n,i){n.parser?.json?.extensionsUsed||n.userData?.extensionsUsed;let a=n.scene,o=this.tileset.tileFormat===`proprietary_heightmap`,s=null,c=null,u=this.isSubtreeRoot?this.subtreeParser?.getTileMetadata(0)??null:this.parent?this.parent.getChildMetadata(this.x,this.y,this.zoom):null,f=u?.minHeight,m=u?.maxHeight,h=n.parser?.json?.extras;h?.minHeight!==void 0&&(f=h.minHeight),h?.maxHeight!==void 0&&(m=h.maxHeight),f!==void 0&&(this.minHeight=f),m!==void 0&&(this.maxHeight=m);let g=this.tileset.ellipsoidRadii;if(this.boundingBox=z.getTileBounds(this.face,this.x,this.y,this.zoom,this.minHeight,this.maxHeight,g),this.obb=z.getTileOBB(this.face,this.x,this.y,this.zoom,this.minHeight,this.maxHeight,g),h?.occPoint!==void 0){let e=h.occPoint;if(Array.isArray(e)&&e.length===3){let t=new l(e[0],e[2],-e[1]);this.isFallbackOccPoint&&t.lengthSq()>1&&(this.occPoint=t,this.useHorizonCulling=!0,this.isFallbackOccPoint=!1,console.log(`[${this.id}] Recovered OccPoint from GLB Extras:`,this.occPoint))}}if(this.isFallbackOccPoint){let e=this.obb.center.clone().normalize(),t=e.clone().multiply(g);this.occPoint=t.addScaledVector(e,Math.max(0,this.maxHeight))}let _=Promise.resolve(null),v=n.parser?.json?.textures,y=-1;if(v&&Array.isArray(v)){this.tileset.debug.consoleOutput&&(this.zoom===0||this.zoom===1)&&console.log(`[S2Tile] Inspecting Textures for ${this.id}:`,v.map(e=>e.name)),this.tileset.debug.consoleOutput&&this.zoom===0&&(console.groupCollapsed(`[S2Tile] Deep Debug ${this.id}`),console.log(`Textures:`,n.parser?.json?.textures),console.log(`Images:`,n.parser?.json?.images),console.groupEnd());for(let e=0;e<v.length;e++)if((v[e].name||``).toLowerCase()===`albedo`){y=e;break}if(y===-1&&v.length>0){let e=[];for(let t=0;t<v.length;t++){let r=v[t].source;if(r===void 0&&v[t].extensions?.KHR_texture_basisu&&(r=v[t].extensions.KHR_texture_basisu.source),r!==void 0){let i=n.parser?.json?.images?.[r];i&&i.mimeType!==`image/x-s2-heightmap`&&i.mimeType!==`image/x-s2-heightmap-deflate`&&e.push(t)}}e.length>=2&&(y=e[1])}y>=0&&(_=n.parser.getDependency(`texture`,y).catch(e=>(console.error(`[S2Tile] Failed to load albedo dependency for ${this.id}`,e),null)))}let b=n.parser?.json?.images;if(b&&Array.isArray(b))for(let e=0;e<b.length;e++){let t=b[e];if((t.mimeType===`image/x-s2-heightmap`||t.mimeType===`image/x-s2-heightmap-deflate`)&&t.bufferView!==void 0)try{let e=await n.parser.getDependency(`bufferView`,t.bufferView);if(s=await this.decodeHeightmapBuffer(e,t.mimeType)){o=!0;break}}catch(t){console.error(`[S2Tile] Failed to load height buffer from Image ${e}`,t)}}a.traverse(e=>{if(e.isMesh){(e.userData?.extras?.proprietary_format===`s2_heightmap_v1`||e.material?.userData?.extras?.proprietary_format===`s2_heightmap_v1`)&&(o=!0),n.parser?.json?.extras&&(this.userData.extras||(this.userData.extras={}),Object.assign(this.userData.extras,n.parser.json.extras));let t=e.material;t&&(!s&&t.emissiveMap&&(s=t.emissiveMap),t.map&&(c=t.map),t.userData?.extras?.height_encoding)}});let x=await _;if(i.signal.aborted||this.abortController!==i)s?.dispose(),c?.dispose(),x?.dispose();else{if(x&&this.tileset.debug.consoleOutput&&(this.zoom===0||this.zoom===1)){let e=x?.image;console.log(`[S2Tile] Loaded ALBEDO (Index ${y}) for ${this.id}`,{valid:!!x,image:e?{width:e.width,height:e.height,src:typeof e.src}:`MISSING`,format:x?.format,type:x?.type})}if(o&&this.tileset.templateGeometry){this.tileset.debug.consoleOutput&&x&&(this.zoom===0||this.zoom===1)&&console.log(`[S2Tile] Assigning uHasAlbedo=TRUE to shader for ${this.id}`);for(let e of[c,x])if(e){let n=Array.isArray(e.mipmaps)&&e.mipmaps.length>1;e.wrapS=P,e.wrapT=P,e.minFilter=n?t:L,e.magFilter=L,n&&(e.anisotropy=4),e.needsUpdate=!0}x&&(x.colorSpace=``,x.needsUpdate=!0);let n=Number(h?.texturePadding??0),i=(e,t)=>{let n=e?.image,r=e?.mipmaps?.[0];return n?.width||r?.width||t},a=(e,t)=>{if(!n||n<=0)return new I(1,0);let r=i(e,t);return r<=2*n?new I(1,0):new I((r-2*n)/r,n/r)},o=i(c,256),l=i(x,1024),u=a(c,256),g=a(x,1024),_=new V({uHeightMap:{value:s},uColorMap:{value:c},uAlbedoMap:{value:x},uHasAlbedo:{value:!!x},uMinHeight:{value:f??-1e4},uMaxHeight:{value:m??1e4},uDemUvExact:{value:this.tileset.demUvExact},uHeightEncoding:{value:0},uColorUvTransform:{value:u},uAlbedoUvTransform:{value:g},uColorMapSize:{value:o},uAlbedoMapSize:{value:l},uColorSmoothness:{value:this.tileset.debug.colorSmoothness},uRoughness:{value:this.tileset.shading.roughness},uRegolithFactor:{value:this.tileset.shading.regolithFactor},uReliefStrength:{value:this.tileset.shading.reliefStrength},uNormalSharpness:{value:this.tileset.shading.normalSharpness},uMicroBumpStrength:{value:this.tileset.shading.microBumpStrength},uSelfShadowStrength:{value:this.tileset.shading.selfShadowStrength},uDetailMap:{value:this.tileset.detailMap},uHasDetailMap:{value:!!this.tileset.detailMap},uDetailStrength:{value:this.tileset.shading.detailStrength},uSurfaceMode:{value:this.tileset.shading.surfaceMode},uTime:{value:this.tileset.elapsedTime},uNightLightsMap:{value:this.tileset.nightLightsMap},uHasNightLights:{value:!!this.tileset.nightLightsMap},uHasPerTileNightLights:{value:this.tileset.hasPerTileNightLights},uNightLightsIntensity:{value:this.tileset.nightLightsIntensity},uCloudMap:{value:this.tileset.earthCloudMap},uHasCloudMap:{value:!!this.tileset.earthCloudMap},uLiveCloudMap:{value:this.tileset.earthLiveCloudMap},uUseLiveClouds:{value:this.tileset.useLiveClouds&&!!this.tileset.earthLiveCloudMap},uCloudDrift:{value:this.tileset.cloudDriftCycles},uCloudShadowStrength:{value:this.tileset.cloudShadowStrength},uSeasonsMap:{value:this.tileset.earthSeasonsMap},uHasSeasonsMap:{value:!!this.tileset.earthSeasonsMap},uSeasonMonth:{value:this.tileset.seasonsEnabled?this.tileset.seasonMonth:6},uEclipseOccluder:{value:this.tileset.eclipseOccluder.clone()},uEclipseSunDirLocal:{value:this.tileset.eclipseSunDirLocal.clone()},uEclipseParams:{value:this.tileset.eclipseParams.clone()},uRadii:{value:this.tileset.ellipsoidRadii.clone()},uTileParams:{value:new r(this.face,this.zoom,this.x,this.y)}},{landingDetail:this.zoom>=5}),v=new p(this.tileset.templateGeometry,_);if(v.frustumCulled=!1,this.sceneObject=v,this.obb){let t=new p(e.HITBOX_GEO,e.HITBOX_MAT);t.userData.tile=this,t.position.copy(this.obb.center),t.scale.set(this.obb.halfSize.x*2,this.obb.halfSize.y*2,this.obb.halfSize.z*2);let n=new d().setFromMatrix3(this.obb.rotation);t.setRotationFromMatrix(n),v.add(t),v.userData.hitBox=t}}else{let e=this.tileset.debug.globalContentScale??1;a.scale.set(e,e,e),a.updateMatrix(),a.updateMatrixWorld(!0),this.sceneObject=a}this.sceneObject&&(this.sceneObject.userData.tile=this,this.state=H.LOADED,this.loadedFrame=this.tileset.frameCount,o||this.sceneObject.traverse(e=>{e.isMesh&&e.material&&(e.material.side=2)})),this.tileset.onTileLoaded(this),this.updateDebugVisuals(!0)}}static getLevelHexColor(e){return[0xff4444,4521796,4491519,0xffff44,0xff44ff,4521983,0xff8844,8978244,4521898,0xaa66ff,0xff66aa,6737151][e]??0xffffff}updateDebugVisuals(t=!1){let n=this.tileset.debug.showNormals,r=this.tileset.debug.showOccPoints,i=this.tileset.debug.colorByLevel;if(this.zoom<=2&&r&&console.log(`[Debug LowLvl] ${this.id} updateDebugVisuals. Force=${t}, Show=${r}, Last=${this.lastShowOcc}, OccPoint=${this.occPoint?JSON.stringify(this.occPoint):`null`}`),t||n!==this.lastShowNormals||r!==this.lastShowOcc||i!==this.lastColorByLevel){if(this.lastShowNormals=n,this.lastShowOcc=r,this.lastColorByLevel=i,this.sceneObject){let t=this.sceneObject.userData?.hitBox;this.sceneObject.traverse(r=>{if(r.isMesh&&r.material){if(t&&r===t)return;let a=r.material;if(a.uniforms&&a.uniforms.uShowNormals!==void 0)a.uniforms.uShowNormals.value=n,a.uniforms.uColorByLevel!==void 0&&(a.uniforms.uColorByLevel.value=i),a.uniforms.uLevelColor!==void 0&&a.uniforms.uLevelColor.value.setHex(e.getLevelHexColor(this.zoom)),a.uniforms.uPolarUvMode!==void 0&&(a.uniforms.uPolarUvMode.value=this.tileset.debug.polarUvMode);else{r.userData.originalMaterial||(r.userData.originalMaterial=r.material),n?(r.userData.normalMaterial||(r.userData.normalMaterial=new s({side:2,flatShading:!1})),r.material=r.userData.normalMaterial):r.material=r.userData.originalMaterial;let t=Array.isArray(r.material)?r.material:[r.material];for(let n of t)n&&n.color&&typeof n.color.setHex==`function`&&(n.userData.originalColor||(n.userData.originalColor=n.color.clone()),i?n.color.setHex(e.getLevelHexColor(this.zoom)):n.color.copy(n.userData.originalColor))}}})}if(r){if(!this.userData.occHelper&&this.occPoint){console.warn(`[Debug] VISIBLE: creating OccHelper Sphere for ${this.id}`);let e=this.occPoint.length()*.02,t=new b(e,8,8),n=new a({color:0xff0000,wireframe:!0}),r=new p(t,n);r.position.copy(this.occPoint),this.tileset.scene.add(r),this.userData.occHelper=r}}else if(this.userData.occHelper){this.tileset.scene.remove(this.userData.occHelper);let e=this.userData.occHelper;e.geometry&&e.geometry.dispose(),e.material&&e.material.dispose(),this.userData.occHelper=void 0}}}abortLoad(){this.state===H.LOADING&&(this.abortController&&=(this.abortController.abort(),null),this.state=H.UNLOADED)}dispose(){this.abortLoad(),this.sceneObject&&=(this.sceneObject.traverse(t=>{t.geometry&&t.geometry!==this.tileset.templateGeometry&&t.geometry!==e.HITBOX_GEO&&t.geometry.dispose(),t.material&&(Array.isArray(t.material)?t.material:[t.material]).forEach(t=>{t!==e.HITBOX_MAT&&(!this.isVirtual&&t.uniforms&&(t.uniforms.uHeightMap?.value?.dispose?.(),t.uniforms.uColorMap?.value?.dispose?.(),t.uniforms.uAlbedoMap?.value?.dispose?.()),t.dispose())})}),this.sceneObject.parent&&this.sceneObject.parent.remove(this.sceneObject),null),this.userData.debugFrame&&(this.userData.debugFrame.parent&&this.userData.debugFrame.parent.remove(this.userData.debugFrame),this.userData.debugFrame.dispose?.(),this.userData.debugFrame=void 0),this.userData.occHelper&&(this.userData.occHelper.parent&&this.userData.occHelper.parent.remove(this.userData.occHelper),this.userData.occHelper.geometry?.dispose?.(),this.userData.occHelper.material?.dispose?.(),this.userData.occHelper=void 0),this.heightData=null,this.heightDim=0,this.state=H.UNLOADED}update(){if(!this.sceneObject)return;let e=this.tileset.uniformVersion;if(this.lastUniformVersion===e){if(this.tileset.shading.surfaceMode===1){let e=this.sceneObject.material;e?.uniforms?.uTime&&(e.uniforms.uTime.value=this.tileset.elapsedTime),e?.uniforms?.uCloudDrift&&(e.uniforms.uCloudDrift.value=this.tileset.cloudDriftCycles)}}else if(this.lastUniformVersion=e,this.updateDebugVisuals(),this.sceneObject&&this.sceneObject.material){let e=this.sceneObject.material;if(e.uniforms&&(e.uniforms.uSunDirWorld&&e.uniforms.uSunDirWorld.value.copy(this.tileset.sunDirection),e.uniforms.uSunIntensity&&(e.uniforms.uSunIntensity.value=this.tileset.sunIntensity),e.uniforms.uAmbientIntensity&&(e.uniforms.uAmbientIntensity.value=this.tileset.ambientIntensity),e.uniforms.uDisableHeightmap&&(e.uniforms.uDisableHeightmap.value=this.tileset.debug.disableHeightmap),e.uniforms.uColorSmoothness&&(e.uniforms.uColorSmoothness.value=this.tileset.debug.colorSmoothness),e.uniforms.uEnablePanSharpening&&(e.uniforms.uEnablePanSharpening.value=this.tileset.debug.enablePanSharpening),e.uniforms.uPolarUvMode&&(e.uniforms.uPolarUvMode.value=this.tileset.debug.polarUvMode),e.uniforms.uRoughness&&(e.uniforms.uRoughness.value=this.tileset.shading.roughness),e.uniforms.uRegolithFactor&&(e.uniforms.uRegolithFactor.value=this.tileset.shading.regolithFactor),e.uniforms.uReliefStrength&&(e.uniforms.uReliefStrength.value=this.tileset.shading.reliefStrength),e.uniforms.uNormalSharpness&&(e.uniforms.uNormalSharpness.value=this.tileset.shading.normalSharpness),e.uniforms.uMicroBumpStrength&&(e.uniforms.uMicroBumpStrength.value=this.tileset.shading.microBumpStrength),e.uniforms.uSelfShadowStrength&&(e.uniforms.uSelfShadowStrength.value=this.tileset.shading.selfShadowStrength),e.uniforms.uDetailMap&&e.uniforms.uDetailMap.value!==this.tileset.detailMap&&(e.uniforms.uDetailMap.value=this.tileset.detailMap),e.uniforms.uHasDetailMap&&(e.uniforms.uHasDetailMap.value=!!this.tileset.detailMap),e.uniforms.uDetailStrength&&(e.uniforms.uDetailStrength.value=this.tileset.shading.detailStrength),e.uniforms.uSurfaceMode&&(e.uniforms.uSurfaceMode.value=this.tileset.shading.surfaceMode),e.uniforms.uTime&&(e.uniforms.uTime.value=this.tileset.elapsedTime),e.uniforms.uNightLightsMap&&e.uniforms.uNightLightsMap.value!==this.tileset.nightLightsMap&&(e.uniforms.uNightLightsMap.value=this.tileset.nightLightsMap),e.uniforms.uHasNightLights&&(e.uniforms.uHasNightLights.value=!!this.tileset.nightLightsMap),e.uniforms.uHasPerTileNightLights&&(e.uniforms.uHasPerTileNightLights.value=this.tileset.hasPerTileNightLights),e.uniforms.uNightLightsIntensity&&(e.uniforms.uNightLightsIntensity.value=this.tileset.nightLightsIntensity),e.uniforms.uCloudMap&&e.uniforms.uCloudMap.value!==this.tileset.earthCloudMap&&(e.uniforms.uCloudMap.value=this.tileset.earthCloudMap),e.uniforms.uHasCloudMap&&(e.uniforms.uHasCloudMap.value=!!this.tileset.earthCloudMap),e.uniforms.uLiveCloudMap&&e.uniforms.uLiveCloudMap.value!==this.tileset.earthLiveCloudMap&&(e.uniforms.uLiveCloudMap.value=this.tileset.earthLiveCloudMap),e.uniforms.uUseLiveClouds&&(e.uniforms.uUseLiveClouds.value=this.tileset.useLiveClouds&&!!this.tileset.earthLiveCloudMap),e.uniforms.uCloudDrift&&(e.uniforms.uCloudDrift.value=this.tileset.cloudDriftCycles),e.uniforms.uCloudShadowStrength&&(e.uniforms.uCloudShadowStrength.value=this.tileset.cloudShadowStrength),e.uniforms.uSeasonsMap&&e.uniforms.uSeasonsMap.value!==this.tileset.earthSeasonsMap&&(e.uniforms.uSeasonsMap.value=this.tileset.earthSeasonsMap),e.uniforms.uHasSeasonsMap&&(e.uniforms.uHasSeasonsMap.value=!!this.tileset.earthSeasonsMap),e.uniforms.uSeasonMonth&&(e.uniforms.uSeasonMonth.value=this.tileset.seasonsEnabled?this.tileset.seasonMonth:6),e.uniforms.uEclipseOccluder&&e.uniforms.uEclipseOccluder.value.copy(this.tileset.eclipseOccluder),e.uniforms.uEclipseSunDirLocal&&e.uniforms.uEclipseSunDirLocal.value.copy(this.tileset.eclipseSunDirLocal),e.uniforms.uEclipseParams&&e.uniforms.uEclipseParams.value.copy(this.tileset.eclipseParams),e.uniforms.uProceduralStrength&&(e.uniforms.uProceduralStrength.value=this.tileset.virtualLanding.enabled?this.tileset.virtualLanding.displacementStrength:0),e.uniforms.uHeightEncoding)){let t=+(this.userData.extras?.height_encoding===`rg16`);e.uniforms.uHeightEncoding.value=t}}}getContentUrl(){return`${this.tileset.baseUrl}/content/${this.face}/${this.zoom}_${this.x}_${this.y}.glb${this.tileset.tileCacheQuery}`}},nt=class extends S{constructor(e,t=0xffff00){super();let n=e.obb,r=new k(1,1,1),o=new u(r);r.dispose();let s=new i({color:t}),l=new c(o,s);l.position.copy(n.center);let f=new d().setFromMatrix3(n.rotation);if(l.setRotationFromMatrix(f),l.scale.set(n.halfSize.x*2,n.halfSize.y*2,n.halfSize.z*2),this.add(l),e.occPoint){let t=new b(n.halfSize.x*.1,8,8),r=new a({color:0xff0000,wireframe:!1}),i=new p(t,r);i.position.copy(e.occPoint),this.add(i)}this.userData.tileId=e.id}dispose(){this.traverse(e=>{let t=e;t.geometry?.dispose?.(),t.material&&(Array.isArray(t.material)?t.material:[t.material]).forEach(e=>e.dispose())}),this.clear()}},rt=class{queue=new Map;activeRequests=new Map;wantedThisFrame=new Set;nextToken=0;maxActiveRequests=16;cancellationMinZoom=2;debugMode=!1;batching=!1;constructor(e=16){this.maxActiveRequests=e}beginBatch(){this.batching=!0,this.queue.clear(),this.wantedThisFrame.clear()}flush(){this.batching=!1;for(let[e,t]of this.activeRequests)!this.wantedThisFrame.has(e)&&(t.tile.zoom??99)>this.cancellationMinZoom&&(t.tile.abortLoad(),this.activeRequests.delete(e));this.process()}setLimit(e){this.maxActiveRequests=e,this.process()}schedule(e,t){if(this.wantedThisFrame.add(e.id),this.activeRequests.has(e.id))return;let n=this.queue.get(e.id);n?t>n.priority&&(n.priority=t):this.queue.set(e.id,{tile:e,priority:t}),this.batching||this.process()}cancel(e){this.queue.delete(e.id),this.activeRequests.has(e.id)&&(e.abortLoad(),this.activeRequests.delete(e.id),this.process())}clear(){this.queue.clear();for(let e of this.activeRequests.values())e.tile.abortLoad();this.activeRequests.clear()}process(){for(;this.queue.size>0;){let e=null,t=-1;for(let[n,r]of this.queue)r.priority>t&&(t=r.priority,e=n);if(!e)break;let n=this.queue.get(e);if(!n){this.queue.delete(e);continue}let r=n.priority>=3e6?this.maxActiveRequests+4:this.maxActiveRequests;if(this.activeRequests.size>=r)break;let i=n.priority<=1;if(i){let e=0;for(let t of this.activeRequests.values())t.isGuard||e++;let t=e>0?Math.max(4,Math.floor(this.maxActiveRequests/3)):Math.max(6,Math.floor(this.maxActiveRequests*.7));if(this.activeRequests.size>=t)break}this.queue.delete(e);let a=++this.nextToken;this.activeRequests.set(e,{token:a,tile:n.tile,isGuard:i}),this.debugMode&&console.log(`[Scheduler] Dispatching ${e} (Queue: ${this.queue.size}, Active: ${this.activeRequests.size}, Priority: ${n.priority})`),n.tile.loadContent().then(()=>{this.debugMode&&console.log(`[Scheduler] Finished ${e}`)}).catch(t=>{console.warn(`[Scheduler] Failed ${e}:`,t)}).finally(()=>{e&&this.activeRequests.get(e)?.token===a&&this.activeRequests.delete(e),this.process()})}}get stats(){let e=0;for(let t of this.activeRequests.values())t.isGuard||e++;let t=0;for(let e of this.queue.values())e.priority>1&&t++;return{queued:this.queue.size,active:this.activeRequests.size,onScreenQueued:t,onScreenActive:e}}};function U(e){return e-Math.floor(e)}function W(e,t,n){return e<t?t:e>n?n:e}function G(e,t,n){let r=W((n-e)/(t-e),0,1);return r*r*(3-2*r)}function K(e){return(e%4096+4096)%4096}function q(e,t){let n=Math.fround,r=n(U(n(n(e)*n(.1031)))),i=n(U(n(n(t)*n(.103)))),a=n(U(n(n(e)*n(.0973)))),o=n(n(r*n(i+n(33.33)))+n(i*n(a+n(33.33)))+n(a*n(r+n(33.33)))),s=n(r+o),c=n(i+o),l=n(a+o);return n(U(n(n(s+c)*l)))}function it(e,t){return[q(e,t),q(e+127.1,t+311.7)]}function J(e,t,n){let r=Math.floor(e),i=Math.floor(t),a=e-r,o=t-i,s=a*a*a*(a*(a*6-15)+10),c=o*o*o*(o*(o*6-15)+10),l=K(r)+n,u=K(i)+n,d=K(r+1)+n,f=K(i+1)+n,p=q(l,u),m=q(d,u),h=q(l,f),g=q(d,f),_=p+(m-p)*s;return(_+(h+(g-h)*s-_)*c)*2-1}function Y(e,t,n,r,i){let a=Math.floor(e),o=Math.floor(t),s=e-a,c=t-o,l=0;for(let e=-1;e<=1;e++)for(let t=-1;t<=1;t++){let u=K(a+t),d=K(o+e),f=u+n,p=d+n,m=q(f+19.3,p+73.7);if(m>i||m>i*(.45+.55*G(-.35,.55,J(u*.125,d*.125,5))))continue;let[h,g]=it(f,p),_=t+.18+h*.64,v=e+.18+g*.64,y=q(f+53.1,p+91.7),b=.1+y*y*.3,x=q(f+131.7,p+47.3),S=.25+x*x*.75,C=.92+.16*q(f+211.3,p+17.9),w=(s-_)*C,T=(c-v)/C,E=Math.hypot(w,T)/b;if(E>=1.92)continue;let D=Math.atan2(T,w),O=h*6.2831853,k=g*6.2831853,A=E*(1+(.045*Math.cos(3*D+O)+.03*Math.cos(5*D-k))*G(.15,.75,E));if(A>=1.75)continue;let j=.13*S*S,M=(1+j)*(A*A)-1,N;if(A<1)N=j-4*j*(A-1);else{let e=1-W((A-1)/.75,0,1);N=j*e*e*e}let P=.07+.26*(1-S),F=W(.5+.5*(N-M)/P,0,1),I=N*(1-F)+M*F-P*F*(1-F),L=b/.32*(.45+.55*S);l+=I*r*L}return l}function at(e,t,n,r,i,a,o,s=6,c=1){let l=Math.max(c,1e-4),u=a/l;if(o<=.001||u>=115e3)return 0;let d=e=>G(s+6,s+7.2,e),f=a=>{let o=a-e,s=2**o,c=o>=0?K(t*s):t*s,l=o>=0?K(n*s):n*s;return[c+r*s,l+i*s]},p=0,m=0,h=0,g=(1-G(22e3,115e3,u))*o*d(13);if(g>5e-4){let[e,t]=f(13);m=J(e,t,7),h=J(e,t,19);let n=J(e+m*.55,t+h*.55,23);p+=n*13.5*g,p+=Y(e,t,67,24,.22)*g}let _=(1-G(12e3,55e3,u))*o*d(14);if(_>5e-4){let[e,t]=f(14),n=J(e+h*.65,t-m*.65,11);p+=n*6.8*_,p+=Y(e,t,89,14,.21)*_,m=n,h=J(e,t,29)}let v=(1-G(6e3,32e3,u))*o*d(15);if(v>5e-4){let[e,t]=f(15),n=J(e+m*.6,t+h*.6,43);p+=n*3.1*v,p+=Y(e,t,113,6.2,.16)*v,m=n}let y=(1-G(2200,16e3,u))*o*d(16);if(y>5e-4){let[e,t]=f(16),n=J(e+h*.55,t+m*.55,37);p+=n*1.35*y,p+=Y(e,t,173,2.5,.13)*y}let b=(1-G(1200,7500,u))*o*d(17);if(b>5e-4){let[e,t]=f(17),n=J(e+m*.5,t-h*.5,53);p+=n*.65*b,p+=Y(e,t,229,1.15,.16)*b,h=n}let x=(1-G(250,3500,u))*o*d(18);if(x>5e-4){let[e,t]=f(18);p+=J(e+m*.45,t+h*.45,71)*.42*x}let S=(1-G(200,2200,u))*o*d(19);if(S>5e-4){let[e,t]=f(19);p+=J(e+h*.4,t+m*.4,97)*.16*S,p+=Y(e,t,353,.28,.2)*S}let C=(1-G(35,450,u))*o*d(20);if(C>5e-4){let[e,t]=f(20);p+=J(e,t,137)*.06*C,p+=Y(e,t,509,.09,.2)*C}return p*l}function ot(e){let t=e.x,n=-e.z,r=e.y,i=Math.abs(t),a=Math.abs(n),o=Math.abs(r);if(i===0&&a===0&&o===0)return{face:0,u:.5,v:.5};let s=0,c=0,l=0;i>=a&&i>=o?t>=0?(s=0,c=n/t,l=r/t):(s=3,c=r/t,l=n/t):a>=i&&a>=o?n>=0?(s=1,c=-t/n,l=r/n):(s=4,c=r/n,l=-t/n):r>=0?(s=2,c=-t/r,l=-n/r):(s=5,c=-n/r,l=-t/r);let u=e=>{let t=W(e,-1,1);return t>=0?.5*Math.sqrt(1+3*t):1-.5*Math.sqrt(1-3*t)};return{face:s,u:W(u(c),0,1),v:W(u(l),0,1)}}var st={earth:{dayColor:[.16,.4,.95],sunsetColor:[.16,.26,.54],intensity:.44,haloScale:1.018,hasClouds:!0,cloudOpacity:.88,cloudAltitudeScale:1.0032},mars:{dayColor:[.88,.56,.36],sunsetColor:[.44,.56,.82],intensity:.42,haloScale:1.028,hasClouds:!1,cloudOpacity:0,cloudAltitudeScale:1.004},venus:{dayColor:[.96,.84,.58],sunsetColor:[.92,.56,.24],intensity:.55,haloScale:1.032,hasClouds:!1,cloudOpacity:0,cloudAltitudeScale:1.006}};function X(e){return st[e]??null}var ct=null;function lt(){if(ct)return ct;let e=new F().load(`/assets/textures/midres/earth_clouds.webp`);return e.wrapS=M,e.wrapT=P,e.anisotropy=8,e.colorSpace=T,ct=e,e}var ut=class{group;preset;cloudsEnabled;cloudOpacity;cloudDriftSpeed=22e-5;atmosphereEnabled=!0;atmosphereIntensity;cloudMesh=null;cloudMat=null;haloMesh;haloMat;limbMesh;limbMat;sharedGeo;radii=new l(6378137,6356752,6378137);invWorldMatrix=new d;localCamPos=new l;localSunDir=new l(1,0,0);constructor(e,t){let n=X(e);if(!n)throw Error(`No atmosphere preset defined for ${e}`);if(this.preset=n,this.cloudsEnabled=n.hasClouds,this.cloudOpacity=n.cloudOpacity,this.atmosphereIntensity=n.intensity,this.group=new S,this.group.name=`s2-atmosphere-${e}`,this.sharedGeo=new b(1,96,64),n.hasClouds){let e=lt();this.cloudMat=new v({uniforms:{uCloudMap:{value:e},uCloudIsKtx2:{value:0},uLiveCloudMap:{value:e},uUseLiveClouds:{value:0},uSunDirLocal:{value:new l(1,0,0)},uSunIntensity:{value:2},uAmbientIntensity:{value:.015},uOpacity:{value:n.cloudOpacity},uDrift:{value:0},uCloseFade:{value:1},uCloudRadii:{value:new l(6378137,6356752,6378137)},uEclipseOccluder:{value:new r(0,0,0,0)},uEclipseSunAngRad:{value:.00465},uEclipseHighlight:{value:0}},vertexShader:`
+          #include <common>
+          #include <logdepthbuf_pars_vertex>
+          varying vec2 vUv;
+          varying vec3 vNormalLocal;
+          varying vec3 vPosLocal;
+          void main() {
+            vUv = uv;
+            vNormalLocal = normalize(normal);
+            vPosLocal = position;
+            vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+            gl_Position = projectionMatrix * mvPosition;
+            #include <logdepthbuf_vertex>
+          }
+        `,fragmentShader:`
+          precision highp float;
+          #include <common>
+          #include <logdepthbuf_pars_fragment>
+
+          uniform sampler2D uCloudMap;
+          uniform float uCloudIsKtx2;
+          uniform sampler2D uLiveCloudMap;
+          uniform float uUseLiveClouds;
+          uniform vec3 uSunDirLocal;
+          uniform float uSunIntensity;
+          uniform float uAmbientIntensity;
+          uniform float uOpacity;
+          uniform float uDrift;
+          uniform float uCloseFade;
+          uniform vec3 uCloudRadii;
+          uniform vec4 uEclipseOccluder;
+          uniform float uEclipseSunAngRad;
+          uniform float uEclipseHighlight;
+
+          varying vec2 vUv;
+          varying vec3 vNormalLocal;
+          varying vec3 vPosLocal;
+
+          float hash31(vec3 p) {
+            p = fract(p * 0.1031);
+            p += dot(p, p.yzx + 33.33);
+            return fract((p.x + p.y) * p.z);
+          }
+
+          float noise3(vec3 p) {
+            vec3 i = floor(p);
+            vec3 f = fract(p);
+            f = f * f * (3.0 - 2.0 * f);
+            float n000 = hash31(i + vec3(0.0, 0.0, 0.0));
+            float n100 = hash31(i + vec3(1.0, 0.0, 0.0));
+            float n010 = hash31(i + vec3(0.0, 1.0, 0.0));
+            float n110 = hash31(i + vec3(1.0, 1.0, 0.0));
+            float n001 = hash31(i + vec3(0.0, 0.0, 1.0));
+            float n101 = hash31(i + vec3(1.0, 0.0, 1.0));
+            float n011 = hash31(i + vec3(0.0, 1.0, 1.0));
+            float n111 = hash31(i + vec3(1.0, 1.0, 1.0));
+            float nx00 = mix(n000, n100, f.x);
+            float nx10 = mix(n010, n110, f.x);
+            float nx01 = mix(n001, n101, f.x);
+            float nx11 = mix(n011, n111, f.x);
+            return mix(mix(nx00, nx10, f.y), mix(nx01, nx11, f.y), f.z);
+          }
+
+          // Fast 4-tap C2 Cubic B-Spline texture filter on 8192x4096 clouds: eliminates bilinear diamonds
+          // in Low Earth Orbit while letting hardware RepeatWrapping handle horizontal wrap seamlessly!
+          vec3 sampleCloudBicubic(vec2 uv) {
+            vec2 texSz = vec2(8192.0, 4096.0);
+            vec2 tc = uv * texSz - 0.5;
+            vec2 f = fract(tc);
+            vec2 tcBase = tc - f;
+            vec2 f2 = f * f;
+            vec2 f3 = f2 * f;
+            vec2 w0 = (1.0 / 6.0) * (1.0 - f) * (1.0 - f) * (1.0 - f);
+            vec2 w1 = (1.0 / 6.0) * (3.0 * f3 - 6.0 * f2 + 4.0);
+            vec2 w2 = (1.0 / 6.0) * (-3.0 * f3 + 3.0 * f2 + 3.0 * f + 1.0);
+            vec2 w3 = (1.0 / 6.0) * f3;
+            vec2 s0 = w0 + w1;
+            vec2 s1 = w2 + w3;
+            vec2 t0 = -1.0 + w1 / s0;
+            vec2 t1 =  1.0 + w3 / s1;
+            vec2 uv0 = (tcBase + 0.5 + t0) / texSz;
+            vec2 uv1 = (tcBase + 0.5 + t1) / texSz;
+            vec3 c00 = texture2D(uCloudMap, vec2(uv0.x, clamp(uv0.y, 0.001, 0.999)), -4.0).rgb;
+            vec3 c10 = texture2D(uCloudMap, vec2(uv1.x, clamp(uv0.y, 0.001, 0.999)), -4.0).rgb;
+            vec3 c01 = texture2D(uCloudMap, vec2(uv0.x, clamp(uv1.y, 0.001, 0.999)), -4.0).rgb;
+            vec3 c11 = texture2D(uCloudMap, vec2(uv1.x, clamp(uv1.y, 0.001, 0.999)), -4.0).rgb;
+            return (c00 * s0.x + c10 * s1.x) * s0.y + (c01 * s0.x + c11 * s1.x) * s1.y;
+          }
+
+          float sampleLiveCloudClean(vec2 uv, float lodBias) {
+            // Rely on hardware RepeatWrapping for uv.x (NEVER fract() -> avoids 1-px mipmap seam line!)
+            vec2 wUv = vec2(uv.x, clamp(uv.y, 0.001, 0.999));
+            float rawIr = texture2D(uLiveCloudMap, wUv, lodBias).r;
+            // Convert compressed thermal-IR brightness temperature into natural visible-light optical thickness
+            // (matches NASA MODIS visible cloud translucency ~0.22 mean without chalk-white clipping!)
+            float normIr = clamp((rawIr - 0.30) / 0.70, 0.0, 1.0);
+            return pow(normIr, 3.0) * 0.82;
+          }
+
+          float sampleCloudHeightAt(vec2 nasaUv, vec2 liveUv, float polarBlend) {
+            vec2 wNasa = vec2(nasaUv.x, clamp(nasaUv.y, 0.001, 0.999));
+            // Mipmap LOD bias +1.4 gives a hardware-smoothed cloud-top relief heightfield in 1 tap
+            float hNasa = texture2D(uCloudMap, wNasa, 1.4).r;
+            float h = hNasa;
+            if (uUseLiveClouds > 0.5 && polarBlend < 0.999) {
+              float hLive = sampleLiveCloudClean(liveUv, 1.2);
+              h = mix(hLive, hNasa, polarBlend);
+            }
+            return pow(max(h, 0.0), 0.82);
+          }
+
+          void main() {
+            #include <logdepthbuf_fragment>
+            vec3 sp = normalize(vPosLocal);
+            // KTX2 textures use flipY=false (+90N at v=0); WebP fallback uses flipY=true (+90N at v=1)
+            float vCoord = mix(vUv.y, 1.0 - vUv.y, uCloudIsKtx2);
+            // Continuous unwrapped U (hardware RepeatWrapping wraps seamlessly with zero meridian seam!)
+            vec2 cuv = vec2(vUv.x + uDrift, vCoord);
+            vec3 cTex = texture2D(uCloudMap, cuv).rgb;
+            // Blend into C2 Cubic B-Spline ONLY when magnifying in Low Earth Orbit (preserves full trilinear mipmaps from afar!)
+            if (uCloudIsKtx2 > 0.5) {
+              float texelsPerPx = fwidth(cuv.x) * 8192.0;
+              float bicubicWeight = 1.0 - smoothstep(0.75, 1.85, texelsPerPx);
+              if (bicubicWeight > 0.005) {
+                cTex = mix(cTex, sampleCloudBicubic(cuv), bicubicWeight);
+              }
+            }
+            float baseCloud = cTex.r;
+            // Geostationary live satellites cover +/-60 deg cleanly; blend seamlessly into NASA 8K polar clouds above +/-56 deg
+            float polarBlend = smoothstep(0.82, 0.91, abs(sp.y));
+            vec2 liveUv = vec2(vUv.x, vUv.y);
+            if (uUseLiveClouds > 0.5 && polarBlend < 0.999) {
+              float liveCloud = sampleLiveCloudClean(liveUv, 0.0);
+              baseCloud = mix(liveCloud, baseCloud, polarBlend);
+            }
+            float baseHeight = sampleCloudHeightAt(cuv, liveUv, polarBlend);
+
+            // Subtle 3D spherical wispy turbulence: keeps 8K clouds organically billowing in LEO & time-lapse
+            float wispDrift = mix(uDrift, 0.0, uUseLiveClouds);
+            float wisp =
+              noise3(sp * 56.0 + vec3(wispDrift * 14.0, wispDrift * 4.0, 0.0)) * 0.62 +
+              noise3(sp * 132.0 - vec3(wispDrift * 26.0, 0.0, wispDrift * 6.0)) * 0.38;
+            float wispAmp = mix(0.22, 0.13, uCloudIsKtx2);
+            float cloud = clamp(baseCloud + (wisp - 0.5) * wispAmp * smoothstep(0.06, 0.52, baseCloud), 0.0, 1.0);
+            cloud = smoothstep(0.045, 0.92, cloud);
+
+            float alpha = cloud * uOpacity * uCloseFade;
+            if (alpha < 0.004) discard;
+
+            vec3 n = normalize(vNormalLocal);
+            vec3 sunDir = normalize(uSunDirLocal);
+            float NdotL = dot(n, sunDir);
+            float dayTerm = smoothstep(-0.20, 0.26, NdotL);
+            float lit = max(NdotL, 0.0);
+
+            // 3D Cloud-Top Relief & Directional Self-Shadowing:
+            // Steps along the local East/North tangent toward the Sun on the cloud heightfield so tall
+            // cyclone walls & cumulus fronts catch crisp sunlit rims on their sunward flank and soft
+            // atmospheric cool-blue self-shadows on their leeward flank (fades smoothly to 0 across terminator!).
+            float sunwardBoost = 0.0;
+            float selfOcc = 0.0;
+            float reliefFade = smoothstep(-0.08, 0.16, NdotL);
+            if (reliefFade > 0.001) {
+              vec3 eastRaw = vec3(sp.z, 0.0, -sp.x);
+              float cosLat = length(eastRaw);
+              vec3 tanEast = (cosLat > 1e-4) ? (eastRaw / cosLat) : vec3(0.0, 0.0, -1.0);
+              vec3 tanNorth = normalize(cross(sp, tanEast));
+              float sunE = dot(sunDir, tanEast);
+              float sunN = dot(sunDir, tanNorth);
+              // Northward motion decreases v in KTX2 (v=0 at North Pole) and increases v in JPEG/WebP (v=1 at North Pole)
+              float vSignNasa = mix(1.0, -1.0, uCloudIsKtx2);
+              float uScale = 0.5 / max(cosLat, 0.30);
+              vec2 sunUvNasa = vec2(sunE * uScale, sunN * vSignNasa);
+              vec2 sunUvLive = vec2(sunE * uScale, sunN);
+              float sunUvLen = length(sunUvNasa);
+              if (sunUvLen > 0.01) {
+                sunUvNasa /= sunUvLen;
+                sunUvLive /= max(length(sunUvLive), 0.01);
+                float stepBase = mix(0.0012, 0.00058, uCloudIsKtx2);
+                float h1 = sampleCloudHeightAt(cuv + sunUvNasa * stepBase, liveUv + sunUvLive * stepBase, polarBlend);
+                float h2 = sampleCloudHeightAt(cuv + sunUvNasa * (stepBase * 2.5), liveUv + sunUvLive * (stepBase * 2.5), polarBlend);
+                float lowSunRelief = mix(1.55, 0.60, smoothstep(0.06, 0.72, lit)) * reliefFade;
+                selfOcc = clamp((max(h1 - baseHeight, 0.0) * 1.10 + max(h2 - baseHeight, 0.0) * 0.70) * lowSunRelief, 0.0, 0.62);
+                sunwardBoost = clamp(max(baseHeight - h1, 0.0) * 0.62 * lowSunRelief, 0.0, 0.24);
+              }
+            }
+
+            // Analytical Moon eclipse shadow across Earth's cloud deck (exact match with S2 surface shadow!)
+            float cloudEclipse = 1.0;
+            if (uEclipseOccluder.w > 0.0 && NdotL > -0.05) {
+              vec3 cloudPosM = vPosLocal * uCloudRadii;
+              vec3 toOcc = uEclipseOccluder.xyz - cloudPosM;
+              float tProj = dot(toOcc, sunDir);
+              if (tProj > 0.0) {
+                float perp2 = max(dot(toOcc, toOcc) - tProj * tProj, 0.0);
+                float sepAng = sqrt(perp2) / tProj;
+                float occAng = uEclipseOccluder.w / tProj;
+                float sunAng = max(uEclipseSunAngRad, 1e-5);
+                float outerAng = sunAng + occAng;
+                if (sepAng < outerAng) {
+                  float innerAng = abs(occAng - sunAng);
+                  float pen = clamp((sepAng - innerAng) / max(outerAng - innerAng, 1e-6), 0.0, 1.0);
+                  float penSmooth = pen * pen * (3.0 - 2.0 * pen);
+                  float coreVis = (occAng >= sunAng)
+                    ? 0.0
+                    : clamp(1.0 - (occAng * occAng) / (sunAng * sunAng), 0.0, 1.0);
+                  cloudEclipse = mix(coreVis, 1.0, penSmooth);
+                  if (uEclipseHighlight > 0.01) {
+                    float coreSpot = 1.0 - smoothstep(max(innerAng, outerAng * 0.08), outerAng * 0.24, sepAng);
+                    cloudEclipse = mix(cloudEclipse, pow(cloudEclipse, 2.1) * (1.0 - 0.72 * coreSpot), uEclipseHighlight);
+                  }
+                }
+              }
+            }
+
+            // Continuous C2-smooth atmospheric twilight wrap (zero kink at NdotL=0, zero dark-grey shelf!)
+            float wrapLit = clamp((NdotL + 0.12) / 1.12, 0.0, 1.0);
+            float wrapEase = wrapLit * wrapLit * (3.0 - 2.0 * wrapLit);
+            float solarCurve = mix(wrapEase * wrapEase, pow(wrapLit, 1.05), smoothstep(0.04, 0.42, wrapLit));
+
+            // Subtle photographic dusk warmth on grazing high-altitude cloud tops + cool sky-blue self-shadows
+            float twilight = smoothstep(-0.10, 0.06, NdotL) * (1.0 - smoothstep(0.06, 0.34, NdotL));
+            vec3 cloudCol = mix(vec3(0.96, 0.98, 1.0), vec3(0.94, 0.85, 0.76), twilight * 0.30);
+            vec3 shadedCloudCol = mix(cloudCol, cloudCol * vec3(0.76, 0.84, 0.98), selfOcc * 0.72);
+
+            // Soft forward scatter + 3D relief self-shading on day side, smoothly melting into subtle night veil
+            float reliefLit = (1.0 - selfOcc * 0.50) + sunwardBoost * (0.55 + 0.45 * cloud);
+            float diffuse = solarCurve * reliefLit * cloudEclipse * uSunIntensity;
+            vec3 nightTint = vec3(0.025, 0.04, 0.075) * (uAmbientIntensity * 0.22);
+            vec3 finalRgb = shadedCloudCol * diffuse + mix(nightTint, shadedCloudCol * (uAmbientIntensity * 0.55), dayTerm);
+            float effAlpha = alpha * mix(0.32, 1.0, dayTerm);
+
+            // Subtle 8-bit display anti-banding dither across smooth twilight gradients
+            float dither = (fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) - 0.5) / 255.0;
+            finalRgb = max(finalRgb + dither, vec3(0.0));
+
+            gl_FragColor = vec4(finalRgb, effAlpha);
+            #include <tonemapping_fragment>
+            #include <colorspace_fragment>
+          }
+        `,transparent:!0,depthWrite:!1,side:0}),this.cloudMesh=new p(this.sharedGeo,this.cloudMat),this.cloudMesh.renderOrder=2,this.cloudMesh.frustumCulled=!1,this.group.add(this.cloudMesh)}this.limbMat=new v({uniforms:{uSunDirLocal:{value:new l(1,0,0)},uDayColor:{value:new g(...n.dayColor)},uSunsetColor:{value:new g(...n.sunsetColor)},uIntensity:{value:n.intensity},uSunIntensity:{value:2},uNightAirglow:{value:+(e===`earth`)}},vertexShader:`
+        #include <common>
+        #include <logdepthbuf_pars_vertex>
+        varying vec3 vNormalView;
+        varying vec3 vViewDir;
+        varying vec3 vNormalLocal;
+        void main() {
+          vNormalLocal = normalize(normal);
+          vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+          vViewDir = normalize(-mvPos.xyz);
+          vNormalView = normalize(normalMatrix * normal);
+          gl_Position = projectionMatrix * mvPos;
+          #include <logdepthbuf_vertex>
+        }
+      `,fragmentShader:`
+        precision highp float;
+        #include <common>
+        #include <logdepthbuf_pars_fragment>
+
+        uniform vec3 uSunDirLocal;
+        uniform vec3 uDayColor;
+        uniform vec3 uSunsetColor;
+        uniform float uIntensity;
+        uniform float uSunIntensity;
+
+        varying vec3 vNormalView;
+        varying vec3 vViewDir;
+        varying vec3 vNormalLocal;
+
+        void main() {
+          #include <logdepthbuf_fragment>
+          vec3 nV = normalize(vNormalView);
+          vec3 vD = normalize(vViewDir);
+          float rim = pow(1.0 - max(dot(nV, vD), 0.0), 4.8);
+
+          float NdotL = dot(normalize(vNormalLocal), normalize(uSunDirLocal));
+          float sunlit = smoothstep(-0.08, 0.30, NdotL);
+          float twilight = smoothstep(-0.10, 0.04, NdotL) * (1.0 - smoothstep(0.04, 0.28, NdotL));
+
+          vec3 col = mix(uDayColor, uSunsetColor, twilight * 0.45);
+          float strength = rim * sunlit * uIntensity * min(uSunIntensity, 2.2) * 0.22;
+          if (strength < 0.002) discard;
+
+          gl_FragColor = vec4(col * strength, 1.0);
+          #include <tonemapping_fragment>
+          #include <colorspace_fragment>
+        }
+      `,transparent:!0,blending:2,depthWrite:!1,side:0}),this.limbMesh=new p(this.sharedGeo,this.limbMat),this.limbMesh.renderOrder=3,this.limbMesh.frustumCulled=!1,this.group.add(this.limbMesh),this.haloMat=new v({uniforms:{uSunDirLocal:{value:new l(1,0,0)},uDayColor:{value:new g(...n.dayColor)},uSunsetColor:{value:new g(...n.sunsetColor)},uIntensity:{value:n.intensity},uSunIntensity:{value:2},uNightAirglow:{value:+(e===`earth`)}},vertexShader:`
+        #include <common>
+        #include <logdepthbuf_pars_vertex>
+        varying vec3 vNormalView;
+        varying vec3 vViewDir;
+        varying vec3 vNormalLocal;
+        void main() {
+          vNormalLocal = normalize(normal);
+          vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+          vViewDir = normalize(-mvPos.xyz);
+          vNormalView = normalize(normalMatrix * normal);
+          gl_Position = projectionMatrix * mvPos;
+          #include <logdepthbuf_vertex>
+        }
+      `,fragmentShader:`
+        precision highp float;
+        #include <common>
+        #include <logdepthbuf_pars_fragment>
+
+        uniform vec3 uSunDirLocal;
+        uniform vec3 uDayColor;
+        uniform vec3 uSunsetColor;
+        uniform float uIntensity;
+        uniform float uSunIntensity;
+        uniform float uNightAirglow;
+
+        varying vec3 vNormalView;
+        varying vec3 vViewDir;
+        varying vec3 vNormalLocal;
+
+        void main() {
+          #include <logdepthbuf_fragment>
+          // BackSide shell: normal faces outward, so -dot(nV, vD) peaks near the inner planet edge and fades smoothly to 0 at outer rim
+          float edge = clamp(-dot(normalize(vNormalView), normalize(vViewDir)), 0.0, 1.0);
+          float halo = pow(edge, 6.8) * smoothstep(0.0, 0.28, edge);
+
+          float NdotL = dot(normalize(vNormalLocal), normalize(uSunDirLocal));
+          float sunlit = smoothstep(-0.10, 0.28, NdotL);
+          float twilight = smoothstep(-0.12, 0.04, NdotL) * (1.0 - smoothstep(0.04, 0.28, NdotL));
+
+          vec3 col = mix(uDayColor, uSunsetColor, twilight * 0.40);
+          vec3 outCol = col * (halo * sunlit * uIntensity * min(uSunIntensity, 2.2) * 0.46);
+
+          // Ultra-delicate ISS upper-atmosphere oxygen airglow (557.7 nm) kissing Earth's night limb
+          if (uNightAirglow > 0.01) {
+            float nightLimb = 1.0 - smoothstep(-0.18, 0.04, NdotL);
+            float thinAirglow = pow(edge, 11.0) * smoothstep(0.0, 0.22, edge);
+            vec3 airglowCol = vec3(0.08, 0.28, 0.22);
+            outCol += airglowCol * (thinAirglow * nightLimb * uNightAirglow * 0.09);
+          }
+
+          if (max(outCol.r, max(outCol.g, outCol.b)) < 0.0018) discard;
+
+          gl_FragColor = vec4(outCol, 1.0);
+          #include <tonemapping_fragment>
+          #include <colorspace_fragment>
+        }
+      `,transparent:!0,blending:2,depthWrite:!1,side:1}),this.haloMesh=new p(this.sharedGeo,this.haloMat),this.haloMesh.renderOrder=4,this.haloMesh.frustumCulled=!1,this.group.add(this.haloMesh),t?this.setEllipsoidRadii(t):this.setEllipsoidRadii(this.radii)}setEllipsoidRadii(e){this.radii.copy(e),this.cloudMesh&&(this.cloudMesh.scale.copy(e).multiplyScalar(this.preset.cloudAltitudeScale),this.cloudMat&&this.cloudMat.uniforms.uCloudRadii.value.copy(e).multiplyScalar(this.preset.cloudAltitudeScale)),this.limbMesh.scale.copy(e).multiplyScalar(1.0026),this.haloMesh.scale.copy(e).multiplyScalar(this.preset.haloScale)}setCloudTexture(e,t=!0){if(!this.cloudMat)return;let n=e??lt(),r=e?+!!t:0;this.cloudMat.uniforms.uCloudMap.value!==n&&(this.cloudMat.uniforms.uCloudMap.value=n),this.cloudMat.uniforms.uCloudIsKtx2.value=r}setLiveCloudTexture(e,t){this.cloudMat&&(e&&this.cloudMat.uniforms.uLiveCloudMap.value!==e&&(this.cloudMat.uniforms.uLiveCloudMap.value=e),this.cloudMat.uniforms.uUseLiveClouds.value=t&&e?1:0)}setEclipseOccluder(e,t,n=0){this.cloudMat&&(this.cloudMat.uniforms.uEclipseOccluder.value.copy(e),this.cloudMat.uniforms.uEclipseSunAngRad.value=t,this.cloudMat.uniforms.uEclipseHighlight.value=n)}update(e,t,n,r,i,a){this.group.updateWorldMatrix(!0,!1),this.invWorldMatrix.copy(this.group.matrixWorld).invert(),this.localSunDir.copy(t).transformDirection(this.invWorldMatrix).normalize(),this.localCamPos.setFromMatrixPosition(e.matrixWorld).applyMatrix4(this.invWorldMatrix);let o=(this.radii.x+this.radii.y+this.radii.z)/3,s=this.localCamPos.length()-o,c=o*(this.preset.cloudAltitudeScale-1);if(this.cloudMesh&&this.cloudMat){let e=this.cloudsEnabled&&this.cloudOpacity>.005;if(this.cloudMesh.visible=e,e){let e=f.smoothstep(s,c*1.15,c*3.8);this.cloudMat.uniforms.uSunDirLocal.value.copy(this.localSunDir),this.cloudMat.uniforms.uSunIntensity.value=n,this.cloudMat.uniforms.uAmbientIntensity.value=r,this.cloudMat.uniforms.uOpacity.value=this.cloudOpacity;let t=a===void 0?i*this.cloudDriftSpeed:a;this.cloudMat.uniforms.uDrift.value=(t%1+1)%1,this.cloudMat.uniforms.uCloseFade.value=e}}let l=this.atmosphereEnabled&&this.atmosphereIntensity>.005;if(this.limbMesh.visible=l,this.haloMesh.visible=l,l){let e=f.smoothstep(s,o*.004,o*.04),t=this.atmosphereIntensity*e;this.limbMat.uniforms.uSunDirLocal.value.copy(this.localSunDir),this.limbMat.uniforms.uIntensity.value=t,this.limbMat.uniforms.uSunIntensity.value=n,this.haloMat.uniforms.uSunDirLocal.value.copy(this.localSunDir),this.haloMat.uniforms.uIntensity.value=t,this.haloMat.uniforms.uSunIntensity.value=n}}dispose(){this.group.parent&&this.group.parent.remove(this.group),this.sharedGeo.dispose(),this.cloudMat?.dispose(),this.limbMat.dispose(),this.haloMat.dispose()}},dt=[{id:`orbital_albedo_rock`,surfaceMode:0,hasAlbedo:!0,landingDetail:!1},{id:`orbital_rock`,surfaceMode:0,hasAlbedo:!1,landingDetail:!1},{id:`orbital_earth`,surfaceMode:1,hasAlbedo:!1,landingDetail:!1},{id:`orbital_smooth`,surfaceMode:2,hasAlbedo:!1,landingDetail:!1}],en=[{id:`landing_albedo_rock`,surfaceMode:0,hasAlbedo:!0,landingDetail:!0},{id:`landing_rock`,surfaceMode:0,hasAlbedo:!1,landingDetail:!0},{id:`landing_earth`,surfaceMode:1,hasAlbedo:!1,landingDetail:!0},{id:`landing_smooth`,surfaceMode:2,hasAlbedo:!1,landingDetail:!0}],tn=new WeakMap;function nn(e){let t=tn.get(e);return t||(t={anchorScene:new N,dummyGeo:function(){let e=new x,t=new Float32Array([0,0,0,1,0,0,0,1,0]),n=new Float32Array([0,0,1,0,0,1]),r=new Float32Array([0,0,0]);return e.setAttribute(`position`,new E(t,3)),e.setAttribute(`uv`,new E(n,2)),e.setAttribute(`aSkirt`,new E(r,1)),e}(),dummyTex:function(){let e=new n(new Uint8Array([128,128,128,255]),1,1,A);return e.needsUpdate=!0,e}(),atmosphereAnchor:null,compiledIds:new Set,started:!1,generation:1,orbitalDone:!1,landingDone:!1,totalCompileMs:0},tn.set(e,t)),t}function rn(){return new Promise(e=>{typeof requestAnimationFrame==`function`?requestAnimationFrame(()=>e()):setTimeout(e,16)})}async function an(e,t,n,r){let i=performance.now(),a=e.compileAsync;return typeof a==`function`?await a.call(e,t,n,r??void 0):e.compile(t,n,r??void 0),performance.now()-i}function on(e,t,n){return t===void 0?[...e]:[...e].sort((e,r)=>{let i=(e.surfaceMode===t?2:0)+ +(n!==void 0&&e.hasAlbedo===n);return(r.surfaceMode===t?2:0)+ +(n!==void 0&&r.hasAlbedo===n)-i})}function sn(e,t,n,r={}){let i=nn(e);if(i.started)return Promise.resolve();i.started=!0;let a=i.generation,{prioritySurfaceMode:o,priorityHasAlbedo:s,landingDelayMs:c=900,includeLanding:l=!0}=r,u=async r=>{if(i.generation!==a||i.compiledIds.has(r.id))return;let o=new V({uHeightMap:{value:i.dummyTex},uColorMap:{value:i.dummyTex},uAlbedoMap:{value:r.hasAlbedo?i.dummyTex:null},uHasAlbedo:{value:r.hasAlbedo},uDetailMap:{value:i.dummyTex},uHasDetailMap:{value:!0},uSurfaceMode:{value:r.surfaceMode},uNightLightsMap:{value:r.surfaceMode===1?i.dummyTex:null},uHasNightLights:{value:!1}},{landingDetail:r.landingDetail}),s=new p(i.dummyGeo,o);s.name=`s2_shader_anchor_${r.id}`,s.frustumCulled=!1;let c=new N;c.add(s);try{let l=await an(e,c,t,n);if(i.generation!==a){o.dispose();return}i.anchorScene.add(s),i.compiledIds.add(r.id),i.totalCompileMs+=l}catch(e){o.dispose(),console.warn(`[S2ShaderCache] Warmup failed for ${r.id}:`,e)}},d=async()=>{if(!(i.generation!==a||i.compiledIds.has(`atmosphere`)))try{let r=new ut(`earth`),o=new N;o.add(r.group);let s=await an(e,o,t,n);if(i.generation!==a){r.dispose();return}i.atmosphereAnchor=r,i.anchorScene.add(r.group),i.compiledIds.add(`atmosphere`),i.totalCompileMs+=s}catch(e){console.warn(`[S2ShaderCache] Atmosphere warmup failed:`,e)}};return(async()=>{if(await rn(),i.generation!==a)return;let e=on(dt,o,s);for(let t of e){if(i.generation!==a)return;await u(t),await rn()}if(await d(),i.generation!==a||(i.orbitalDone=!0,!l)||(c>0&&await function(e){return new Promise(t=>setTimeout(t,e))}(c),i.generation!==a))return;let t=on(en,o,s);for(let e of t){if(i.generation!==a)return;await u(e),await rn(),await rn()}i.generation===a&&(i.landingDone=!0)})()}var cn=new WeakMap;function Z(e){let t=cn.get(e);if(!t){let n=new _;n.setDecoderPath(`/draco/`);let r=new w;r.setTranscoderPath(`/basis/`),r.setWorkerLimit(Math.min(navigator.hardwareConcurrency||4,12)),r.detectSupport(e),t={dracoLoader:n,ktx2Loader:r,templateGeometry:null,detailMap:null,detailMapLoading:!1,detailListeners:[],nightLightsMap:null,nightLightsLoading:!1,nightLightsListeners:[],earthCloudMap:null,earthCloudLoading:!1,earthCloudListeners:[],earthLiveCloudMap:null,earthLiveCloudLoading:!1,earthLiveCloudListeners:[],earthSeasonsMap:null,earthSeasonsLoading:!1,earthSeasonsListeners:[]},cn.set(e,t)}return t}function ln(e){let t=cn.get(e);t&&(t.templateGeometry=null,t.detailMap=null,t.detailMapLoading=!1,t.detailListeners=[],t.nightLightsMap=null,t.nightLightsLoading=!1,t.nightLightsListeners=[],t.earthCloudMap=null,t.earthCloudLoading=!1,t.earthCloudListeners=[],t.earthLiveCloudMap=null,t.earthLiveCloudLoading=!1,t.earthLiveCloudListeners=[],t.earthSeasonsMap=null,t.earthSeasonsLoading=!1,t.earthSeasonsListeners=[],t.ktx2Loader.detectSupport(e)),function(e){let t=tn.get(e);t&&t.generation++,tn.delete(e)}(e)}var un=class i{rootTiles=[];baseUrl;scene;camera;sunDirection=new l(1,1,1).normalize();sunIntensity=2.2;ambientIntensity=.008;shading={roughness:.95,regolithFactor:.35,reliefStrength:1,normalSharpness:.88,microBumpStrength:.34,selfShadowStrength:.85,detailStrength:.75,surfaceMode:0};elapsedTime=0;virtualLanding={enabled:!0,maxZoom:11,displacementStrength:1};virtualBuildsThisFrame=0;maxVirtualBuildsPerFrame=24;uniformVersion=1;lastUniformSig=``;detailMap=null;nightLightsMap=null;hasPerTileNightLights=!1;nightLightsIntensity=1;earthCloudMap=null;earthLiveCloudMap=null;useLiveClouds=!1;cloudDriftCycles=0;cloudShadowStrength=.88;earthSeasonsMap=null;seasonMonth=6;seasonsEnabled=!0;eclipseOccluder=new r(0,0,0,0);eclipseSunDirLocal=new l(1,0,0);eclipseParams=new l(.00465,0,0);tilesetJsonLoaded=!1;scheduler;renderer;gltfLoader;dracoLoader;ktx2Loader;disposed=!1;faceMaxZoom=[6,6,6,6,6,6];faceSubtreeLevels=[5,5,5,5,5,5];maxScreenSpaceError=36;maxScreenSpaceErrorHysteresis=1.2;stats={loaded:0,visible:0,refined:0,memory:0,culledHorizon:0,culledFrustum:0,culledSSE:0};tileFormat=`standard`;demUvExact=!1;tileCacheQuery=``;templateGeometry=null;frustum=new e;guardFrustum=new e;projScreenMatrix=new d;guardProjMatrix=new d;guardViewProjMatrix=new d;invWorldMatrix=new d;localViewMatrix=new d;localCamPos=new l;tempVec3=new l;tempClosestPoint=new l;debug={showBoundingBoxes:!1,wireframe:!1,globalContentScale:1,colorByLevel:!1,showNormals:!1,showOccPoints:!1,consoleOutput:!1,enableHorizonCulling:!0,horizonCullSafetyFactor:1.05,disableHeightmap:!1,enablePanSharpening:!0,colorSmoothness:2,polarUvMode:0,cacheBust:!1};persistence={priorityLoadLevel:0,cancellationThreshold:0,unloadThreshold:2};ellipsoidRadii=new l(1738140,1735970,1738140);meanRadius=1737400;onLoaded;performance={maxActiveDownloads:20,maxCacheSize:900,unloadTimeFrames:600,guardFrustumRatio:1.25};patchScoreCache=new Map;constructor(e,t,r,i){this.scene=e,this.camera=t,this.baseUrl=r,this.renderer=i,this.scheduler=new rt(this.performance.maxActiveDownloads);let a=Z(i);this.gltfLoader=new j,this.dracoLoader=a.dracoLoader,this.ktx2Loader=a.ktx2Loader,this.gltfLoader.setDRACOLoader(this.dracoLoader),this.gltfLoader.setKTX2Loader(this.ktx2Loader),this.gltfLoader.register(e=>({name:`S2_heightmap_extension`,loadTexture:async t=>{let r=e.json,i=r.textures?.[t];if(!i)return null;let a=r.images?.[i.source];if(!a)return null;if(a.mimeType===`image/x-s2-heightmap`||a.mimeType===`image/x-s2-heightmap-deflate`){let e=new n(new Uint8Array([0,0,0,255]),1,1,A);return e.needsUpdate=!0,e}return null}})),this.loadDetailTexture(),this.loadTileset()}loadDetailTexture(){let e=Z(this.renderer);e.detailMap?this.detailMap=e.detailMap:(e.detailListeners.push(e=>{this.disposed||(this.detailMap=e)}),e.detailMapLoading||(e.detailMapLoading=!0,new F().load(`/assets/textures/regolith_detail.webp`,n=>{n.wrapS=M,n.wrapT=M,n.minFilter=t,n.magFilter=L,n.generateMipmaps=!0,n.anisotropy=8,n.colorSpace=``,n.needsUpdate=!0,e.detailMap=n,e.detailMapLoading=!1;let r=e.detailListeners.splice(0);for(let e of r)e(n)},void 0,t=>{e.detailMapLoading=!1,e.detailListeners.length=0,console.warn(`S2Tileset: Optional regolith detail texture unavailable`,t)})))}ensureNightLightsTexture(){if(this.nightLightsMap||this.disposed)return;let e=Z(this.renderer);if(e.nightLightsMap){this.nightLightsMap=e.nightLightsMap;return}let n=e=>{this.disposed||(this.nightLightsMap=e)};e.nightLightsListeners.includes(n)||e.nightLightsListeners.push(n),e.nightLightsLoading||(e.nightLightsLoading=!0,e.ktx2Loader.load(`/assets/textures/highres/earth_lights_8k.ktx2`,n=>{n.wrapS=M,n.wrapT=P,n.minFilter=t,n.magFilter=L,n.anisotropy=8,n.colorSpace=``,n.flipY=!1,n.needsUpdate=!0,e.nightLightsMap=n,e.nightLightsLoading=!1;let r=e.nightLightsListeners.splice(0);for(let e of r)e(n)},void 0,t=>{e.nightLightsLoading=!1,e.nightLightsListeners.length=0,console.warn(`S2Tileset: Optional 8K Earth night-lights KTX2 unavailable`,t)}))}ensureEarthCloudTexture(){if(this.earthCloudMap||this.disposed)return;let e=Z(this.renderer);if(e.earthCloudMap){this.earthCloudMap=e.earthCloudMap;return}let n=e=>{this.disposed||(this.earthCloudMap=e)};e.earthCloudListeners.includes(n)||e.earthCloudListeners.push(n),e.earthCloudLoading||(e.earthCloudLoading=!0,e.ktx2Loader.load(`/assets/textures/highres/earth_clouds_8k.ktx2`,n=>{n.wrapS=M,n.wrapT=P,n.minFilter=t,n.magFilter=L,n.anisotropy=8,n.colorSpace=``,n.flipY=!1,n.needsUpdate=!0,e.earthCloudMap=n,e.earthCloudLoading=!1;let r=e.earthCloudListeners.splice(0);for(let e of r)e(n)},void 0,t=>{e.earthCloudLoading=!1,e.earthCloudListeners.length=0,console.warn(`S2Tileset: Optional 8K Earth clouds KTX2 unavailable`,t)}))}ensureEarthLiveCloudTexture(){if(this.earthLiveCloudMap||this.disposed)return;let e=Z(this.renderer);if(e.earthLiveCloudMap){this.earthLiveCloudMap=e.earthLiveCloudMap;return}let n=e=>{this.disposed||(this.earthLiveCloudMap=e)};if(e.earthLiveCloudListeners.includes(n)||e.earthLiveCloudListeners.push(n),e.earthLiveCloudLoading)return;e.earthLiveCloudLoading=!0;let r=`https://tiles.whiterabbit.vision/live/earth_clouds_live.jpg?t=${Math.floor(Date.now()/18e5)}`,i=new F;i.setCrossOrigin(`anonymous`),i.load(r,n=>{n.wrapS=M,n.wrapT=P,n.minFilter=t,n.magFilter=L,n.generateMipmaps=!0,n.anisotropy=8,n.colorSpace=``,n.flipY=!0,n.needsUpdate=!0,e.earthLiveCloudMap=n,e.earthLiveCloudLoading=!1;let r=e.earthLiveCloudListeners.splice(0);for(let e of r)e(n)},void 0,t=>{e.earthLiveCloudLoading=!1,e.earthLiveCloudListeners.length=0,console.warn(`S2Tileset: Live mirrored Earth clouds unavailable, keeping NASA 8K clouds`,t)})}ensureEarthSeasonsTexture(){if(this.earthSeasonsMap||this.disposed)return;let e=Z(this.renderer);if(e.earthSeasonsMap){this.earthSeasonsMap=e.earthSeasonsMap;return}let t=e=>{this.disposed||(this.earthSeasonsMap=e)};e.earthSeasonsListeners.includes(t)||e.earthSeasonsListeners.push(t),e.earthSeasonsLoading||(e.earthSeasonsLoading=!0,e.ktx2Loader.load(`/assets/textures/highres/earth_seasons_12m.ktx2`,t=>{t.wrapS=P,t.wrapT=P,t.minFilter=L,t.magFilter=L,t.generateMipmaps=!1,t.colorSpace=T,t.flipY=!1,t.needsUpdate=!0,e.earthSeasonsMap=t,e.earthSeasonsLoading=!1;let n=e.earthSeasonsListeners.splice(0);for(let e of n)e(t)},void 0,t=>{e.earthSeasonsLoading=!1,e.earthSeasonsListeners.length=0,console.warn(`S2Tileset: Optional 12-month Earth seasons KTX2 unavailable`,t)}))}async loadTileset(){try{let e=await fetch(`${this.baseUrl}/tileset.json`),t=e.headers.get(`content-type`)||``;if(!e.ok||t.includes(`text/html`))return;let n=await e.json();if(this.disposed)return;this.tilesetJsonLoaded=!0,n.asset?.extras?.hasPerTileNightLights&&(this.hasPerTileNightLights=!0);let r=n.asset?.extras?.ellipsoidRadii;if(Array.isArray(r)&&r.length===3){let[e,t,n]=r.map(Number);e>1e3&&t>1e3&&n>1e3&&(this.ellipsoidRadii.set(e,n,t),this.meanRadius=(e+t+n)/3)}this.demUvExact=n.asset?.extras?.demUvLayout===`exact_259`;let a=n.asset?.extras?.buildStamp;if(this.tileCacheQuery=a?`?v=${a}`:this.demUvExact?`?v=exact259`:``,n.asset?.extras?.tileFormat===`proprietary_heightmap`){this.tileFormat=`proprietary_heightmap`;let e=Z(this.renderer);e.templateGeometry||=i.createTemplateGeometryWithSkirts(128),this.templateGeometry=e.templateGeometry}let o=n.root.children;if(!o||o.length===0){console.error(`Invalid tileset.json: No children found`);return}for(let e of o){let t=e.content.uri.match(/content\/(\d)\//);if(!t)continue;let n=parseInt(t[1]),r=e.implicitTiling;r&&(typeof r.availableLevels==`number`&&r.availableLevels>=1&&(this.faceMaxZoom[n]=r.availableLevels-1),typeof r.subtreeLevels==`number`&&r.subtreeLevels>=1&&(this.faceSubtreeLevels[n]=r.subtreeLevels));let i=e.geometricError,a=-1e4,o=1e4;e.boundingVolume?.region?.length>=6&&(a=e.boundingVolume.region[4],o=e.boundingVolume.region[5]);let s=null;if(e.extras?.occPoint){let[t,n,r]=e.extras.occPoint;s=new l(t,r,-n)}else console.warn(`[Debug Roots] Face ${n} MISSING occPoint in extras!`);let c=new tt(this,null,n,0,0,0,i,a,o,s);c.isSubtreeRoot=!0,this.rootTiles.push(c)}this.rootTiles.sort((e,t)=>e.face-t.face);for(let e of this.rootTiles)e.loadSubtree();this.onLoaded?.(this)}catch(e){console.warn(`S2Tileset unavailable at ${this.baseUrl}:`,e)}}static createTemplateGeometryWithSkirts(e){let t=new h(1,1,e,e),n=e+1,r=n*n,i=r+4*n,a=t.attributes.position.array,o=t.attributes.uv.array,s=t.index.array,c=new Float32Array(i*3),l=new Float32Array(i*2),u=new Float32Array(i);c.set(a,0),l.set(o,0);let d=[],f=r,p=(e,t)=>{let n=f;for(let t=0;t<e.length;t++){let n=e[t];c[f*3]=a[n*3],c[f*3+1]=a[n*3+1],c[f*3+2]=a[n*3+2],l[f*2]=o[n*2],l[f*2+1]=o[n*2+1],u[f]=1,f++}for(let r=0;r<e.length-1;r++){let i=e[r],a=e[r+1],o=n+r,s=n+r+1;t?d.push(i,o,a,a,o,s):d.push(i,a,o,a,s,o)}},m=[],g=[],_=[],v=[];for(let t=0;t<n;t++)m.push(t),g.push(e*n+t),_.push(t*n),v.push(t*n+e);p(m,!1),p(g,!0),p(_,!0),p(v,!1);let y=new Uint32Array(s.length+d.length);y.set(s,0),y.set(d,s.length);let b=new x;return b.setAttribute(`position`,new E(c,3)),b.setAttribute(`uv`,new E(l,2)),b.setAttribute(`aSkirt`,new E(u,1)),b.setIndex(new E(y,1)),t.dispose(),b}handleContextRestore(){console.warn(`S2Tileset: WebGL Context Restored. Clearing state...`),this.scheduler.clear(),this.rootTiles=[],this.lruCache.clear(),this.detailMap=null,this.nightLightsMap=null,this.earthCloudMap=null,this.earthLiveCloudMap=null,this.earthSeasonsMap=null,this.templateGeometry=null,ln(this.renderer),this.stats.loaded=0,this.stats.visible=0,this.stats.memory=0,this.loadDetailTexture(),this.loadTileset()}frameCount=0;lruCache=new Set;update(){this.frameCount++,this.virtualBuildsThisFrame=0,this.patchScoreCache.clear(),this.stats.visible=0,this.stats.refined=0,this.stats.culledHorizon=0,this.stats.culledFrustum=0,this.stats.culledSSE=0,this.elapsedTime=performance.now()*.001,this.shading.surfaceMode===1&&(this.earthCloudMap||this.ensureEarthCloudTexture(),this.useLiveClouds&&!this.earthLiveCloudMap&&this.ensureEarthLiveCloudTexture(),this.earthSeasonsMap||this.ensureEarthSeasonsTexture(),this.tilesetJsonLoaded&&!this.hasPerTileNightLights&&!this.nightLightsMap&&this.ensureNightLightsTexture()),this.scene.updateWorldMatrix(!0,!1),this.camera.updateWorldMatrix(!0,!1),this.invWorldMatrix.copy(this.scene.matrixWorld).invert(),this.eclipseSunDirLocal.copy(this.sunDirection).transformDirection(this.invWorldMatrix).normalize();let e=`${this.sunDirection.x.toFixed(5)},${this.sunDirection.y.toFixed(5)},${this.sunDirection.z.toFixed(5)}|${this.sunIntensity}|${this.ambientIntensity}|${this.debug.disableHeightmap}|${this.debug.colorSmoothness}|${this.debug.enablePanSharpening}|${this.debug.polarUvMode}|${this.debug.showNormals}|${this.debug.showOccPoints}|${this.debug.colorByLevel}|${this.shading.roughness}|${this.shading.regolithFactor}|${this.shading.reliefStrength}|${this.shading.normalSharpness}|${this.shading.microBumpStrength}|${this.shading.selfShadowStrength}|${this.shading.detailStrength}|${this.shading.surfaceMode}|${+!!this.detailMap}|${+!!this.nightLightsMap}|${+!!this.hasPerTileNightLights}|${this.nightLightsIntensity}|${+!!this.earthCloudMap}|${this.useLiveClouds&&this.earthLiveCloudMap?1:0}|${this.cloudShadowStrength.toFixed(3)}|${+!!this.earthSeasonsMap}|${this.seasonsEnabled?this.seasonMonth.toFixed(3):`6.000`}|${this.eclipseSunDirLocal.x.toFixed(4)},${this.eclipseSunDirLocal.y.toFixed(4)},${this.eclipseSunDirLocal.z.toFixed(4)}|${this.eclipseOccluder.w>0?`${this.eclipseOccluder.x.toFixed(0)},${this.eclipseOccluder.y.toFixed(0)},${this.eclipseOccluder.z.toFixed(0)},${this.eclipseOccluder.w.toFixed(0)}|${this.eclipseParams.x.toFixed(5)},${this.eclipseParams.y.toFixed(2)},${this.eclipseParams.z.toFixed(2)}`:`0`}|${this.virtualLanding.enabled?this.virtualLanding.displacementStrength:0}`;e!==this.lastUniformSig&&(this.lastUniformSig=e,this.uniformVersion++),this.localCamPos.setFromMatrixPosition(this.camera.matrixWorld).applyMatrix4(this.invWorldMatrix),this.localViewMatrix.multiplyMatrices(this.camera.matrixWorldInverse,this.scene.matrixWorld),this.projScreenMatrix.multiplyMatrices(this.camera.projectionMatrix,this.localViewMatrix),this.frustum.setFromProjectionMatrix(this.projScreenMatrix);let t=this.performance.guardFrustumRatio;this.guardProjMatrix.copy(this.camera.projectionMatrix),t!==1&&(this.guardProjMatrix.elements[0]/=t,this.guardProjMatrix.elements[5]/=t),this.guardViewProjMatrix.multiplyMatrices(this.guardProjMatrix,this.localViewMatrix),this.guardFrustum.setFromProjectionMatrix(this.guardViewProjMatrix),this.scheduler.beginBatch();for(let e of this.rootTiles)this.traverse(e,0,!0,-1);this.scheduler.flush(),this.frameCount%120,this.frameCount%30==0&&this.cleanup()}cleanup(){let e=[],t=this.frameCount-this.performance.unloadTimeFrames,n=e=>{for(let t of e.children)if(t.isVirtual&&(t.state===H.LOADED||n(t)))return!0;return!1};for(let r of this.lruCache)r.zoom<=this.persistence.unloadThreshold||r.sceneObject&&r.sceneObject.visible||(r.isVirtual||!n(r))&&r.lastVisitedFrame<t&&e.push(r);let r=this.stats.loaded-e.length-this.performance.maxCacheSize;if(r>0){let t=new Set(e);for(let i of this.lruCache){if(r<=0)break;t.has(i)||i.zoom<=this.persistence.unloadThreshold||i.sceneObject&&i.sceneObject.visible||!i.isVirtual&&n(i)||i.lastVisitedFrame>=this.frameCount||(e.push(i),t.add(i),r--)}}for(let t of e)this.scheduler.cancel(t),t.state===H.LOADED&&this.stats.loaded--,t.dispose(),this.lruCache.delete(t)}hasInitialCoverage(){if(this.rootTiles.length<6)return!1;let e=!1;for(let t of this.rootTiles)if(!this.isHorizonOccluded(t)&&this.isInFrustum(t,this.frustum)&&(e=!0,!this.isBranchReady(t)))return!1;return e}setAllTilesVisible(e){for(let t of this.rootTiles)this.setTileVisible(t,e,!0)}pauseAndTrimFineTiles(){this.scheduler.beginBatch(),this.scheduler.flush();for(let e of this.rootTiles)this.setTileVisible(e,!1,!0);let e=[];for(let t of this.lruCache)t.zoom>this.persistence.unloadThreshold&&e.push(t);for(let t of e)this.scheduler.cancel(t),t.state===H.LOADED&&this.stats.loaded--,t.dispose(),this.lruCache.delete(t)}sampleSurfaceHeightMeters(e,t=0,n,r){if(this.rootTiles.length<6)return null;let{face:i,u:a,v:o}=ot(e),s=this.rootTiles.find(e=>e.face===i);if(!s)return null;let c=this.faceMaxZoom[i]??6,l=!s.isVirtual&&s.heightData?s:null;for(;s&&s.children.length>0;){let e=s.zoom+1;if(e>c)break;let t=2**e,n=Math.min(t-1,Math.floor(a*t)),r=Math.min(t-1,Math.floor(o*t)),i=s.children.find(e=>!e.isVirtual&&e.x===n&&e.y===r);if(!i)break;s=i,i.heightData&&(l=i)}if(!l)return null;let u=2**l.zoom,d=Math.max(0,Math.min(1,a*u-l.x)),f=Math.max(0,Math.min(1,o*u-l.y)),p=l.sampleBaseHeightMeters(d,f);if(p===null)return null;let m=n!==void 0&&r!==void 0?Math.max(0,n-(r+p)):Math.max(0,t-p),h=this.virtualLanding.enabled?this.virtualLanding.displacementStrength:0;return p+at(l.zoom,l.x,l.y,d,f,m,h,l.zoom,this.meanRadius/1737400)}dispose(){this.disposed=!0,this.scheduler.clear();for(let e of this.rootTiles)this.disposeRecursive(e);this.rootTiles=[],this.lruCache.clear(),this.detailMap=null,this.nightLightsMap=null,this.earthCloudMap=null,this.earthLiveCloudMap=null,this.earthSeasonsMap=null,this.templateGeometry=null,this.stats.loaded=0,this.stats.visible=0}disposeRecursive(e){for(let t of e.children)this.disposeRecursive(t);e.dispose()}computeCenterBoost(e){this.tempVec3.copy(e.obb.center).applyMatrix4(this.projScreenMatrix);let t=Math.hypot(this.tempVec3.x,this.tempVec3.y);return 1+.5*Math.max(0,1-Math.min(1,t))}computeGuardPriority(e,t=.49){this.tempVec3.copy(e.obb.center).applyMatrix4(this.projScreenMatrix);let n=Math.hypot(this.tempVec3.x,this.tempVec3.y),r=1/(1+Math.max(0,n-.8));return Math.max(.05,Math.min(t,t*r))}preUploadTextures(...e){for(let t of e)t&&this.renderer.initTexture(t)}computePatchPriorityBonus(e){if(e.zoom<5)return 0;let t=e.zoom>=6?5:4,n=e.parent;for(;n&&n.zoom>t;)n=n.parent;if(!n)return 0;let r=this.patchScoreCache.get(n);if(r!==void 0)return r;let i=0,a=0,o=e=>{if(!this.isHorizonOccluded(e)&&this.isInFrustum(e,this.frustum)){if(e.children.length===0)i++,e.state===H.LOADED&&e.sceneObject&&a++;else for(let t of e.children)o(t)}};o(n);let s=i>0?a/i:0,c=Math.round(this.computeCenterBoost(n)*20)*1e4+Math.round(s*4e5);return this.patchScoreCache.set(n,c),c}isBranchReady(e){if(this.isHorizonOccluded(e)||!this.isInFrustum(e,this.frustum)||!e.checkContentAvailability())return!0;let t=this.computeScreenSpaceError(e),n=e.isCurrentlyRefined?this.maxScreenSpaceError/this.maxScreenSpaceErrorHysteresis:this.maxScreenSpaceError,r=this.faceMaxZoom[e.face]??6;return t>n&&!(e.zoom>=r&&!this.virtualLanding.enabled)&&e.children.length>0&&e.children.every(e=>this.isBranchReady(e))?!0:e.state===H.LOADED&&!!e.sceneObject||e.state===H.FAILED}traverse(e,t=0,n=!0,r=-1){let i=e.isCurrentlyRefined;if(e.isCurrentlyRefined=!1,e.lastVisitedFrame=this.frameCount,this.lruCache.delete(e),this.lruCache.add(e),e.isSubtreeRoot&&!e.subtreeParser&&e.loadSubtree(),t>100)return console.warn(`S2Tileset: Max recursion depth reached`),!0;if(this.isHorizonOccluded(e))return this.setTileVisible(e,!1,!0),this.stats.culledHorizon++,e.zoom>this.persistence.cancellationThreshold&&this.scheduler.cancel(e),!0;let a=this.isInFrustum(e,this.frustum);if(!(a||this.isInFrustum(e,this.guardFrustum)))return this.setTileVisible(e,!1,!0),this.stats.culledFrustum++,e.zoom>this.persistence.cancellationThreshold&&this.scheduler.cancel(e),!0;let o=this.computeScreenSpaceError(e),s=i?this.maxScreenSpaceError/this.maxScreenSpaceErrorHysteresis:this.maxScreenSpaceError,c=this.faceMaxZoom[e.face]??6,l=o>s&&!(e.zoom>=c&&!this.virtualLanding.enabled),u=e.state===H.LOADED&&!!e.sceneObject,d=u?Math.max(r,e.zoom):r;if(l){let i=this.isSubtreeReady(e);e.children.length===0&&i&&this.createChildren(e);let s=i&&e.children.length===0;if(e.isVirtual)!u&&a&&this.virtualBuildsThisFrame<this.maxVirtualBuildsPerFrame&&e.buildVirtualSceneObject()&&this.virtualBuildsThisFrame++;else if((e.state===H.UNLOADED||e.state===H.LOADING)&&e.checkContentAvailability()){if(e.zoom===0){let t=a?1e7+o*this.computeCenterBoost(e):this.computeGuardPriority(e,.99);this.scheduler.schedule(e,t)}else if(s){if(a||r>=4){let t=a?1e6+this.computePatchPriorityBonus(e)+o*this.computeCenterBoost(e):this.computeGuardPriority(e,.49);this.scheduler.schedule(e,t)}}else if(e.zoom===2&&r<2){let t=a?5e6+o*this.computeCenterBoost(e):this.computeGuardPriority(e,.98);this.scheduler.schedule(e,t)}else if(e.zoom===4&&r<4){let t=a?3e6+o*this.computeCenterBoost(e):this.computeGuardPriority(e,.96);this.scheduler.schedule(e,t)}else if(e.zoom===5&&r<5){let t=a?22e5+o*this.computeCenterBoost(e):this.computeGuardPriority(e,.92);this.scheduler.schedule(e,t)}else if(e.zoom===6&&r<6){let t=a?18e5+o*this.computeCenterBoost(e):this.computeGuardPriority(e,.75);this.scheduler.schedule(e,t)}else e.zoom===8&&r<8&&a?this.scheduler.schedule(e,15e5+o*this.computeCenterBoost(e)):e.zoom===10&&r<10&&a?this.scheduler.schedule(e,13e5+o*this.computeCenterBoost(e)):!i&&r<0&&a&&this.scheduler.schedule(e,2e6+o*this.computeCenterBoost(e))}if(e.children.length>0){let r=!0;if(n){for(let t of e.children)if(!this.isBranchReady(t)){r=!1;break}}let i=n&&r,o=!0;for(let n of e.children){let e=this.traverse(n,t+1,i,d);i&&!e&&(o=!1)}if(i&&o)return this.setTileVisible(e,!1,!1),e.isCurrentlyRefined=!0,u&&this.stats.refined++,!0;u&&this.renderTile(e,n,0);for(let t of e.children)this.setTileVisible(t,!1,!0);return u||!a||e.state===H.FAILED}return u&&this.renderTile(e,n,0),u||!a||e.state===H.FAILED}if(u){let t=this.renderTile(e,n,o);for(let t of e.children)this.setTileVisible(t,!1,!0),(!this.isInFrustum(t,this.guardFrustum)||this.isHorizonOccluded(t))&&this.scheduler.cancel(t);return t||this.stats.culledSSE++,!0}{if(e.isVirtual)return a&&this.virtualBuildsThisFrame<this.maxVirtualBuildsPerFrame&&e.buildVirtualSceneObject()?(this.virtualBuildsThisFrame++,this.renderTile(e,n,o)||this.stats.culledSSE++,!0):!a;let t=a||e.zoom<=5||r>=4,i=a?(e.zoom===0?1e7:1e6)+this.computePatchPriorityBonus(e)+o*this.computeCenterBoost(e):this.computeGuardPriority(e,e.zoom<=5?.92:.49);return t&&(e.state===H.UNLOADED||e.state===H.LOADING)&&e.checkContentAvailability()&&this.scheduler.schedule(e,i),!a||e.state===H.FAILED}}isSubtreeReady(e){if(e.isVirtual)return this.virtualLanding.enabled&&this.tileFormat===`proprietary_heightmap`;let t=this.faceMaxZoom[e.face]??6;if(e.zoom>=t)return this.virtualLanding.enabled&&this.tileFormat===`proprietary_heightmap`;let n=e;for(;n;){if(n.isSubtreeRoot)return!!n.subtreeParser;n=n.parent}return!0}createVirtualChild(e,t,n,r,i,a){let o=new tt(this,e,e.face,n,r,i,a,t.minHeight-20,t.maxHeight+20,null);return o.isVirtual=!0,o.virtualSourceTile=t,o}createChildren(e){let t=e.zoom+1,n=e.x*2,r=e.y*2,i=e.geometricError/2,a=this.faceMaxZoom[e.face]??6,o=this.virtualLanding.enabled&&this.tileFormat===`proprietary_heightmap`;if(e.isVirtual||e.zoom>=a){if(!o)return;let a=e.isVirtual?e.virtualSourceTile:e;if(!a||a.state!==H.LOADED||!a.sceneObject)return;let s=Math.max(this.virtualLanding.maxZoom,a.zoom+4);if(e.zoom>=s)return;for(let o=0;o<4;o++){let s=n+o%2,c=r+Math.floor(o/2);e.children.push(this.createVirtualChild(e,a,t,s,c,i))}return}let s=t%(this.faceSubtreeLevels[e.face]??5)===0,c=[!1,!1,!1,!1],l=0;for(let i=0;i<4;i++){let a=n+i%2,o=r+Math.floor(i/2),u=s?e.checkNewSubtreeAvailability(a,o,t):e.checkChildAvailability(a,o,t);c[i]=u,u&&l++}if(l===0){if(!o||e.state!==H.LOADED||!e.sceneObject)return;let a=Math.max(this.virtualLanding.maxZoom,e.zoom+4);if(e.zoom>=a)return;for(let a=0;a<4;a++){let o=n+a%2,s=r+Math.floor(a/2);e.children.push(this.createVirtualChild(e,e,t,o,s,i))}}else if(!(l<4&&(!o||e.state!==H.LOADED||!e.sceneObject)))for(let a=0;a<4;a++){let o=n+a%2,l=r+Math.floor(a/2);if(c[a]){let n=s?null:e.getChildMetadata(o,l,t),r=-1e4,a=1e4,c=null;n&&(n.minHeight!==void 0&&(r=n.minHeight),n.maxHeight!==void 0&&(a=n.maxHeight),n.occPoint&&(c=n.occPoint));let u=new tt(this,e,e.face,t,o,l,i,r,a,c);s&&(u.isSubtreeRoot=!0),e.children.push(u)}else e.children.push(this.createVirtualChild(e,e,t,o,l,i))}}renderTile(e,t=!0,n=0){if(!e.checkContentAvailability())return!1;if(e.state===H.UNLOADED)return this.scheduler.schedule(e,n),!1;if(e.state===H.LOADED&&(this.setTileVisible(e,t,!t),e.sceneObject&&(e.sceneObject.renderOrder=e.zoom),t)){if(this.stats.visible++,this.stats.visible>5e3)throw Error(`S2Tileset Loop runaway: >5000 visible tiles`);return e.update(),!0}return!1}setTileVisible(e,t,n=!1){if(!t&&n)for(let t of e.children)this.setTileVisible(t,!1,!0);if(e.sceneObject&&(e.sceneObject.visible=t,e.sceneObject.traverse(e=>{if(e.isMesh&&e.material){let t=e.material,n=this.debug.wireframe;Array.isArray(t)?t.forEach(e=>{e.wireframe=n}):t.wireframe=n}}),t&&!e.sceneObject.parent?this.scene.add(e.sceneObject):!t&&e.sceneObject.parent&&this.scene.remove(e.sceneObject)),this.debug.showBoundingBoxes&&t){if(!e.userData.debugFrame){let t=new nt(e);this.scene.add(t),e.userData.debugFrame=t}}else e.userData.debugFrame&&(this.scene.remove(e.userData.debugFrame),e.userData.debugFrame.dispose?.(),e.userData.debugFrame=void 0)}findTile(e,t,n,r){let i=a=>{for(let o of a){if(o.face===e&&o.zoom===t&&o.x===n&&o.y===r)return o;let a=i(o.children);if(a)return a}return null},a=i(this.rootTiles);if(a)return{tile:a};let o=this.rootTiles.find(t=>t.face===e);if(!o)return{tile:null,reason:`Face root not loaded`};for(let e=o.zoom;e<t;e++){if(this.isHorizonOccluded(o))return{tile:null,closest:o,reason:`Clipped at L${e} (Horizon)`};if(!this.isInFrustum(o,this.frustum))return{tile:null,closest:o,reason:`Clipped at L${e} (Frustum)`};if(!(this.computeScreenSpaceError(o)>(o.isCurrentlyRefined?this.maxScreenSpaceError/this.maxScreenSpaceErrorHysteresis:this.maxScreenSpaceError)))return{tile:null,closest:o,reason:`Stopped at L${e} (SSE Met)`};let i=t-e-1,a=n>>i&1,s=r>>i&1,c=o.children.find(e=>{let t=e.x%2,n=e.y%2;return t===a&&n===s});if(!c)return{tile:null,closest:o,reason:`Not created at L${e+1} (Refinement Pending)`};o=c}return{tile:null,closest:o,reason:`Traversed but not found`}}getTileStatus(e){let t=this.meanRadius,n=this.localCamPos.lengthSq(),r=Math.sqrt(n),i=e.occPoint?e.occPoint.length():0,a=Math.acos(t/Math.max(t,r)),o=e.occPoint?Math.acos(Math.min(1,t/Math.max(.1,i))):0,s=a+o,c=e.occPoint?this.localCamPos.dot(e.occPoint):0,l=r*i>0?c/(r*i):0,u=Math.acos(Math.min(1,Math.max(-1,l))),d=this.isInFrustum(e,this.frustum),f=this.isHorizonOccluded(e),p=this.computeScreenSpaceError(e),m=p<=(e.isCurrentlyRefined?this.maxScreenSpaceError/this.maxScreenSpaceErrorHysteresis:this.maxScreenSpaceError),h=`Visible / Active`;return f?h=`HORIZON`:d?m?h=`SSE MET (STOP)`:e.state===H.LOADING?h=`LOADING...`:e.state===H.FAILED?h=`FAILED (CHECK 404/NETWORK)`:e.state===H.UNLOADED&&(h=`UNLOADED (WAITING)`):h=`FRUSTUM`,{id:`${e.face}/${e.zoom}/${e.x}/${e.y}`,frustumCulled:!d,horizonCulled:f,sse:p.toFixed(2),sseThreshold:this.maxScreenSpaceError,sseMet:m,reason:h,distCam:r.toFixed(0),distOcc:i.toFixed(0),angleCamDeg:(a*180/Math.PI).toFixed(2),angleOccDeg:(o*180/Math.PI).toFixed(2),limitAngleDeg:(s*180/Math.PI).toFixed(2),thetaDeg:(u*180/Math.PI).toFixed(2),isLoaded:e.state===H.LOADED,hasMesh:!!e.sceneObject,numChildren:e.children.length,sceneVisible:e.sceneObject?e.sceneObject.visible:!1,isRefined:e.children.some(e=>e.sceneObject!==null||e.children.length>0)}}isHorizonOccluded(e){if(!this.debug.enableHorizonCulling||!e.occPoint||!e.useHorizonCulling)return!1;let t=Math.max(this.ellipsoidRadii.x,100),n=Math.max(this.ellipsoidRadii.y,100),r=Math.max(this.ellipsoidRadii.z,100),i=Math.min(t,n,r),a=Math.min(.08,12e3/i),o=1/(t*(1-a)),s=1/(n*(1-a)),c=1/(r*(1-a)),l=this.localCamPos.x*o,u=this.localCamPos.y*s,d=this.localCamPos.z*c,f=l*l+u*u+d*d;if(f<=1)return!1;let p=e.occPoint.x*o,m=e.occPoint.y*s,h=e.occPoint.z*c,g=p*p+m*m+h*h;if(g<=1e-12)return!1;let _=Math.sqrt(f),v=Math.sqrt(g);if(Number.isNaN(_)||Number.isNaN(v))return!1;let y=Math.acos(1/_),b=Math.acos(Math.min(1,1/v)),x=1/(i*(1-a)),S=e.obb.halfSize.length()*x,C=this.debug.horizonCullSafetyFactor,w=Math.asin(Math.min(1,S/v))*C,T=y+b+w;return Number.isNaN(T)||T>=Math.PI?!1:(l*p+u*m+d*h)/(_*v)<Math.cos(T)}isInFrustum(e,t){let n=t.planes,r=e.obb.center,i=e.obb.halfSize,a=e.obb.rotation.elements,o=a[0],s=a[1],c=a[2],l=a[3],u=a[4],d=a[5],f=a[6],p=a[7],m=a[8];for(let e=0;e<6;e++){let t=n[e],a=t.normal,h=Math.abs((a.x*o+a.y*s+a.z*c)*i.x)+Math.abs((a.x*l+a.y*u+a.z*d)*i.y)+Math.abs((a.x*f+a.y*p+a.z*m)*i.z);if(t.distanceToPoint(r)+h<0)return!1}return!0}computeScreenSpaceError(e){e.obb.clampPoint(this.localCamPos,this.tempClosestPoint);let t=this.tempClosestPoint.distanceTo(this.localCamPos);if(t<=0)return 999999;if(!(this.camera instanceof m))return 0;let n=this.renderer.domElement.clientHeight||window.innerHeight;return e.geometricError*n/(2*t*Math.tan(f.degToRad(this.camera.fov)/2))}async fetchTileBuffer(e,t){if(t?.aborted)throw Error(`Aborted`);let n=this.debug.cacheBust?`${e}${e.includes(`?`)?`&`:`?`}t=${Date.now()}`:e,r=await fetch(n,{signal:t});if(!r.ok)throw Error(`HTTP ${r.status} loading ${n}`);let i=await r.arrayBuffer();if(t?.aborted)throw Error(`Aborted`);return i}parseGltfBuffer(e,t){return new Promise((n,r)=>{let i=()=>r(Error(`Aborted`));if(t?.aborted)return i();t?.addEventListener(`abort`,i,{once:!0}),this.gltfLoader.parse(e,``,e=>{t?.removeEventListener(`abort`,i),n(e)},e=>{t?.removeEventListener(`abort`,i),r(e)})})}transcodeKtx2(e,t){return new Promise((n,r)=>{let i=()=>r(Error(`Aborted`));if(t?.aborted)return i();t?.addEventListener(`abort`,i,{once:!0}),this.ktx2Loader.parse(e,e=>{t?.removeEventListener(`abort`,i),t?.aborted?(e.dispose(),r(Error(`Aborted`))):n(e)},e=>{t?.removeEventListener(`abort`,i),r(e)})})}async loadTileContent(e,t){let n=await this.fetchTileBuffer(e,t);return this.parseGltfBuffer(n,t)}onTileLoaded(e){this.stats.loaded++,this.debug.consoleOutput&&console.log(`Loaded tile`,e.id)}checkSeams(){console.log(`--- Seam Check Started (Brute Force Closest Edge) ---`);let e=Array.from(this.lruCache).filter(e=>e.state===H.LOADED&&e.sceneObject);console.log(`Checking ${e.length} loaded tiles...`);let t={};e.forEach(e=>{t[`${e.face}_${e.zoom}_${e.x}_${e.y}`]=e});let n=0,r=0,i=e=>e>=.5?1/3*(4*e*e-1):1/3*(1-4*(1-e)*(1-e)),a=(e,t,n)=>{let r=i(t),a=i(n),o;o=e===0?new l(1,r,a):e===1?new l(-r,1,a):e===2?new l(-r,-a,1):e===3?new l(-1,-a,-r):e===4?new l(a,-1,-r):new l(a,r,-1);let s=o.length();return new l(o.x/s,o.z/s,-o.y/s)},o=(e,t)=>{let n=e.sceneObject;if(!n?.material)return{pos:[],minR:0,maxR:0,avgR:0};let r=n.material.uniforms;if(!r?.uHeightMap?.value||!r?.uTileParams?.value)return{pos:[],minR:0,maxR:0,avgR:0};let i=r.uHeightMap.value,o=r.uTileParams.value,s=r.uMinHeight?.value??0,c=r.uMaxHeight?.value??1e4,u=r.uRadii?.value??this.ellipsoidRadii,d=Math.floor(o.x),f=o.y,p=o.z,m=o.w,h=1/2**f,g=c-s,_=i.image?.data,v=i.image?.width??259;if(!_)return{pos:[],minR:0,maxR:0,avgR:0};let y=[],b=1/0,x=-1/0,S=0;for(let e=0;e<=32;e++){let n=e/32,r=0,i=0;t===`left`?(r=0,i=n):t===`right`?(r=1,i=n):t===`top`?(r=n,i=0):(r=n,i=1);let o=p*h+r*h,c=m*h+i*h,f=(r*256+1.5)/259,C=((1-i)*256+1.5)/259,w=Math.floor(f*v),T=s+(_[Math.floor(C*v)*v+w]??.5)*g,E=a(d,o,c),D=new l(E.x*(u.x+T),E.y*(u.y+T),E.z*(u.z+T));y.push(D);let O=D.length();O<b&&(b=O),O>x&&(x=O),S+=O}return{pos:y,minR:b,maxR:x,avgR:y.length>0?S/y.length:0}},s=e=>{let t=e.sceneObject;return t?.material?!!t.material.uniforms?.uHeightMap?.value:!1},c=(e,t,i)=>{e.sceneObject.updateMatrixWorld(!0),t.sceneObject.updateMatrixWorld(!0);let a=(e,t,n,r)=>{let i={},a=1/0,o=-1/0,s=0;e.sceneObject.traverse(e=>{if(e.isMesh){let a=e,o=a.geometry.attributes.position,s=a.geometry.attributes.uv;if(!s)return;for(let e=0;e<o.count;e++){let c=s.getX(e),u=s.getY(e),d=.001,f=0,p=``,m=!1;if(r===`eq`?(m=Math.abs(c-t)<d,f=Math.abs(c-t),p=Math.round(u*1e3).toString()):(m=Math.abs(u-n)<d,f=Math.abs(u-n),p=Math.round(c*1e3).toString()),m){let t=new l().fromBufferAttribute(o,e).clone().applyMatrix4(a.matrixWorld),n=t.length(),r=i[p];(!r||f<r.edgeDist-1e-4||Math.abs(f-r.edgeDist)<1e-4&&n>r.r)&&(i[p]={pos:t.clone(),r:n,edgeDist:f})}}}});let c=Object.values(i);return c.forEach(e=>{e.r<a&&(a=e.r),e.r>o&&(o=e.r),s+=e.r}),{pos:c.map(e=>e.pos),minR:a,maxR:o,avgR:c.length>0?s/c.length:0}},c={pos:[],avgR:0,minR:0,maxR:0},u={pos:[],avgR:0,minR:0,maxR:0},d=s(e),f=s(t);i===`H`?(c=d?o(e,`right`):a(e,1,-1,`eq`),u=f?o(t,`left`):a(t,0,-1,`eq`)):(c=d?o(e,`bottom`):a(e,-1,0,`ignore`),u=f?o(t,`top`):a(t,-1,1,`ignore`));let p=c.pos,m=u.pos;if(p.length===0||m.length===0)return;r++;let h=0,g=0,_=0,v=0;for(let e of p){let t=1/0,n=null;for(let r of m){let i=e.x-r.x,a=e.y-r.y,o=e.z-r.z,s=i*i+a*a+o*o;s<t&&(t=s,n=r)}if(n){let r=Math.sqrt(t);r>h&&(h=r),g+=r;let i=e.length(),a=n.length(),o=Math.abs(i-a);_+=o;let s=Math.sqrt(Math.max(0,r*r-o*o));v+=s}}let y=p.length,b=g/y,x=_/y,S=v/y,C=(c.avgR+u.avgR)/2;console.log(`Seam ${e.id} <-> ${t.id} (${i}): Max=${h.toFixed(2)}, Avg=${b.toFixed(2)} [H=${x.toFixed(2)}, Lat=${S.toFixed(2)}] (n=${y}, Rad=${C.toFixed(0)})`),console.log(`  R1: [${c.minR.toFixed(0)} - ${c.maxR.toFixed(0)}], R2: [${u.minR.toFixed(0)} - ${u.maxR.toFixed(0)}]`),h>n&&(n=h),r++};for(let n of e){let e=`${n.face}_${n.zoom}_${n.x+1}_${n.y}`;t[e]&&c(n,t[e],`H`);let r=`${n.face}_${n.zoom}_${n.x}_${n.y+1}`;t[r]&&c(n,t[r],`V`)}console.log(`--- Seam Check Complete ---`),console.log(`Checked ${r} seams. Max Global Gap: ${n.toFixed(5)} m`)}logHeightmapStats(){console.log(`--- Heightmap Pixel Analysis ---`);let e=Array.from(this.lruCache).filter(e=>e.state===H.LOADED&&e.sceneObject).filter(e=>e.face===5&&e.zoom===3).slice(0,2);if(e.length===0){console.log(`No F5/L3 tiles found to analyze.`);return}let t=document.createElement(`canvas`),n=t.getContext(`2d`);n&&(e.forEach(e=>{let r=e.sceneObject.material.uniforms.uHeightMap.value;if(!r||!r.image){console.log(`Tile ${e.id}: No image data.`);return}console.log(`
+Tile ${e.id}:`),console.log(`  MinH: ${e.minHeight.toFixed(2)}, MaxH: ${e.maxHeight.toFixed(2)}, Range: ${(e.maxHeight-e.minHeight).toFixed(2)}`);let i=r.image;t.width=i.width,t.height=i.height,n.drawImage(i,0,0);let a=i.width,o=i.height,s=n.getImageData(Math.floor(a/2),Math.floor(o/2),1,1).data,c=n.getImageData(0,0,1,1).data,l=n.getImageData(a-1,0,1,1).data,u=n.getImageData(0,o-1,1,1).data,d=n.getImageData(a-1,o-1,1,1).data;console.log(`  Texture: ${a}x${o}, Format: ${r.format}, Type: ${r.type}`),console.log(`  Sample [Center]: R=${s[0]}, G=${s[1]}, B=${s[2]}, A=${s[3]}`),console.log(`  Sample [0,0]:    R=${c[0]}`),console.log(`  Sample [${a-1},0]:  R=${l[0]}`),console.log(`  Sample [0,${o-1}]:  R=${u[0]}`),console.log(`  Sample [${a-1},${o-1}]: R=${d[0]}`)}),console.log(`--------------------------------`))}},dn={moon:{defaultMeanRadiusMeters:1737400,roughness:.95,regolithFactor:.35,reliefStrength:1,microBumpStrength:.34,detailStrength:.75,sunIntensity:2.2,surfaceMode:0},mars:{defaultMeanRadiusMeters:3389500,roughness:.95,regolithFactor:.2,reliefStrength:1,microBumpStrength:.34,detailStrength:1.05,sunIntensity:2,surfaceMode:0},mercury:{defaultMeanRadiusMeters:2439700,roughness:.96,regolithFactor:.34,reliefStrength:1,microBumpStrength:.3,detailStrength:.72,sunIntensity:2.2,surfaceMode:0},venus:{defaultMeanRadiusMeters:6051800,roughness:.9,regolithFactor:.12,reliefStrength:1,microBumpStrength:.2,detailStrength:.45,sunIntensity:1.9,surfaceMode:2},earth:{defaultMeanRadiusMeters:6371e3,roughness:.82,regolithFactor:.02,reliefStrength:1.85,microBumpStrength:.34,detailStrength:.88,sunIntensity:2,surfaceMode:1},ceres:{defaultMeanRadiusMeters:469700,roughness:.94,regolithFactor:.26,reliefStrength:1,microBumpStrength:.28,detailStrength:.7,sunIntensity:2.1,surfaceMode:0},vesta:{defaultMeanRadiusMeters:262700,roughness:.92,regolithFactor:.24,reliefStrength:1,microBumpStrength:.26,detailStrength:.68,sunIntensity:2.1,surfaceMode:0},pluto:{defaultMeanRadiusMeters:1188300,roughness:.74,regolithFactor:.08,reliefStrength:1,microBumpStrength:.24,detailStrength:.5,sunIntensity:2,surfaceMode:0},charon:{defaultMeanRadiusMeters:606e3,roughness:.82,regolithFactor:.14,reliefStrength:1,microBumpStrength:.26,detailStrength:.58,sunIntensity:2,surfaceMode:0},phobos:{defaultMeanRadiusMeters:11267,roughness:.96,regolithFactor:.32,reliefStrength:1,microBumpStrength:.32,detailStrength:.68,sunIntensity:2.1,surfaceMode:0},io:{defaultMeanRadiusMeters:1821600,roughness:.88,regolithFactor:.1,reliefStrength:1,microBumpStrength:.22,detailStrength:.42,sunIntensity:2,surfaceMode:2},europa:{defaultMeanRadiusMeters:1560800,roughness:.48,regolithFactor:.04,reliefStrength:1,microBumpStrength:.2,detailStrength:.38,sunIntensity:2,surfaceMode:2},ganymede:{defaultMeanRadiusMeters:2634100,roughness:.76,regolithFactor:.12,reliefStrength:1,microBumpStrength:.24,detailStrength:.52,sunIntensity:2,surfaceMode:0},callisto:{defaultMeanRadiusMeters:2410300,roughness:.86,regolithFactor:.22,reliefStrength:1,microBumpStrength:.26,detailStrength:.62,sunIntensity:2.1,surfaceMode:0},mimas:{defaultMeanRadiusMeters:198200,roughness:.72,regolithFactor:.16,reliefStrength:1,microBumpStrength:.28,detailStrength:.55,sunIntensity:2,surfaceMode:0},enceladus:{defaultMeanRadiusMeters:252100,roughness:.44,regolithFactor:.04,reliefStrength:1,microBumpStrength:.22,detailStrength:.4,sunIntensity:1.9,surfaceMode:0},tethys:{defaultMeanRadiusMeters:531100,roughness:.58,regolithFactor:.1,reliefStrength:1,microBumpStrength:.24,detailStrength:.48,sunIntensity:2,surfaceMode:0},dione:{defaultMeanRadiusMeters:561400,roughness:.64,regolithFactor:.12,reliefStrength:1,microBumpStrength:.24,detailStrength:.5,sunIntensity:2,surfaceMode:0},rhea:{defaultMeanRadiusMeters:763800,roughness:.76,regolithFactor:.18,reliefStrength:1,microBumpStrength:.26,detailStrength:.56,sunIntensity:2,surfaceMode:0},iapetus:{defaultMeanRadiusMeters:734500,roughness:.84,regolithFactor:.18,reliefStrength:1,microBumpStrength:.26,detailStrength:.55,sunIntensity:2,surfaceMode:0}};function er(e){return dn[e]}var tr=48,nr=68,rr=85,ir=115,Q=[],ar=new WeakMap,or=new l,sr=new l,cr=new l,lr=new l,ur=new l,dr=new l,ei=new l,$=new l,ti=new d,ni=new l,ri=new l,ii=.004654,ai=new d,oi=new l,si=new l,ci=new l,li=class{planetId;parentMesh;bodyRadius;group;renderer;preset;tileset=null;atmosphereLayer=null;isActive=!1;isRevealed=!1;atmosphereEnabledOverride=null;constructor(e){this.planetId=e.planetId,this.parentMesh=e.parentMesh,this.bodyRadius=e.bodyRadius,this.renderer=e.renderer,this.preset=dn[e.planetId],this.group=new S,this.group.name=`S2BodyGlobe_${e.planetId}`,this.group.visible=!1,this.group.scale.setScalar(this.bodyRadius/this.preset.defaultMeanRadiusMeters),this.parentMesh.add(this.group),Q.push(this),ar.set(this.parentMesh,this)}ensureTileset(e){if(this.tileset)return this.tileset.camera=e,this.tileset;let t=oe(this.planetId),n=new un(this.group,e,t,this.renderer),r=this.group;for(;r.parent;)r=r.parent;let i=r.isScene?r:null;return sn(this.renderer,e,i,{prioritySurfaceMode:this.preset.surfaceMode,priorityHasAlbedo:this.planetId===`moon`,landingDelayMs:1200,includeLanding:!0}),n.shading.roughness=this.preset.roughness,n.shading.regolithFactor=this.preset.regolithFactor,n.shading.reliefStrength=this.preset.reliefStrength,n.shading.microBumpStrength=this.preset.microBumpStrength,n.shading.detailStrength=this.preset.detailStrength,n.shading.surfaceMode=this.preset.surfaceMode,n.sunIntensity=this.preset.sunIntensity,!this.atmosphereLayer&&X(this.planetId)&&(this.atmosphereLayer=new ut(this.planetId,n.ellipsoidRadii),this.group.add(this.atmosphereLayer.group)),n.onLoaded=e=>{e.meanRadius>1e3&&this.group.scale.setScalar(this.bodyRadius/e.meanRadius),this.atmosphereLayer?.setEllipsoidRadii(e.ellipsoidRadii)},this.tileset=n,n}setProxyVisible(e){let t=this.parentMesh.material;if(Array.isArray(t))for(let n of t)n.visible=e;else t&&(t.visible=e);if(this.atmosphereLayer?.preset.hasClouds||this.planetId===`earth`){let t=this.parentMesh.getObjectByName(`EarthProxyClouds`);t&&(t.visible=e&&R.earthClouds)}}deactivate(){(this.isActive||this.isRevealed)&&(this.isActive=!1,this.isRevealed=!1,this.group.visible=!1,this.setProxyVisible(!0),this.tileset?.pauseAndTrimFineTiles())}isS2Active(){return this.isActive&&this.isRevealed}getTileset(){return this.tileset}getAtmosphereLayer(){return this.atmosphereLayer}hasAtmosphere(){return X(this.planetId)!==null}sampleSurfaceRadiusMultiplier(e){if(!this.tileset||!this.isRevealed)return null;this.group.updateWorldMatrix(!0,!1),ai.copy(this.group.matrixWorld).invert(),e.getWorldPosition(oi).applyMatrix4(ai);let t=oi.length();if(t<=.001)return null;si.copy(oi).divideScalar(t);let n=ci.copy(si).multiply(this.tileset.ellipsoidRadii).length(),r=this.tileset.sampleSurfaceHeightMeters(si,t-n,t,n);return r===null?null:{surfaceMult:(n+r)/this.tileset.meanRadius,meanRadiusMeters:this.tileset.meanRadius}}update(e,t,n){if(!R.enableS2Terrain||!this.parentMesh.visible||this.parentMesh.parent&&!this.parentMesh.parent.visible){this.deactivate();return}this.parentMesh.updateWorldMatrix(!0,!1),or.setFromMatrixPosition(this.parentMesh.matrixWorld),sr.setFromMatrixScale(this.parentMesh.matrixWorld);let r=this.bodyRadius*Math.max(sr.x,1e-12);e.getWorldPosition(cr);let i=cr.distanceTo(or)/Math.max(r,1e-12),a=this.planetId===`earth`?rr:tr,o=this.planetId===`earth`?ir:nr;if(!this.isActive){if(i>a)return;this.isActive=!0,this.isRevealed=!1}else if(i>o){this.deactivate();return}let s=this.ensureTileset(e);ur.subVectors(t,or),ur.lengthSq()>1e-12&&(ur.normalize(),s.sunDirection.copy(ur)),n&&(s.ambientIntensity=Math.min(.35,Math.max(.004,n.intensity*.016))),this.updateEclipseShadow(s,t);let c=0;if(this.planetId===`earth`){let e=R.date.getUTCFullYear(),t=Date.UTC(e,0,1),n=Date.UTC(e+1,0,1);s.seasonMonth=(((R.date.getTime()-t)/Math.max(n-t,1)*12-.5)%12+12)%12;let r=Date.UTC(2e3,0,1,12,0,0);c=-((R.date.getTime()-r)/36e5)/240,s.cloudDriftCycles=(c%1+1)%1,s.useLiveClouds=R.earthLiveClouds,s.seasonsEnabled=R.earthSeasons,s.nightLightsIntensity=+!!R.earthNightLights,this.atmosphereLayer&&(this.atmosphereLayer.cloudsEnabled=R.earthClouds,this.atmosphereLayer.atmosphereEnabled=R.earthAtmosphere),s.cloudShadowStrength=this.atmosphereLayer&&R.earthClouds&&R.earthCloudShadows?this.atmosphereLayer.cloudOpacity:0}else this.atmosphereLayer&&this.atmosphereEnabledOverride!==null&&(this.atmosphereLayer.atmosphereEnabled=this.atmosphereEnabledOverride);s.update(),this.atmosphereLayer&&this.isRevealed&&(this.planetId===`earth`&&s.earthCloudMap&&this.atmosphereLayer.setCloudTexture(s.earthCloudMap,!0),this.planetId===`earth`&&this.atmosphereLayer.setLiveCloudTexture(s.earthLiveCloudMap,s.useLiveClouds),this.atmosphereLayer.setEclipseOccluder(s.eclipseOccluder,s.eclipseParams.x,s.eclipseParams.z),this.atmosphereLayer.update(e,s.sunDirection,s.sunIntensity,s.ambientIntensity,s.elapsedTime,c)),!this.isRevealed&&s.hasInitialCoverage()?(this.isRevealed=!0,this.group.visible=!0,this.setProxyVisible(!1)):this.isRevealed&&(this.group.visible=!0,this.setProxyVisible(!1))}updateEclipseShadow(e,t){if(R.eclipseShadowMode===`off`){e.eclipseOccluder.set(0,0,0,0),e.eclipseParams.z=0;return}let n=this.planetId===`earth`?`moon`:this.planetId===`moon`?`earth`:null;if(!n){e.eclipseOccluder.set(0,0,0,0);return}let r=Q.find(e=>e.planetId===n);if(!r){e.eclipseOccluder.set(0,0,0,0);return}this.group.updateWorldMatrix(!0,!1),r.parentMesh.updateWorldMatrix(!0,!1),dr.setFromMatrixPosition(r.parentMesh.matrixWorld),ei.setFromMatrixScale(r.parentMesh.matrixWorld);let i=r.bodyRadius*Math.max(ei.x,1e-12);ti.copy(this.group.matrixWorld).invert(),ni.setFromMatrixScale(this.group.matrixWorld);let a=Math.max(ni.x,1e-12);$.copy(dr).applyMatrix4(ti);let o=i/a;ri.copy(e.sunDirection).transformDirection(ti).normalize();let s=$.length(),c=s>.001?o/s:0,l=this.planetId===`moon`,u=Math.min(l?Math.max(ii,c*.28):Math.max(ii,c*.72),.12);e.eclipseOccluder.set($.x,$.y,$.z,o),e.eclipseSunDirLocal.copy(ri),e.eclipseParams.set(u,+!!l,+(R.eclipseShadowMode===`highlight`))}getStatus(){return{planetId:this.planetId,active:this.isActive,revealed:this.isRevealed,loaded:this.tileset?.stats.loaded??0,visible:this.tileset?.stats.visible??0,activeReq:this.tileset?.scheduler.stats.active??0,queuedReq:this.tileset?.scheduler.stats.queued??0}}dispose(){this.deactivate(),this.atmosphereLayer?.dispose(),this.atmosphereLayer=null,this.tileset?.dispose(),this.tileset=null,this.group.parent&&this.group.parent.remove(this.group);let e=Q.indexOf(this);e!==-1&&Q.splice(e,1),ar.delete(this.parentMesh)}};function ui(e){return e?ar.get(e)??null:null}function di(){return Q}function ea(e,t,n){if(Q.length!==0){t.updateWorldMatrix(!0,!1),t.getWorldPosition(lr);for(let t of Q)t.update(e,lr,n)}}function ta(e,t){}export{R as _,er as a,sn as c,H as d,te as f,ee as g,ae as h,ui as i,ut as l,re as m,li as n,ea as o,oe as p,di as r,un as s,ta as t,X as u};
