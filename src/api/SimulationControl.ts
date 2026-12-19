@@ -5,6 +5,7 @@ import { exitFocusMode, focusOnObject, isFocusModeActive } from '../features/foc
 import {
   ensureProbeLoaded,
   getProbeForFocus,
+  updateMissionProbes,
   updateMissionTrajectories,
 } from '../features/missions';
 import type { CustomWindow, OriginAwareControls, PlanetWrapper } from '../types';
@@ -163,6 +164,7 @@ export class SimulationControl {
       const loaded = await ensureProbeLoaded(missionId);
 
       if (loaded) {
+        updateMissionProbes(config.date);
         const probe = getProbeForFocus(missionId);
         if (probe) {
           focusOnObject(probe, this.camera, this.controls);

@@ -1275,3 +1275,117 @@ body:not(.lil-dragging) .lil-gui.main-gui.lil-closed > .lil-title:hover,
   overflow: hidden;
   text-overflow: ellipsis;
 }
+
+/* --- Solar Eclipse Events Visuals --- */
+.eclipse-mini-icon {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: #06080d;
+}
+
+.eclipse-mini-icon.is-total {
+  border: 1.5px solid #ffd88a;
+  box-shadow: 0 0 8px rgba(255, 165, 90, 0.85), inset 0 0 2px #000;
+}
+
+.eclipse-mini-icon.is-annular {
+  border: 2.5px solid #ffaa33;
+  box-shadow: 0 0 7px rgba(255, 145, 30, 0.75);
+}
+
+.badge-total {
+  color: #ffba82 !important;
+  border-color: rgba(255, 130, 90, 0.45) !important;
+  background: rgba(255, 110, 70, 0.14) !important;
+}
+
+.badge-annular {
+  color: #ffe08a !important;
+  border-color: rgba(255, 200, 75, 0.45) !important;
+  background: rgba(255, 185, 50, 0.13) !important;
+}
+
+.event-upcoming-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-left: 5px;
+  vertical-align: middle;
+  border-radius: 50%;
+  background: #44f5d8;
+  box-shadow: 0 0 6px rgba(68, 245, 216, 0.85);
+}
+
+.eclipse-visual-box {
+  background: radial-gradient(circle at 50% 50%, rgba(28, 20, 36, 0.9), rgba(2, 4, 9, 0.98));
+}
+
+.eclipse-hero-glyph {
+  position: relative;
+  width: 84px;
+  height: 84px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.eclipse-corona {
+  position: absolute;
+  inset: -12px;
+  border-radius: 50%;
+}
+
+.eclipse-hero-glyph.is-total .eclipse-corona {
+  background: radial-gradient(
+    circle,
+    rgba(255, 240, 205, 0.95) 38%,
+    rgba(255, 148, 74, 0.55) 52%,
+    rgba(130, 175, 255, 0.2) 68%,
+    transparent 82%
+  );
+  animation: eclipsePulse 4s ease-in-out infinite;
+}
+
+.eclipse-hero-glyph.is-annular .eclipse-corona {
+  background: radial-gradient(
+    circle,
+    rgba(255, 225, 130, 0.95) 45%,
+    rgba(255, 130, 25, 0.65) 55%,
+    rgba(255, 85, 10, 0.15) 70%,
+    transparent 82%
+  );
+  animation: eclipsePulse 4s ease-in-out infinite;
+}
+
+.eclipse-moon {
+  position: relative;
+  border-radius: 50%;
+  background: radial-gradient(circle at 38% 35%, #181c24 0%, #050609 70%, #020305 100%);
+  z-index: 1;
+}
+
+.eclipse-hero-glyph.is-total .eclipse-moon {
+  width: 68px;
+  height: 68px;
+  box-shadow: 0 0 0 1.5px rgba(255, 220, 165, 0.75);
+}
+
+.eclipse-hero-glyph.is-annular .eclipse-moon {
+  width: 58px;
+  height: 58px;
+  box-shadow: 0 0 0 4.5px #ffbe42, 0 0 18px 4px rgba(255, 140, 20, 0.75);
+}
+
+@keyframes eclipsePulse {
+  0%,
+  100% {
+    transform: scale(1);
+    opacity: 0.92;
+  }
+  50% {
+    transform: scale(1.05);
+    opacity: 1;
+  }
+}

@@ -5,15 +5,18 @@ import { missionData } from '../../data/missions';
 import { focusOnObject } from '../../features/focusMode';
 import {
   ensureProbeLoaded,
+  getMissionState,
   getProbeForFocus,
   updateMissionProbes,
 } from '../../features/missions';
+import { TrajectoryLoader } from '../../services/TrajectoryLoader';
 import type { Config, CustomWindow, MissionData, OriginAwareControls } from '../../types';
 import { ModelPreview } from '../components/ModelPreview';
 
 interface MissionSimulationControl {
   camera: THREE.Camera;
   controls: OrbitControls;
+  jumpToDate?: (date: Date | string, pause?: boolean) => void;
   jumpToMissionLocation: (
     missionId: string,
     date: Date | string,
@@ -28,49 +31,128 @@ const SHARED_STYLES = `
     display: flex;
     flex-direction: column;
     height: 100%;
-    color: #eee;
-    font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+    color: #e8eef5;
+    font-family: var(--font-family);
     overflow-y: auto;
-    padding: 10px;
-    position: relative; /* For absolute positioning if needed */
+    padding: 6px 2px 4px;
+    position: relative;
   }
 
-  /* List Styles */
+  .mission-list {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    max-height: 380px;
+    overflow-y: auto;
+    padding-right: 2px;
+  }
+
+  .mission-list::-webkit-scrollbar,
+  .timeline-col::-webkit-scrollbar {
+    width: 5px;
+  }
+
+  .mission-list::-webkit-scrollbar-thumb,
+  .timeline-col::-webkit-scrollbar-thumb {
+    background: rgba(255, 255, 255, 0.14);
+    border-radius: 999px;
+  }
+
+  /* Compact single-line Mission List Rows */
   .mission-list-item {
     display: flex;
     align-items: center;
-    padding: 3px 8px; /* Compact padding */
+    padding: 2px 6px 2px 3px;
+    border-radius: 6px;
+    border: 1px solid transparent;
     cursor: pointer;
-    transition: background 0.2s;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.05);
-    font-size: 0.9em; /* Slightly smaller text */
-    gap: 8px;
+    transition: background 0.14s ease, border-color 0.14s ease;
+    gap: 6px;
+    min-height: 28px;
   }
   .mission-list-item:hover {
-    background: rgba(255,255,255,0.1);
+    background: rgba(0, 255, 255, 0.08);
+    border-color: rgba(0, 255, 255, 0.22);
   }
-  
+
+  .mission-toggle-btn {
+    width: 28px;
+    height: 24px;
+    padding: 0;
+    border-radius: 6px;
+    border: 1px solid transparent;
+    background: transparent;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: background 0.14s ease, border-color 0.14s ease;
+  }
+
+  .mission-toggle-btn:hover {
+    background: rgba(255, 255, 255, 0.1);
+    border-color: rgba(255, 255, 255, 0.2);
+  }
+
+  .mission-toggle-btn:hover .mission-color-dot {
+    transform: scale(1.22);
+    border-color: rgba(255, 255, 255, 0.9);
+  }
+
+  .mission-list-main {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    overflow: hidden;
+  }
+
   .mission-list-name {
-    flex-grow: 1;
-    font-size: 0.95em;
+    font-size: 12px;
+    font-weight: 500;
+    color: #f0f6fc;
+    user-select: none;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+
+  .mission-list-inline-hint {
+    font-size: 10.5px;
+    color: rgba(160, 210, 235, 0.62);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    opacity: 0;
+    transform: translateX(-4px);
+    transition: opacity 0.16s ease, transform 0.16s ease;
+    pointer-events: none;
     user-select: none;
   }
 
+  .mission-list-item:hover .mission-list-inline-hint {
+    opacity: 1;
+    transform: translateX(0);
+  }
+
   .mission-list-year {
-    font-size: 0.85em;
-    color: #888;
-    font-family: monospace;
-    min-width: 40px;
+    font-size: 10.5px;
+    color: rgba(180, 200, 220, 0.62);
+    font-family: var(--font-mono);
+    min-width: 32px;
     text-align: right;
+    flex-shrink: 0;
   }
 
   .mission-list-agency {
-    font-size: 0.8em;
-    color: #666;
-    background: rgba(255, 255, 255, 0.08);
+    font-size: 9.5px;
+    color: rgba(185, 220, 240, 0.74);
+    background: rgba(255, 255, 255, 0.05);
+    border: 1px solid rgba(255, 255, 255, 0.08);
     padding: 1px 6px;
-    border-radius: 3px;
-    width: 80px;
+    border-radius: 999px;
+    max-width: 72px;
     text-align: center;
     flex-shrink: 0;
     overflow: hidden;
@@ -79,70 +161,69 @@ const SHARED_STYLES = `
   }
 
   .story-btn {
-    opacity: 0;
-    pointer-events: none;
-    transform: translateX(10px);
-    transition: all 0.2s;
-    background: none;
-    border: none;
-    font-size: 1.1em;
+    opacity: 0.35;
+    transform: scale(0.95);
+    transition: all 0.15s ease;
+    background: rgba(255, 255, 255, 0.04);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 5px;
+    font-size: 11px;
+    line-height: 1;
     cursor: pointer;
-    padding: 1px 4px;
-    margin-left: 5px;
+    padding: 3px 5px;
+    flex-shrink: 0;
   }
 
   .mission-list-item:hover .story-btn {
     opacity: 1;
-    pointer-events: auto;
-    transform: translateX(0);
+    transform: scale(1);
+    background: rgba(0, 225, 255, 0.14);
+    border-color: rgba(0, 225, 255, 0.42);
   }
 
   .mission-color-dot {
     width: 10px;
     height: 10px;
     border-radius: 50%;
-    margin-right: 12px;
     flex-shrink: 0;
     cursor: pointer;
-    transition: all 0.2s ease;
-    border: 1px solid rgba(255,255,255,0.2);
+    transition: all 0.18s ease;
+    border: 1px solid rgba(255,255,255,0.22);
   }
 
   .mission-color-dot:hover {
-    transform: scale(1.2);
-    border-color: rgba(255,255,255,0.8);
+    transform: scale(1.25);
+    border-color: rgba(255,255,255,0.85);
   }
 
   /* Header Styles (Details View) */
   .mission-header {
     display: flex;
     align-items: center;
-    margin-bottom: 15px;
-    padding-bottom: 10px;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+    gap: 8px;
+    margin-bottom: 12px;
+    padding-bottom: 8px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
   }
-  
-  .back-btn {
-    background: none;
-    border: none;
-    color: #aaa;
-    font-size: 1.2em;
-    cursor: pointer;
-    padding: 4px 8px;
-    margin-right: 8px;
-    border-radius: 4px;
-    transition: all 0.2s;
-  }
-  .back-btn:hover {
-    color: #fff;
-    background: rgba(255,255,255,0.1);
+
+  .mission-title-wrap {
+    flex: 1;
+    min-width: 0;
   }
 
   .mission-title {
-    font-size: 1.2em;
-    font-weight: bold;
+    font-size: 15px;
+    font-weight: 700;
     margin: 0;
-    flex-grow: 1;
+    color: #fff;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .mission-meta {
+    font-size: 10.5px;
+    color: rgba(175, 200, 225, 0.65);
   }
 
   /* Detail Content */
@@ -150,67 +231,75 @@ const SHARED_STYLES = `
     width: 100%;
     height: 180px;
     object-fit: cover;
-    border-radius: 6px;
-    margin-bottom: 15px;
-    background-color: #000;
+    border-radius: 8px;
+    margin-bottom: 12px;
+    background-color: rgba(4, 8, 14, 0.8);
+    border: 1px solid rgba(255, 255, 255, 0.08);
     display: block;
-    box-shadow: 0 4px 12px rgba(0,0,0,0.3);
+  }
+
+  .mission-preview-box {
+    width: 100%;
+    height: 180px;
+    min-height: 180px;
+    position: relative;
+    border-radius: 8px;
+    overflow: hidden;
+    background: radial-gradient(circle at 50% 45%, rgba(16, 26, 44, 0.6), rgba(3, 5, 10, 0.85));
+    border: 1px solid rgba(255, 255, 255, 0.08);
   }
 
   .mission-summary {
-    font-size: 0.9em;
-    line-height: 1.6;
-    color: #ddd;
-    margin-bottom: 20px;
-    padding: 0 4px;
+    font-size: 12px;
+    line-height: 1.55;
+    color: rgba(215, 228, 240, 0.82);
+    margin-top: 12px;
+    border-top: 1px solid rgba(255, 255, 255, 0.08);
+    padding-top: 10px;
   }
 
   .mission-details-grid {
     display: flex;
     flex-direction: row;
-    gap: 30px; /* Increased gap */
+    gap: 18px;
   }
-  
+
   .overview-col {
     flex: 1;
     min-width: 0;
   }
-  
+
   .timeline-col {
     flex: 1;
     min-width: 0;
-    max-height: 400px;
+    max-height: 220px;
     overflow-y: auto;
-    padding-left: 5px; /* Extra safety buffer */
+    padding-left: 5px;
   }
 
   /* Timeline Styles */
   .mission-timeline {
     position: relative;
-    padding-left: 12px; /* Reduced from 20px */
+    padding-left: 12px;
     margin-top: 0;
     border-left: 2px solid rgba(255, 255, 255, 0.1);
-    margin-left: 0; /* Moved to left (was 10px) */
+    margin-left: 4px;
   }
 
   .timeline-event {
     position: relative;
     padding: 0 0 8px 6px;
-    /* cursor: pointer; -- Moved to children */
     transition: opacity 0.2s;
     display: flex;
     flex-direction: row;
     align-items: baseline;
     gap: 6px;
   }
-  
+
   .timeline-event:last-child {
     padding-bottom: 0;
   }
 
-  .timeline-event:hover {
-    opacity: 1;
-  }
   .timeline-event:hover .timeline-dot {
     background: #fff;
     box-shadow: 0 0 8px rgba(255,255,255,0.8);
@@ -219,7 +308,7 @@ const SHARED_STYLES = `
   .timeline-dot {
     position: absolute;
     left: -19px;
-    top: 5px;
+    top: 4px;
     width: 10px;
     height: 10px;
     border-radius: 50%;
@@ -229,28 +318,28 @@ const SHARED_STYLES = `
   }
 
   .event-date {
-    font-family: monospace;
-    font-size: 0.85em;
-    color: #888;
-    min-width: 78px;
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    color: rgba(165, 195, 220, 0.65);
+    min-width: 72px;
     flex-shrink: 0;
-    cursor: pointer; /* Clickable */
-    transition: color 0.2s;
+    cursor: pointer;
+    transition: color 0.16s;
   }
   .event-date:hover {
-    color: #fff;
+    color: #7df9ff;
   }
 
   .event-label {
-    font-size: 0.95em;
+    font-size: 11.5px;
     font-weight: 500;
-    color: #eee;
-    cursor: pointer; /* Clickable */
+    color: #e8eef5;
+    cursor: pointer;
   }
-  
+
   .event-label:hover {
     text-decoration: underline;
-    color: #fff;
+    color: #7df9ff;
   }
 `;
 
@@ -292,6 +381,84 @@ export function setupMissionsTab(container: HTMLElement, config: Config): void {
     }
   };
 
+  // Shared helper: auto-enable mission trajectory, jump into active mission timeframe if needed, & fly camera to probe
+  const focusMissionProbe = async (mission: MissionData, onDotSync?: () => void) => {
+    const win = window as unknown as CustomWindow;
+    const simCtrl = win.SimulationControl as unknown as MissionSimulationControl | undefined;
+
+    if (!config.showMissions[mission.id]) {
+      config.showMissions[mission.id] = true;
+      onDotSync?.();
+      window.dispatchEvent(
+        new CustomEvent('mission-visibility-changed', { detail: { missionId: mission.id } })
+      );
+      if (win.updateMissions) win.updateMissions();
+    }
+
+    // Loads BOTH the normalized 3D GLB model AND the high-precision binary trajectory
+    const loaded = await ensureProbeLoaded(mission.id);
+    if (!loaded) return;
+
+    // If current simulation date is outside this mission's active lifespan (e.g. Cassini ended 2017,
+    // Galileo ended 2003, Rosetta ended 2016), automatically jump to an iconic active milestone!
+    let state = getMissionState(mission.id, config.date);
+    if (!state) {
+      const range = TrajectoryLoader.getDetailedRange(mission.id);
+      let targetDate: Date | null = null;
+
+      // Prefer a mid-mission milestone (e.g. Saturn Arrival, Jupiter Arrival) strictly inside the trajectory range
+      if (mission.timeline && mission.timeline.length > 0) {
+        const candidates = mission.timeline.slice(1).concat(mission.timeline.slice(0, 1));
+        const inRange = candidates.find((entry) => {
+          const ts = new Date(entry.date).getTime();
+          if (Number.isNaN(ts)) return false;
+          if (!range) return true;
+          return ts >= range.start + 86400000 && ts <= range.end - 86400000;
+        });
+        if (inRange) {
+          targetDate = new Date(inRange.date);
+        }
+      }
+
+      // Fallback to midpoint of binary trajectory or waypoint list
+      if (!targetDate && range) {
+        targetDate = new Date((range.start + range.end) * 0.5);
+      } else if (!targetDate && mission.waypoints?.length) {
+        const midWp = mission.waypoints[Math.floor(mission.waypoints.length / 2)] || mission.waypoints[0];
+        const parsed = new Date(midWp.date);
+        if (!Number.isNaN(parsed.getTime())) targetDate = parsed;
+      }
+
+      if (targetDate && !Number.isNaN(targetDate.getTime())) {
+        if (simCtrl?.jumpToDate) {
+          simCtrl.jumpToDate(targetDate, false);
+        } else {
+          config.date = targetDate;
+        }
+        if (config.simulationSpeed === 0 || config.simulationSpeed > 1) {
+          config.simulationSpeed = 1;
+        }
+        if (win.updateMissions) win.updateMissions();
+        state = getMissionState(mission.id, config.date);
+      }
+    }
+
+    updateMissionProbes(config.date);
+    onDotSync?.();
+
+    const probeWrapper = getProbeForFocus(mission.id);
+    if (probeWrapper && state) {
+      const { camera, controls } = simCtrl || {};
+      if (camera && controls) {
+        focusOnObject(probeWrapper, camera, controls as unknown as OriginAwareControls);
+      }
+    }
+  };
+
+  type MissionFilter = 'all' | 'visible' | 'nasa' | 'other';
+  let activeFilter: MissionFilter = 'all';
+  let searchQuery = '';
+
   // --- RENDER FUNCTIONS ---
 
   const renderList = () => {
@@ -300,8 +467,41 @@ export function setupMissionsTab(container: HTMLElement, config: Config): void {
 
     contentWrapper.innerHTML = '';
 
+    // Unified Search & Filter Bar (matches Finder & Events)
+    const toolbar = document.createElement('div');
+    toolbar.className = 'finder-root';
+    toolbar.style.padding = '0 0 8px';
+    toolbar.innerHTML = `
+      <div class="finder-search-row">
+        <span class="finder-search-icon" aria-hidden="true">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><line x1="16.5" y1="16.5" x2="21" y2="21"/></svg>
+        </span>
+        <input type="text" class="finder-input mission-search-input" placeholder="Search missions, Voyager, Saturn, NASA…" autocomplete="off" spellcheck="false" />
+        <button type="button" class="finder-clear-btn mission-clear-btn" title="Clear search" aria-label="Clear search">×</button>
+      </div>
+      <div class="finder-filters mission-filters-row">
+        <button type="button" class="finder-pill${activeFilter === 'all' ? ' active' : ''}" data-mfilter="all">All (${missionData.length})</button>
+        <button type="button" class="finder-pill${activeFilter === 'visible' ? ' active' : ''}" data-mfilter="visible">Visible</button>
+        <button type="button" class="finder-pill${activeFilter === 'nasa' ? ' active' : ''}" data-mfilter="nasa">NASA</button>
+        <button type="button" class="finder-pill${activeFilter === 'other' ? ' active' : ''}" data-mfilter="other">ESA / Int.</button>
+        <button type="button" class="finder-pill mission-bulk-btn" style="margin-left:auto;" title="Toggle all mission trajectories"></button>
+      </div>
+    `;
+    contentWrapper.appendChild(toolbar);
+
+    const searchInput = toolbar.querySelector('.mission-search-input') as HTMLInputElement;
+    const clearBtn = toolbar.querySelector('.mission-clear-btn') as HTMLButtonElement;
+    const filterBtns = Array.from(
+      toolbar.querySelectorAll('[data-mfilter]')
+    ) as HTMLButtonElement[];
+    const bulkBtn = toolbar.querySelector('.mission-bulk-btn') as HTMLButtonElement;
+
+    searchInput.value = searchQuery;
+    clearBtn.style.display = searchQuery.length > 0 ? 'flex' : 'none';
+
     const listDiv = document.createElement('div');
     listDiv.className = 'mission-list';
+    contentWrapper.appendChild(listDiv);
 
     // Sort missions by launch date (oldest first) - use first waypoint date for precision
     const sortedMissions = [...missionData].sort((a, b) => {
@@ -310,127 +510,191 @@ export function setupMissionsTab(container: HTMLElement, config: Config): void {
       return dateA - dateB;
     });
 
-    sortedMissions.forEach((mission: MissionData) => {
-      const row = document.createElement('div');
-      row.className = 'mission-list-item';
+    const syncBulkBtnLabel = () => {
+      const anyVisible = sortedMissions.some((m) => config.showMissions[m.id]);
+      bulkBtn.textContent = anyVisible ? 'Hide All' : 'Show All';
+    };
+    syncBulkBtnLabel();
 
-      // 1. Color Dot (Toggle Visibility)
-      const dot = document.createElement('div');
-      dot.className = 'mission-color-dot';
+    const populateRows = () => {
+      // Remove previous row visibility listeners before repopulating
+      while (cleanupListeners.length > 0) {
+        cleanupListeners.pop()?.();
+      }
+      listDiv.innerHTML = '';
 
-      const updateDotState = () => {
-        const isVisible = config.showMissions[mission.id];
-        if (isVisible) {
-          const colorHex = `#${(mission.color || 0xffffff).toString(16).padStart(6, '0')}`;
-          dot.style.backgroundColor = colorHex;
-          dot.style.boxShadow = `0 0 8px ${colorHex}`;
-          dot.style.borderColor = 'rgba(255,255,255,0.5)';
-        } else {
-          dot.style.backgroundColor = '#444';
-          dot.style.boxShadow = 'none';
-          dot.style.borderColor = 'rgba(255,255,255,0.2)';
+      const q = searchQuery.trim().toLowerCase();
+      const filtered = sortedMissions.filter((m) => {
+        if (activeFilter === 'visible' && !config.showMissions[m.id]) return false;
+        if (activeFilter === 'nasa' && !(m.agency || '').toLowerCase().includes('nasa')) {
+          return false;
         }
-      };
+        if (activeFilter === 'other' && (m.agency || '').toLowerCase().includes('nasa')) {
+          return false;
+        }
+        if (!q) return true;
+        const hay = `${m.name || m.id} ${m.agency || ''} ${m.launchYear || ''} ${m.summary || ''}`.toLowerCase();
+        return hay.includes(q);
+      });
 
-      updateDotState();
+      if (filtered.length === 0) {
+        listDiv.innerHTML = `<div class="finder-empty">No missions match current filter</div>`;
+        return;
+      }
 
-      dot.onclick = (e: MouseEvent) => {
-        e.stopPropagation();
-        config.showMissions[mission.id] = !config.showMissions[mission.id];
+      filtered.forEach((mission: MissionData) => {
+        const row = document.createElement('div');
+        row.className = 'mission-list-item mission-item';
+
+        // 1. Wide Toggle Hitbox Button wrapping the Glowing Color Dot (easy, miss-proof clicking!)
+        const toggleBtn = document.createElement('button');
+        toggleBtn.type = 'button';
+        toggleBtn.className = 'mission-toggle-btn';
+        toggleBtn.title = 'Toggle trajectory visibility';
+
+        const dot = document.createElement('div');
+        dot.className = 'mission-color-dot';
+        toggleBtn.appendChild(dot);
+
+        const updateDotState = () => {
+          const isVisible = config.showMissions[mission.id];
+          if (isVisible) {
+            const colorHex = `#${(mission.color || 0xffffff).toString(16).padStart(6, '0')}`;
+            dot.style.backgroundColor = colorHex;
+            dot.style.boxShadow = `0 0 8px ${colorHex}`;
+            dot.style.borderColor = 'rgba(255,255,255,0.6)';
+            toggleBtn.setAttribute('aria-pressed', 'true');
+          } else {
+            dot.style.backgroundColor = 'rgba(255,255,255,0.12)';
+            dot.style.boxShadow = 'none';
+            dot.style.borderColor = 'rgba(255,255,255,0.22)';
+            toggleBtn.setAttribute('aria-pressed', 'false');
+          }
+          syncBulkBtnLabel();
+        };
+
         updateDotState();
-        window.dispatchEvent(
-          new CustomEvent('mission-visibility-changed', { detail: { missionId: mission.id } })
-        );
-        const win = window as unknown as CustomWindow;
-        if (win.updateMissions) win.updateMissions();
-      };
 
-      // 2. Name
-      const name = document.createElement('span');
-      name.className = 'mission-list-name';
-      name.textContent = mission.name || mission.id;
-
-      row.appendChild(dot);
-      row.appendChild(name);
-
-      // 3. Year
-      if (mission.launchYear) {
-        const year = document.createElement('span');
-        year.className = 'mission-list-year';
-        year.textContent = String(mission.launchYear);
-        row.appendChild(year);
-      }
-
-      // 4. Agency
-      if (mission.agency) {
-        const agency = document.createElement('span');
-        agency.className = 'mission-list-agency';
-        agency.textContent = mission.agency;
-        row.appendChild(agency);
-      }
-
-      // 5. Focus Button (Satellite Icon) - Hover only
-      const focusBtn = document.createElement('button');
-      focusBtn.className = 'story-btn';
-      focusBtn.textContent = '🛰️';
-      focusBtn.title = 'Focus on Probe';
-      focusBtn.onclick = async (e: MouseEvent) => {
-        e.stopPropagation();
-
-        // Auto-enable if hidden
-        if (!config.showMissions[mission.id]) {
-          config.showMissions[mission.id] = true;
+        toggleBtn.onclick = (e: MouseEvent) => {
+          e.stopPropagation();
+          config.showMissions[mission.id] = !config.showMissions[mission.id];
           updateDotState();
           window.dispatchEvent(
             new CustomEvent('mission-visibility-changed', { detail: { missionId: mission.id } })
           );
           const win = window as unknown as CustomWindow;
           if (win.updateMissions) win.updateMissions();
+          if (activeFilter === 'visible') populateRows();
+        };
+
+        // 2. Single-line Name + subtle inline milestones fading in on row hover (no native tooltip popup)
+        const mainWrap = document.createElement('div');
+        mainWrap.className = 'mission-list-main';
+
+        const name = document.createElement('span');
+        name.className = 'mission-list-name';
+        name.textContent = mission.name || mission.id;
+        mainWrap.appendChild(name);
+
+        if (mission.timeline && mission.timeline.length > 1) {
+          const hint = document.createElement('span');
+          hint.className = 'mission-list-inline-hint';
+          hint.textContent = mission.timeline
+            .slice(1, 4)
+            .map((t) => t.label)
+            .join(' · ');
+          mainWrap.appendChild(hint);
         }
 
-        const loaded = await ensureProbeLoaded(mission.id);
-        if (loaded) {
-          updateMissionProbes(config.date);
-          updateDotState();
-          const probeWrapper = getProbeForFocus(mission.id);
-          if (probeWrapper) {
-            const win = window as unknown as CustomWindow;
-            const simCtrl = win.SimulationControl as unknown as MissionSimulationControl;
-            const { camera, controls } = simCtrl || {};
-            // Cast controls to OriginAwareControls to match focusOnObject signature;
-            // OrbitControls generally satisfies it structurally except for stricter typing on 'object'
-            if (camera && controls) {
-              focusOnObject(probeWrapper, camera, controls as unknown as OriginAwareControls);
-            }
-          }
+        row.appendChild(toggleBtn);
+        row.appendChild(mainWrap);
+
+        // 3. Year
+        if (mission.launchYear) {
+          const year = document.createElement('span');
+          year.className = 'mission-list-year';
+          year.textContent = String(mission.launchYear);
+          row.appendChild(year);
         }
-      };
 
-      row.appendChild(focusBtn);
+        // 4. Agency
+        if (mission.agency) {
+          const agency = document.createElement('span');
+          agency.className = 'mission-list-agency';
+          agency.textContent = mission.agency;
+          row.appendChild(agency);
+        }
 
-      // Row Click -> Go to Details
-      row.onclick = () => {
-        renderDetails(mission);
-      };
+        // 5. Focus Button (Satellite Icon)
+        const focusBtn = document.createElement('button');
+        focusBtn.type = 'button';
+        focusBtn.className = 'story-btn';
+        focusBtn.textContent = '🛰️';
+        focusBtn.title = 'Focus on Probe';
+        focusBtn.onclick = (e: MouseEvent) => {
+          e.stopPropagation();
+          void focusMissionProbe(mission, updateDotState);
+        };
+        row.appendChild(focusBtn);
 
-      // Listen for external updates (e.g. from global state changes)
-      const onVisibilityChange = (e: Event) => {
-        if ((e as CustomEvent).detail.missionId === mission.id) {
-          // Check if row is still in DOM before updating
-          if (document.body.contains(row)) {
+        // Row Click -> Go to Details
+        row.onclick = () => {
+          renderDetails(mission);
+        };
+
+        // Listen for external updates
+        const onVisibilityChange = (e: Event) => {
+          if ((e as CustomEvent).detail.missionId === mission.id && document.body.contains(row)) {
             updateDotState();
           }
-        }
-      };
-      window.addEventListener('mission-visibility-changed', onVisibilityChange);
-      cleanupListeners.push(() =>
-        window.removeEventListener('mission-visibility-changed', onVisibilityChange)
-      );
+        };
+        window.addEventListener('mission-visibility-changed', onVisibilityChange);
+        cleanupListeners.push(() =>
+          window.removeEventListener('mission-visibility-changed', onVisibilityChange)
+        );
 
-      listDiv.appendChild(row);
+        listDiv.appendChild(row);
+      });
+    };
+
+    searchInput.addEventListener('input', () => {
+      searchQuery = searchInput.value;
+      clearBtn.style.display = searchQuery.length > 0 ? 'flex' : 'none';
+      populateRows();
     });
 
-    contentWrapper.appendChild(listDiv);
+    clearBtn.onclick = () => {
+      searchQuery = '';
+      searchInput.value = '';
+      clearBtn.style.display = 'none';
+      populateRows();
+      searchInput.focus();
+    };
+
+    filterBtns.forEach((btn) => {
+      btn.onclick = () => {
+        activeFilter = (btn.dataset.mfilter as MissionFilter) || 'all';
+        filterBtns.forEach((b) => b.classList.toggle('active', b === btn));
+        populateRows();
+      };
+    });
+
+    bulkBtn.onclick = () => {
+      const anyVisible = sortedMissions.some((m) => config.showMissions[m.id]);
+      const nextState = !anyVisible;
+      sortedMissions.forEach((m) => {
+        config.showMissions[m.id] = nextState;
+        window.dispatchEvent(
+          new CustomEvent('mission-visibility-changed', { detail: { missionId: m.id } })
+        );
+      });
+      const win = window as unknown as CustomWindow;
+      if (win.updateMissions) win.updateMissions();
+      syncBulkBtnLabel();
+      populateRows();
+    };
+
+    populateRows();
   };
 
   const renderDetails = (mission: MissionData) => {
@@ -441,10 +705,11 @@ export function setupMissionsTab(container: HTMLElement, config: Config): void {
     const header = document.createElement('div');
     header.className = 'mission-header';
 
-    // Back Button
+    // Back Button (unified Finder style)
     const backBtn = document.createElement('button');
-    backBtn.className = 'back-btn';
-    backBtn.textContent = '❮'; // or '←', 'Back'
+    backBtn.type = 'button';
+    backBtn.className = 'finder-back-btn';
+    backBtn.textContent = '← Missions';
     backBtn.title = 'Back to Mission List';
     backBtn.onclick = () => {
       renderList();
@@ -453,7 +718,7 @@ export function setupMissionsTab(container: HTMLElement, config: Config): void {
     // Toggle Dot (in header)
     const dot = document.createElement('div');
     dot.className = 'mission-color-dot';
-    // Slightly larger in header maybe? Reuse class for consistency.
+    dot.title = 'Toggle trajectory visibility';
 
     const updateHeaderDot = () => {
       const isVisible = config.showMissions[mission.id];
@@ -461,11 +726,11 @@ export function setupMissionsTab(container: HTMLElement, config: Config): void {
         const colorHex = `#${(mission.color || 0xffffff).toString(16).padStart(6, '0')}`;
         dot.style.backgroundColor = colorHex;
         dot.style.boxShadow = `0 0 8px ${colorHex}`;
-        dot.style.borderColor = 'rgba(255,255,255,0.5)';
+        dot.style.borderColor = 'rgba(255,255,255,0.55)';
       } else {
-        dot.style.backgroundColor = '#444';
+        dot.style.backgroundColor = 'rgba(255,255,255,0.12)';
         dot.style.boxShadow = 'none';
-        dot.style.borderColor = 'rgba(255,255,255,0.2)';
+        dot.style.borderColor = 'rgba(255,255,255,0.22)';
       }
     };
     updateHeaderDot();
@@ -491,13 +756,37 @@ export function setupMissionsTab(container: HTMLElement, config: Config): void {
       window.removeEventListener('mission-visibility-changed', onVisibilityChange)
     );
 
+    const titleWrap = document.createElement('div');
+    titleWrap.className = 'mission-title-wrap';
     const title = document.createElement('h3');
     title.className = 'mission-title';
     title.textContent = mission.name || mission.id;
+    titleWrap.appendChild(title);
+
+    const metaParts = [mission.agency, mission.launchYear ? `Launched ${mission.launchYear}` : ''].filter(
+      Boolean
+    );
+    if (metaParts.length > 0) {
+      const meta = document.createElement('div');
+      meta.className = 'mission-meta';
+      meta.textContent = metaParts.join(' · ');
+      titleWrap.appendChild(meta);
+    }
+
+    const focusProbeBtn = document.createElement('button');
+    focusProbeBtn.type = 'button';
+    focusProbeBtn.className = 'finder-btn finder-btn-primary';
+    focusProbeBtn.style.flex = '0 0 auto';
+    focusProbeBtn.style.padding = '5px 10px';
+    focusProbeBtn.textContent = '🛰️ Focus Probe';
+    focusProbeBtn.onclick = () => {
+      void focusMissionProbe(mission, updateHeaderDot);
+    };
 
     header.appendChild(backBtn);
     header.appendChild(dot);
-    header.appendChild(title);
+    header.appendChild(titleWrap);
+    header.appendChild(focusProbeBtn);
     contentWrapper.appendChild(header);
 
     // Content Container
@@ -522,10 +811,7 @@ export function setupMissionsTab(container: HTMLElement, config: Config): void {
     // 1. Model or Image (Left Col)
     if (mission.modelPath) {
       const modelContainer = document.createElement('div');
-      modelContainer.style.width = '100%';
-      modelContainer.style.height = '180px';
-      modelContainer.style.minHeight = '180px';
-      modelContainer.style.position = 'relative';
+      modelContainer.className = 'mission-preview-box';
       leftCol.appendChild(modelContainer);
 
       activePreview = new ModelPreview(modelContainer);

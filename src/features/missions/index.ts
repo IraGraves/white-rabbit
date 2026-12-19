@@ -34,6 +34,7 @@ export { setupMissionInteraction } from './interaction';
 export {
   ensureProbeLoaded,
   getProbeForFocus,
+  getProbeWorldState,
   setMissionProbeScene,
   syncMissionProbes,
   updateMissionProbes,

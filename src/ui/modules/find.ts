@@ -19,11 +19,13 @@ import type {
   DeepSkyObjectData,
   FocusableObject,
   MoonData,
+  OctreePoint,
   OriginAwareControls,
   PlanetWrapper,
   StarData,
 } from '../../types';
 import { formatDecimal, formatGravity, formatScientific } from '../../utils/formatting';
+import { findClosestObjectScreenSpace } from '../../utils/screenSpace';
 import {
   fetchObjectWikiMedia,
   getDsoAccentColor,
@@ -884,4 +886,195 @@ export function setupFindControlsCustom(
 
   // Initial render (Quick Highlights!)
   renderResultsList();
+
+  // --- Scene Click -> Show Clicked Object in Finder (when Finder tab is actively visible) ---
+  const pickRaycaster = new THREE.Raycaster();
+  const pickMouse = new THREE.Vector2();
+  const pickDsoPos = new THREE.Vector3();
+  const pickStarPos = new THREE.Vector3();
+  const pickInvMatrix = new THREE.Matrix4();
+  const pickNormalMatrix = new THREE.Matrix3();
+  const pickLocalRay = new THREE.Ray();
+
+  const isEffectivelyVisible = (obj: THREE.Object3D): boolean => {
+    for (let curr: THREE.Object3D | null = obj; curr; curr = curr.parent) {
+      if (!curr.visible) return false;
+    }
+    return true;
+  };
+
+  const resolvePlanetOrMoonEntry = (mesh: THREE.Object3D): FinderEntry | null => {
+    if (mesh === sun) return buildSunEntry();
+    for (const p of planets) {
+      if (p.mesh === mesh) return buildPlanetEntry(p);
+      if (p.moons) {
+        for (const m of p.moons) {
+          if (m.mesh === mesh) return buildMoonEntry(m, p.data.name);
+        }
+      }
+    }
+    return null;
+  };
+
+  const pickSceneObjectForFinder = (clientX: number, clientY: number): FinderEntry | null => {
+    pickMouse.x = (clientX / window.innerWidth) * 2 - 1;
+    pickMouse.y = -(clientY / window.innerHeight) * 2 + 1;
+    pickRaycaster.setFromCamera(pickMouse, camera);
+
+    // 1. 3D non-recursive raycast on visible Sun, Planets, and Moons
+    const bodies: THREE.Object3D[] = [];
+    if (isEffectivelyVisible(sun)) bodies.push(sun);
+    for (const p of planets) {
+      if (isEffectivelyVisible(p.mesh)) bodies.push(p.mesh);
+      if (p.moons) {
+        for (const m of p.moons) {
+          if (isEffectivelyVisible(m.mesh)) bodies.push(m.mesh);
+        }
+      }
+    }
+    const hits = pickRaycaster.intersectObjects(bodies, false);
+    if (hits.length > 0) {
+      const entry = resolvePlanetOrMoonEntry(hits[0].object);
+      if (entry) return entry;
+    }
+
+    // 2. Screen-space proximity fallback for distant Planets / Moons / Sun
+    const ssHit = findClosestObjectScreenSpace(clientX, clientY, camera, planets, sun);
+    if (ssHit) {
+      if (ssHit.type === 'sun') return buildSunEntry();
+      if (ssHit.type === 'planet') {
+        const p = planets.find((pl) => pl.data === ssHit.data);
+        if (p) return buildPlanetEntry(p);
+      }
+      if (ssHit.type === 'moon') {
+        for (const p of planets) {
+          const m = p.moons?.find((mn) => mn.data === ssHit.data);
+          if (m) return buildMoonEntry(m, p.data.name);
+        }
+      }
+    }
+
+    // 3. Deep-Sky Objects when visible
+    const dsoGroup = starsRef.value?.userData?.deepSkyGroup as THREE.Group | undefined;
+    const dsoList = dsoGroup?.userData?.dsoData as DeepSkyObjectData[] | undefined;
+    if (dsoGroup?.visible && dsoList && dsoList.length > 0) {
+      let minDsoDist = 14;
+      let hitDso: DeepSkyObjectData | null = null;
+      for (let i = 0; i < dsoList.length; i++) {
+        const d = dsoList[i];
+        pickDsoPos
+          .set(
+            (d.dirX ?? 0) * DSO_SHELL_RADIUS,
+            (d.dirY ?? 0) * DSO_SHELL_RADIUS,
+            (d.dirZ ?? 0) * DSO_SHELL_RADIUS
+          )
+          .applyMatrix4(dsoGroup.matrixWorld)
+          .project(camera);
+        if (pickDsoPos.z > 1 || pickDsoPos.z < -1) continue;
+        const sx = (pickDsoPos.x * 0.5 + 0.5) * window.innerWidth;
+        const sy = (-pickDsoPos.y * 0.5 + 0.5) * window.innerHeight;
+        const dist = Math.hypot(clientX - sx, clientY - sy);
+        if (dist < minDsoDist) {
+          minDsoDist = dist;
+          hitDso = d;
+        }
+      }
+      if (hitDso) return buildDsoEntry(hitDso, dsoGroup);
+    }
+
+    // 4. Stars via spatial octrees
+    const starsGroup = starsRef.value;
+    const manager = starsGroup?.userData?.manager;
+    if (starsGroup && manager) {
+      const octrees = manager.getOctrees();
+      if (octrees && octrees.length > 0) {
+        pickInvMatrix.copy(starsGroup.matrixWorld).invert();
+        pickLocalRay.origin.copy(pickRaycaster.ray.origin).applyMatrix4(pickInvMatrix);
+        pickNormalMatrix.getNormalMatrix(pickInvMatrix);
+        pickLocalRay.direction
+          .copy(pickRaycaster.ray.direction)
+          .applyMatrix3(pickNormalMatrix)
+          .normalize();
+
+        const candidates: OctreePoint[] = [];
+        for (const octree of octrees) {
+          const results = octree.queryRay(pickLocalRay, 50000);
+          for (let r = 0; r < results.length; r++) candidates.push(results[r]);
+        }
+
+        let minStarDist = 14;
+        let hitStar: StarData | null = null;
+        for (const candidate of candidates) {
+          const star = candidate.data;
+          if (!star) continue;
+          if (
+            star.mag !== undefined &&
+            config.magnitudeLimit !== undefined &&
+            star.mag > config.magnitudeLimit
+          ) {
+            continue;
+          }
+          if (candidate.position) {
+            pickStarPos.copy(candidate.position);
+          } else {
+            pickStarPos.set(
+              (star.x ?? 0) * PARSEC_TO_SCENE,
+              (star.z ?? 0) * PARSEC_TO_SCENE,
+              -(star.y ?? 0) * PARSEC_TO_SCENE
+            );
+          }
+          pickStarPos.applyMatrix4(starsGroup.matrixWorld).project(camera);
+          if (pickStarPos.z > 1 || pickStarPos.z < -1) continue;
+          const sx = (pickStarPos.x * 0.5 + 0.5) * window.innerWidth;
+          const sy = (-pickStarPos.y * 0.5 + 0.5) * window.innerHeight;
+          const dist = Math.hypot(clientX - sx, clientY - sy);
+          if (dist < minStarDist) {
+            minStarDist = dist;
+            hitStar = star;
+          }
+        }
+        if (hitStar) return buildStarEntry(hitStar);
+      }
+    }
+
+    return null;
+  };
+
+  let pointerDownX = 0;
+  let pointerDownY = 0;
+  let pointerDownOnCanvas = false;
+
+  window.addEventListener('mousedown', (e: MouseEvent) => {
+    if (e.button !== 0) {
+      pointerDownOnCanvas = false;
+      return;
+    }
+    const target = e.target as HTMLElement | null;
+    pointerDownOnCanvas = Boolean(
+      target &&
+        target.tagName === 'CANVAS' &&
+        !target.closest('.ui-window') &&
+        !target.closest('.lil-gui') &&
+        !target.closest('.menu-dock') &&
+        !target.closest('.mini-orrery-container')
+    );
+    pointerDownX = e.clientX;
+    pointerDownY = e.clientY;
+  });
+
+  window.addEventListener('mouseup', (e: MouseEvent) => {
+    if (e.button !== 0 || !pointerDownOnCanvas) return;
+    pointerDownOnCanvas = false;
+
+    // Only react to genuine clicks (not camera drags/rotations)
+    if (Math.hypot(e.clientX - pointerDownX, e.clientY - pointerDownY) >= 5) return;
+
+    // Only react when the Finder tab inside Explorer is actively visible
+    if (container.offsetParent === null) return;
+
+    const entry = pickSceneObjectForFinder(e.clientX, e.clientY);
+    if (entry) {
+      selectEntry(entry);
+    }
+  });
 }

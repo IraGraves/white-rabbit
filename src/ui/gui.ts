@@ -454,9 +454,11 @@ export function updateUI(uiState: UIState, controls: GUIControls): void {
         const dayOfYear = Math.floor((nowMs - startOfYearMs) / 86_400_000);
         const stardateString = (y + dayOfYear / 365).toFixed(2);
 
+        let timeTextChanged = false;
         if (dateString !== lastUiDateStr) {
           lastUiDateStr = dateString;
           uiState.date = dateString;
+          timeTextChanged = true;
           if (cachedDateInput === undefined) {
             cachedDateInput = controls.dateCtrl.domElement?.querySelector('input') ?? null;
           }
@@ -468,7 +470,11 @@ export function updateUI(uiState: UIState, controls: GUIControls): void {
         if (timeString !== lastUiTimeStr) {
           lastUiTimeStr = timeString;
           uiState.time = timeString;
+          timeTextChanged = true;
           controls.timeCtrl.updateDisplay();
+        }
+        if (timeTextChanged && typeof uiState.updateSpeedometer === 'function') {
+          uiState.updateSpeedometer();
         }
         if (stardateString !== lastUiStardateStr) {
           lastUiStardateStr = stardateString;

@@ -23,7 +23,7 @@ import type {
   PlanetWrapper,
   StarData,
 } from '../types';
-import { getMissionState } from './missions';
+import { getProbeWorldState } from './missions';
 
 const SCREEN_HIT_RADIUS = 15; // Pixels on screen for hit detection
 const ANIMATION_DURATION = 2000; // ms for camera transition
@@ -118,6 +118,37 @@ export function updateFocusMode(camera: THREE.Camera, controls: OriginAwareContr
 
   // Animation logic
   if (isAnimating) {
+    // Live-track moving targets (crucial for spacecraft probes moving 10-190 km/s while
+    // flying to a 30m framing offset, and also keeps planets/moons dead-center at high sim speeds!)
+    if (focusedObject && focusedObject.type !== 'star') {
+      let liveWorldPos: THREE.Vector3 | null = null;
+      if (
+        focusedObject.type === 'probe' &&
+        focusedObject.data &&
+        (focusedObject.data as MissionData).id
+      ) {
+        const liveState = getProbeWorldState((focusedObject.data as MissionData).id, config.date);
+        if (liveState) liveWorldPos = liveState.position;
+      } else {
+        liveWorldPos = getObjectVirtualPosition(focusedObject.mesh, controls);
+      }
+
+      if (liveWorldPos) {
+        const liveDeltaX = liveWorldPos.x - animationEndTarget.x;
+        const liveDeltaY = liveWorldPos.y - animationEndTarget.y;
+        const liveDeltaZ = liveWorldPos.z - animationEndTarget.z;
+        const deltaSq = liveDeltaX * liveDeltaX + liveDeltaY * liveDeltaY + liveDeltaZ * liveDeltaZ;
+        if (deltaSq > 0 && deltaSq < 1e12) {
+          animationEndTarget.x += liveDeltaX;
+          animationEndTarget.y += liveDeltaY;
+          animationEndTarget.z += liveDeltaZ;
+          animationEndPosition.x += liveDeltaX;
+          animationEndPosition.y += liveDeltaY;
+          animationEndPosition.z += liveDeltaZ;
+        }
+      }
+    }
+
     const elapsed = now - animationStartTime;
     const progress = Math.min(elapsed / ANIMATION_DURATION, 1);
     const eased = progress < 0.5 ? 2 * progress * progress : 1 - (-2 * progress + 2) ** 2 / 2;
@@ -125,13 +156,17 @@ export function updateFocusMode(camera: THREE.Camera, controls: OriginAwareContr
     const currentPos = new THREE.Vector3();
     const currentTarget = new THREE.Vector3();
 
-    // Cinematic 2-phase hyperspace deceleration for interstellar star jumps (> 10,000 AU)
-    // so the camera smoothly watches the star bloom from a pinpoint into a blazing 3D photosphere!
+    // Cinematic 2-phase logarithmic deceleration for huge scale jumps (interstellar stars OR 4m spacecraft probes)
     const jumpDist = animationStartPosition.distanceTo(animationEndPosition);
     const finalOffset = new THREE.Vector3().subVectors(animationEndPosition, animationEndTarget);
     const finalOrbitDist = finalOffset.length();
 
-    if (focusedObject?.type === 'star' && jumpDist > 500000 && finalOrbitDist > 0.001) {
+    const useLogApproach =
+      finalOrbitDist > 0 &&
+      ((focusedObject?.type === 'star' && jumpDist > 500000) ||
+        (focusedObject?.type === 'probe' && jumpDist > finalOrbitDist * 100));
+
+    if (useLogApproach) {
       const approachDir = finalOffset.clone().normalize();
       const approachDist = Math.min(jumpDist * 0.25, finalOrbitDist * 95);
       const approachPoint = animationEndTarget.clone().addScaledVector(approachDir, approachDist);
@@ -173,7 +208,7 @@ export function updateFocusMode(camera: THREE.Camera, controls: OriginAwareContr
           focusedObject.data &&
           (focusedObject.data as MissionData).id
         ) {
-          const state = getMissionState((focusedObject.data as MissionData).id, config.date);
+          const state = getProbeWorldState((focusedObject.data as MissionData).id, config.date);
           if (state) previousObjectPosition.copy(state.position);
           else previousObjectPosition.copy(getObjectVirtualPosition(focusedObject.mesh, controls));
         } else {
@@ -215,7 +250,7 @@ export function updateFocusMode(camera: THREE.Camera, controls: OriginAwareContr
       focusedObject.data &&
       (focusedObject.data as MissionData).id
     ) {
-      const state = getMissionState((focusedObject.data as MissionData).id, config.date);
+      const state = getProbeWorldState((focusedObject.data as MissionData).id, config.date);
       if (state) currentObjectPosition = state.position.clone();
       else currentObjectPosition = getObjectVirtualPosition(focusedObject.mesh, controls);
     } else {
@@ -288,6 +323,13 @@ export function updateFocusMode(camera: THREE.Camera, controls: OriginAwareContr
           camera.near = targetNear;
           camera.updateProjectionMatrix();
         }
+      }
+    } else if (camera instanceof THREE.PerspectiveCamera) {
+      // Match foregroundCamera.near (1e-10 = 30cm) during probe focus so world-space trajectory
+      // lines pass continuously right through the 30m-distant spacecraft without a 300m near-clip gap
+      if (camera.near > 1e-10) {
+        camera.near = 1e-10;
+        camera.updateProjectionMatrix();
       }
     }
 
@@ -373,7 +415,7 @@ export function focusOnObject(
   // Calculate target position in Virtual Space
   let worldPos: THREE.Vector3;
   if (targetObject.type === 'probe' && targetObject.data && (targetObject.data as MissionData).id) {
-    const state = getMissionState((targetObject.data as MissionData).id, config.date);
+    const state = getProbeWorldState((targetObject.data as MissionData).id, config.date);
     worldPos = state
       ? state.position.clone()
       : getObjectVirtualPosition(targetObject.mesh, controls);
@@ -394,9 +436,8 @@ export function focusOnObject(
   // Calculate Distance
   const fovInRadians = ((camera as THREE.PerspectiveCamera).fov * Math.PI) / 180;
   let distance = visualRadius / Math.sin((fovInRadians * screenFraction) / 2);
-  // Clamp distance for probes (prevent clipping but allow close inspection)
-  // 5e-9 units = 15m. Probe is 4m. Camera at 15m is reasonable.
-  if (targetObject.type === 'probe') distance = Math.max(distance, 5e-9);
+  // Normalized spacecraft have PROBE_RADIUS = 2.0e-9 (~12m bounding diameter); frame at ~9e-9..11e-9 (~30m)
+  if (targetObject.type === 'probe') distance = Math.max(distance, visualRadius * 4.5);
 
   console.log('Focus Debug:', {
     name: (targetObject.data as any).name,
@@ -411,26 +452,33 @@ export function focusOnObject(
   let offset: THREE.Vector3;
 
   if (targetObject.type === 'probe') {
-    // Chase Camera: Behind and slightly above
-    // Get mission state to find direction
+    // Chase Camera: Behind and slightly above using the exact Ecliptic-aligned direction
     const missionId = (targetObject.data as { id: string }).id;
-    const state = getMissionState(missionId, config.date);
+    const state = getProbeWorldState(missionId, config.date);
     const direction = new THREE.Vector3(0, 0, 1); // Default fallback
 
     if (state?.direction) {
       direction.copy(state.direction);
     }
 
-    // Chase camera: position behind probe (-direction) with slight vertical offset
-    const backDist = distance * 1.0;
-    const upDist = distance * 0.3; // 30% elevation above trajectory
-
+    // 3/4 hero chase camera: slightly behind, to the side, and elevated above the flight path
+    // so the spacecraft silhouette AND the trajectory line passing through its center are both crisp
     const up = new THREE.Vector3(0, 1, 0);
     if (Math.abs(direction.dot(up)) > 0.99) {
       up.set(1, 0, 0); // Gimbal lock fallback when direction is vertical
     }
+    const right = new THREE.Vector3().crossVectors(direction, up).normalize();
+    const orthoUp = new THREE.Vector3().crossVectors(right, direction).normalize();
 
-    offset = direction.clone().multiplyScalar(-backDist).add(up.multiplyScalar(upDist));
+    const backDist = distance * 0.85;
+    const sideDist = distance * 0.45;
+    const upDist = distance * 0.28;
+
+    offset = direction
+      .clone()
+      .multiplyScalar(-backDist)
+      .addScaledVector(right, sideDist)
+      .addScaledVector(orthoUp, upDist);
   } else {
     // Standard Diagonal view for planets
     const angle = Math.PI / 6;
@@ -479,7 +527,12 @@ export function focusOnObject(
   // CLAMP ZOOM: Prevent camera from clipping through the surface
   if (controls.minDistance !== undefined) {
     if (targetObject.type === 'probe') {
-      controls.minDistance = 1e-5; // Allow very close approach for probes
+      // Allow close inspection down to 1.6x normalized probe radius (~10m around ~12m spacecraft) without hull clipping
+      controls.minDistance = Math.max(visualRadius * 1.6, 3.2e-9);
+      if (camera instanceof THREE.PerspectiveCamera && camera.near > 1e-10) {
+        camera.near = 1e-10;
+        camera.updateProjectionMatrix();
+      }
     } else {
       const hasS2Globe = !!getS2GlobeForMesh(targetObject.mesh);
       // 1.007x for S2 high-res terrain (~12km Moon / ~24km Mars, safely above highest peaks), 1.05x otherwise
