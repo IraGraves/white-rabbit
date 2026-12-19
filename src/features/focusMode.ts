@@ -122,17 +122,38 @@ export function updateFocusMode(camera: THREE.Camera, controls: OriginAwareContr
     const progress = Math.min(elapsed / ANIMATION_DURATION, 1);
     const eased = progress < 0.5 ? 2 * progress * progress : 1 - (-2 * progress + 2) ** 2 / 2;
 
-    // Interpolate using VIRTUAL positions
-    const currentPos = new THREE.Vector3().lerpVectors(
-      animationStartPosition,
-      animationEndPosition,
-      eased
-    );
-    const currentTarget = new THREE.Vector3().lerpVectors(
-      animationStartTarget,
-      animationEndTarget,
-      eased
-    );
+    const currentPos = new THREE.Vector3();
+    const currentTarget = new THREE.Vector3();
+
+    // Cinematic 2-phase hyperspace deceleration for interstellar star jumps (> 10,000 AU)
+    // so the camera smoothly watches the star bloom from a pinpoint into a blazing 3D photosphere!
+    const jumpDist = animationStartPosition.distanceTo(animationEndPosition);
+    const finalOffset = new THREE.Vector3().subVectors(animationEndPosition, animationEndTarget);
+    const finalOrbitDist = finalOffset.length();
+
+    if (focusedObject?.type === 'star' && jumpDist > 500000 && finalOrbitDist > 0.001) {
+      const approachDir = finalOffset.clone().normalize();
+      const approachDist = Math.min(jumpDist * 0.25, finalOrbitDist * 95);
+      const approachPoint = animationEndTarget.clone().addScaledVector(approachDir, approachDist);
+
+      if (progress < 0.48) {
+        const p1 = progress / 0.48;
+        const e1 = p1 * p1 * (3 - 2 * p1);
+        currentPos.lerpVectors(animationStartPosition, approachPoint, e1);
+        currentTarget.lerpVectors(animationStartTarget, animationEndTarget, Math.min(1, e1 * 1.4));
+      } else {
+        const p2 = (progress - 0.48) / 0.52;
+        const e2 = 1 - Math.pow(1 - p2, 3);
+        // Smooth logarithmic deceleration from approachDist -> finalOrbitDist
+        const logDist = approachDist * Math.pow(finalOrbitDist / approachDist, e2);
+        currentPos.copy(animationEndTarget).addScaledVector(approachDir, logDist);
+        currentTarget.copy(animationEndTarget);
+      }
+    } else {
+      // Standard smooth interpolation using VIRTUAL positions
+      currentPos.lerpVectors(animationStartPosition, animationEndPosition, eased);
+      currentTarget.lerpVectors(animationStartTarget, animationEndTarget, eased);
+    }
 
     // Apply via controls API
     if (controls.setVirtualPosition && controls.setVirtualTarget) {
@@ -311,6 +332,10 @@ function getObjectVirtualPosition(
   mesh: THREE.Object3D,
   controls: OriginAwareControls
 ): THREE.Vector3 {
+  if (typeof mesh.userData?.getVirtualPosition === 'function') {
+    return (mesh.userData.getVirtualPosition as () => THREE.Vector3)();
+  }
+
   const scenePos = new THREE.Vector3();
   mesh.getWorldPosition(scenePos);
 
@@ -336,7 +361,7 @@ export function focusOnObject(
 
   focusedObject = targetObject;
 
-  if (targetObject.type !== 'probe') {
+  if (targetObject.type !== 'probe' && targetObject.type !== 'star') {
     enableHighRes(focusedObject);
     // Safe access to 'name' property
     const data = targetObject.data as Partial<CelestialBodyData>;

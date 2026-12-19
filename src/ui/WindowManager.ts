@@ -37,6 +37,7 @@ export interface WindowState {
   x: number;
   y: number;
   snapState: { x: string; y: string };
+  userMoved?: boolean;
   onClose?: () => void;
   resizeObserver?: ResizeObserver;
   controller?: { selectTab?: (tabId: string) => void };
@@ -204,6 +205,16 @@ export class WindowManager {
     }
   }
 
+  setWindowPosition(id: string, x: number, y: number, snapX = 'none', snapY = 'none') {
+    const win = this.windows.get(id);
+    if (win) {
+      win.x = x;
+      win.y = y;
+      win.snapState = { x: snapX, y: snapY };
+      win.element.style.transform = `translate3d(${x}px, ${y}px, 0)`;
+    }
+  }
+
   _setupInteractions(winObj: WindowState) {
     // Dragging
     let pointerDown = false;
@@ -320,6 +331,7 @@ export class WindowManager {
 
         winObj.x = newX;
         winObj.y = newY;
+        winObj.userMoved = true;
         winObj.snapState = { x: snapX, y: snapY };
 
         winObj.element.style.transform = `translate3d(${winObj.x}px, ${winObj.y}px, 0)`;

@@ -1,13 +1,38 @@
+/**
+ * @file find.ts
+ * @description Rich astronomical Finder inside the Explorer window:
+ * instant search + category browsing (Planets, Moons, Stars, Deep Sky), quick highlights,
+ * keyboard navigation, physical/live telemetry cards, and real NASA/Hubble/Wikimedia photographs
+ * with instant local planet-globe / spectral-star-plate fallbacks.
+ */
+
 import * as THREE from 'three';
 import { config, PARSEC_TO_SCENE } from '../../config';
 import { DSO_SHELL_RADIUS } from '../../core/deepSky';
+import { getActiveStarCloseup } from '../../core/starCloseup';
+import { CONSTELLATION_NAMES } from '../../data/constellationNames';
+import { sunData } from '../../data/sun';
 import { exitFocusMode, focusOnObject, isFocusModeActive } from '../../features/focusMode';
+import { calculatePlanetLiveData, calculateSunLiveData } from '../../systems/tooltips/calculations';
 import type {
+  CelestialBodyData,
   DeepSkyObjectData,
   FocusableObject,
+  MoonData,
   OriginAwareControls,
   PlanetWrapper,
+  StarData,
 } from '../../types';
+import { formatDecimal, formatGravity, formatScientific } from '../../utils/formatting';
+import {
+  fetchObjectWikiMedia,
+  getDsoAccentColor,
+  getLocalTextureUrl,
+  getSpectralColor,
+} from './finderMedia';
+
+type FinderCategory = 'all' | 'planets' | 'moons' | 'stars' | 'dso';
+type FinderKind = 'sun' | 'planet' | 'dwarf' | 'moon' | 'star' | 'dso';
 
 interface FindSelectedObject {
   mesh: THREE.Mesh;
@@ -17,6 +42,199 @@ interface FindSelectedObject {
   [key: string]: unknown;
 }
 
+interface FinderEntry {
+  id: string;
+  name: string;
+  wikiName: string;
+  catalogId?: string;
+  kind: FinderKind;
+  badge: string;
+  subtitle: string;
+  color: string;
+  fallbackSummary: string;
+  object: FindSelectedObject;
+  getFacts: () => Array<{ label: string; value: string }>;
+  starData?: StarData;
+  spectralType?: string;
+  dsoType?: string;
+  scoreBoost?: number;
+}
+
+function escapeHtml(str: string): string {
+  return str
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function hexNumToCss(color?: number | string): string {
+  if (typeof color === 'string') return color;
+  if (typeof color === 'number') return `#${color.toString(16).padStart(6, '0')}`;
+  return '#7cc8ff';
+}
+
+function formatPlanetFacts(data: CelestialBodyData): Array<{ label: string; value: string }> {
+  const facts: Array<{ label: string; value: string }> = [];
+  const radiusKm = data.radius * 6371;
+  facts.push({
+    label: 'Radius',
+    value:
+      data.name === 'Earth'
+        ? `${formatDecimal(radiusKm)} km`
+        : `${formatDecimal(radiusKm)} km (${formatDecimal(data.radius)}× ⊕)`,
+  });
+
+  if (data.details && typeof data.details.mass === 'number') {
+    const earths = data.details.mass / 5.97e24;
+    const rel =
+      data.name === 'Earth'
+        ? ''
+        : ` (${earths < 0.01 ? formatScientific(earths) : formatDecimal(earths)}× ⊕)`;
+    facts.push({ label: 'Mass', value: `${formatScientific(data.details.mass)} kg${rel}` });
+  }
+
+  const live = calculatePlanetLiveData(data);
+  if (live?.distanceAU) {
+    facts.push({ label: 'Dist to Earth', value: `${live.distanceAU} AU` });
+  }
+  if (live?.lightTime) {
+    facts.push({ label: 'Light Time', value: `${live.lightTime} min` });
+  }
+  if (data.period) {
+    const years = data.period / 365.25;
+    facts.push({
+      label: 'Orbital Period',
+      value:
+        years >= 2
+          ? `${years.toFixed(1)} yr (${Math.round(data.period).toLocaleString()} d)`
+          : `${formatDecimal(data.period)} days`,
+    });
+  }
+  if (data.details?.temp) {
+    facts.push({ label: 'Temperature', value: data.details.temp });
+  }
+  if (data.details?.gravity) {
+    facts.push({ label: 'Gravity', value: formatGravity(data.details.gravity) });
+  }
+  if (data.details?.solarDay) {
+    facts.push({ label: 'Day Length', value: data.details.solarDay });
+  } else if (data.details?.siderealDay) {
+    facts.push({ label: 'Rotation', value: data.details.siderealDay });
+  }
+  return facts.slice(0, 8);
+}
+
+function formatMoonFacts(
+  data: MoonData,
+  parentName: string
+): Array<{ label: string; value: string }> {
+  const facts: Array<{ label: string; value: string }> = [{ label: 'Orbiting', value: parentName }];
+  if (data.diameter) {
+    facts.push({ label: 'Diameter', value: `${formatDecimal(data.diameter)} km` });
+  }
+  if (data.period) {
+    facts.push({ label: 'Orbital Period', value: `${data.period.toFixed(2)} days` });
+  }
+  if (data.mass) {
+    const massStr = typeof data.mass === 'number' ? formatScientific(data.mass) : data.mass;
+    facts.push({ label: 'Mass', value: `${massStr} kg` });
+  }
+  if (data.gravity) {
+    facts.push({ label: 'Gravity', value: formatGravity(data.gravity) });
+  }
+  if (data.meanTemp) {
+    facts.push({ label: 'Mean Temp', value: `${data.meanTemp} K` });
+  }
+  if (data.discoveryYear) {
+    facts.push({
+      label: 'Discovered',
+      value: data.discoveredBy ? `${data.discoveryYear} (${data.discoveredBy})` : `${data.discoveryYear}`,
+    });
+  }
+  return facts.slice(0, 8);
+}
+
+function formatStarFacts(s: StarData): Array<{ label: string; value: string }> {
+  const facts: Array<{ label: string; value: string }> = [];
+  if (s.distance) {
+    const ly = s.distance * 3.26156;
+    facts.push({
+      label: 'Distance',
+      value: `${ly.toLocaleString('en-US', { maximumFractionDigits: ly < 20 ? 2 : 1 })} ly`,
+    });
+  }
+  if (s.spectralType) {
+    facts.push({ label: 'Spectral Class', value: s.spectralType });
+  }
+  if (s.mag !== undefined) {
+    facts.push({ label: 'Apparent Mag', value: s.mag.toFixed(2) });
+  }
+  if (s.constellation) {
+    const conName =
+      CONSTELLATION_NAMES[s.constellation as keyof typeof CONSTELLATION_NAMES] || s.constellation;
+    facts.push({ label: 'Constellation', value: `${conName} (${s.constellation})` });
+  }
+  if (s.luminosity) {
+    facts.push({
+      label: 'Luminosity',
+      value: `${s.luminosity.toLocaleString('en-US', { maximumFractionDigits: 2 })} L☉`,
+    });
+  }
+  if (s.temperature) {
+    facts.push({
+      label: 'Surface Temp',
+      value: `${Math.round(s.temperature).toLocaleString('en-US')} K`,
+    });
+  }
+  if (s.radius) {
+    facts.push({
+      label: 'Radius',
+      value: `${s.radius.toLocaleString('en-US', { maximumFractionDigits: 2 })} R☉`,
+    });
+  }
+  const ids = [s.hip ? `HIP ${s.hip}` : '', s.hd ? `HD ${s.hd}` : ''].filter(Boolean).join(' · ');
+  if (ids) {
+    facts.push({ label: 'Catalog', value: ids });
+  }
+  return facts.slice(0, 8);
+}
+
+function formatDsoFacts(d: DeepSkyObjectData): Array<{ label: string; value: string }> {
+  const distStr =
+    d.distLy >= 1_000_000
+      ? `${(d.distLy / 1_000_000).toLocaleString('en-US', { maximumFractionDigits: 2 })} Mly`
+      : `${d.distLy.toLocaleString('en-US')} ly`;
+  return [
+    { label: 'Catalog', value: d.desig ? `${d.id} (${d.desig})` : d.id },
+    { label: 'Object Type', value: d.type },
+    { label: 'Distance', value: distStr },
+    { label: 'Apparent Mag', value: d.mag.toFixed(1) },
+    { label: 'Angular Size', value: `${d.sizeArcmin}'` },
+    {
+      label: 'RA / Dec (J2000)',
+      value: `${d.ra.toFixed(1)}° / ${d.dec >= 0 ? '+' : ''}${d.dec.toFixed(1)}°`,
+    },
+  ];
+}
+
+const QUICK_HIGHLIGHT_KEYS = [
+  'Sun',
+  'Earth',
+  'Moon',
+  'Mars',
+  'Jupiter',
+  'Saturn',
+  'Neptune',
+  'Titan',
+  'Europa',
+  'Sirius',
+  'Betelgeuse',
+  'M31',
+  'M42',
+  'Sgr A*',
+];
+
 export function setupFindControlsCustom(
   container: HTMLElement,
   planets: PlanetWrapper[],
@@ -25,284 +243,645 @@ export function setupFindControlsCustom(
   camera: THREE.Camera,
   controls: OriginAwareControls
 ): void {
-  // We use custom HTML directly.
+  // Clean up any legacy floating dropdown from previous layout
+  document.getElementById('find-results-dropdown')?.remove();
 
-  const findState: { query: string; selectedObject: FindSelectedObject | null } = {
-    query: '',
-    selectedObject: null,
-  };
+  let activeCategory: FinderCategory = 'all';
+  let selectedEntry: FinderEntry | null = null;
+  let currentResults: FinderEntry[] = [];
+  let activeResultIndex = -1;
+  let mediaRequestSeq = 0;
 
-  // Create container for custom HTML
-  const findContainer = document.createElement('div');
-  findContainer.className = 'find-container';
-  findContainer.innerHTML = `
-        <div class="find-input-wrapper">
-            <label for="find-search">Search</label>
-            <input type="text" id="find-search" placeholder="Planets, stars..." autocomplete="off">
-        </div>
-        <div class="find-actions">
-            <button id="btn-look-at" disabled>Look At</button>
-            <button id="btn-go-to" disabled>Go To</button>
-        </div>
-    `;
+  const root = document.createElement('div');
+  root.className = 'finder-root';
+  root.innerHTML = `
+    <div class="finder-search-row">
+      <span class="finder-search-icon" aria-hidden="true">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><line x1="16.5" y1="16.5" x2="21" y2="21"/></svg>
+      </span>
+      <input type="text" id="finder-search-input" class="finder-input" placeholder="Search planets, moons, stars, M31, Sgr A*…" autocomplete="off" spellcheck="false" />
+      <button type="button" class="finder-clear-btn" title="Clear search" aria-label="Clear search">×</button>
+    </div>
+    <div class="finder-filters" role="tablist" aria-label="Object categories">
+      <button type="button" class="finder-pill active" data-cat="all">All</button>
+      <button type="button" class="finder-pill" data-cat="planets">Planets</button>
+      <button type="button" class="finder-pill" data-cat="moons">Moons</button>
+      <button type="button" class="finder-pill" data-cat="stars">Stars</button>
+      <button type="button" class="finder-pill" data-cat="dso">Deep Sky</button>
+    </div>
+    <div class="finder-body">
+      <div class="finder-highlights"></div>
+      <div class="finder-list" role="listbox"></div>
+      <div class="finder-detail" style="display:none;"></div>
+    </div>
+  `;
+  container.appendChild(root);
 
-  // For custom HTML, we can append it directly to the container provided by the TabbedWindow
-  // But since we created a local GUI, we can append to that or just the main container.
-  // The original appended to `findFolder.domElement.querySelector('.children')`.
-  // Here we can just append to the container.
-  container.appendChild(findContainer);
+  const searchInput = root.querySelector('#finder-search-input') as HTMLInputElement;
+  const clearBtn = root.querySelector('.finder-clear-btn') as HTMLButtonElement;
+  const filterButtons = Array.from(root.querySelectorAll('.finder-pill')) as HTMLButtonElement[];
+  const highlightsEl = root.querySelector('.finder-highlights') as HTMLDivElement;
+  const listEl = root.querySelector('.finder-list') as HTMLDivElement;
+  const detailEl = root.querySelector('.finder-detail') as HTMLDivElement;
 
-  // Create results dropdown appended to BODY to avoid overflow issues
-  let resultsDiv = document.getElementById('find-results-dropdown');
-  if (!resultsDiv) {
-    resultsDiv = document.createElement('div');
-    resultsDiv.id = 'find-results-dropdown';
-    resultsDiv.className = 'find-results';
-    document.body.appendChild(resultsDiv);
+  function buildSunEntry(): FinderEntry {
+    return {
+      id: 'sun',
+      name: 'Sun',
+      wikiName: 'Sun',
+      kind: 'sun',
+      badge: 'G2V Star',
+      subtitle: 'Solar System Center',
+      color: '#ffdd66',
+      fallbackSummary:
+        'Our G2V main-sequence star containing 99.86% of the Solar System’s mass, radiating energy from core nuclear fusion.',
+      object: { mesh: sun, data: { name: 'Sun', radius: 5 }, type: 'sun' },
+      getFacts: () => {
+        const base = sunData.fields.slice(0, 6);
+        const live = calculateSunLiveData();
+        if (live?.distanceAU) {
+          base.push({ label: 'Dist to Earth', value: `${live.distanceAU} AU` });
+        }
+        if (live?.lightTime) {
+          base.push({ label: 'Light Time', value: `${live.lightTime} min` });
+        }
+        return base.slice(0, 8);
+      },
+      spectralType: 'G2V',
+    };
   }
 
-  const searchInput = findContainer.querySelector('#find-search') as HTMLInputElement;
-  const lookAtBtn = findContainer.querySelector('#btn-look-at') as HTMLButtonElement;
-  const goToBtn = findContainer.querySelector('#btn-go-to') as HTMLButtonElement;
-
-  // Update dropdown position
-  function updateDropdownPosition() {
-    if (!searchInput || !resultsDiv) return;
-    const rect = searchInput.getBoundingClientRect();
-    resultsDiv.style.top = `${rect.bottom + 5}px`;
-    resultsDiv.style.left = `${rect.left}px`;
-    resultsDiv.style.width = `${rect.width}px`;
+  function buildPlanetEntry(p: PlanetWrapper): FinderEntry {
+    const isDwarf = p.data.type === 'dwarf';
+    const badge = isDwarf ? 'Dwarf Planet' : p.data.category || 'Planet';
+    const periodYr = p.data.period ? `${(p.data.period / 365.25).toFixed(1)} yr` : '';
+    const temp = p.data.details?.temp ? ` · ${p.data.details.temp}` : '';
+    return {
+      id: `planet:${p.data.name}`,
+      name: p.data.name,
+      wikiName: p.data.name,
+      kind: isDwarf ? 'dwarf' : 'planet',
+      badge,
+      subtitle: `${badge}${periodYr ? ` · ${periodYr}` : ''}${temp}`,
+      color: hexNumToCss(p.data.color),
+      fallbackSummary: `${p.data.name} is a ${badge.toLowerCase()} in our Solar System with a radius of ${formatDecimal(p.data.radius * 6371)} km.`,
+      object: { mesh: p.mesh, data: p.data, type: 'planet' },
+      getFacts: () => formatPlanetFacts(p.data),
+    };
   }
 
-  // Search Logic
-  searchInput.addEventListener('input', (e: Event) => {
-    // Clear selection state on new input
-    searchInput.classList.remove('valid-selection');
-    findState.selectedObject = null;
-    lookAtBtn.disabled = true;
-    goToBtn.disabled = true;
+  function buildMoonEntry(m: { mesh: THREE.Mesh; data: MoonData }, parentName: string): FinderEntry {
+    return {
+      id: `moon:${parentName}:${m.data.name}`,
+      name: m.data.name,
+      wikiName: m.data.name,
+      kind: 'moon',
+      badge: `Moon of ${parentName}`,
+      subtitle: `Moon of ${parentName}${m.data.diameter ? ` · ⌀ ${formatDecimal(m.data.diameter)} km` : ''}`,
+      color: '#cfd8e6',
+      fallbackSummary: `${m.data.name} is a natural satellite orbiting ${parentName} with an orbital period of ${m.data.period.toFixed(2)} days.`,
+      object: { mesh: m.mesh, data: m.data, type: 'moon' },
+      getFacts: () => formatMoonFacts(m.data, parentName),
+    };
+  }
 
-    const query = (e.target as HTMLInputElement).value.toLowerCase();
-    if (query.length < 2) {
-      if (resultsDiv) resultsDiv.style.display = 'none';
+  function buildDsoEntry(d: DeepSkyObjectData, dsoGroup: THREE.Group | undefined): FinderEntry {
+    const dummyMesh = new THREE.Mesh();
+    dummyMesh.position.set(
+      (d.dirX ?? 0) * DSO_SHELL_RADIUS,
+      (d.dirY ?? 0) * DSO_SHELL_RADIUS,
+      (d.dirZ ?? 0) * DSO_SHELL_RADIUS
+    );
+    const displayName = d.name && d.name !== d.id ? `${d.id} — ${d.name}` : d.id;
+    const distStr =
+      d.distLy >= 1_000_000
+        ? `${(d.distLy / 1_000_000).toFixed(1)} Mly`
+        : `${d.distLy.toLocaleString('en-US')} ly`;
+    return {
+      id: `dso:${d.id}`,
+      name: displayName,
+      wikiName: d.name && d.name !== d.id ? d.name : d.id,
+      catalogId: d.id,
+      kind: 'dso',
+      badge: d.type || 'Deep Sky',
+      subtitle: `${d.type} · ${distStr} · mag ${d.mag.toFixed(1)}`,
+      color: getDsoAccentColor(d.type),
+      fallbackSummary: `${displayName} is a ${d.type.toLowerCase()} located approximately ${distStr} from Earth (apparent magnitude ${d.mag.toFixed(1)}).`,
+      object: {
+        mesh: dummyMesh,
+        data: { name: displayName, radius: 1 },
+        type: 'star',
+        onSelect: () => {
+          if (dsoGroup && !dsoGroup.visible) {
+            dsoGroup.visible = true;
+            config.showDeepSky = true;
+          }
+        },
+      },
+      getFacts: () => formatDsoFacts(d),
+      dsoType: d.type,
+    };
+  }
+
+  function buildStarEntry(s: StarData): FinderEntry {
+    const bayer = typeof s.bayer === 'string' ? s.bayer : '';
+    const conCode = typeof s.constellation === 'string' ? s.constellation : '';
+    const bayerFull = bayer && conCode ? `${bayer} ${conCode}` : bayer;
+    const displayName = s.name || bayerFull || (s.hd ? `HD ${s.hd}` : `HIP ${s.hip}`);
+    const x = (s.x ?? 0) * PARSEC_TO_SCENE;
+    const y = (s.z ?? 0) * PARSEC_TO_SCENE;
+    const z = -(s.y ?? 0) * PARSEC_TO_SCENE;
+    const dummyMesh = new THREE.Mesh();
+    dummyMesh.position.set(x, y, z);
+
+    const ly = s.distance ? s.distance * 3.26156 : null;
+    const distStr = ly ? `${ly.toLocaleString('en-US', { maximumFractionDigits: ly < 20 ? 1 : 0 })} ly` : '';
+    const conName = conCode
+      ? CONSTELLATION_NAMES[conCode as keyof typeof CONSTELLATION_NAMES] || conCode
+      : '';
+    const spec = s.spectralType || 'Star';
+    return {
+      id: `star:${s.id ?? displayName}`,
+      name: displayName,
+      wikiName: s.name || displayName,
+      kind: 'star',
+      badge: spec,
+      subtitle: [spec, distStr, conName].filter(Boolean).join(' · '),
+      color: getSpectralColor(s.spectralType),
+      fallbackSummary: `${displayName} is a ${spec} star${conName ? ` in ${conName}` : ''}${distStr ? `, located ${distStr} from the Solar System` : ''}.`,
+      object: {
+        mesh: dummyMesh,
+        data: { name: displayName, radius: s.radius || 1 },
+        type: 'star',
+      },
+      getFacts: () => formatStarFacts(s),
+      starData: s,
+      spectralType: s.spectralType,
+    };
+  }
+
+  function runSearch(rawQuery: string, category: FinderCategory): FinderEntry[] {
+    const query = rawQuery.trim().toLowerCase();
+    const matches: Array<{ entry: FinderEntry; rank: number }> = [];
+
+    const scoreText = (text: string): number => {
+      if (!query) return 10;
+      const lower = text.toLowerCase();
+      if (lower === query) return 100;
+      if (lower.startsWith(query)) return 70;
+      if (lower.includes(query)) return 40;
+      return 0;
+    };
+
+    // 1. Sun
+    if ((category === 'all' || category === 'stars' || category === 'planets') && sun.visible) {
+      const sc = scoreText('Sun');
+      if (sc > 0 && (query.length > 0 || category === 'planets')) {
+        matches.push({ entry: buildSunEntry(), rank: sc + 25 });
+      }
+    }
+
+    // 2. Planets & Dwarf Planets
+    if (category === 'all' || category === 'planets') {
+      planets.forEach((p) => {
+        if (!p.mesh.visible) return;
+        const sc = Math.max(scoreText(p.data.name), scoreText(p.data.category || ''));
+        if (sc > 0) {
+          matches.push({
+            entry: buildPlanetEntry(p),
+            rank: sc + (p.data.type === 'dwarf' ? 8 : 20),
+          });
+        }
+      });
+    }
+
+    // 3. Moons
+    if (category === 'all' || category === 'moons') {
+      planets.forEach((p) => {
+        if (!p.moons) return;
+        p.moons.forEach((m) => {
+          if (!m.mesh.visible) return;
+          const sc = Math.max(
+            scoreText(m.data.name),
+            query ? scoreText(p.data.name) * 0.5 : 0
+          );
+          if (sc > 0) {
+            matches.push({ entry: buildMoonEntry(m, p.data.name), rank: sc + 10 });
+          }
+        });
+      });
+    }
+
+    // 4. Deep-Sky Objects
+    if (category === 'all' || category === 'dso') {
+      const dsoGroup = starsRef.value?.userData?.deepSkyGroup as THREE.Group | undefined;
+      const dsoList = dsoGroup?.userData?.dsoData as DeepSkyObjectData[] | undefined;
+      if (dsoList && dsoList.length > 0) {
+        let count = 0;
+        const limit = category === 'dso' && !query ? 30 : 18;
+        for (let i = 0; i < dsoList.length && count < limit; i++) {
+          const d = dsoList[i];
+          const sc = Math.max(
+            scoreText(d.id),
+            scoreText(d.name || ''),
+            scoreText(d.desig || ''),
+            scoreText(d.type || '')
+          );
+          if (sc > 0) {
+            matches.push({
+              entry: buildDsoEntry(d, dsoGroup),
+              rank: sc + (d.mag < 6 ? 12 : 4),
+            });
+            count++;
+          }
+        }
+      }
+    }
+
+    // 5. Stars (from Gaia / HYG catalog)
+    if ((category === 'all' || category === 'stars') && starsRef.value?.userData.starData) {
+      const stars = starsRef.value.userData.starData as StarData[];
+      const limit = category === 'stars' && !query ? 24 : 24;
+      let count = 0;
+      for (let i = 0; i < stars.length && count < limit; i++) {
+        const s = stars[i];
+        if (!query) {
+          // When browsing Stars with empty query, showcase iconic named bright stars
+          if (!s.name) continue;
+          matches.push({
+            entry: buildStarEntry(s),
+            rank: 30 - (s.mag ?? 5),
+          });
+          count++;
+          continue;
+        }
+        const name = s.name || '';
+        const bayer = typeof s.bayer === 'string' ? s.bayer : '';
+        const conCode = typeof s.constellation === 'string' ? s.constellation : '';
+        const bayerFull = bayer && conCode ? `${bayer} ${conCode}` : bayer;
+        const flam = s.flamsteed ? `${String(s.flamsteed)}${conCode ? ` ${conCode}` : ''}` : '';
+        const hip = s.hip ? `hip ${s.hip}` : '';
+        const hd = s.hd ? `hd ${s.hd}` : '';
+
+        let sc = 0;
+        if (name) sc = Math.max(sc, scoreText(name) + 15);
+        if (bayerFull) sc = Math.max(sc, scoreText(bayerFull));
+        if (flam) sc = Math.max(sc, scoreText(flam));
+        if (hip && hip.includes(query)) sc = Math.max(sc, 50);
+        if (hd && hd.includes(query)) sc = Math.max(sc, 50);
+        if (String(s.hip) === query || String(s.hd) === query) sc = Math.max(sc, 85);
+
+        if (sc > 0) {
+          matches.push({
+            entry: buildStarEntry(s),
+            rank: sc + Math.max(0, 6 - (s.mag ?? 6)),
+          });
+          count++;
+        }
+      }
+    }
+
+    matches.sort((a, b) => b.rank - a.rank);
+    return matches.slice(0, 32).map((m) => m.entry);
+  }
+
+  function findHighlightEntry(key: string): FinderEntry | null {
+    if (key === 'Sun') return buildSunEntry();
+    const planet = planets.find((p) => p.data.name === key);
+    if (planet) return buildPlanetEntry(planet);
+    for (const p of planets) {
+      const moon = p.moons?.find((m) => m.data.name === key);
+      if (moon) return buildMoonEntry(moon, p.data.name);
+    }
+    const dsoGroup = starsRef.value?.userData?.deepSkyGroup as THREE.Group | undefined;
+    const dsoList = dsoGroup?.userData?.dsoData as DeepSkyObjectData[] | undefined;
+    const dso = dsoList?.find((d) => d.id === key);
+    if (dso) return buildDsoEntry(dso, dsoGroup);
+    const stars = starsRef.value?.userData.starData as StarData[] | undefined;
+    const star = stars?.find((s) => s.name === key);
+    if (star) return buildStarEntry(star);
+    return null;
+  }
+
+  function renderHighlights(): void {
+    highlightsEl.innerHTML = '';
+    const title = document.createElement('div');
+    title.className = 'finder-section-label';
+    title.textContent = 'Quick Highlights';
+    highlightsEl.appendChild(title);
+
+    const chips = document.createElement('div');
+    chips.className = 'finder-chips';
+
+    for (const key of QUICK_HIGHLIGHT_KEYS) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'finder-chip';
+      btn.textContent =
+        key === 'M31'
+          ? 'M31 Andromeda'
+          : key === 'M42'
+            ? 'M42 Orion'
+            : key === 'Sgr A*'
+              ? 'Sgr A*'
+              : key;
+      btn.onclick = () => {
+        const entry = findHighlightEntry(key);
+        if (entry) selectEntry(entry);
+      };
+      chips.appendChild(btn);
+    }
+    highlightsEl.appendChild(chips);
+  }
+
+  function renderResultsList(): void {
+    const query = searchInput.value.trim();
+    const shouldShowHighlights = !selectedEntry && query.length === 0 && activeCategory === 'all';
+
+    highlightsEl.style.display = shouldShowHighlights ? 'block' : 'none';
+    if (shouldShowHighlights) {
+      renderHighlights();
+      listEl.style.display = 'none';
       return;
     }
 
-    const matches: { name: string; type: string; object: FindSelectedObject }[] = [];
-
-    // 1. Search Sun
-    if ('sun'.includes(query) && sun.visible) {
-      matches.push({
-        name: 'Sun',
-        type: 'Star',
-        object: { mesh: sun, data: { name: 'Sun', radius: 5 }, type: 'sun' as const },
-      });
+    if (selectedEntry) {
+      listEl.style.display = 'none';
+      return;
     }
 
-    // 2. Search Planets & Moons
-    planets.forEach((p) => {
-      if (p.data.name.toLowerCase().includes(query) && p.mesh.visible) {
-        matches.push({
-          name: p.data.name,
-          type: p.data.type === 'dwarf' ? 'Dwarf Planet' : 'Planet',
-          object: { mesh: p.mesh, data: p.data, type: 'planet' as const },
-        });
-      }
-      if (p.moons) {
-        p.moons.forEach((m) => {
-          if (m.data.name.toLowerCase().includes(query) && m.mesh.visible) {
-            matches.push({
-              name: m.data.name,
-              type: 'Moon',
-              object: { mesh: m.mesh, data: m.data, type: 'moon' as const },
-            });
-          }
-        });
-      }
+    currentResults = runSearch(query, activeCategory);
+    activeResultIndex = currentResults.length > 0 ? 0 : -1;
+
+    listEl.innerHTML = '';
+    listEl.style.display = 'flex';
+
+    if (currentResults.length === 0) {
+      listEl.innerHTML = `<div class="finder-empty">No celestial objects found for “${escapeHtml(query)}”</div>`;
+      return;
+    }
+
+    currentResults.forEach((entry, idx) => {
+      const item = document.createElement('div');
+      item.className = `finder-item find-item${idx === activeResultIndex ? ' active' : ''}`;
+      item.setAttribute('role', 'option');
+      item.innerHTML = `
+        <span class="finder-item-dot" style="background:${entry.color}; box-shadow:0 0 6px ${entry.color}88;"></span>
+        <div class="finder-item-text">
+          <div class="finder-item-name">${escapeHtml(entry.name)}</div>
+          <div class="finder-item-sub">${escapeHtml(entry.subtitle)}</div>
+        </div>
+        <span class="finder-item-badge">${escapeHtml(entry.badge)}</span>
+      `;
+      item.onmouseenter = () => {
+        activeResultIndex = idx;
+        syncListHighlight();
+      };
+      item.onclick = () => selectEntry(entry);
+      listEl.appendChild(item);
     });
-
-    // 2.5 Search Deep-Sky Objects (Messier 110 + Sgr A*, LMC, SMC, Omega Centauri)
-    const dsoGroup = starsRef.value?.userData?.deepSkyGroup as THREE.Group | undefined;
-    const dsoList = dsoGroup?.userData?.dsoData as DeepSkyObjectData[] | undefined;
-    if (dsoList && dsoList.length > 0) {
-      let dsoMatches = 0;
-      for (let i = 0; i < dsoList.length && dsoMatches < 12; i++) {
-        const d = dsoList[i];
-        const idLower = d.id.toLowerCase();
-        const nameLower = d.name.toLowerCase();
-        const desigLower = (d.desig || '').toLowerCase();
-        const typeLower = (d.type || '').toLowerCase();
-
-        if (
-          idLower.includes(query) ||
-          nameLower.includes(query) ||
-          desigLower.includes(query) ||
-          typeLower.includes(query)
-        ) {
-          const dummyMesh = new THREE.Mesh();
-          dummyMesh.position.set(
-            (d.dirX ?? 0) * DSO_SHELL_RADIUS,
-            (d.dirY ?? 0) * DSO_SHELL_RADIUS,
-            (d.dirZ ?? 0) * DSO_SHELL_RADIUS
-          );
-          const displayName = d.name === d.id ? `${d.id} (${d.type})` : `${d.id} — ${d.name}`;
-          matches.push({
-            name: displayName,
-            type: 'Deep Sky',
-            object: {
-              mesh: dummyMesh,
-              data: { name: displayName, radius: 1 },
-              type: 'star' as const,
-              onSelect: () => {
-                if (dsoGroup && !dsoGroup.visible) {
-                  dsoGroup.visible = true;
-                  config.showDeepSky = true;
-                }
-              },
-            },
-          });
-          dsoMatches++;
-        }
-      }
-    }
-
-    // 3. Search Stars
-    if (starsRef.value?.userData.starData) {
-      const stars = starsRef.value.userData.starData;
-      // Limit star search to avoid performance hit
-      let starCount = 0;
-
-      for (let i = 0; i < stars.length && starCount < 20; i++) {
-        const s = stars[i];
-
-        // Build searchable strings
-        const name = s.name || '';
-        const bayer = s.bayer || '';
-        const bayerFull = bayer && s.constellation ? `${bayer} ${s.constellation}` : bayer;
-        const flam = s.flamsteed ? `${s.flamsteed}${s.constellation ? ` ${s.constellation}` : ''}` : '';
-        const hip = s.hip ? `hip ${s.hip}` : ''; // Search "hip 123"
-        const hd = s.hd ? `hd ${s.hd}` : ''; // Search "hd 123"
-
-        let match = false;
-
-        // Check primary name
-        if (name?.toLowerCase().includes(query)) match = true;
-        // Check IDs
-        else if (hip.includes(query) || hd.includes(query)) match = true;
-        // Check Bayer/Flamsteed (e.g. "Alp Cen" or "51 Peg")
-        else if (bayerFull.toLowerCase().includes(query)) match = true;
-        else if (flam && flam.toLowerCase().includes(query)) match = true;
-        // Fallback for numeric ID search if user just types a number
-        else if (String(s.hip) === query || String(s.hd) === query) match = true;
-
-        if (match) {
-          // Reconstruct star object for focus
-          // Coordinate align: x->x, y->z, z->-y to match Planets
-          const x = s.x * PARSEC_TO_SCENE;
-          const y = s.z * PARSEC_TO_SCENE;
-          const z = -s.y * PARSEC_TO_SCENE;
-
-          // Create a dummy mesh for the focus system to target
-          const dummyMesh = new THREE.Mesh();
-          dummyMesh.position.set(x, y, z);
-
-          const displayName = name || bayerFull || (s.hd ? `HD ${s.hd}` : `HIP ${s.hip}`);
-          matches.push({
-            name: displayName,
-            type: 'Star',
-            object: {
-              mesh: dummyMesh,
-              data: { name: displayName, radius: s.radius || 1 },
-              type: 'star' as const,
-            },
-          });
-          starCount++;
-        }
-      }
-    }
-
-    // Display Results
-    resultsDiv.innerHTML = '';
-    if (matches.length > 0) {
-      updateDropdownPosition();
-      resultsDiv.style.display = 'block';
-      matches.slice(0, 10).forEach((match) => {
-        const div = document.createElement('div');
-        div.className = 'find-result-item';
-        div.innerHTML = `<strong>${match.name}</strong> <span style="opacity:0.7; font-size:0.8em">(${match.type})</span>`;
-        div.onclick = () => {
-          selectObject(match);
-          resultsDiv.style.display = 'none';
-        };
-        resultsDiv.appendChild(div);
-      });
-    } else {
-      resultsDiv.style.display = 'none';
-    }
-  });
-
-  // Handle window resize to keep dropdown positioned
-  window.addEventListener('resize', () => {
-    if (resultsDiv.style.display === 'block') {
-      updateDropdownPosition();
-    }
-  });
-
-  // We don't have a 'scroll' event listener on lil-gui anymore since we aren't in a scrolling container necessarily
-  // But the window content might scroll.
-  container.addEventListener(
-    'scroll',
-    () => {
-      if (resultsDiv.style.display === 'block') {
-        updateDropdownPosition();
-      }
-    },
-    true
-  );
-
-  function selectObject(match: { name: string; object: FindSelectedObject }) {
-    findState.selectedObject = match.object;
-    match.object.onSelect?.();
-    searchInput.value = match.name;
-    searchInput.classList.add('valid-selection'); // Visual feedback
-    lookAtBtn.disabled = false;
-    goToBtn.disabled = false;
   }
 
-  lookAtBtn.onclick = () => {
-    if (findState.selectedObject && camera && controls) {
-      if (isFocusModeActive()) {
-        exitFocusMode(controls);
+  function syncListHighlight(): void {
+    const items = listEl.querySelectorAll('.finder-item');
+    items.forEach((el, i) => {
+      el.classList.toggle('active', i === activeResultIndex);
+    });
+  }
+
+  function buildFallbackVisualHtml(entry: FinderEntry): string {
+    if (
+      entry.kind === 'sun' ||
+      entry.kind === 'planet' ||
+      entry.kind === 'dwarf' ||
+      entry.kind === 'moon'
+    ) {
+      const texUrl = getLocalTextureUrl(entry.wikiName);
+      if (texUrl) {
+        const glow = entry.kind === 'sun' ? `0 0 28px ${entry.color}88` : `inset -18px -10px 24px rgba(0,0,0,0.78), 0 0 18px ${entry.color}33`;
+        return `<div class="finder-globe-fallback" style="background-image:url('${texUrl}'); box-shadow:${glow};"></div>`;
       }
+    }
 
-      const target = findState.selectedObject;
-      const scenePos = new THREE.Vector3();
+    if (entry.kind === 'star') {
+      const c = getSpectralColor(entry.spectralType);
+      return `
+        <div class="finder-star-fallback" style="--star-col:${c};">
+          <div class="finder-star-spike-h"></div>
+          <div class="finder-star-spike-v"></div>
+          <div class="finder-star-core"></div>
+        </div>`;
+    }
 
-      // Handle dummy meshes for stars
-      if (target?.mesh) {
-        if (target.mesh.getWorldPosition) {
-          target.mesh.getWorldPosition(scenePos);
-        } else {
-          scenePos.copy(target.mesh.position);
-        }
-      }
+    const accent = getDsoAccentColor(entry.dsoType);
+    return `
+      <div class="finder-dso-fallback" style="--dso-col:${accent};">
+        <div class="finder-dso-glow"></div>
+      </div>`;
+  }
 
-      // Handle Origin-Aware Controls
+  function performLookAt(entry: FinderEntry): void {
+    if (!camera || !controls) return;
+    if (isFocusModeActive()) {
+      exitFocusMode(controls);
+    }
+
+    const target = entry.object;
+    const tiltX = config.referencePlane === 'Ecliptic' ? THREE.MathUtils.degToRad(-23.44) : 0;
+
+    if (entry.kind === 'star' || entry.kind === 'dso') {
+      // Stars and DSOs use Equatorial local coordinates rotated by universeGroup's Ecliptic tilt
+      const worldPos = target.mesh.position.clone().applyEuler(new THREE.Euler(tiltX, 0, 0));
       if (controls.setVirtualTarget) {
-        const virtualPos = controls.localToWorld?.(scenePos);
-        if (virtualPos) controls.setVirtualTarget(virtualPos);
+        controls.setVirtualTarget(worldPos);
         controls.update();
       } else {
-        controls.target.copy(scenePos);
-        camera.lookAt(scenePos);
+        controls.target.copy(worldPos);
+        camera.lookAt(worldPos);
         controls.update();
       }
+      return;
     }
+
+    const scenePos = new THREE.Vector3();
+    if (target.mesh) {
+      if (target.mesh.getWorldPosition) {
+        target.mesh.getWorldPosition(scenePos);
+      } else {
+        scenePos.copy(target.mesh.position);
+      }
+    }
+
+    if (controls.setVirtualTarget) {
+      const virtualPos = controls.localToWorld?.(scenePos);
+      if (virtualPos) controls.setVirtualTarget(virtualPos);
+      controls.update();
+    } else {
+      controls.target.copy(scenePos);
+      camera.lookAt(scenePos);
+      controls.update();
+    }
+  }
+
+  function performGoTo(entry: FinderEntry): void {
+    if (!camera || !controls) return;
+    if (entry.kind === 'star' && entry.starData) {
+      const closeup = getActiveStarCloseup();
+      if (closeup) {
+        const starTarget = closeup.activateStar(entry.starData, entry.name);
+        focusOnObject(starTarget as FocusableObject, camera, controls);
+        return;
+      }
+    }
+    focusOnObject(entry.object as FocusableObject, camera, controls);
+  }
+
+  function selectEntry(entry: FinderEntry): void {
+    selectedEntry = entry;
+    entry.object.onSelect?.();
+    searchInput.value = entry.name;
+    clearBtn.style.display = 'flex';
+    highlightsEl.style.display = 'none';
+    listEl.style.display = 'none';
+    detailEl.style.display = 'flex';
+
+    const facts = entry.getFacts();
+    const factsHtml = facts
+      .map(
+        (f) => `
+        <div class="finder-stat">
+          <span class="finder-stat-label">${escapeHtml(f.label)}</span>
+          <span class="finder-stat-value">${escapeHtml(f.value)}</span>
+        </div>`
+      )
+      .join('');
+
+    detailEl.innerHTML = `
+      <div class="finder-detail-topbar">
+        <button type="button" class="finder-back-btn">← Browse</button>
+        <span class="finder-detail-badge" style="border-color:${entry.color}55; color:${entry.color};">${escapeHtml(entry.badge)}</span>
+      </div>
+      <div class="finder-hero">
+        <div class="finder-media-box">
+          ${buildFallbackVisualHtml(entry)}
+          <img class="finder-photo" alt="${escapeHtml(entry.name)}" referrerpolicy="no-referrer" />
+          <a class="finder-wiki-link" target="_blank" rel="noopener noreferrer" title="Open on Wikipedia" style="display:none;">↗</a>
+        </div>
+        <div class="finder-hero-info">
+          <div class="finder-hero-title">${escapeHtml(entry.name)}</div>
+          <div class="finder-hero-desc">${escapeHtml(entry.fallbackSummary)}</div>
+          <div class="finder-actions">
+            <button type="button" id="btn-look-at" class="finder-btn">👁 Look At</button>
+            <button type="button" id="btn-go-to" class="finder-btn finder-btn-primary">🚀 Go To</button>
+          </div>
+        </div>
+      </div>
+      <div class="finder-stats-grid">${factsHtml}</div>
+    `;
+
+    const backBtn = detailEl.querySelector('.finder-back-btn') as HTMLButtonElement;
+    const lookBtn = detailEl.querySelector('#btn-look-at') as HTMLButtonElement;
+    const goBtn = detailEl.querySelector('#btn-go-to') as HTMLButtonElement;
+    const photoImg = detailEl.querySelector('.finder-photo') as HTMLImageElement;
+    const descEl = detailEl.querySelector('.finder-hero-desc') as HTMLDivElement;
+    const wikiLink = detailEl.querySelector('.finder-wiki-link') as HTMLAnchorElement;
+
+    backBtn.onclick = () => {
+      selectedEntry = null;
+      searchInput.value = '';
+      clearBtn.style.display = 'none';
+      detailEl.style.display = 'none';
+      renderResultsList();
+      searchInput.focus();
+    };
+    lookBtn.onclick = () => performLookAt(entry);
+    goBtn.onclick = () => performGoTo(entry);
+
+    // Fetch real astronomical photograph + encyclopedia summary asynchronously (cached)
+    const reqId = ++mediaRequestSeq;
+    fetchObjectWikiMedia(entry.kind, entry.wikiName, entry.catalogId).then((media) => {
+      if (reqId !== mediaRequestSeq || selectedEntry?.id !== entry.id) return;
+      if (media.extract) {
+        descEl.textContent = media.extract;
+      }
+      if (media.pageUrl) {
+        wikiLink.href = media.pageUrl;
+        wikiLink.style.display = 'flex';
+      }
+      if (media.imageUrl) {
+        photoImg.onload = () => {
+          if (reqId !== mediaRequestSeq) return;
+          photoImg.classList.add('loaded');
+        };
+        photoImg.src = media.imageUrl;
+      }
+    });
+  }
+
+  // Search input handlers
+  searchInput.addEventListener('input', () => {
+    const val = searchInput.value;
+    clearBtn.style.display = val.length > 0 ? 'flex' : 'none';
+    if (selectedEntry) {
+      selectedEntry = null;
+      detailEl.style.display = 'none';
+    }
+    renderResultsList();
+  });
+
+  searchInput.addEventListener('keydown', (e: KeyboardEvent) => {
+    if (e.key === 'Escape') {
+      searchInput.value = '';
+      clearBtn.style.display = 'none';
+      selectedEntry = null;
+      detailEl.style.display = 'none';
+      renderResultsList();
+      return;
+    }
+    if (selectedEntry) {
+      if (e.key === 'Enter') {
+        performGoTo(selectedEntry);
+      }
+      return;
+    }
+    if (currentResults.length === 0) return;
+
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      activeResultIndex = (activeResultIndex + 1) % currentResults.length;
+      syncListHighlight();
+      listEl.children[activeResultIndex]?.scrollIntoView({ block: 'nearest' });
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      activeResultIndex = (activeResultIndex - 1 + currentResults.length) % currentResults.length;
+      syncListHighlight();
+      listEl.children[activeResultIndex]?.scrollIntoView({ block: 'nearest' });
+    } else if (e.key === 'Enter' && activeResultIndex >= 0) {
+      e.preventDefault();
+      selectEntry(currentResults[activeResultIndex]);
+    }
+  });
+
+  clearBtn.onclick = () => {
+    searchInput.value = '';
+    clearBtn.style.display = 'none';
+    selectedEntry = null;
+    detailEl.style.display = 'none';
+    renderResultsList();
+    searchInput.focus();
   };
 
-  goToBtn.onclick = () => {
-    if (findState.selectedObject && camera && controls) {
-      focusOnObject(findState.selectedObject as FocusableObject, camera, controls);
-    }
-  };
+  // Category filter pill clicks
+  filterButtons.forEach((btn) => {
+    btn.onclick = () => {
+      activeCategory = (btn.dataset.cat as FinderCategory) || 'all';
+      filterButtons.forEach((b) => b.classList.toggle('active', b === btn));
+      selectedEntry = null;
+      detailEl.style.display = 'none';
+      renderResultsList();
+    };
+  });
+
+  // Initial render (Quick Highlights!)
+  renderResultsList();
 }

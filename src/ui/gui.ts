@@ -13,9 +13,11 @@
  * - Providing the updateUI() function for frame-by-frame UI updates
  */
 import GUI from 'lil-gui';
-import type * as THREE from 'three';
+import * as THREE from 'three';
 import { config, REAL_PLANET_SCALE_FACTOR, REAL_SUN_SCALE_FACTOR } from '../config';
 import type { OriginAwareArcballControls } from '../controls/OriginAwareArcballControls';
+import { getActiveStarCloseup } from '../core/starCloseup';
+import { exitFocusMode, isFocusModeActive } from '../features/focusMode';
 import type { GUIControls, PlanetWrapper, UIState } from '../types';
 import { menuDock } from './MenuDock';
 import { setupAboutFolder } from './modules/about';
@@ -104,9 +106,27 @@ export function setupGUI(
     setScalePreset: (_preset: string) => {},
   }; // Placeholder
 
+  // Smart top-left layout: Explorer claims (20, 20); Object Info sits at (20, 20) when Explorer
+  // is closed and automatically shifts right next to Explorer (540, 20) when both are open
+  // (unless the user manually dragged Object Info elsewhere).
+  const syncTopLeftWindows = () => {
+    const infoWin = windowManager.getWindow('object-info');
+    if (!infoWin || infoWin.userMoved) return;
+    const expWin = windowManager.getWindow('explorer-window');
+    const expOpen = Boolean(expWin && expWin.element.style.display !== 'none');
+    if (expOpen && expWin && expWin.x < 340 && expWin.y < 140) {
+      const expWidth = expWin.element.offsetWidth || 500;
+      const targetX = Math.min(expWin.x + expWidth + 20, Math.max(20, window.innerWidth - 320));
+      windowManager.setWindowPosition('object-info', targetX, 20, 'none', 'top');
+    } else {
+      windowManager.setWindowPosition('object-info', 20, 20, 'left', 'top');
+    }
+  };
+
   // --- SETUP DOCK ---
   menuDock.addItem('objects', '👆', 'Object Info', () => {
     windowManager.toggleWindow('object-info');
+    syncTopLeftWindows();
   });
 
   menuDock.addItem('time', '⏱️', 'Time & Speed', () => {
@@ -222,11 +242,14 @@ export function setupGUI(
   const explorerWindow = new TabbedWindow('explorer-window', 'Explorer', {
     width: '500px', // Wider for side-by-side details
     height: 'auto',
-    x: 340, // Right of Object Info (20px + 300px width + 20px gap)
-    y: 20,
-    snap: { y: 'top' },
+    snap: { x: 'left', y: 'top' },
     tabOrder: ['find', 'missions', 'events'],
   });
+  const origExplorerOnClose = explorerWindow.window.onClose;
+  explorerWindow.window.onClose = () => {
+    origExplorerOnClose?.();
+    syncTopLeftWindows();
+  };
 
   // Helper for Explorer tabs (reused logic)
   const createExplorerTab = (
@@ -269,16 +292,45 @@ export function setupGUI(
   uiState.updateMiniOrrery = updateRadar;
   windowManager.hideWindow('radar-window');
 
-  menuDock.addItem('explorer', '🧭', 'Explorer', () => {
+  menuDock.addItem('explorer', '🔍', 'Explorer & Finder', () => {
     explorerWindow.toggle();
+    syncTopLeftWindows();
   });
 
-  menuDock.addItem('radar', '📡', 'Radar (Mini-Orrery)', () => {
+  menuDock.addItem('radar', '🧭', 'Radar (Mini-Orrery)', () => {
     windowManager.toggleWindow('radar-window');
   });
 
   menuDock.addItem('visuals', '👁️', 'Visual Tools', () => {
     visualWindow.toggle();
+  });
+
+  const resetHomeView = () => {
+    if (isFocusModeActive()) {
+      exitFocusMode(controls, true);
+    }
+    getActiveStarCloseup()?.clear();
+    controls.resetMomentum?.();
+    if (controls._virtualCamera) {
+      controls._virtualCamera.up.set(0, 1, 0);
+      if (controls._virtualCamera instanceof THREE.PerspectiveCamera) {
+        controls._virtualCamera.zoom = 1;
+        controls._virtualCamera.updateProjectionMatrix();
+      }
+    }
+    controls.setVirtualTarget(new THREE.Vector3(0, 0, 0));
+    controls.setVirtualPosition(new THREE.Vector3(0, 200, 400));
+    controls.update();
+  };
+
+  menuDock.addItem('home', '🏠', 'Reset View (Home)', resetHomeView);
+
+  window.addEventListener('keydown', (e: KeyboardEvent) => {
+    if (e.key !== 'Home') return;
+    const tag = (e.target as HTMLElement | null)?.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+    e.preventDefault();
+    resetHomeView();
   });
 
   menuDock.addItem('fullscreen', '⛶', 'Full Screen', () => {

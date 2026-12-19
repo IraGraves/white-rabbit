@@ -61,6 +61,7 @@ import {
   getGalacticCenterLocalPos,
   type MilkyWay3DController,
 } from './milkyWay3D';
+import { createStarCloseup, type StarCloseupController } from './starCloseup';
 import { createPlanets, resizePlanets, updatePlanets } from './planets';
 import { createScene } from './scene';
 import { createAsterisms, createConstellations, createStarfield } from './stars';
@@ -85,6 +86,7 @@ export class Simulation {
   starsRef: { value: THREE.Group | null };
   milkyWay: MilkyWayController | null;
   milkyWay3D: MilkyWay3DController | null;
+  starCloseup: StarCloseupController | null;
   deepSkyGroup: THREE.Group | null;
   uiControls: GUIControls | null;
   rabbit: RabbitSystem | null;
@@ -128,6 +130,7 @@ export class Simulation {
     this.starsRef = { value: null };
     this.milkyWay = null;
     this.milkyWay3D = null;
+    this.starCloseup = null;
     this.deepSkyGroup = null;
     this.uiControls = null;
     this.rabbit = null;
@@ -288,6 +291,9 @@ export class Simulation {
 
       this.relativeOrbitGroup = new THREE.Group();
       this.universeGroup.add(this.relativeOrbitGroup);
+
+      // 2.5 Create 3D close-up spectral star renderer (Float64 camera-relative in root scene, 0 GPU cost when far)
+      this.starCloseup = createStarCloseup(this.scene);
 
       // 3. Setup GUI & Interactions (Immediate)
       if (loading) loading.textContent = 'Setting up GUI...';
@@ -624,6 +630,16 @@ export class Simulation {
       }
     }
     // VirtualCameraControls handles camera-at-origin internally by moving universeGroup
+
+    // Update 3D close-up spectral star photosphere + corona (Float64 camera-relative, zero jitter at 5,000+ ly)
+    if (this.starCloseup && this.controls && this.universeGroup) {
+      this.starCloseup.update(
+        delta,
+        this.controls.getVirtualPosition(),
+        this.universeGroup.rotation,
+        this.starsRef.value?.userData?.starData
+      );
+    }
 
     // Update S2 3D Tiles Globes (Moon & Mars) AFTER controls & focus update so world transforms and Sun vector are final
     if (this.sun && this.camera) {

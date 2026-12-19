@@ -1,0 +1,299 @@
+/**
+ * @file finderMedia.ts
+ * @description Fetches & caches real astronomical photographs + concise summaries from
+ * Wikipedia's public CORS-enabled REST API (`/api/rest_v1/page/summary/`), paired with
+ * instant zero-latency local visual fallbacks (shaded local planet textures & Planck spectral star plates).
+ */
+
+export interface WikiMediaResult {
+  imageUrl: string | null;
+  extract: string | null;
+  pageUrl: string | null;
+  title: string | null;
+}
+
+const mediaCache = new Map<string, WikiMediaResult>();
+const inFlight = new Map<string, Promise<WikiMediaResult>>();
+
+const WIKI_OVERRIDES: Record<string, string> = {
+  Sun: 'Sun',
+  Mercury: 'Mercury (planet)',
+  Venus: 'Venus',
+  Earth: 'Earth',
+  Mars: 'Mars',
+  Jupiter: 'Jupiter',
+  Saturn: 'Saturn',
+  Uranus: 'Uranus',
+  Neptune: 'Neptune',
+  Pluto: 'Pluto',
+  Ceres: 'Ceres (dwarf planet)',
+  Eris: 'Eris (dwarf planet)',
+  Haumea: 'Haumea',
+  Makemake: 'Makemake',
+  Moon: 'Moon',
+  'Tesla Roadster': "Elon Musk's Tesla Roadster",
+  'Sgr A*': 'Sagittarius A*',
+  LMC: 'Large Magellanic Cloud',
+  SMC: 'Small Magellanic Cloud',
+  'NGC 5139': 'Omega Centauri',
+  Pollux: 'Pollux (star)',
+  Castor: 'Castor (star)',
+  Atlas: 'Atlas (star)',
+  Electra: 'Electra (star)',
+  Maia: 'Maia (star)',
+  Merope: 'Merope (star)',
+  Taygeta: 'Taygeta (star)',
+  Mimosa: 'Beta Crucis',
+  Hadar: 'Beta Centauri',
+  Polaris: 'Polaris',
+  Rigel: 'Rigel',
+  Sirius: 'Sirius',
+  Vega: 'Vega',
+  Betelgeuse: 'Betelgeuse',
+  Antares: 'Antares',
+  Arcturus: 'Arcturus',
+  Capella: 'Capella',
+  Aldebaran: 'Aldebaran',
+  Spica: 'Spica',
+  Altair: 'Altair',
+  Deneb: 'Deneb',
+  Fomalhaut: 'Fomalhaut',
+  Procyon: 'Procyon',
+  Regulus: 'Regulus',
+  'Alpha Centauri': 'Alpha Centauri',
+  'Proxima Centauri': 'Proxima Centauri',
+  "Barnard's Star": "Barnard's Star",
+};
+
+// Local lowres WebP textures available in public/assets/textures/lowres/
+const LOCAL_TEXTURE_MAP: Record<string, string> = {
+  sun: 'sun.webp',
+  mercury: 'mercury.webp',
+  venus: 'venus.webp',
+  earth: 'earth.webp',
+  mars: 'mars.webp',
+  jupiter: 'jupiter.webp',
+  saturn: 'saturn.webp',
+  uranus: 'uranus.webp',
+  neptune: 'neptune.webp',
+  pluto: 'pluto.webp',
+  ceres: 'ceres.webp',
+  eris: 'eris.webp',
+  haumea: 'haumea.webp',
+  makemake: 'makemake.webp',
+  moon: 'moon.webp',
+  io: 'io.webp',
+  europa: 'europa.webp',
+  ganymede: 'ganymede.webp',
+  titan: 'titan.webp',
+  enceladus: 'enceladus.webp',
+  rhea: 'rhea.webp',
+  dione: 'dione.webp',
+  tethys: 'tethys.webp',
+  mimas: 'mimas.webp',
+  iapetus: 'iapetus.webp',
+  phoebe: 'phoebe.webp',
+  ariel: 'ariel.webp',
+  umbriel: 'umbriel.webp',
+  titania: 'titania.webp',
+  oberon: 'oberon.webp',
+  puck: 'puck.webp',
+  triton: 'triton.webp',
+  proteus: 'proteus.webp',
+  larissa: 'larissa.webp',
+  phobos: 'phobos.webp',
+  amalthea: 'amalthea.webp',
+};
+
+/**
+ * Returns local texture URL for a solar system body if available.
+ */
+export function getLocalTextureUrl(bodyName: string): string | null {
+  const file = LOCAL_TEXTURE_MAP[bodyName.toLowerCase()];
+  if (!file) return null;
+  return `${import.meta.env.BASE_URL}assets/textures/lowres/${file}`;
+}
+
+/**
+ * Maps a spectral class string (e.g. "B8Ia", "G2V", "M1-2Ia") to a realistic Planck star color.
+ */
+export function getSpectralColor(spectralType?: string): string {
+  const ch = (spectralType || '').trim().toUpperCase()[0];
+  switch (ch) {
+    case 'O':
+      return '#8bb4ff';
+    case 'B':
+      return '#a9c8ff';
+    case 'A':
+      return '#dceaff';
+    case 'F':
+      return '#fff5e4';
+    case 'G':
+      return '#ffe29a';
+    case 'K':
+      return '#ffb469';
+    case 'M':
+      return '#ff7948';
+    case 'C':
+    case 'S':
+      return '#ff6438';
+    default:
+      return '#d6e6ff';
+  }
+}
+
+/**
+ * Maps a Deep-Sky Object type string to a subtle accent color.
+ */
+export function getDsoAccentColor(dsoType?: string): string {
+  const t = (dsoType || '').toLowerCase();
+  if (t.includes('galaxy')) return '#8fc4ff';
+  if (t.includes('planetary')) return '#4ef2d8';
+  if (t.includes('nebula') || t.includes('supernova') || t.includes('h ii')) return '#ff79b0';
+  if (t.includes('globular')) return '#ffd68a';
+  if (t.includes('cluster')) return '#9cd4ff';
+  if (t.includes('black hole')) return '#ffbb55';
+  return '#79c6ff';
+}
+
+/**
+ * Resolves the best English Wikipedia article title for a celestial object.
+ * Returns null for unnamed catalog-only stars (HIP/HD/HR) that rarely have Wikipedia articles.
+ */
+export function resolveWikiTitle(
+  kind: 'sun' | 'planet' | 'dwarf' | 'moon' | 'star' | 'dso',
+  name: string,
+  catalogId?: string
+): { primary: string; fallback?: string } | null {
+  if (catalogId && WIKI_OVERRIDES[catalogId]) {
+    return { primary: WIKI_OVERRIDES[catalogId] };
+  }
+  if (WIKI_OVERRIDES[name]) {
+    return { primary: WIKI_OVERRIDES[name] };
+  }
+
+  if (kind === 'dso') {
+    const id = catalogId || name;
+    const mMatch = /^M(\d{1,3})$/i.exec(id.trim());
+    if (mMatch) {
+      return { primary: `Messier ${mMatch[1]}` };
+    }
+    return { primary: name };
+  }
+
+  if (kind === 'moon') {
+    return { primary: `${name} (moon)`, fallback: name };
+  }
+
+  if (kind === 'dwarf') {
+    return { primary: `${name} (dwarf planet)`, fallback: name };
+  }
+
+  if (kind === 'planet') {
+    return { primary: name, fallback: `${name} (planet)` };
+  }
+
+  if (kind === 'star') {
+    // Skip Wikipedia fetch for raw catalog numbers like "HIP 12345" or "HD 45678"
+    if (/^(HIP|HD|HR|TYC|GAIA)\s*\d+/i.test(name.trim())) {
+      return null;
+    }
+    return { primary: name, fallback: `${name} (star)` };
+  }
+
+  return { primary: name };
+}
+
+async function fetchSummaryOnce(title: string): Promise<{
+  result: WikiMediaResult | null;
+  isDisambiguation: boolean;
+}> {
+  const url = `https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(title.replace(/ /g, '_'))}`;
+  try {
+    const res = await fetch(url, { headers: { Accept: 'application/json' } });
+    if (!res.ok) return { result: null, isDisambiguation: false };
+    const data = (await res.json()) as {
+      type?: string;
+      title?: string;
+      extract?: string;
+      thumbnail?: { source?: string };
+      originalimage?: { source?: string };
+      content_urls?: { desktop?: { page?: string } };
+    };
+    if (data.type === 'disambiguation') {
+      return { result: null, isDisambiguation: true };
+    }
+    // Use Wikimedia's exact pre-bucketed thumbnail URL verbatim (arbitrary px rewrites return 400/ORB)
+    const imageUrl = data.thumbnail?.source ?? null;
+    const extract = data.extract ? trimSummary(data.extract, 210) : null;
+    return {
+      result: {
+        imageUrl,
+        extract,
+        pageUrl: data.content_urls?.desktop?.page ?? null,
+        title: data.title ?? title,
+      },
+      isDisambiguation: false,
+    };
+  } catch {
+    return { result: null, isDisambiguation: false };
+  }
+}
+
+function trimSummary(text: string, maxChars: number): string {
+  const clean = text.replace(/\s+/g, ' ').trim();
+  if (clean.length <= maxChars) return clean;
+  // Prefer ending cleanly at the first sentence boundary if long enough
+  const firstPeriod = clean.indexOf('. ');
+  if (firstPeriod > 65 && firstPeriod <= maxChars) {
+    return clean.slice(0, firstPeriod + 1);
+  }
+  const cut = clean.slice(0, maxChars);
+  const lastSpace = cut.lastIndexOf(' ');
+  return `${(lastSpace > 80 ? cut.slice(0, lastSpace) : cut).replace(/[.,;:\s]+$/, '')}…`;
+}
+
+/**
+ * Fetches cached Wikipedia thumbnail + short extract for an astronomical object.
+ * Never throws; returns empty fields on offline/miss so local fallbacks stay seamless.
+ */
+export function fetchObjectWikiMedia(
+  kind: 'sun' | 'planet' | 'dwarf' | 'moon' | 'star' | 'dso',
+  name: string,
+  catalogId?: string
+): Promise<WikiMediaResult> {
+  const resolved = resolveWikiTitle(kind, name, catalogId);
+  if (!resolved) {
+    return Promise.resolve({ imageUrl: null, extract: null, pageUrl: null, title: null });
+  }
+
+  const cacheKey = `${kind}:${resolved.primary}`;
+  const cached = mediaCache.get(cacheKey);
+  if (cached) return Promise.resolve(cached);
+
+  const pending = inFlight.get(cacheKey);
+  if (pending) return pending;
+
+  const task = (async (): Promise<WikiMediaResult> => {
+    const first = await fetchSummaryOnce(resolved.primary);
+    if (first.result && (first.result.imageUrl || first.result.extract)) {
+      mediaCache.set(cacheKey, first.result);
+      return first.result;
+    }
+    if (resolved.fallback) {
+      const second = await fetchSummaryOnce(resolved.fallback);
+      if (second.result) {
+        mediaCache.set(cacheKey, second.result);
+        return second.result;
+      }
+    }
+    const empty: WikiMediaResult = { imageUrl: null, extract: null, pageUrl: null, title: null };
+    mediaCache.set(cacheKey, empty);
+    return empty;
+  })().finally(() => {
+    inFlight.delete(cacheKey);
+  });
+
+  inFlight.set(cacheKey, task);
+  return task;
+}
