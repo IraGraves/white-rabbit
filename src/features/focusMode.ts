@@ -11,6 +11,7 @@
  */
 import * as THREE from 'three';
 import { config } from '../config';
+import { Logger } from '../utils/logger';
 import { syncAutoRealScaleForTarget } from './autoScale';
 import { textureManager } from '../managers/TextureManager';
 import { getS2GlobeForMesh } from '../systems/lod/S2BodyGlobe';
@@ -610,13 +611,13 @@ export function focusOnObject(
   // Normalized spacecraft have PROBE_RADIUS = 2.0e-9 (~12m bounding diameter); frame at ~9e-9..11e-9 (~30m)
   if (targetObject.type === 'probe') distance = Math.max(distance, visualRadius * 4.5);
 
-  console.log('Focus Debug:', {
-    name: (targetObject.data as any).name,
-    radius: radius,
-    currentScale: currentScale,
-    visualRadius: visualRadius,
+  Logger.log('Focus Debug:', {
+    name: (targetObject.data as { name?: string }).name,
+    radius,
+    currentScale,
+    visualRadius,
     calcDistance: distance,
-    screenFraction: screenFraction
+    screenFraction,
   });
 
   // Offset

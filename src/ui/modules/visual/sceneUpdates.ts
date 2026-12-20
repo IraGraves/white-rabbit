@@ -1,7 +1,13 @@
-import type { Controller } from 'lil-gui';
 import * as THREE from 'three';
 import { config, REAL_PLANET_SCALE_FACTOR } from '../../../config';
 import type { MoonWrapper, PlanetWrapper } from '../../../types';
+
+interface DisplayControllerLike {
+  updateDisplay(): unknown;
+  show(): unknown;
+  hide(): unknown;
+  domElement: HTMLElement;
+}
 
 function setLineMaterialColor(
   mat: THREE.Material | THREE.Material[],
@@ -145,7 +151,7 @@ export function updateMagneticFieldsVisibility(
   val: boolean,
   magneticFieldsGroup: THREE.Group | null,
   planets: PlanetWrapper[],
-  capMagneticFieldsCtrl: Controller | null | undefined
+  capMagneticFieldsCtrl: DisplayControllerLike | null | undefined
 ): void {
   if (magneticFieldsGroup) {
     magneticFieldsGroup.visible = val;
@@ -251,7 +257,7 @@ export function updateOrbitColors(
 export function updateOrbitsVisibility(
   _orbitGroup: THREE.Group,
   planets: PlanetWrapper[],
-  capMoonOrbitsCtrl: Controller | null | undefined
+  capMoonOrbitsCtrl: DisplayControllerLike | null | undefined
 ): void {
   // 1. Update Standard Orbits (Heliocentric / Tychonic)
   // Note: relativeOrbits.ts handles the actual visibility of the group and lines for relative modes.

@@ -47,7 +47,6 @@ import {
   updateReferencePlane,
 } from '../ui/modules/visual/sceneUpdates';
 import { windowManager } from '../ui/WindowManager';
-import { attachMcpClientBridge } from './mcpClientBridge';
 
 export interface SimDebugContext {
   renderer: THREE.WebGLRenderer;
@@ -308,8 +307,10 @@ export function attachSimDebugHarness(ctx: SimDebugContext): SimDebugApi {
   };
   window.__simDebug = api;
 
-  // Dev-only MCP bridge: enables live control, state inspection, self-tests & WebGL snapshots without page reloads
-  attachMcpClientBridge('main-sim', {
+  // Dev-only MCP bridge: stripped completely from production builds
+  if (import.meta.env.DEV) {
+    void import('./mcpClientBridge').then(({ attachMcpClientBridge }) => {
+      attachMcpClientBridge('main-sim', {
     sim_telemetry: () => getTelemetry(),
     sim_focus: async (args) => {
       const name = String(args.body || '');
@@ -544,7 +545,9 @@ export function attachSimDebugHarness(ctx: SimDebugContext): SimDebugApi {
         base64: dataUrl.replace(/^data:image\/png;base64,/, ''),
       };
     },
-  });
+      });
+    });
+  }
 
   const params = new URLSearchParams(window.location.search);
   const focusParam = params.get('focus');

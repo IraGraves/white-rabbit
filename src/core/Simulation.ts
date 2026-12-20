@@ -20,7 +20,6 @@
 import Stats from 'stats.js';
 import * as THREE from 'three';
 import { SimulationControl } from '../api/SimulationControl';
-import { attachSimDebugHarness } from '../api/debugHarness';
 import { AU_TO_SCENE, config, PARSEC_TO_SCENE } from '../config';
 import { OriginAwareArcballControls } from '../controls/OriginAwareArcballControls';
 import { AliceCockpitController } from '../features/aliceCockpit';
@@ -654,9 +653,23 @@ export class Simulation {
         updateReferencePlane(config.referencePlane, this.universeGroup);
       }
 
-      // Attach opt-in URL/console debug & self-test harness (zero overhead unless ?debugHud=1 / ?selftest=...)
-      if (this.renderer && this.camera && this.controls && this.sun && this.orbitGroup && this.relativeOrbitGroup && this.universeGroup) {
-        attachSimDebugHarness({
+      // Attach dev-only / opt-in URL debug & MCP harness (stripped from normal prod boot)
+      const wantsDebugHarness =
+        import.meta.env.DEV ||
+        (typeof window !== 'undefined' &&
+          (window.location.search.includes('debugHud=1') ||
+            window.location.search.includes('selftest=')));
+      if (
+        wantsDebugHarness &&
+        this.renderer &&
+        this.camera &&
+        this.controls &&
+        this.sun &&
+        this.orbitGroup &&
+        this.relativeOrbitGroup &&
+        this.universeGroup
+      ) {
+        const harnessCtx = {
           renderer: this.renderer,
           camera: this.camera,
           controls: this.controls,
@@ -670,6 +683,9 @@ export class Simulation {
           renderNow: () => this.composition?.render(),
           getFrameCount: () => this.frameCount,
           getFps: () => this.currentFps,
+        };
+        void import('../api/debugHarness').then(({ attachSimDebugHarness }) => {
+          attachSimDebugHarness(harnessCtx);
         });
       }
 

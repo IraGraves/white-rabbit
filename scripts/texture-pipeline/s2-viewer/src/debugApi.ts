@@ -1,6 +1,5 @@
 import * as THREE from 'three';
 import type { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import { attachMcpClientBridge } from '../../../../src/api/mcpClientBridge';
 import type { S2PlanetId } from '../../../../src/config/tilesetUrls';
 import type { S2Tileset } from '../../../../src/core/tiles/S2Tileset';
 import { TILE_STATE, type S2Tile } from '../../../../src/core/tiles/S2Tile';
@@ -364,8 +363,10 @@ export function attachS2DebugApi(
 
   window.__s2Debug = api;
 
-  // Dev-only MCP bridge: allows live remote control, tile inspection, benchmarking & WebGL capture without reload
-  attachMcpClientBridge('s2-viewer', {
+  // Dev-only MCP bridge: stripped completely from production builds
+  if (import.meta.env.DEV) {
+    void import('../../../../src/api/mcpClientBridge').then(({ attachMcpClientBridge }) => {
+      attachMcpClientBridge('s2-viewer', {
     s2_status: () => getTileSummary(),
     s2_set_camera: async (args) => {
       if (typeof args.dLatDeg === 'number' || typeof args.dLonDeg === 'number') {
@@ -454,7 +455,9 @@ export function attachS2DebugApi(
         base64: dataUrl.replace(/^data:image\/png;base64,/, ''),
       };
     },
-  });
+      });
+    });
+  }
 
   // Optional URL-driven camera/lighting/HUD/benchmark controls for reproducible testing & inspection:
   // Examples:

@@ -39,20 +39,20 @@
   "license": "GPL-3.0",
   "type": "module",
   "dependencies": {
-    "@gltf-transform/core": "^4.5.1",
-    "@gltf-transform/extensions": "^4.5.1",
-    "@gltf-transform/functions": "^4.5.1",
     "astronomy-engine": "^2.1.19",
-    "draco3dgltf": "^1.5.9",
-    "lil-gui": "^0.21.0",
     "stats.js": "^0.17.0",
     "three": "^0.187.0"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.11",
+    "@gltf-transform/core": "^4.5.1",
+    "@gltf-transform/extensions": "^4.5.1",
+    "@gltf-transform/functions": "^4.5.1",
     "@types/stats.js": "^0.17.4",
     "@types/three": "^0.187.0",
+    "draco3dgltf": "^1.5.9",
     "gh-pages": "^6.3.0",
+    "lil-gui": "^0.21.0",
     "typescript": "^7.1.2",
     "vite": "^8.4.4",
     "vitest": "^4.1.12"
