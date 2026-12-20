@@ -24,6 +24,7 @@ import { attachSimDebugHarness } from '../api/debugHarness';
 import { AU_TO_SCENE, config, PARSEC_TO_SCENE } from '../config';
 import { OriginAwareArcballControls } from '../controls/OriginAwareArcballControls';
 import { AliceCockpitController } from '../features/aliceCockpit';
+import { FarahEasterEggController } from '../features/farahEasterEgg';
 import { initAutoRealScaleListener } from '../features/autoScale';
 import { CameraNavigationController } from '../features/cameraNavigation';
 import { EarthConstellationsController } from '../features/earthConstellations';
@@ -135,6 +136,7 @@ export class Simulation {
   galacticDeepSky3D: GalacticDeepSky3DController | null;
   tourEngine: TourEngine | null;
   aliceCockpit: AliceCockpitController | null;
+  farahEasterEgg: FarahEasterEggController | null;
   clock: THREE.Clock;
   magneticFieldTime: number;
   shadowLight: THREE.SpotLight | null;
@@ -195,6 +197,7 @@ export class Simulation {
     this.galacticDeepSky3D = null;
     this.tourEngine = null;
     this.aliceCockpit = null;
+    this.farahEasterEgg = null;
     this.clock = new THREE.Clock();
     this.magneticFieldTime = 0;
     this.shadowLight = null;
@@ -499,6 +502,7 @@ export class Simulation {
           this.extragalactic = new ExtragalacticUniverseController(this.scene);
           this.galacticDeepSky3D = new GalacticDeepSky3DController(this.scene);
           this.aliceCockpit = new AliceCockpitController(camera, this.controls, this.scene);
+          this.farahEasterEgg = new FarahEasterEggController(this.composition.foregroundScene, camera);
         }
         if (this.universeGroup && this.orbitGroup && this.relativeOrbitGroup) {
           this.tourEngine = new TourEngine({
@@ -907,6 +911,7 @@ export class Simulation {
         );
       }
       this.aliceCockpit?.update();
+      this.farahEasterEgg?.update(delta);
       this.tourEngine?.update(this.camera, delta);
 
       // Sync camera-aligned Planetarium Headlamp DirectionalLights for non-S2 worlds & spacecraft
