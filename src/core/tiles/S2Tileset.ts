@@ -1456,7 +1456,7 @@ export class S2Tileset {
       if (!sourceTile || sourceTile.state !== TILE_STATE.LOADED || !sourceTile.sceneObject) {
         return;
       }
-      const maxVirtualZ = Math.max(this.virtualLanding.maxZoom, sourceTile.zoom + 4);
+      const maxVirtualZ = Math.max(this.virtualLanding.maxZoom, sourceTile.zoom + 5);
       if (tile.zoom >= maxVirtualZ) {
         return;
       }
@@ -1491,7 +1491,7 @@ export class S2Tileset {
         // Leave children empty so traverse() treats this real leaf as isMaxZoomLeaf and loads it first!
         return;
       }
-      const maxVirtualZ = Math.max(this.virtualLanding.maxZoom, tile.zoom + 4);
+      const maxVirtualZ = Math.max(this.virtualLanding.maxZoom, tile.zoom + 5);
       if (tile.zoom >= maxVirtualZ) return;
       for (let i = 0; i < 4; i++) {
         const x = startX + (i % 2);

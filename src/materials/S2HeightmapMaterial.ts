@@ -585,9 +585,10 @@ export class S2HeightmapMaterial extends THREE.ShaderMaterial {
           float radiusScale = max(rAvg / 1737400.0, 1e-4);
           #ifdef USE_LANDING_DETAIL
           // Blend smoothly from bilinear DEM to C2 Cubic B-Spline scaled by real DEM resolution.
-          // On sparse Z7..Z12 ROI tiles, uAlbedoMap.a carries the per-pixel procedural gate
-          // (1.0 outside ROI -> 0.0 inside NAC ROI; RGB non-ROI tiles read 1.0 automatically).
-          float procRoiGate = 1.0;
+          // On sparse Z7..Z12 lunar NAC ROIs (uHasAlbedo == true), uAlbedoMap.a carries the per-pixel
+          // procedural gate (0.0 inside ROI -> 1.0 outside ROI). On global Z7+ non-albedo worlds
+          // (e.g. Mars Z7), realSourceZoom applies directly across the entire globe (gate = 0.0).
+          float procRoiGate = 0.0;
           if (uHasAlbedo && realSourceZoom > 6.5) {
             vec2 albUvV = vec2(srcUv.x, 1.0 - srcUv.y) * uAlbedoUvTransform.x + uAlbedoUvTransform.y;
             procRoiGate = texture2D(uAlbedoMap, albUvV).a;
@@ -971,7 +972,7 @@ export class S2HeightmapMaterial extends THREE.ShaderMaterial {
               float epsV = stepTexV / hInner;
 
               float realSourceZoom = uSourceUvRect.w;
-              float procRoiGateF = (uHasAlbedo && realSourceZoom > 6.5) ? albedoSample.a : 1.0;
+              float procRoiGateF = (uHasAlbedo && realSourceZoom > 6.5) ? albedoSample.a : 0.0;
               float effectiveSourceZoom = mix(realSourceZoom, 6.0, procRoiGateF);
               float craterWeightF = (uSurfaceMode == 0) ? (uHasAlbedo ? 1.0 : 0.52) : 0.0;
               // 3-tap forward difference (25% smaller FXC IR & faster fragment cost than 4-tap central diff)
@@ -1199,10 +1200,11 @@ export class S2HeightmapMaterial extends THREE.ShaderMaterial {
             float wallSlope = sqrt(max(0.0, 1.0 - pow(clamp(dot(normal, rHatD), -1.0, 1.0), 2.0)));
             float slopeBoost = smoothstep(0.14, 0.42, wallSlope);
 
-            // Base detail ramps in smoothly as albedo texels approach screen resolution;
-            // steep crater walls ramp in slightly earlier to eliminate smooth bilinear "clay" walls.
-            float baseFade = 1.0 - smoothstep(0.018, 0.15, relDist);
-            float wallFade = (1.0 - smoothstep(0.03, 0.22, relDist)) * slopeBoost;
+            // Base detail ramps in smoothly as imagery texels approach screen resolution;
+            // scale fade distance for global Z7+ worlds so real 81m/px imagery stays pristine twice as close.
+            float detailResScale = exp2(-clamp(uSourceUvRect.w - 6.0, 0.0, 4.0));
+            float baseFade = 1.0 - smoothstep(0.018 * detailResScale, 0.15 * detailResScale, relDist);
+            float wallFade = (1.0 - smoothstep(0.03 * detailResScale, 0.22 * detailResScale, relDist)) * slopeBoost;
             float detailFade = max(baseFade, wallFade * 0.75) * (1.0 - waterMask);
 
             if (detailFade > 0.001) {

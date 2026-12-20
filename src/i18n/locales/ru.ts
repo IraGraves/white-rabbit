@@ -352,6 +352,13 @@ const ru: Record<string, string> = {
   'Toggle Voice Narration': 'Голосовое сопровождение',
   'Exit Tour': 'Выйти из тура',
   'Resize Radar (drag corner)': 'Изменить размер радара (потяните угол)',
+  More: 'Ещё',
+  Time: 'Время',
+  Navigation: 'Навигация',
+  'Camera Mode': 'Режим камеры',
+  'Quick Controls': 'Быстрые действия',
+  'Reset View': 'Сбросить вид',
+  'Expand / Collapse': 'Развернуть / Свернуть',
   ...ruContent,
 };
 

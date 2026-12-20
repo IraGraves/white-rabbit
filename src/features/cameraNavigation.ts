@@ -222,6 +222,18 @@ export function toggleFlightHud(): boolean {
   return activeController?.toggleHudVisible() ?? false;
 }
 
+export function toggleAutoOrbit(): void {
+  activeController?.toggleAutoOrbit();
+}
+
+export function isAutoOrbitEnabled(): boolean {
+  return activeController?.isAutoOrbitActive() ?? false;
+}
+
+export async function copyShareableViewLink(): Promise<string> {
+  return (await activeController?.copyShareableViewLink()) ?? '';
+}
+
 function isEditableTarget(target: EventTarget | null): boolean {
   const el = target as HTMLElement | null;
   if (!el) return false;
@@ -688,6 +700,10 @@ export class CameraNavigationController {
       isSurface: false,
     };
     showFocusNotification(focused ? 'Aligned to North Pole' : 'Aligned to Ecliptic North');
+  }
+
+  isAutoOrbitActive(): boolean {
+    return this.autoOrbit;
   }
 
   toggleAutoOrbit(): void {

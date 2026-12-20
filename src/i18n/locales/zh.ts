@@ -352,6 +352,13 @@ const zh: Record<string, string> = {
   'Toggle Voice Narration': '切换语音解说',
   'Exit Tour': '退出导览',
   'Resize Radar (drag corner)': '调整雷达大小（拖动边角）',
+  More: '更多',
+  Time: '时间',
+  Navigation: '导航',
+  'Camera Mode': '相机模式',
+  'Quick Controls': '快捷控制',
+  'Reset View': '重置视角',
+  'Expand / Collapse': '展开 / 收起',
   ...zhContent,
 };
 

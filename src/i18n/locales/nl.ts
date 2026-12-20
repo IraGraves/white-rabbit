@@ -352,6 +352,13 @@ const nl: Record<string, string> = {
   'Toggle Voice Narration': 'Spraakvertelling aan/uit',
   'Exit Tour': 'Rondleiding sluiten',
   'Resize Radar (drag corner)': 'Radar schalen (hoek slepen)',
+  More: 'Meer',
+  Time: 'Tijd',
+  Navigation: 'Navigatie',
+  'Camera Mode': 'Cameramodus',
+  'Quick Controls': 'Snelkoppelingen',
+  'Reset View': 'Reset weergave',
+  'Expand / Collapse': 'Uitklappen / Inklappen',
   ...nlContent,
 };
 

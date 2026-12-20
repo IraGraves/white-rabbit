@@ -352,6 +352,13 @@ const ar: Record<string, string> = {
   'Toggle Voice Narration': 'تبديل السرد الصوتي',
   'Exit Tour': 'إنهاء الجولة',
   'Resize Radar (drag corner)': 'تغيير حجم الرادار (اسحب الزاوية)',
+  More: 'المزيد',
+  Time: 'الوقت',
+  Navigation: 'التنقل',
+  'Camera Mode': 'وضع الكاميرا',
+  'Quick Controls': 'تحكم سريع',
+  'Reset View': 'إعادة العرض',
+  'Expand / Collapse': 'توسيع / طي',
   ...arContent,
 };
 

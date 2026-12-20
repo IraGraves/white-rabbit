@@ -352,6 +352,13 @@ const es: Record<string, string> = {
   'Toggle Voice Narration': 'Activar/desactivar narración',
   'Exit Tour': 'Salir del recorrido',
   'Resize Radar (drag corner)': 'Redimensionar radar (arrastrar esquina)',
+  More: 'Más',
+  Time: 'Tiempo',
+  Navigation: 'Navegación',
+  'Camera Mode': 'Modo cámara',
+  'Quick Controls': 'Controles rápidos',
+  'Reset View': 'Restablecer vista',
+  'Expand / Collapse': 'Expandir / Contraer',
   ...esContent,
 };
 

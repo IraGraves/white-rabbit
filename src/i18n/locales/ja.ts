@@ -352,6 +352,13 @@ const ja: Record<string, string> = {
   'Toggle Voice Narration': '音声ナレーション切替',
   'Exit Tour': 'ツアーを終了',
   'Resize Radar (drag corner)': 'レーダーのサイズ変更（角をドラッグ）',
+  More: 'その他',
+  Time: '時間',
+  Navigation: 'ナビ',
+  'Camera Mode': 'カメラモード',
+  'Quick Controls': 'クイック操作',
+  'Reset View': '視点リセット',
+  'Expand / Collapse': '拡大 / 縮小',
   ...jaContent,
 };
 

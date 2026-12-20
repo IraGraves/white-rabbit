@@ -354,6 +354,13 @@ const de: Record<string, string> = {
   'Toggle Voice Narration': 'Sprachausgabe umschalten',
   'Exit Tour': 'Tour beenden',
   'Resize Radar (drag corner)': 'Radar-Größe ändern (Ecke ziehen)',
+  More: 'Mehr',
+  Time: 'Zeit',
+  Navigation: 'Navigation',
+  'Camera Mode': 'Kameramodus',
+  'Quick Controls': 'Schnellsteuerung',
+  'Reset View': 'Ansicht zurück',
+  'Expand / Collapse': 'Vergrößern / Verkleinern',
   ...deContent,
 };
 

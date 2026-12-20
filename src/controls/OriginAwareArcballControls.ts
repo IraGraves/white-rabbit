@@ -24,8 +24,10 @@ export class OriginAwareArcballControls extends ArcballControls {
   universeGroup: THREE.Group;
   originAwareEnabled: boolean;
   private _galacticPivot: THREE.Vector3 = new THREE.Vector3();
+  private _lastPinchDist: number = 0;
+  private _pinchLogVel: number = 0;
+  private _isPinching: boolean = false;
 
-  // Declare properties/methods from ArcballControls that might be missing in type definitions
   // Declare properties/methods from ArcballControls that might be missing in type definitions
   declare _gizmos: THREE.Group;
   declare _cameraMatrixState: THREE.Matrix4;
@@ -36,18 +38,25 @@ export class OriginAwareArcballControls extends ArcballControls {
   declare _state: number;
   declare _tbRadius: number;
   declare _animationId: number;
+  declare _touchCurrent: PointerEvent[];
+  declare _devPxRatio: number;
+  declare _startFingerDistance: number;
+  declare _currentFingerDistance: number;
 
-  // Declare public properties that TS claims are missing
   // Declare public properties that TS claims are missing
   declare target: THREE.Vector3;
   declare object: THREE.Camera;
   declare enableDamping: boolean;
+  declare enableZoom: boolean;
+  declare scaleFactor: number;
 
   // Declare methods - use 'declare' to avoid emitting fields that shadow prototype methods
   declare makeGizmos: (v1: THREE.Vector3, v2: number) => void;
   declare activateGizmos: (v: boolean) => void;
   declare updateTbState: (v1: number, v2: boolean) => void;
   declare calculateTbRadius: (v1: THREE.Camera) => number;
+  declare calculatePointersDistance: (p0: PointerEvent, p1: PointerEvent) => number;
+  declare scale: (size: number, point: THREE.Vector3, scaleGizmos?: boolean) => THREE.Matrix4;
   // setGizmosVisible declaration removed to avoid conflict with implementation
 
   /**
@@ -123,7 +132,18 @@ export class OriginAwareArcballControls extends ArcballControls {
     // ArcballControls.update() would otherwise still clamp distance against minDistance/maxDistance
     // and violently fling the camera!
     if (this.enabled) {
+      // Smooth post-pinch momentum coasting using altitude-aware scaleFactor
+      if (!this._isPinching && Math.abs(this._pinchLogVel) > 0.0025) {
+        this._applyScaledPinchNotches(this._pinchLogVel);
+        this._pinchLogVel *= 0.84;
+        if (Math.abs(this._pinchLogVel) <= 0.0025) {
+          this._pinchLogVel = 0;
+        }
+      }
       super.update();
+    } else {
+      this._pinchLogVel = 0;
+      this._isPinching = false;
     }
 
     // 3. Sync state from virtual camera to real camera/universe
@@ -442,10 +462,87 @@ export class OriginAwareArcballControls extends ArcballControls {
   }
 
   /**
+   * Altitude-aware, damped mobile pinch-to-zoom.
+   * Replaces ArcballControls' raw linear finger-ratio zoom (which ignored `scaleFactor` and
+   * slammed straight into planet surfaces) with smooth logarithmic wheel-equivalent steps.
+   */
+  private _applyScaledPinchNotches(notches: number): void {
+    if (!this.enabled || !this.enableZoom || !Number.isFinite(notches) || Math.abs(notches) < 1e-5) {
+      return;
+    }
+    const sf = Math.max(1.0005, this.scaleFactor || 1.1);
+    const clampedNotches = THREE.MathUtils.clamp(notches, -4.0, 4.0);
+    const stepAmount = Math.pow(sf, clampedNotches);
+    if (!Number.isFinite(stepAmount) || stepAmount <= 0) return;
+
+    // Snapshot current camera/gizmo matrices so `scale()` applies strictly incrementally
+    const curState = this._state;
+    this.updateTbState(curState, true);
+    const pivot = this._gizmos ? this._gizmos.position : this.target;
+    this.applyTransformMatrix(this.scale(stepAmount, pivot));
+  }
+
+  onPinchStart(): void {
+    if (!this.enabled || !this.enableZoom) return;
+    this._isPinching = true;
+    this._pinchLogVel = 0;
+    const proto = Object.getPrototypeOf(Object.getPrototypeOf(this));
+    if (proto && typeof proto.onPinchStart === 'function') {
+      proto.onPinchStart.call(this);
+    }
+    if (this._touchCurrent && this._touchCurrent.length >= 2) {
+      const minD = 12 * (this._devPxRatio || 1);
+      this._lastPinchDist = Math.max(
+        this.calculatePointersDistance(this._touchCurrent[0], this._touchCurrent[1]),
+        minD
+      );
+    }
+  }
+
+  onPinchMove(): void {
+    if (!this.enabled || !this.enableZoom) return;
+    if (!this._touchCurrent || this._touchCurrent.length < 2) return;
+
+    const minD = 12 * (this._devPxRatio || 1);
+    const curDist = Math.max(
+      this.calculatePointersDistance(this._touchCurrent[0], this._touchCurrent[1]),
+      minD
+    );
+    if (this._lastPinchDist <= 0) {
+      this._lastPinchDist = curDist;
+      return;
+    }
+
+    const rawRatio = THREE.MathUtils.clamp(curDist / this._lastPinchDist, 0.75, 1.33);
+    this._lastPinchDist = curDist;
+
+    // Map 2x finger spread -> ~4.5 smooth wheel notches, modulated automatically by `scaleFactor`
+    // (silky slow near Earth/Moon/Mars surface, brisk in interstellar/extragalactic space)
+    const rawNotches = Math.log2(rawRatio) * 4.5;
+    const smoothedNotches = this._pinchLogVel * 0.4 + rawNotches * 0.6;
+    this._pinchLogVel = THREE.MathUtils.clamp(smoothedNotches, -1.6, 1.6);
+
+    this._applyScaledPinchNotches(smoothedNotches);
+    this.dispatchEvent({ type: 'change' } as never);
+  }
+
+  onPinchEnd(): void {
+    this._isPinching = false;
+    this._lastPinchDist = 0;
+    const proto = Object.getPrototypeOf(Object.getPrototypeOf(this));
+    if (proto && typeof proto.onPinchEnd === 'function') {
+      proto.onPinchEnd.call(this);
+    }
+  }
+
+  /**
    * Manually resets momentum and animation state.
    * Useful when externally setting camera position to prevent "jumps" or residual velocity.
    */
   resetMomentum() {
+    this._isPinching = false;
+    this._lastPinchDist = 0;
+    this._pinchLogVel = 0;
     // 1. Cancel animation frame
     if (this._animationId !== -1) {
       window.cancelAnimationFrame(this._animationId);

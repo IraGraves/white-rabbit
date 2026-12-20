@@ -25,6 +25,7 @@ import {
 import { exitFocusMode, isFocusModeActive } from '../features/focusMode';
 import type { GUIControls, PlanetWrapper, UIState } from '../types';
 import { menuDock } from './MenuDock';
+import { setupMobileShell } from './mobileShell';
 import { setupEventsControlsCustom } from './modules/events';
 import { setupFindControlsCustom } from './modules/find';
 import { setupMiniOrreryTab } from './modules/miniOrreryTab';
@@ -587,6 +588,9 @@ export function setupGUI(
 
   // --- SLEEK GLASS SETTINGS / SYSTEM / ABOUT POPOVER (replaces legacy lil-gui) ---
   setupSettingsPopover({ renderer, ambientLight, starsRef });
+
+  // --- COMPACT MOBILE BOTTOM-SHEET SHELL (active automatically on viewports <= 768px) ---
+  setupMobileShell({ onResetHome: resetHomeView });
 
   return { uiState, dateCtrl, timeCtrl, stardateCtrl, speedDisplay };
 }
