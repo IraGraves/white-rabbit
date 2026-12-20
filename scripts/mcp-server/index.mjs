@@ -493,5 +493,62 @@ server.registerTool(
   }
 );
 
+// 14. Shared: DOM / Bounding-Box / Overlap Inspector
+server.registerTool(
+  'wr_ui_inspect',
+  {
+    description:
+      'Inspect live viewport metrics (width, height, dpr, isMobile, locale, dir), exact DOM bounding boxes & visibility for CSS selectors, and automatic panel overlap detection in a connected main-sim or s2-viewer tab.',
+    inputSchema: {
+      kind: z.enum(['main-sim', 's2-viewer']).default('main-sim'),
+      selectors: z
+        .array(z.string())
+        .optional()
+        .describe('Optional list of CSS selectors to inspect (defaults to all main floating windows & nav bars)'),
+      checkOverlaps: z.boolean().optional().describe('Report bounding-box collisions between visible sibling panels (default true)'),
+      clientId: z.string().optional(),
+    },
+  },
+  async (args) => {
+    const res = await bridgeCommand({
+      kind: args.kind || 'main-sim',
+      clientId: args.clientId,
+      action: 'ui_inspect',
+      args,
+    });
+    return jsonToolResult(res.result);
+  }
+);
+
+// 15. Shared: Allowlisted UI Interactions (click, input, drag, scroll)
+server.registerTool(
+  'wr_ui_action',
+  {
+    description:
+      'Perform allowlisted DOM interactions in a connected dev tab: click a selector, type into an input, scroll a container, or smoothly drag a handle (e.g. .radar-resize-handle or .window-drag-handle) by (dx, dy) pixels.',
+    inputSchema: {
+      kind: z.enum(['main-sim', 's2-viewer']).default('main-sim'),
+      op: z.enum(['click', 'input', 'drag', 'scroll']),
+      selector: z.string().describe('CSS selector of the target DOM element'),
+      value: z.string().optional().describe('Text value for op="input"'),
+      dx: z.number().optional().describe('Horizontal drag delta in px for op="drag"'),
+      dy: z.number().optional().describe('Vertical drag delta in px for op="drag"'),
+      steps: z.number().int().min(2).max(30).optional().describe('Mousemove interpolation steps for op="drag"'),
+      scrollTop: z.number().optional(),
+      scrollLeft: z.number().optional(),
+      clientId: z.string().optional(),
+    },
+  },
+  async (args) => {
+    const res = await bridgeCommand({
+      kind: args.kind || 'main-sim',
+      clientId: args.clientId,
+      action: 'ui_action',
+      args,
+    });
+    return jsonToolResult(res.result);
+  }
+);
+
 const transport = new StdioServerTransport();
 await server.connect(transport);
