@@ -8,6 +8,7 @@
  * (1960..2023), plus analytical 24-band Solar Time Zones and raycasted hover/click country cards.
  */
 import * as THREE from 'three';
+import { EARTH_SHELL_RADIUS, RENDER_ORDER } from '../core/renderLayers';
 import { config } from '../config';
 import type { OriginAwareControls, PlanetWrapper } from '../types';
 import {
@@ -384,8 +385,8 @@ export class EarthPcGlobeController {
 
   private ensureMesh(): void {
     if (this.mesh || !this.earthMesh) return;
-    // Hug Earth cleanly above S2 clouds (1.0032R) & Map Overlay (1.0036R) with minimal limb parallax
-    const geo = new THREE.SphereGeometry(this.earthRadius * 1.0046, 128, 64);
+    // Hug Earth cleanly above S2 clouds & Map Overlay with minimal limb parallax
+    const geo = new THREE.SphereGeometry(this.earthRadius * EARTH_SHELL_RADIUS.PC_GLOBE, 128, 64);
     const dummyTex = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1, THREE.RGBAFormat);
     dummyTex.needsUpdate = true;
 
@@ -411,7 +412,7 @@ export class EarthPcGlobeController {
 
     this.mesh = new THREE.Mesh(geo, this.material);
     this.mesh.name = 'EarthPcGlobeChoropleth';
-    this.mesh.renderOrder = 8;
+    this.mesh.renderOrder = RENDER_ORDER.EARTH_PC_GLOBE;
     this.mesh.visible = false;
     this.earthMesh.add(this.mesh);
   }

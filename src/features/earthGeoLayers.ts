@@ -10,6 +10,7 @@
  * Zero startup cost: datasets & flag atlas load lazily only when enabled by the user.
  */
 import * as THREE from 'three';
+import { EARTH_SHELL_RADIUS, RENDER_ORDER } from '../core/renderLayers';
 import { config } from '../config';
 import type { OriginAwareControls, PlanetWrapper } from '../types';
 import { flyToSurfaceLatLon, latLonToPlanetLocalUnit } from './planetaryNomenclature';
@@ -229,35 +230,35 @@ export class EarthGeoLayersController {
             i16,
             0,
             landVerts,
-            this.earthRadius * 1.0027,
+            this.earthRadius * EARTH_SHELL_RADIUS.LAND_BORDERS,
             invLat,
             invLon
           );
           this.landLinesMat = createBorderLineMaterial(0x88f4ff, 0.78);
           const landLines = new THREE.LineSegments(landGeo, this.landLinesMat);
           landLines.frustumCulled = false;
-          landLines.renderOrder = 9;
+          landLines.renderOrder = RENDER_ORDER.EARTH_BORDERS;
           this.bordersGroup.add(landLines);
 
           const coastGeo = buildLineSegmentsFromInt16(
             i16,
             landVerts,
             coastVerts,
-            this.earthRadius * 1.0025,
+            this.earthRadius * EARTH_SHELL_RADIUS.COAST_BORDERS,
             invLat,
             invLon
           );
           this.coastLinesMat = createBorderLineMaterial(0x4cc8e6, 0.36);
           const coastLines = new THREE.LineSegments(coastGeo, this.coastLinesMat);
           coastLines.frustumCulled = false;
-          coastLines.renderOrder = 9;
+          coastLines.renderOrder = RENDER_ORDER.EARTH_BORDERS;
           this.bordersGroup.add(coastLines);
 
           const stateGeo = buildLineSegmentsFromInt16(
             i16,
             landVerts + coastVerts,
             stateVerts,
-            this.earthRadius * 1.0026,
+            this.earthRadius * EARTH_SHELL_RADIUS.STATE_BORDERS,
             invLat,
             invLon
           );
@@ -265,7 +266,7 @@ export class EarthGeoLayersController {
           this.stateLinesMat = createBorderLineMaterial(0xe6b97a, 0.0);
           const stateLines = new THREE.LineSegments(stateGeo, this.stateLinesMat);
           stateLines.frustumCulled = false;
-          stateLines.renderOrder = 9;
+          stateLines.renderOrder = RENDER_ORDER.EARTH_BORDERS;
           this.bordersGroup.add(stateLines);
         }
       }
@@ -362,7 +363,7 @@ export class EarthGeoLayersController {
             i16,
             0,
             vertCount,
-            this.earthRadius * 1.00255,
+            this.earthRadius * EARTH_SHELL_RADIUS.DISTRICT_BORDERS,
             1.0 / 360.0,
             1.0 / 180.0
           );
@@ -370,7 +371,7 @@ export class EarthGeoLayersController {
           this.districtLinesMat = createBorderLineMaterial(0xb49cff, 0.0);
           const distLines = new THREE.LineSegments(distGeo, this.districtLinesMat);
           distLines.frustumCulled = false;
-          distLines.renderOrder = 9;
+          distLines.renderOrder = RENDER_ORDER.EARTH_BORDERS;
           this.bordersGroup.add(distLines);
         }
       }

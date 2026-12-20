@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { getS2TilesetUrl, resolveS2PlanetId, S2_PLANETS } from '../../config/tilesetUrls';
+import { EARTH_SHELL_RADIUS, RENDER_ORDER } from '../renderLayers';
 import { missionData } from '../../data/missions';
 import { EARTH_MAP_PROVIDERS, HD_SATELLITE_SOURCE_IDS } from '../../features/earthMapOverlay';
 import { ICONIC_SMALL_BODY_CATALOG } from '../../features/smallBodies';
@@ -77,5 +78,22 @@ describe('QA Audit Regression Suite (S2, Small Bodies, Missions, Earth Atlas & i
         expect(EARTH_MAP_PROVIDERS[spec.fallbackId]).toBeDefined();
       }
     }
+  });
+
+  it('enforces Earth overlay renderOrder & radial stacking invariants', () => {
+    // Base maps must ALWAYS render strictly underneath PC Globe, Borders, Science & Aurora
+    expect(RENDER_ORDER.AUTO_HD_TILE_BASE).toBeLessThan(RENDER_ORDER.S2_CLOUDS);
+    expect(RENDER_ORDER.S2_ATMOSPHERE_HALO).toBeLessThan(RENDER_ORDER.GLOBAL_MAP_OVERLAY_BASE);
+    expect(RENDER_ORDER.GLOBAL_MAP_OVERLAY_BASE + 1).toBeLessThan(RENDER_ORDER.EARTH_PC_GLOBE);
+    expect(RENDER_ORDER.EARTH_PC_GLOBE).toBeLessThan(RENDER_ORDER.EARTH_BORDERS);
+    expect(RENDER_ORDER.EARTH_BORDERS).toBeLessThan(RENDER_ORDER.EARTH_SCIENCE_LINES);
+    expect(RENDER_ORDER.EARTH_SCIENCE_LINES).toBeLessThan(RENDER_ORDER.EARTH_WIND_STREAMLINES);
+    expect(RENDER_ORDER.EARTH_WIND_STREAMLINES).toBeLessThan(RENDER_ORDER.EARTH_AURORA_BASE);
+
+    // Borders must clear WGS84 equatorial bulge (1.00112R) & Mt. Everest peak (1.00251R)
+    expect(EARTH_SHELL_RADIUS.LAND_BORDERS).toBeGreaterThan(1.00251);
+    expect(EARTH_SHELL_RADIUS.S2_CLOUDS).toBeLessThan(EARTH_SHELL_RADIUS.GLOBAL_MAP_OVERLAY);
+    expect(EARTH_SHELL_RADIUS.GLOBAL_MAP_OVERLAY).toBeLessThan(EARTH_SHELL_RADIUS.PC_GLOBE);
+    expect(EARTH_SHELL_RADIUS.GLOBAL_WINDS).toBeLessThan(EARTH_SHELL_RADIUS.AURORA_BASE);
   });
 });

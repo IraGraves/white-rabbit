@@ -76,6 +76,48 @@ export function createScene(): {
   renderer.shadowMap.type = THREE.PCFShadowMap;
   document.body.appendChild(renderer.domElement);
 
+  // Graceful WebGL context-loss & automatic restoration handling (GPU sleep / mobile tab suspend)
+  let contextLostBanner: HTMLDivElement | null = null;
+  renderer.domElement.addEventListener(
+    'webglcontextlost',
+    (ev) => {
+      ev.preventDefault();
+      if (!contextLostBanner) {
+        contextLostBanner = document.createElement('div');
+        contextLostBanner.id = 'webgl-context-lost-banner';
+        Object.assign(contextLostBanner.style, {
+          position: 'fixed',
+          top: '50%',
+          left: '50%',
+          transform: 'translate(-50%, -50%)',
+          padding: '14px 22px',
+          borderRadius: '12px',
+          background: 'rgba(8, 12, 22, 0.92)',
+          border: '1px solid rgba(120, 195, 255, 0.35)',
+          color: '#e8f4ff',
+          fontSize: '13px',
+          zIndex: '100000',
+          backdropFilter: 'blur(12px)',
+          pointerEvents: 'none',
+        });
+        contextLostBanner.textContent = 'WebGL context paused — restoring 3D graphics…';
+        document.body.appendChild(contextLostBanner);
+      }
+      window.dispatchEvent(new CustomEvent('whiterabbit:webgl-context-lost'));
+    },
+    false
+  );
+  renderer.domElement.addEventListener(
+    'webglcontextrestored',
+    () => {
+      contextLostBanner?.remove();
+      contextLostBanner = null;
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      window.dispatchEvent(new CustomEvent('whiterabbit:webgl-context-restored'));
+    },
+    false
+  );
+
   // Initialize KTX2Loader support
   textureManager.setupKTX2(renderer);
 

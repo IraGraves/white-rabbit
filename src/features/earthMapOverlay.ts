@@ -23,6 +23,7 @@
  *  - `nasa_snow`: NASA GIBS Snow & Sea Ice Cover
  */
 import * as THREE from 'three';
+import { EARTH_SHELL_RADIUS, RENDER_ORDER } from '../core/renderLayers';
 import { config } from '../config';
 import type { S2Tileset } from '../core/tiles/S2Tileset';
 import { getS2GlobeForMesh } from '../systems/lod/S2BodyGlobe';
@@ -349,8 +350,8 @@ function buildSphericalTileGeometry(
           const demH = s2Tileset.sampleSurfaceHeightMeters(vTmp, 80000) ?? 0;
           rLocal = (rEllip + Math.max(0, demH) + terrainClearanceMeters) * scaleToLocal;
         } else {
-          // Low-zoom global map overlay: float cleanly above S2 cloud deck (1.0032R) yet below PC Globe (1.0046R)
-          rLocal = (rEllip * 1.0036 + z * 80) * scaleToLocal;
+          // Low-zoom global map overlay: float cleanly above S2 cloud deck yet below PC Globe
+          rLocal = (rEllip * EARTH_SHELL_RADIUS.GLOBAL_MAP_OVERLAY + z * 80) * scaleToLocal;
         }
       } else {
         // Proxy sphere fallback when S2 is inactive
@@ -603,7 +604,9 @@ export class EarthMapOverlayController {
         // When draped on 3D terrain (Auto-HD), use 1 + z*0.01 (< 2 so S2 clouds render above).
         // When explicit global map overlay, use 5 + z*0.05 (above S2 clouds/halo 2..4, yet strictly
         // BELOW PC Globe (8), Borders (9), Science (10..13), Winds (13), and Aurora (14..20)!).
-        mesh.renderOrder = drapeOnTerrain ? 1 + z * 0.01 : 5 + Math.min(18, z) * 0.05;
+        mesh.renderOrder = drapeOnTerrain
+          ? RENDER_ORDER.AUTO_HD_TILE_BASE + z * 0.01
+          : RENDER_ORDER.GLOBAL_MAP_OVERLAY_BASE + Math.min(18, z) * 0.05;
         mesh.visible = false;
         this.rootGroup.add(mesh);
 

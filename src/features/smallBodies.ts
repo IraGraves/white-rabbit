@@ -96,6 +96,57 @@ const EXTRA_ICONIC_BODIES: Record<string, Omit<IconicSmallBody, 'id'>> = {
   },
 };
 
+const SWARM_KEPLER_VERT = /* glsl */ `
+  #include <common>
+  #include <logdepthbuf_pars_vertex>
+  attribute vec4 aOrb1;   // (aScene, e, nRadPerDay, M_j2000)
+  attribute vec3 aBasisP; // perifocal P vector in White Rabbit scene frame
+  attribute vec3 aBasisQ; // perifocal Q * sqrt(1 - e^2) in scene frame
+  attribute vec3 aColor;
+  uniform float uDaysSinceJ2000;
+  uniform float uPointSize;
+  varying vec3 vColor;
+
+  void main() {
+    vColor = aColor;
+    float aScene = aOrb1.x;
+    float e = aOrb1.y;
+    float n = aOrb1.z;
+    float m0 = aOrb1.w;
+
+    float M = mod(m0 + n * uDaysSinceJ2000, 6.28318530718);
+    if (M > 3.14159265359) M -= 6.28318530718;
+
+    // 5-iteration Newton-Raphson Kepler solver directly on the GPU (0 ms CPU per frame!)
+    float E = M + e * sin(M);
+    for (int iter = 0; iter < 5; iter++) {
+      float f = E - e * sin(E) - M;
+      float df = max(1.0 - e * cos(E), 1e-4);
+      E -= f / df;
+    }
+
+    vec3 scenePos = aScene * ((cos(E) - e) * aBasisP + sin(E) * aBasisQ);
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(scenePos, 1.0);
+    gl_PointSize = uPointSize;
+    #include <logdepthbuf_vertex>
+  }
+`;
+
+const SWARM_KEPLER_FRAG = /* glsl */ `
+  #include <common>
+  #include <logdepthbuf_pars_fragment>
+  uniform float uOpacity;
+  varying vec3 vColor;
+  void main() {
+    #include <logdepthbuf_fragment>
+    vec2 p = gl_PointCoord * 2.0 - 1.0;
+    float r2 = dot(p, p);
+    if (r2 > 1.0) discard;
+    float soft = 1.0 - r2 * 0.65;
+    gl_FragColor = vec4(vColor, uOpacity * soft);
+  }
+`;
+
 const COMET_TAIL_VERT = /* glsl */ `
   #include <common>
   #include <logdepthbuf_pars_vertex>
@@ -411,17 +462,6 @@ function createCometTailVisuals(baseRadius: number): {
   return { group, ionMat, dustMat, comaMat };
 }
 
-interface CompactSwarmData {
-  count: number;
-  a: Float32Array;
-  e: Float32Array;
-  i: Float32Array;
-  om: Float32Array;
-  w: Float32Array;
-  ma: Float32Array;
-  epochJd: Float32Array;
-}
-
 interface CometTailEntry {
   group: THREE.Group;
   ionMat: THREE.ShaderMaterial;
@@ -634,7 +674,7 @@ export class SmallBodiesController {
   private loaded = false;
   private loading = false;
   private loadPromise: Promise<void> | null = null;
-  private swarmData: CompactSwarmData | null = null;
+  private swarmMat: THREE.ShaderMaterial | null = null;
   private swarmPoints: THREE.Points | null = null;
   private iconicBodies: IconicSmallBody[] = [];
   private iconicMeshes = new Map<string, THREE.Mesh>();
@@ -739,55 +779,96 @@ export class SmallBodiesController {
     ];
 
     const total = groups.reduce((acc, g) => acc + g.list.length, 0);
-    const a = new Float32Array(total);
-    const e = new Float32Array(total);
-    const inc = new Float32Array(total);
-    const om = new Float32Array(total);
-    const w = new Float32Array(total);
-    const ma = new Float32Array(total);
-    const epochJd = new Float32Array(total);
+    const J2000_JD = 2451545.0;
+    const TWO_PI = Math.PI * 2;
 
-    const positions = new Float32Array(total * 3);
+    const dummyPositions = new Float32Array(total * 3);
+    const aOrb1 = new Float32Array(total * 4);
+    const aBasisP = new Float32Array(total * 3);
+    const aBasisQ = new Float32Array(total * 3);
     const colors = new Float32Array(total * 3);
 
     let idx = 0;
     for (const g of groups) {
       for (let k = 0; k < g.list.length; k++) {
         const t = g.list[k];
-        a[idx] = t[0];
-        e[idx] = t[1];
-        inc[idx] = t[2];
-        om[idx] = t[3];
-        w[idx] = t[4];
-        ma[idx] = t[5];
-        epochJd[idx] = t[6];
+        const aAu = Math.max(0.05, t[0]);
+        const e = Math.max(0, Math.min(0.98, t[1]));
+        const inc = t[2] * DEG2RAD;
+        const om = t[3] * DEG2RAD;
+        const w = t[4] * DEG2RAD;
+        const maRad = t[5] * DEG2RAD;
+        const epJd = t[6];
+
+        const n = Math.sqrt(GM_SUN_AU3_DAY2 / (aAu * aAu * aAu));
+        // Shift mean anomaly to J2000 so float32 GPU uniform `uDaysSinceJ2000` stays exact across millennia
+        let mJ2000 = (maRad + n * (J2000_JD - epJd)) % TWO_PI;
+        if (mJ2000 < 0) mJ2000 += TWO_PI;
+
+        const cosO = Math.cos(om);
+        const sinO = Math.sin(om);
+        const cosW = Math.cos(w);
+        const sinW = Math.sin(w);
+        const cosI = Math.cos(inc);
+        const sinI = Math.sin(inc);
+
+        const px = cosO * cosW - sinO * sinW * cosI;
+        const py = sinO * cosW + cosO * sinW * cosI;
+        const pz = sinW * sinI;
+
+        const bScale = Math.sqrt(Math.max(0, 1 - e * e));
+        const qx = (-cosO * sinW - sinO * cosW * cosI) * bScale;
+        const qy = (-sinO * sinW + cosO * cosW * cosI) * bScale;
+        const qz = cosW * sinI * bScale;
+
+        const o4 = idx * 4;
+        aOrb1[o4] = aAu * AU_TO_SCENE;
+        aOrb1[o4 + 1] = e;
+        aOrb1[o4 + 2] = n;
+        aOrb1[o4 + 3] = mJ2000;
+
+        const o3 = idx * 3;
+        // White Rabbit scene frame: X = X_ecl, Y = Z_ecl (North), Z = -Y_ecl
+        aBasisP[o3] = px;
+        aBasisP[o3 + 1] = pz;
+        aBasisP[o3 + 2] = -py;
+
+        aBasisQ[o3] = qx;
+        aBasisQ[o3 + 1] = qz;
+        aBasisQ[o3 + 2] = -qy;
+
         // Subtle brightness modulation from absolute magnitude H
         const hMag = t[7] ?? 14;
         const bright = Math.max(0.45, Math.min(1.15, 1.35 - (hMag - 6) * 0.06));
-        colors[idx * 3] = g.color[0] * bright;
-        colors[idx * 3 + 1] = g.color[1] * bright;
-        colors[idx * 3 + 2] = g.color[2] * bright;
+        colors[o3] = g.color[0] * bright;
+        colors[o3 + 1] = g.color[1] * bright;
+        colors[o3 + 2] = g.color[2] * bright;
         idx++;
       }
     }
 
-    this.swarmData = { count: total, a, e, i: inc, om, w, ma, epochJd };
-
     const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-    geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    geo.setAttribute('position', new THREE.BufferAttribute(dummyPositions, 3));
+    geo.setAttribute('aOrb1', new THREE.BufferAttribute(aOrb1, 4));
+    geo.setAttribute('aBasisP', new THREE.BufferAttribute(aBasisP, 3));
+    geo.setAttribute('aBasisQ', new THREE.BufferAttribute(aBasisQ, 3));
+    geo.setAttribute('aColor', new THREE.BufferAttribute(colors, 3));
 
-    const mat = new THREE.PointsMaterial({
-      size: 1.7,
-      sizeAttenuation: false,
-      vertexColors: true,
+    const dpr = typeof window !== 'undefined' ? Math.min(window.devicePixelRatio || 1, 2) : 1;
+    this.swarmMat = new THREE.ShaderMaterial({
+      vertexShader: SWARM_KEPLER_VERT,
+      fragmentShader: SWARM_KEPLER_FRAG,
+      uniforms: {
+        uDaysSinceJ2000: { value: dateToJulianDate(config.date) - J2000_JD },
+        uPointSize: { value: 2.1 * dpr },
+        uOpacity: { value: 0.78 },
+      },
       transparent: true,
-      opacity: 0.72,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
     });
 
-    this.swarmPoints = new THREE.Points(geo, mat);
+    this.swarmPoints = new THREE.Points(geo, this.swarmMat);
     this.swarmPoints.frustumCulled = false;
     this.group.add(this.swarmPoints);
   }
@@ -946,37 +1027,16 @@ export class SmallBodiesController {
     }
 
     const jd = dateToJulianDate(date);
-    // Throttle swarm re-propagation to > 0.05 days (~72 min) so 1x real-time is 0 ms/frame!
-    if (Number.isFinite(this.lastPropagatedJd) && Math.abs(jd - this.lastPropagatedJd) < 0.05) {
+    // 0 ms GPU Kepler swarm update: single uniform float assignment!
+    if (this.swarmMat) {
+      this.swarmMat.uniforms.uDaysSinceJ2000.value = jd - 2451545.0;
+    }
+
+    // Throttle iconic 3D mesh re-propagation to > 0.02 days (~29 min) so 1x real-time is near-zero CPU
+    if (Number.isFinite(this.lastPropagatedJd) && Math.abs(jd - this.lastPropagatedJd) < 0.02) {
       return;
     }
     this.lastPropagatedJd = jd;
-
-    if (this.swarmData && this.swarmPoints) {
-      const sd = this.swarmData;
-      const posAttr = this.swarmPoints.geometry.getAttribute('position') as THREE.BufferAttribute;
-      const arr = posAttr.array as Float32Array;
-      for (let i = 0; i < sd.count; i++) {
-        if (
-          propagateKeplerToScene(
-            sd.a[i],
-            sd.e[i],
-            sd.i[i],
-            sd.om[i],
-            sd.w[i],
-            sd.ma[i],
-            sd.epochJd[i],
-            jd,
-            this.tmpPos
-          )
-        ) {
-          arr[i * 3] = this.tmpPos.x;
-          arr[i * 3 + 1] = this.tmpPos.y;
-          arr[i * 3 + 2] = this.tmpPos.z;
-        }
-      }
-      posAttr.needsUpdate = true;
-    }
 
     for (const info of this.iconicBodies) {
       const mesh = this.iconicMeshes.get(info.id);

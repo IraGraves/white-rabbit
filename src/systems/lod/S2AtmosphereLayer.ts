@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { RENDER_ORDER } from '../../core/renderLayers';
 import type { S2PlanetId } from '../../config/tilesetUrls';
 
 export interface S2AtmospherePreset {
@@ -383,7 +384,7 @@ export class S2AtmosphereLayer {
         side: THREE.FrontSide,
       });
       this.cloudMesh = new THREE.Mesh(this.sharedGeo, this.cloudMat);
-      this.cloudMesh.renderOrder = 2;
+      this.cloudMesh.renderOrder = RENDER_ORDER.S2_CLOUDS;
       this.cloudMesh.frustumCulled = false;
       this.group.add(this.cloudMesh);
     }
@@ -456,7 +457,7 @@ export class S2AtmosphereLayer {
       side: THREE.FrontSide,
     });
     this.limbMesh = new THREE.Mesh(this.sharedGeo, this.limbMat);
-    this.limbMesh.renderOrder = 3;
+    this.limbMesh.renderOrder = RENDER_ORDER.S2_ATMOSPHERE_LIMB;
     this.limbMesh.frustumCulled = false;
     this.group.add(this.limbMesh);
 
@@ -538,7 +539,7 @@ export class S2AtmosphereLayer {
       side: THREE.BackSide,
     });
     this.haloMesh = new THREE.Mesh(this.sharedGeo, this.haloMat);
-    this.haloMesh.renderOrder = 4;
+    this.haloMesh.renderOrder = RENDER_ORDER.S2_ATMOSPHERE_HALO;
     this.haloMesh.frustumCulled = false;
     this.group.add(this.haloMesh);
 

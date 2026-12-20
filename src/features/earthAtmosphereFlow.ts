@@ -12,6 +12,7 @@
  * Zero startup cost: loads & builds lazily only when toggled ON; cutaway & logdepthbuf aware.
  */
 import * as THREE from 'three';
+import { EARTH_SHELL_RADIUS, RENDER_ORDER } from '../core/renderLayers';
 import { config } from '../config';
 import type { PlanetWrapper } from '../types';
 import { EARTH_ATLAS_CHANGE_EVENT, earthAtlasState } from './earthAtlasState';
@@ -324,7 +325,7 @@ export class EarthAtmosphereFlowController {
     const SHELLS = 7;
     for (let i = 0; i < SHELLS; i++) {
       const hFrac = i / (SHELLS - 1);
-      const r = this.earthRadius * (1.014 + hFrac * 0.036);
+      const r = this.earthRadius * (EARTH_SHELL_RADIUS.AURORA_BASE + hFrac * EARTH_SHELL_RADIUS.AURORA_SPAN);
       const geo = new THREE.SphereGeometry(r, 96, 48);
       const mat = new THREE.ShaderMaterial({
         vertexShader: AURORA_VERT,
@@ -342,7 +343,7 @@ export class EarthAtmosphereFlowController {
         blending: THREE.AdditiveBlending,
       });
       const mesh = new THREE.Mesh(geo, mat);
-      mesh.renderOrder = 14 + i;
+      mesh.renderOrder = RENDER_ORDER.EARTH_AURORA_BASE + i;
       grp.add(mesh);
       this.auroraMaterials.push(mat);
     }
@@ -429,7 +430,7 @@ export class EarthAtmosphereFlowController {
       return rng / 4294967296;
     };
 
-    const rWind = this.earthRadius * 1.0125;
+    const rWind = this.earthRadius * EARTH_SHELL_RADIUS.GLOBAL_WINDS;
     const v0 = new THREE.Vector3();
     const v1 = new THREE.Vector3();
     const cTmp = new THREE.Color();
@@ -491,7 +492,7 @@ export class EarthAtmosphereFlowController {
     });
     const mesh = new THREE.LineSegments(geo, material);
     mesh.frustumCulled = false;
-    mesh.renderOrder = 13;
+    mesh.renderOrder = RENDER_ORDER.EARTH_WIND_STREAMLINES;
     mesh.visible = false;
     this.rootGroup.add(mesh);
     this.windsObj = { mesh, material };
@@ -505,7 +506,7 @@ export class EarthAtmosphereFlowController {
     const seeds: number[] = [];
     const speeds: number[] = [];
 
-    const rOcean = this.earthRadius * 1.0102;
+    const rOcean = this.earthRadius * EARTH_SHELL_RADIUS.OCEAN_CURRENTS;
     const warmCol = new THREE.Color('#ff6e36');
     const warmGold = new THREE.Color('#ffd166');
     const coldCol = new THREE.Color('#00d8ff');
@@ -561,7 +562,7 @@ export class EarthAtmosphereFlowController {
     });
     const mesh = new THREE.LineSegments(geo, material);
     mesh.frustumCulled = false;
-    mesh.renderOrder = 12;
+    mesh.renderOrder = RENDER_ORDER.EARTH_OCEAN_CURRENTS;
     mesh.visible = false;
     this.rootGroup.add(mesh);
     this.currentsObj = { mesh, material };

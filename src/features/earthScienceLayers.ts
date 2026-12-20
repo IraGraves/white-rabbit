@@ -9,6 +9,7 @@
  * Zero startup cost: loads lazily only when the user enables any Science layer.
  */
 import * as THREE from 'three';
+import { EARTH_SHELL_RADIUS, RENDER_ORDER } from '../core/renderLayers';
 import { config } from '../config';
 import type { OriginAwareControls, PlanetWrapper } from '../types';
 import { EARTH_ATLAS_CHANGE_EVENT, earthAtlasState } from './earthAtlasState';
@@ -197,7 +198,7 @@ function buildLineSegmentsMesh(
   const material = makeScienceLineMaterial(opacity);
   const mesh = new THREE.LineSegments(geo, material);
   mesh.frustumCulled = false;
-  mesh.renderOrder = 10;
+  mesh.renderOrder = RENDER_ORDER.EARTH_SCIENCE_LINES;
   return { mesh, material };
 }
 
@@ -350,7 +351,7 @@ export class EarthScienceLayersController {
     if (!this.platesObj && this.scienceData.plates.length > 0) {
       this.platesObj = buildLineSegmentsMesh(
         this.scienceData.plates,
-        this.earthRadius * 1.0052,
+        this.earthRadius * EARTH_SHELL_RADIUS.TECTONIC_PLATES,
         new THREE.Color('#ff8c38'),
         false,
         0.85
@@ -362,7 +363,7 @@ export class EarthScienceLayersController {
     if (!this.cablesObj && this.scienceData.cables.length > 0) {
       this.cablesObj = buildLineSegmentsMesh(
         this.scienceData.cables,
-        this.earthRadius * 1.0046,
+        this.earthRadius * EARTH_SHELL_RADIUS.SUBMARINE_CABLES,
         new THREE.Color('#00e5ff'),
         true,
         0.62
@@ -382,7 +383,7 @@ export class EarthScienceLayersController {
       const cGold = new THREE.Color('#ff9d2e');
       for (let i = 0; i < n; i++) {
         const vol = this.scienceData.volcanoes[i];
-        latLonToPlanetLocalUnit(vol.lat, vol.lon, v).multiplyScalar(this.earthRadius * 1.0062);
+        latLonToPlanetLocalUnit(vol.lat, vol.lon, v).multiplyScalar(this.earthRadius * EARTH_SHELL_RADIUS.VOLCANOES);
         pos[i * 3] = v.x;
         pos[i * 3 + 1] = v.y;
         pos[i * 3 + 2] = v.z;
@@ -401,7 +402,7 @@ export class EarthScienceLayersController {
       const material = makePulsePointMaterial();
       const points = new THREE.Points(geo, material);
       points.frustumCulled = false;
-      points.renderOrder = 12;
+      points.renderOrder = RENDER_ORDER.EARTH_VOLCANO_POINTS;
       points.visible = earthAtlasState.showVolcanoes;
       this.rootGroup.add(points);
       this.volcanoesObj = { points, material };
@@ -478,7 +479,7 @@ export class EarthScienceLayersController {
 
     for (let i = 0; i < n; i++) {
       const q = quakes[i];
-      latLonToPlanetLocalUnit(q.lat, q.lon, v).multiplyScalar(this.earthRadius * 1.0066);
+      latLonToPlanetLocalUnit(q.lat, q.lon, v).multiplyScalar(this.earthRadius * EARTH_SHELL_RADIUS.EARTHQUAKES);
       pos[i * 3] = v.x;
       pos[i * 3 + 1] = v.y;
       pos[i * 3 + 2] = v.z;
@@ -498,7 +499,7 @@ export class EarthScienceLayersController {
     const material = makePulsePointMaterial();
     const points = new THREE.Points(geo, material);
     points.frustumCulled = false;
-    points.renderOrder = 13;
+    points.renderOrder = RENDER_ORDER.EARTH_QUAKE_POINTS;
     points.visible = earthAtlasState.showEarthquakes;
     this.rootGroup.add(points);
     this.quakesObj = { points, material };
@@ -522,7 +523,7 @@ export class EarthScienceLayersController {
     const tangentB = new THREE.Vector3();
     const ptA = new THREE.Vector3();
     const ptB = new THREE.Vector3();
-    const surfR = this.earthRadius * 1.0068;
+    const surfR = this.earthRadius * EARTH_SHELL_RADIUS.IMPACT_CRATERS;
     const segs = 28;
 
     for (let i = 0; i < n; i++) {
@@ -570,7 +571,7 @@ export class EarthScienceLayersController {
     const ringMat = makeScienceLineMaterial(0.88);
     const rings = new THREE.LineSegments(rGeo, ringMat);
     rings.frustumCulled = false;
-    rings.renderOrder = 12;
+    rings.renderOrder = RENDER_ORDER.EARTH_CRATER_RINGS;
     rings.visible = earthAtlasState.showImpactCraters;
     this.rootGroup.add(rings);
 
@@ -582,7 +583,7 @@ export class EarthScienceLayersController {
     const pointMat = makePulsePointMaterial();
     const points = new THREE.Points(pGeo, pointMat);
     points.frustumCulled = false;
-    points.renderOrder = 13;
+    points.renderOrder = RENDER_ORDER.EARTH_QUAKE_POINTS;
     points.visible = earthAtlasState.showImpactCraters;
     this.rootGroup.add(points);
 
