@@ -15,6 +15,10 @@ interface R2ObjectBody {
 interface R2BucketBinding {
   head(key: string): Promise<unknown | null>;
   get(key: string): Promise<R2ObjectBody | null>;
+  list(options?: { prefix?: string; limit?: number; cursor?: string }): Promise<{
+    objects: Array<{ key: string; uploaded?: Date; size?: number }>;
+    truncated?: boolean;
+  }>;
   put(
     key: string,
     value: string,
@@ -32,6 +36,7 @@ interface Env {
 }
 
 const MAX_BODY_BYTES = 4096;
+const MAX_FEEDBACK_BYTES = 8192;
 const PUBLIC_CDN_BASE = 'https://tiles.whiterabbit.vision';
 const BASE36_CHARS = '0123456789abcdefghijklmnopqrstuvwxyz';
 const ALLOWED_ORIGINS = new Set([
@@ -120,6 +125,38 @@ const COUNTRY_TO_LOCALE: Record<string, string> = {
   CN: 'zh', TW: 'zh', HK: 'zh', MO: 'zh', SG: 'zh',
   JP: 'ja',
 };
+
+const FEEDBACK_CATEGORIES = new Set(['bug', 'suggestion', 'visual', 'performance', 'other']);
+const FEEDBACK_SOURCES = new Set(['ai', 'human']);
+
+function validateFeedbackPayload(raw: unknown): Record<string, unknown> | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const obj = raw as Record<string, unknown>;
+  const category = typeof obj.category === 'string' && FEEDBACK_CATEGORIES.has(obj.category)
+    ? obj.category
+    : 'suggestion';
+  const source = typeof obj.source === 'string' && FEEDBACK_SOURCES.has(obj.source)
+    ? obj.source
+    : 'human';
+  const message = typeof obj.message === 'string' ? obj.message.trim() : '';
+  if (message.length < 3 || message.length > 2500) return null;
+  const title = typeof obj.title === 'string' ? obj.title.trim().slice(0, 140) : '';
+  const agentName = typeof obj.agentName === 'string' ? obj.agentName.trim().slice(0, 80) : undefined;
+  const sceneUrl = typeof obj.sceneUrl === 'string' ? obj.sceneUrl.trim().slice(0, 300) : undefined;
+  const context =
+    obj.context && typeof obj.context === 'object' && !Array.isArray(obj.context)
+      ? obj.context
+      : undefined;
+  return {
+    category,
+    source,
+    title: title || message.slice(0, 80),
+    message,
+    ...(agentName ? { agentName } : {}),
+    ...(sceneUrl ? { sceneUrl } : {}),
+    ...(context ? { context } : {}),
+  };
+}
 
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
@@ -215,6 +252,82 @@ export default {
           ...corsHeaders(request),
         },
       });
+    }
+
+    // POST /feedback -> store validated human or AI feedback/bug reports in R2 under feedback/YYYY-MM/
+    if (request.method === 'POST' && path === '/feedback') {
+      const contentLen = Number(request.headers.get('content-length') || 0);
+      if (contentLen > MAX_FEEDBACK_BYTES) {
+        return jsonResponse({ error: 'Feedback payload too large (max 8 KB)' }, 413, request);
+      }
+      const rawText = await request.text();
+      if (rawText.length === 0 || rawText.length > MAX_FEEDBACK_BYTES) {
+        return jsonResponse({ error: 'Invalid feedback payload size' }, 413, request);
+      }
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(rawText);
+      } catch {
+        return jsonResponse({ error: 'Invalid JSON' }, 400, request);
+      }
+      const valid = validateFeedbackPayload(parsed);
+      if (!valid) {
+        return jsonResponse(
+          { error: 'Invalid feedback payload (requires message 3..2500 chars)' },
+          400,
+          request
+        );
+      }
+
+      const now = new Date();
+      const iso = now.toISOString();
+      const ym = iso.slice(0, 7); // YYYY-MM
+      const stamp = iso.replace(/[-:T.Z]/g, '').slice(0, 14);
+      const cf = (request as Request & { cf?: { country?: string } }).cf;
+      const hashId = (await computeShortId(`${iso}:${JSON.stringify(valid)}`)).slice(0, 6);
+      const id = `${stamp}-${hashId}`;
+      const record = {
+        id,
+        createdAt: iso,
+        country: (cf?.country || '').toUpperCase() || null,
+        userAgent: (request.headers.get('User-Agent') || '').slice(0, 180) || null,
+        ...valid,
+      };
+      const r2Key = `feedback/${ym}/${id}.json`;
+      await env.TILES_BUCKET.put(r2Key, JSON.stringify(record, null, 2), {
+        httpMetadata: {
+          contentType: 'application/json; charset=utf-8',
+          cacheControl: 'no-store',
+        },
+      });
+      return jsonResponse({ ok: true, id, key: r2Key }, 200, request, {
+        'Cache-Control': 'no-store',
+      });
+    }
+
+    // GET /feedback?limit=30 -> list most recent feedback entries from R2 inbox
+    if (request.method === 'GET' && path === '/feedback') {
+      const limit = Math.max(1, Math.min(50, Number(url.searchParams.get('limit') || 25)));
+      const listed = await env.TILES_BUCKET.list({ prefix: 'feedback/', limit: 200 });
+      const sorted = [...(listed.objects || [])]
+        .sort((a, b) => b.key.localeCompare(a.key))
+        .slice(0, limit);
+      const items: unknown[] = [];
+      for (const objMeta of sorted) {
+        const obj = await env.TILES_BUCKET.get(objMeta.key);
+        if (!obj) continue;
+        try {
+          items.push(JSON.parse(await obj.text()));
+        } catch {
+          // ignore malformed entry
+        }
+      }
+      return jsonResponse(
+        { count: items.length, totalStored: (listed.objects || []).length, items },
+        200,
+        request,
+        { 'Cache-Control': 'no-store' }
+      );
     }
 
     return jsonResponse({ error: 'Not found' }, 404, request);

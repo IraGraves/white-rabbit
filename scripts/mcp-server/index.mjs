@@ -550,5 +550,130 @@ server.registerTool(
   }
 );
 
+const REPO_ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')), '..', '..');
+const LOCAL_FEEDBACK_FILE = path.join(REPO_ROOT, 'docs', 'AI_FEEDBACK.md');
+const ONLINE_FEEDBACK_URL =
+  process.env.WHITE_RABBIT_FEEDBACK_URL ||
+  'https://whiterabbit-share-links.live-clouds-mirror.workers.dev/feedback';
+
+// 16. AI Feedback Inbox: Leave structured bug report or suggestion (auto-captures live telemetry!)
+server.registerTool(
+  'wr_leave_feedback',
+  {
+    description:
+      'Record structured AI feedback (bug report, visual defect, performance issue, or feature suggestion) into docs/AI_FEEDBACK.md with automatic live telemetry snapshot, and optionally mirror it to the online R2 feedback inbox.',
+    inputSchema: {
+      category: z.enum(['bug', 'suggestion', 'visual', 'performance', 'other']).default('suggestion'),
+      severity: z.enum(['low', 'medium', 'high']).default('medium'),
+      title: z.string().min(3).max(140),
+      message: z.string().min(5).max(2500),
+      agentName: z.string().max(80).optional().describe('Optional agent/model name'),
+      attachTelemetry: z
+        .boolean()
+        .optional()
+        .describe('Auto-capture live main-sim telemetry & recent console errors if a dev tab is connected (default true)'),
+      publishOnline: z
+        .boolean()
+        .optional()
+        .describe('Also POST this entry to the online Cloudflare R2 feedback inbox (default false)'),
+    },
+  },
+  async (args) => {
+    let snapshot = null;
+    if (args.attachTelemetry !== false) {
+      try {
+        const tel = await bridgeCommand({ kind: 'main-sim', action: 'sim_telemetry', timeoutMs: 2500 });
+        const logs = await bridgeCommand({ kind: 'main-sim', action: 'get_console_logs', args: { clear: false }, timeoutMs: 2500 });
+        snapshot = {
+          focusTarget: tel.result?.focusTarget ?? null,
+          fps: tel.result?.fps ?? null,
+          planetScale: tel.result?.planetScale ?? null,
+          coordinateSystem: tel.result?.coordinateSystem ?? null,
+          recentErrors: (logs.result?.logs || []).slice(-5),
+        };
+      } catch {
+        // Offline / no dev tab open -> still record feedback cleanly
+      }
+    }
+
+    const iso = new Date().toISOString();
+    let existing = '';
+    try {
+      existing = await fs.readFile(LOCAL_FEEDBACK_FILE, 'utf-8');
+    } catch {
+      existing =
+        '# White Rabbit — AI Feedback & Bug Inbox\n\n> Strukturierter Posteingang für KI-Agenten (Bugs, visuelle Auffälligkeiten, Performance & Ideen).\n\n';
+    }
+
+    const badge = `[${args.category.toUpperCase()} · ${args.severity}]`;
+    const who = args.agentName ? ` · *${args.agentName}*` : '';
+    const ctxLine = snapshot
+      ? `\n- **Live-Kontext:** Focus=\`${snapshot.focusTarget ?? 'none'}\`, FPS=\`${snapshot.fps ?? '?'}\`, Scale=\`${snapshot.planetScale ?? '?'}\`, Errors=\`${snapshot.recentErrors.length}\``
+      : '';
+    const entry = `\n## ${iso.slice(0, 16).replace('T', ' ')} UTC — ${badge} ${args.title}${who}\n${args.message.trim()}${ctxLine}\n`;
+    await fs.mkdir(path.dirname(LOCAL_FEEDBACK_FILE), { recursive: true });
+    await fs.writeFile(LOCAL_FEEDBACK_FILE, existing + entry, 'utf-8');
+
+    let onlineResult = null;
+    if (args.publishOnline) {
+      const resp = await fetch(ONLINE_FEEDBACK_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'User-Agent': 'WhiteRabbit-MCP/1.0' },
+        body: JSON.stringify({
+          source: 'ai',
+          category: args.category,
+          title: args.title,
+          message: args.message,
+          agentName: args.agentName || 'WhiteRabbit-MCP',
+          context: snapshot || undefined,
+        }),
+      });
+      onlineResult = await resp.json();
+    }
+
+    return jsonToolResult({
+      ok: true,
+      savedTo: LOCAL_FEEDBACK_FILE,
+      online: onlineResult,
+      snapshot,
+    });
+  }
+);
+
+// 17. AI Feedback Inbox: Read local & online feedback items
+server.registerTool(
+  'wr_read_feedback',
+  {
+    description:
+      'Read recent feedback entries from the local docs/AI_FEEDBACK.md inbox and/or the online Cloudflare R2 feedback inbox (submitted by human visitors or external AI agents).',
+    inputSchema: {
+      source: z.enum(['both', 'local', 'online']).default('both'),
+      limit: z.number().int().min(1).max(50).optional(),
+    },
+  },
+  async ({ source = 'both', limit = 20 }) => {
+    const out = {};
+    if (source === 'both' || source === 'local') {
+      try {
+        const md = await fs.readFile(LOCAL_FEEDBACK_FILE, 'utf-8');
+        out.localMarkdown = md.slice(-6000);
+      } catch {
+        out.localMarkdown = '';
+      }
+    }
+    if (source === 'both' || source === 'online') {
+      try {
+        const resp = await fetch(`${ONLINE_FEEDBACK_URL}?limit=${limit}`, {
+          headers: { 'User-Agent': 'WhiteRabbit-MCP/1.0' },
+        });
+        out.online = await resp.json();
+      } catch (e) {
+        out.onlineError = e instanceof Error ? e.message : String(e);
+      }
+    }
+    return jsonToolResult(out);
+  }
+);
+
 const transport = new StdioServerTransport();
 await server.connect(transport);

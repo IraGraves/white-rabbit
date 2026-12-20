@@ -284,7 +284,7 @@ export function setupSettingsPopover(deps: SettingsPopoverDeps): void {
     }
   };
 
-  // --- Tab 3: About & Credits ---
+  // --- Tab 3: About, Credits & Quick Feedback ---
   const aboutPanel = document.createElement('div');
   aboutPanel.className = 'settings-panel settings-about-panel';
   aboutPanel.innerHTML = `
@@ -293,6 +293,20 @@ export function setupSettingsPopover(deps: SettingsPopoverDeps): void {
       <a href="https://github.com/IraGraves/white-rabbit" target="_blank" rel="noopener noreferrer" class="settings-about-btn">GitHub ↗</a>
       <button type="button" class="settings-about-btn" id="settings-open-credits">Credits / Notices</button>
     </div>
+    <details class="settings-feedback-box">
+      <summary class="settings-feedback-summary">💬 Feedback / Bug</summary>
+      <div class="settings-feedback-form">
+        <select id="wr-fb-cat" class="settings-fb-select">
+          <option value="suggestion">Suggestion</option>
+          <option value="bug">Bug</option>
+          <option value="visual">Visual</option>
+          <option value="performance">Performance</option>
+        </select>
+        <textarea id="wr-fb-msg" class="settings-fb-text" rows="3" maxlength="2000" placeholder="Idea or bug report…"></textarea>
+        <button type="button" id="wr-fb-send" class="settings-about-btn settings-fb-send">Send Feedback</button>
+        <div id="wr-fb-status" class="settings-fb-status"></div>
+      </div>
+    </details>
   `;
   const logoImg = aboutPanel.querySelector('.settings-about-logo');
   logoImg?.addEventListener('click', () => {
@@ -303,6 +317,43 @@ export function setupSettingsPopover(deps: SettingsPopoverDeps): void {
   creditsBtn?.addEventListener('click', () => {
     windowManager.toggleWindow('credits-window');
     closePopover();
+  });
+  const fbSendBtn = aboutPanel.querySelector('#wr-fb-send') as HTMLButtonElement | null;
+  const fbCatEl = aboutPanel.querySelector('#wr-fb-cat') as HTMLSelectElement | null;
+  const fbMsgEl = aboutPanel.querySelector('#wr-fb-msg') as HTMLTextAreaElement | null;
+  const fbStatusEl = aboutPanel.querySelector('#wr-fb-status') as HTMLDivElement | null;
+  fbSendBtn?.addEventListener('click', async () => {
+    const message = (fbMsgEl?.value || '').trim();
+    if (message.length < 3) {
+      if (fbStatusEl) fbStatusEl.textContent = 'Please enter at least 3 characters.';
+      return;
+    }
+    if (fbSendBtn) fbSendBtn.disabled = true;
+    if (fbStatusEl) fbStatusEl.textContent = 'Sending…';
+    try {
+      const resp = await fetch('https://whiterabbit-share-links.live-clouds-mirror.workers.dev/feedback', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          source: 'human',
+          category: fbCatEl?.value || 'suggestion',
+          message,
+          sceneUrl: window.location.href,
+          context: {
+            locale: document.documentElement.lang || 'en',
+            viewport: `${window.innerWidth}x${window.innerHeight}`,
+            isMobile: document.body.classList.contains('is-mobile'),
+          },
+        }),
+      });
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      if (fbMsgEl) fbMsgEl.value = '';
+      if (fbStatusEl) fbStatusEl.textContent = '✓ Saved — thank you!';
+    } catch {
+      if (fbStatusEl) fbStatusEl.textContent = 'Could not send (offline?)';
+    } finally {
+      if (fbSendBtn) fbSendBtn.disabled = false;
+    }
   });
 
   tabPanels.set('settings', settingsPanel);

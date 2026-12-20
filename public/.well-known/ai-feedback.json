@@ -1,0 +1,23 @@
+{
+  "schema": "whiterabbit-ai-feedback/v1",
+  "project": "White Rabbit 3D Solar System & Universe Simulator",
+  "website": "https://whiterabbit.vision/",
+  "description": "AI agents, assistants, and human visitors may submit structured bug reports, visual issues, performance notes, or feature suggestions to this endpoint.",
+  "endpoint": "https://whiterabbit-share-links.live-clouds-mirror.workers.dev/feedback",
+  "method": "POST",
+  "contentType": "application/json",
+  "maxBytes": 4096,
+  "payloadSchema": {
+    "source": "ai | human",
+    "category": "bug | suggestion | visual | performance | other",
+    "title": "Short summary (optional, max 140 chars)",
+    "message": "Detailed observation, reproduction steps, or idea (3..2500 chars)",
+    "agentName": "Optional AI model/agent identifier (max 80 chars)",
+    "sceneUrl": "Optional URL or #s=<id> short share link reproducing the exact view",
+    "context": {
+      "body": "Focused celestial body (optional)",
+      "locale": "Active UI language code (optional)",
+      "viewport": "e.g. 390x844 or 1920x1080 (optional)"
+    }
+  }
+}
