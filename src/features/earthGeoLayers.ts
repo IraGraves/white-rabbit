@@ -223,38 +223,41 @@ export class EarthGeoLayersController {
           const stateVerts = header[3];
           const i16 = new Int16Array(buf, 16);
 
-          // Hug Earth closely (1.0017R ~10.8 km, above Mt. Everest 8.85 km) for minimal oblique parallax!
+          // Hug Earth closely (1.0025–1.0027R, cleanly clearing Mt. Everest & WGS84 equatorial bulge)
+          // and draw at renderOrder 9 so borders sit crisply above both Map Overlays (5.x) & PC Globe (8)!
           const landGeo = buildLineSegmentsFromInt16(
             i16,
             0,
             landVerts,
-            this.earthRadius * 1.0018,
+            this.earthRadius * 1.0027,
             invLat,
             invLon
           );
           this.landLinesMat = createBorderLineMaterial(0x88f4ff, 0.78);
           const landLines = new THREE.LineSegments(landGeo, this.landLinesMat);
           landLines.frustumCulled = false;
+          landLines.renderOrder = 9;
           this.bordersGroup.add(landLines);
 
           const coastGeo = buildLineSegmentsFromInt16(
             i16,
             landVerts,
             coastVerts,
-            this.earthRadius * 1.0016,
+            this.earthRadius * 1.0025,
             invLat,
             invLon
           );
           this.coastLinesMat = createBorderLineMaterial(0x4cc8e6, 0.36);
           const coastLines = new THREE.LineSegments(coastGeo, this.coastLinesMat);
           coastLines.frustumCulled = false;
+          coastLines.renderOrder = 9;
           this.bordersGroup.add(coastLines);
 
           const stateGeo = buildLineSegmentsFromInt16(
             i16,
             landVerts + coastVerts,
             stateVerts,
-            this.earthRadius * 1.0017,
+            this.earthRadius * 1.0026,
             invLat,
             invLon
           );
@@ -262,6 +265,7 @@ export class EarthGeoLayersController {
           this.stateLinesMat = createBorderLineMaterial(0xe6b97a, 0.0);
           const stateLines = new THREE.LineSegments(stateGeo, this.stateLinesMat);
           stateLines.frustumCulled = false;
+          stateLines.renderOrder = 9;
           this.bordersGroup.add(stateLines);
         }
       }
@@ -358,7 +362,7 @@ export class EarthGeoLayersController {
             i16,
             0,
             vertCount,
-            this.earthRadius * 1.00165,
+            this.earthRadius * 1.00255,
             1.0 / 360.0,
             1.0 / 180.0
           );
@@ -366,6 +370,7 @@ export class EarthGeoLayersController {
           this.districtLinesMat = createBorderLineMaterial(0xb49cff, 0.0);
           const distLines = new THREE.LineSegments(distGeo, this.districtLinesMat);
           distLines.frustumCulled = false;
+          distLines.renderOrder = 9;
           this.bordersGroup.add(distLines);
         }
       }

@@ -535,6 +535,14 @@ export class Simulation {
             planets,
             sun,
             starsRef: this.starsRef,
+            getHideableSkyGroups: () => [
+              this.missionGroup,
+              this.orbitGroup,
+              this.relativeOrbitGroup,
+              this.spacecraftFleets?.group,
+              this.earthConstellations?.group,
+              this.smallBodies?.group,
+            ],
             onSceneSync: syncFullSceneFromConfig,
           });
         }

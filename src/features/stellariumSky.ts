@@ -604,6 +604,7 @@ export interface StellariumSkyDeps {
   planets: PlanetWrapper[];
   sun: THREE.Mesh;
   starsRef?: { value: THREE.Group | null };
+  getHideableSkyGroups?: () => Array<THREE.Object3D | null | undefined>;
   onSceneSync?: () => void;
 }
 
@@ -737,6 +738,7 @@ export class StellariumSkyController {
     showMoonOrbits: boolean;
     showDwarfPlanetOrbits: boolean;
   } | null = null;
+  private savedHiddenGroups = new Map<THREE.Object3D, boolean>();
   private inspectedTarget: InspectedSkyTarget | null = null;
   private onCanvasPointerDownBound: (e: PointerEvent) => void;
   private rulerDownPos = new THREE.Vector2();
@@ -1636,6 +1638,13 @@ export class StellariumSkyController {
       config.showPlanetOrbits = false;
       config.showMoonOrbits = false;
       config.showDwarfPlanetOrbits = false;
+      this.savedHiddenGroups.clear();
+      const extraGroups = this.deps.getHideableSkyGroups?.() ?? [];
+      for (const grp of extraGroups) {
+        if (!grp) continue;
+        this.savedHiddenGroups.set(grp, grp.visible);
+        grp.visible = false;
+      }
       this.deps.onSceneSync?.();
       window.dispatchEvent(new CustomEvent('whiterabbit:display-sync'));
     } else if (!active && this.wasSurfaceActive) {
@@ -1652,6 +1661,12 @@ export class StellariumSkyController {
         | { setSkyAtmosphereParams?: (z: THREE.Vector3 | null, s: number, b: number, t: number) => void }
         | undefined;
       starMgr?.setSkyAtmosphereParams?.(null, 0, this.bortleScale, 0);
+      if (this.savedHiddenGroups.size > 0) {
+        for (const [grp, prevVis] of this.savedHiddenGroups.entries()) {
+          grp.visible = prevVis;
+        }
+        this.savedHiddenGroups.clear();
+      }
       if (this.savedOrbitFlags) {
         config.showOrbits = this.savedOrbitFlags.showOrbits;
         config.showPlanetOrbits = this.savedOrbitFlags.showPlanetOrbits;
@@ -1690,8 +1705,16 @@ export class StellariumSkyController {
   public update(deltaSec: number): void {
     const isSurface = getCameraMode() === 'surface';
     if (!isSurface) {
-      if (this.skyDomeMesh.visible) this.syncVisibility();
+      if (this.skyDomeMesh.visible || this.wasSurfaceActive) this.syncVisibility();
       return;
+    }
+    if (!this.wasSurfaceActive) {
+      this.syncVisibility();
+    } else if (this.savedHiddenGroups.size > 0) {
+      // Keep artificial vector overlays (mission splines, fleet trails, orbits) suppressed in Sky View
+      for (const grp of this.savedHiddenGroups.keys()) {
+        if (grp.visible) grp.visible = false;
+      }
     }
 
     const focused = getFocusedObject();

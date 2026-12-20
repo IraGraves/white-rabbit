@@ -93,6 +93,8 @@ export class OriginAwareArcballControls extends ArcballControls {
     super(virtualCamera, domElement, scene);
 
     this.setGizmosVisible(false);
+    // Cap outer cosmic zoom cleanly just beyond the 46.5 Gly Planck CMB Observable Universe horizon (~65 Gly)
+    this.maxDistance = 2.05e17;
 
     // Prevent releasing 1 finger of a 2-finger pinch/pan from morphing into a 1-finger spin fling,
     // and cap rotational inertia to a dignified speed instead of ArcballControls' default 20 rad/s!
@@ -400,6 +402,8 @@ export class OriginAwareArcballControls extends ArcballControls {
 
       this._syncState();
       this.setGizmosVisible(false);
+    // Cap outer cosmic zoom cleanly just beyond the 46.5 Gly Planck CMB Observable Universe horizon (~65 Gly)
+    this.maxDistance = 2.05e17;
 
     // Prevent releasing 1 finger of a 2-finger pinch/pan from morphing into a 1-finger spin fling,
     // and cap rotational inertia to a dignified speed instead of ArcballControls' default 20 rad/s!
@@ -501,7 +505,7 @@ export class OriginAwareArcballControls extends ArcballControls {
     const sf = Math.max(1.0005, this.scaleFactor || 1.1);
     const clampedNotches = THREE.MathUtils.clamp(notches, -4.0, 4.0);
     const minD = Number.isFinite(this.minDistance) && this.minDistance > 0 ? this.minDistance : 1e-6;
-    const maxD = Number.isFinite(this.maxDistance) && this.maxDistance > minD ? this.maxDistance : 1e18;
+    const maxD = Number.isFinite(this.maxDistance) && this.maxDistance > minD ? this.maxDistance : 2.05e17;
     const nextDist = THREE.MathUtils.clamp(curDist / Math.pow(sf, clampedNotches), minD, maxD);
 
     offset.multiplyScalar(nextDist / curDist);

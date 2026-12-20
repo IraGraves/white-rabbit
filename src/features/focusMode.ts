@@ -11,6 +11,7 @@
  */
 import * as THREE from 'three';
 import { config } from '../config';
+import { syncAutoRealScaleForTarget } from './autoScale';
 import { textureManager } from '../managers/TextureManager';
 import { getS2GlobeForMesh } from '../systems/lod/S2BodyGlobe';
 import type {
@@ -568,6 +569,9 @@ export function focusOnObject(
   focusedObject = targetObject;
   hasPreviousQuat = false;
   lastFocusedScale = 0;
+
+  // Apply 1:1 Real <-> Artistic auto-scale BEFORE computing visualRadius & framing distance!
+  syncAutoRealScaleForTarget(targetObject);
 
   const isExoplanet = Boolean((targetObject.data as { isExoplanet?: boolean }).isExoplanet);
   if (targetObject.type !== 'probe' && targetObject.type !== 'star' && !isExoplanet) {

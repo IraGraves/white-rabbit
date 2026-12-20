@@ -3380,6 +3380,8 @@ body.is-mobile .stellarium-bar.visible {
   font-size: 10.5px;
   color: rgba(185, 208, 235, 0.75);
   margin-right: 4px;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .tour-btn {

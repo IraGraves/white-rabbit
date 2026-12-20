@@ -78,6 +78,10 @@ import {
   isSpacecraftVisibleForBody,
   setSpacecraftVisibleForBody,
 } from '../../features/spacecraftFleets';
+import {
+  focusIconicSmallBody,
+  ICONIC_SMALL_BODY_CATALOG,
+} from '../../features/smallBodies';
 import { getS2GlobeForMesh } from '../../systems/lod/S2BodyGlobe';
 import { calculatePlanetLiveData, calculateSunLiveData } from '../../systems/tooltips/calculations';
 import type {
@@ -763,6 +767,49 @@ export function setupFindControlsCustom(
               rank: sc + 18,
             });
             fCount++;
+          }
+        }
+
+        // 6b. Iconic 3D Small Bodies, Binary Asteroids, Comets & Interstellar Visitors (16 sculpted objects)
+        for (const sb of ICONIC_SMALL_BODY_CATALOG) {
+          const sc = Math.max(
+            scoreText(sb.fullname),
+            scoreText(sb.id),
+            scoreText(sb.orbitClass),
+            ...sb.aliases.map((al) => scoreText(al))
+          );
+          if (sc >= 35) {
+            const accent =
+              sb.kind === 'interstellar'
+                ? '#ff70d9'
+                : sb.kind === 'comet'
+                  ? '#62e8ff'
+                  : '#ffc65c';
+            matches.push({
+              entry: {
+                id: `smallbody:${sb.id}`,
+                name: sb.fullname,
+                wikiName: sb.wikiName,
+                kind: 'dwarf',
+                badge: sb.badge,
+                subtitle: sb.orbitClass,
+                color: accent,
+                fallbackSummary: sb.summary,
+                object: { mesh: sun, data: { name: sb.fullname, radius: 0.25 }, type: 'planet' },
+                getFacts: () => [
+                  { label: 'Class', value: sb.orbitClass },
+                  { label: 'Type', value: sb.badge },
+                  { label: '3D Model', value: sb.kind === 'comet' ? 'Sculpted + Dual Tail' : 'Sculpted 3D' },
+                  { label: 'Orbit', value: 'Live JPL Keplerian' },
+                ],
+                customGoTo: () => {
+                  if (camera && controls) {
+                    void focusIconicSmallBody(sb.id, camera, controls);
+                  }
+                },
+              },
+              rank: sc + 20,
+            });
           }
         }
 

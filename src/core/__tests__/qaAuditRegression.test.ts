@@ -1,0 +1,81 @@
+import { describe, expect, it } from 'vitest';
+import { getS2TilesetUrl, resolveS2PlanetId, S2_PLANETS } from '../../config/tilesetUrls';
+import { missionData } from '../../data/missions';
+import { EARTH_MAP_PROVIDERS, HD_SATELLITE_SOURCE_IDS } from '../../features/earthMapOverlay';
+import { ICONIC_SMALL_BODY_CATALOG } from '../../features/smallBodies';
+import { resolveWikiTitle } from '../../ui/modules/finderMedia';
+import de from '../../i18n/locales/de';
+import nl from '../../i18n/locales/nl';
+import fr from '../../i18n/locales/fr';
+import es from '../../i18n/locales/es';
+import pt from '../../i18n/locales/pt';
+import ru from '../../i18n/locales/ru';
+import ar from '../../i18n/locales/ar';
+import zh from '../../i18n/locales/zh';
+import ja from '../../i18n/locales/ja';
+
+describe('QA Audit Regression Suite (S2, Small Bodies, Missions, Earth Atlas & i18n)', () => {
+  it('maps all 28 S2 worlds to valid tileset URLs', () => {
+    expect(S2_PLANETS.length).toBe(28);
+    for (const meta of S2_PLANETS) {
+      expect(resolveS2PlanetId(meta.id)).toBe(meta.id);
+      const url = getS2TilesetUrl(meta.id);
+      expect(url).toMatch(/^https?:\/\/|^\//);
+      expect(url.length).toBeGreaterThan(10);
+    }
+  });
+
+  it('keeps all 9 translated locales 100% key-complete against German reference', () => {
+    const refKeys = Object.keys(de);
+    expect(refKeys.length).toBeGreaterThan(200);
+    const locales: Record<string, Record<string, string>> = { nl, fr, es, pt, ru, ar, zh, ja };
+    for (const [code, pack] of Object.entries(locales)) {
+      const missing = refKeys.filter((k) => !(k in pack) || !pack[k]?.trim());
+      expect(missing, `Locale "${code}" missing keys`).toEqual([]);
+    }
+  });
+
+  it('resolves all 16 iconic small bodies directly without _(dwarf_planet) 404 fallbacks', () => {
+    expect(ICONIC_SMALL_BODY_CATALOG.length).toBe(16);
+    for (const sb of ICONIC_SMALL_BODY_CATALOG) {
+      const resByWiki = resolveWikiTitle('dwarf', sb.wikiName);
+      expect(resByWiki, `Missing wiki resolution for ${sb.wikiName}`).not.toBeNull();
+      expect(resByWiki?.primary).not.toContain('(dwarf planet)');
+
+      const resByFull = resolveWikiTitle('dwarf', sb.fullname);
+      expect(resByFull, `Missing wiki resolution for ${sb.fullname}`).not.toBeNull();
+      expect(resByFull?.primary).not.toContain('(dwarf planet)');
+    }
+  });
+
+  it('verifies all 24 deep-space missions have valid ids, names, waypoints & asset paths', () => {
+    expect(missionData.length).toBe(24);
+    const ids = new Set<string>();
+    for (const m of missionData) {
+      expect(m.id).toBeTruthy();
+      expect(ids.has(m.id), `Duplicate mission id ${m.id}`).toBe(false);
+      ids.add(m.id);
+      expect(m.name).toBeTruthy();
+      expect(m.waypoints.length).toBeGreaterThanOrEqual(2);
+      if (m.modelPath) {
+        expect(m.modelPath).toMatch(/^assets\/models\/.+\.glb$/);
+      }
+      if (m.image) {
+        expect(m.image).toMatch(/^assets\/missions\/.+\.(jpg|png|webp)$/);
+      }
+    }
+  });
+
+  it('verifies all Earth HD satellite & map overlay providers have valid zoom bounds and URLs', () => {
+    expect(HD_SATELLITE_SOURCE_IDS.length).toBeGreaterThanOrEqual(5);
+    for (const [id, spec] of Object.entries(EARTH_MAP_PROVIDERS)) {
+      expect(spec.id).toBe(id);
+      expect(spec.maxZoom).toBeGreaterThanOrEqual(spec.minZoom);
+      const sampleUrl = spec.tileUrl(spec.minZoom, 0, 0);
+      expect(sampleUrl).toMatch(/^https:\/\//);
+      if (spec.fallbackId) {
+        expect(EARTH_MAP_PROVIDERS[spec.fallbackId]).toBeDefined();
+      }
+    }
+  });
+});

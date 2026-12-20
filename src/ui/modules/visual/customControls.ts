@@ -92,6 +92,7 @@ export function setupObjectsControlsCustom(
   const list = document.createElement('div');
   list.className = 'object-list';
 
+  const itemButtons: Array<{ el: HTMLDivElement; key: string }> = [];
   items.forEach((item) => {
     const el = document.createElement('div');
     el.className = 'object-item';
@@ -115,7 +116,16 @@ export function setupObjectsControlsCustom(
       item.updateFn(isActive as boolean);
     });
 
+    itemButtons.push({ el, key: item.configKey });
     list.appendChild(el);
+  });
+
+  // Keep Guides toggles visually synced whenever programmatic actions (Finder, Tours, Sky View) update config
+  window.addEventListener('whiterabbit:display-sync', () => {
+    const rec = cfg as unknown as Record<string, unknown>;
+    for (const btn of itemButtons) {
+      btn.el.classList.toggle('active', Boolean(rec[btn.key]));
+    }
   });
 
   container.appendChild(list);
@@ -159,6 +169,7 @@ export function setupAsterismsControlsCustom(
   const list = document.createElement('div');
   list.className = 'object-list';
 
+  const itemButtons: Array<{ el: HTMLDivElement; key: string }> = [];
   items.forEach((item) => {
     const el = document.createElement('div');
     el.className = 'object-item';
@@ -182,7 +193,16 @@ export function setupAsterismsControlsCustom(
       item.updateFn(isActive as boolean);
     });
 
+    itemButtons.push({ el, key: item.configKey });
     list.appendChild(el);
+  });
+
+  // Keep Guides toggles visually synced whenever programmatic actions (Finder, Tours, Sky View) update config
+  window.addEventListener('whiterabbit:display-sync', () => {
+    const rec = cfg as unknown as Record<string, unknown>;
+    for (const btn of itemButtons) {
+      btn.el.classList.toggle('active', Boolean(rec[btn.key]));
+    }
   });
 
   container.appendChild(list);
@@ -574,6 +594,7 @@ export function setupGuidesControlsCustom(
   const list = document.createElement('div');
   list.className = 'object-list';
 
+  const itemButtons: Array<{ el: HTMLDivElement; key: string }> = [];
   items.forEach((item) => {
     const el = document.createElement('div');
     el.className = 'object-item';
@@ -597,7 +618,16 @@ export function setupGuidesControlsCustom(
       item.updateFn(isActive as boolean);
     });
 
+    itemButtons.push({ el, key: item.configKey });
     list.appendChild(el);
+  });
+
+  // Keep Guides toggles visually synced whenever programmatic actions (Finder, Tours, Sky View) update config
+  window.addEventListener('whiterabbit:display-sync', () => {
+    const rec = cfg as unknown as Record<string, unknown>;
+    for (const btn of itemButtons) {
+      btn.el.classList.toggle('active', Boolean(rec[btn.key]));
+    }
   });
 
   // ALICE Cockpit & Headlamp quick toggles

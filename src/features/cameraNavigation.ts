@@ -2715,17 +2715,22 @@ export class CameraNavigationController {
       return;
     }
 
-    // Free overview distance from Sun / Galactic scale
+    // Free overview distance from Sun / Galactic / Extragalactic / Cosmic Horizon scale
     const distScene = this.getCamPos().length();
     const distAU = distScene / AU_TO_SCENE;
     if (distAU < 1000) {
       this.hudTelemetryEl.textContent = `Solar System · ${distAU.toFixed(1)} AU`;
     } else {
       const distLy = distScene / LIGHT_YEAR_IN_SCENE;
-      this.hudTelemetryEl.textContent =
-        distLy < 1000
-          ? `Deep Space · ${distLy.toFixed(1)} ly`
-          : `Milky Way · ${(distLy / 1000).toFixed(1)} kly`;
+      if (distLy < 1000) {
+        this.hudTelemetryEl.textContent = `Deep Space · ${distLy.toFixed(1)} ly`;
+      } else if (distLy < 1_000_000) {
+        this.hudTelemetryEl.textContent = `Milky Way · ${(distLy / 1000).toFixed(1)} kly`;
+      } else if (distLy < 1_000_000_000) {
+        this.hudTelemetryEl.textContent = `Local Universe · ${(distLy / 1_000_000).toFixed(1)} Mly`;
+      } else {
+        this.hudTelemetryEl.textContent = `Observable Universe · ${(distLy / 1_000_000_000).toFixed(1)} Gly`;
+      }
     }
   }
 }

@@ -167,6 +167,7 @@ const CHOROPLETH_VERT = /* glsl */ `
 `;
 
 const CHOROPLETH_FRAG = /* glsl */ `
+  #include <common>
   #include <logdepthbuf_pars_fragment>
   uniform sampler2D uCountryIdMap;
   uniform sampler2D uLutPrev;
@@ -383,7 +384,8 @@ export class EarthPcGlobeController {
 
   private ensureMesh(): void {
     if (this.mesh || !this.earthMesh) return;
-    const geo = new THREE.SphereGeometry(this.earthRadius * 1.0096, 128, 64);
+    // Hug Earth cleanly above S2 clouds (1.0032R) & Map Overlay (1.0036R) with minimal limb parallax
+    const geo = new THREE.SphereGeometry(this.earthRadius * 1.0046, 128, 64);
     const dummyTex = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1, THREE.RGBAFormat);
     dummyTex.needsUpdate = true;
 

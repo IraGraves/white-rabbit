@@ -142,7 +142,9 @@ const BODY_NAME_TO_S2_ID: Record<string, S2PlanetId> = {
 };
 
 export function resolveS2PlanetId(bodyName: string): S2PlanetId | null {
-  return BODY_NAME_TO_S2_ID[bodyName] ?? null;
+  if (BODY_NAME_TO_S2_ID[bodyName]) return BODY_NAME_TO_S2_ID[bodyName];
+  const lower = bodyName.trim().toLowerCase();
+  return isS2PlanetId(lower) ? lower : null;
 }
 
 const DEFAULT_R2_BASE_URL = 'https://tiles.whiterabbit.vision';

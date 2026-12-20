@@ -131,27 +131,37 @@ export function notifyManualScaleOverride(): void {
   }
 }
 
+/**
+ * Synchronously aligns auto-real-scale BEFORE focusOnObject() computes framing distance
+ * so switching between 1:1 probes (e.g. Apollo 11) and enlarged Artistic planets never
+ * computes a target camera distance using the stale pre-switch planetScale!
+ */
+export function syncAutoRealScaleForTarget(
+  focused: { type?: string; data?: unknown } | null
+): void {
+  if (!focused) {
+    if (autoRealScaleActive) {
+      restoreAutoRealScale(false);
+    }
+    return;
+  }
+
+  const needsRealScale =
+    focused.type === 'probe' ||
+    Boolean((focused.data as { requiresRealScale?: boolean })?.requiresRealScale);
+  if (needsRealScale) {
+    ensureAutoRealScale((focused.data as { name?: string })?.name || 'Spacecraft');
+  } else if (autoRealScaleActive) {
+    restoreAutoRealScale(true);
+  }
+}
+
 let listenerBound = false;
 export function initAutoRealScaleListener(): void {
   if (listenerBound || typeof window === 'undefined') return;
   listenerBound = true;
 
   window.addEventListener(FOCUS_CHANGE_EVENT, () => {
-    const focused = getFocusedObject();
-    if (!focused) {
-      if (autoRealScaleActive) {
-        restoreAutoRealScale(false);
-      }
-      return;
-    }
-
-    const needsRealScale =
-      focused.type === 'probe' || Boolean((focused.data as { requiresRealScale?: boolean })?.requiresRealScale);
-    if (needsRealScale) {
-      ensureAutoRealScale((focused.data as { name?: string })?.name || 'Spacecraft');
-    } else if (autoRealScaleActive) {
-      // Switched from spacecraft/orbiter to a general planet/star -> restore previous overview scale
-      restoreAutoRealScale(true);
-    }
+    syncAutoRealScaleForTarget(getFocusedObject());
   });
 }

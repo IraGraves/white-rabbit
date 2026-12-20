@@ -630,40 +630,59 @@ function createProceduralOuterBodyTexture(
     ctx.fillStyle = `rgb(${r0}, ${g0}, ${b0})`;
     ctx.fillRect(0, 0, w, h);
 
-    // Subtle regional albedo patches (tholins / frost / dark terrains)
+    // Subtle regional albedo patches (tholins / frost / dark terrains) with cos(lat) compensation
     for (let i = 0; i < 95; i++) {
       const cx = rand() * w;
-      const cy = rand() * h;
-      const rad = 12 + rand() * 54;
+      const cy = h * (0.08 + rand() * 0.84);
+      const rad = 12 + rand() * 48;
+      const cosLat = Math.max(0.32, Math.sin((cy / h) * Math.PI));
+      const rx = rad / cosLat;
       const delta = (rand() - 0.5) * 65;
       const rr = Math.max(0, Math.min(255, Math.round(r0 + delta)));
       const gg = Math.max(0, Math.min(255, Math.round(g0 + delta * 0.9)));
       const bb = Math.max(0, Math.min(255, Math.round(b0 + delta * 0.85)));
-      const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, rad);
-      g.addColorStop(0, `rgba(${rr}, ${gg}, ${bb}, 0.35)`);
-      g.addColorStop(1, `rgba(${rr}, ${gg}, ${bb}, 0.0)`);
-      ctx.fillStyle = g;
-      ctx.beginPath();
-      ctx.arc(cx, cy, rad, 0, Math.PI * 2);
-      ctx.fill();
+      for (const ox of [-w, 0, w]) {
+        const px = cx + ox;
+        if (px + rx < 0 || px - rx > w) continue;
+        ctx.save();
+        ctx.translate(px, cy);
+        ctx.scale(1 / cosLat, 1);
+        const g = ctx.createRadialGradient(0, 0, 0, 0, 0, rad);
+        g.addColorStop(0, `rgba(${rr}, ${gg}, ${bb}, 0.35)`);
+        g.addColorStop(1, `rgba(${rr}, ${gg}, ${bb}, 0.0)`);
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.arc(0, 0, rad, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
     }
 
-    // Impact craters with bright icy rims & dark floors
+    // Impact craters with bright icy rims & dark floors, equirectangularly cos(lat)-compensated
+    // so craters stay circular all the way toward high latitudes with zero polar UV pinching
     const craterCount = name === 'Arrokoth' ? 45 : 85;
     for (let i = 0; i < craterCount; i++) {
       const cx = rand() * w;
-      const cy = 12 + rand() * (h - 24);
-      const rad = 2 + rand() * 14;
-      ctx.strokeStyle = `rgba(255, 245, 235, ${0.14 + rand() * 0.16})`;
-      ctx.lineWidth = 1.2;
-      ctx.beginPath();
-      ctx.arc(cx, cy, rad, 0, Math.PI * 2);
-      ctx.stroke();
+      const cy = h * (0.14 + rand() * 0.72);
+      const rad = 2 + rand() * 13;
+      const cosLat = Math.max(0.28, Math.sin((cy / h) * Math.PI));
+      const rx = rad / cosLat;
+      const rimAlpha = 0.14 + rand() * 0.16;
+      const floorAlpha = 0.12 + rand() * 0.18;
+      for (const ox of [-w, 0, w]) {
+        const px = cx + ox;
+        if (px + rx + 2 < 0 || px - rx - 2 > w) continue;
+        ctx.strokeStyle = `rgba(255, 245, 235, ${rimAlpha})`;
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.ellipse(px, cy, rx, rad, 0, 0, Math.PI * 2);
+        ctx.stroke();
 
-      ctx.fillStyle = `rgba(18, 12, 10, ${0.12 + rand() * 0.18})`;
-      ctx.beginPath();
-      ctx.arc(cx, cy, rad * 0.78, 0, Math.PI * 2);
-      ctx.fill();
+        ctx.fillStyle = `rgba(18, 12, 10, ${floorAlpha})`;
+        ctx.beginPath();
+        ctx.ellipse(px, cy, rx * 0.78, rad * 0.78, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
     }
 
     // Bright pale neck collar for Arrokoth (New Horizons observation!)

@@ -349,8 +349,8 @@ function buildSphericalTileGeometry(
           const demH = s2Tileset.sampleSurfaceHeightMeters(vTmp, 80000) ?? 0;
           rLocal = (rEllip + Math.max(0, demH) + terrainClearanceMeters) * scaleToLocal;
         } else {
-          // Low-zoom global map overlay: float cleanly above S2 cloud deck (1.0032R)
-          rLocal = (rEllip * 1.0039 + z * 200) * scaleToLocal;
+          // Low-zoom global map overlay: float cleanly above S2 cloud deck (1.0032R) yet below PC Globe (1.0046R)
+          rLocal = (rEllip * 1.0036 + z * 80) * scaleToLocal;
         }
       } else {
         // Proxy sphere fallback when S2 is inactive
@@ -400,8 +400,8 @@ interface CachedMapTile {
   lastUsed: number;
 }
 
-const MAX_CACHE_TILES = 240;
-const MAX_CONCURRENT_LOADS = 16;
+const MAX_CACHE_TILES = 360;
+const MAX_CONCURRENT_LOADS = 20;
 const AUTO_HD_START_ALT_RATIO = 0.068; // ~433 km above Earth (seamless handoff from earth_z6 -> Sentinel-2)
 const AUTO_HD_FULL_ALT_RATIO = 0.028; // ~178 km above Earth
 const AUTO_HD_SUBMETER_MIN_Z = 13; // Z8..12 = uniform EOX Sentinel-2 Cloudless 10m; Z13..18 = 10-50cm aerial!
@@ -600,9 +600,10 @@ export class EarthMapOverlayController {
           polygonOffsetUnits: -4,
         });
         const mesh = new THREE.Mesh(geo, mat);
-        // When draped on 3D terrain (Auto-HD), use 1 + z*0.01 (< 2 so S2 clouds render above,
-        // yet higher-Z tiles always alpha-blend cleanly over fading-out parent tiles!).
-        mesh.renderOrder = drapeOnTerrain ? 1 + z * 0.01 : 9 + Math.min(12, z);
+        // When draped on 3D terrain (Auto-HD), use 1 + z*0.01 (< 2 so S2 clouds render above).
+        // When explicit global map overlay, use 5 + z*0.05 (above S2 clouds/halo 2..4, yet strictly
+        // BELOW PC Globe (8), Borders (9), Science (10..13), Winds (13), and Aurora (14..20)!).
+        mesh.renderOrder = drapeOnTerrain ? 1 + z * 0.01 : 5 + Math.min(18, z) * 0.05;
         mesh.visible = false;
         this.rootGroup.add(mesh);
 
@@ -769,7 +770,7 @@ export class EarthMapOverlayController {
       camera instanceof THREE.PerspectiveCamera && camera.aspect > 0.2 ? camera.aspect : 16 / 9;
     const fovScale = Math.tan(THREE.MathUtils.degToRad(22.5)) / Math.max(0.05, Math.tan(vFovRad * 0.5));
     const idealZ = Math.round(
-      4.15 - Math.log2(Math.max(1e-6, effectiveDistRatio / Math.max(0.5, fovScale)))
+      4.05 - Math.log2(Math.max(1e-6, effectiveDistRatio / Math.max(0.5, fovScale)))
     );
     const targetZ = Math.max(effMinZoom, Math.min(effMaxZoom, idealZ));
 
@@ -789,19 +790,22 @@ export class EarthMapOverlayController {
     const colorSat = 1.0 + 0.08 * closeRelax;
     const colorGamma = 1.0 + 0.08 * closeRelax;
 
-    // Precompute radial angular feather ring for Auto-HD so outer edges dissolve seamlessly into earth_z6
+    // Precompute aspect-aware tile span & radial angular feather ring for Auto-HD so the entire
+    // 16:9 / ultrawide viewport stays razor-sharp edge-to-edge while oblique horizon edges dissolve softly
     const nTarget = 1 << targetZ;
     const groundHalfH = effectiveDistRatio * Math.tan(vFovRad * 0.5);
     const groundHalfW = groundHalfH * aspect;
     const groundDiagHalf = Math.hypot(groundHalfW, groundHalfH);
     const cosLat = Math.max(0.28, Math.cos((centerLat * Math.PI) / 180));
     const tileArcRad = ((2 * Math.PI) / nTarget) * cosLat;
-    const neededX = Math.ceil((groundDiagHalf * 1.15) / Math.max(1e-6, tileArcRad));
-    const neededY = Math.ceil((groundDiagHalf * 0.95) / Math.max(1e-6, tileArcRad));
-    const spanX = targetZ <= 4 ? 3 : Math.max(3, Math.min(6, neededX));
-    const spanY = targetZ <= 4 ? 3 : Math.max(3, Math.min(5, neededY));
-    const outerArcRad = Math.min(Math.PI * 0.45, (Math.min(spanX, spanY) + 0.35) * tileArcRad);
-    const innerArcRad = outerArcRad * 0.80;
+    const neededX = Math.ceil((groundHalfW * 1.24) / Math.max(1e-6, tileArcRad));
+    const neededY = Math.ceil((groundHalfH * 1.24) / Math.max(1e-6, tileArcRad));
+    const spanX = targetZ <= 4 ? 3 : Math.max(4, Math.min(9, neededX));
+    const spanY = targetZ <= 4 ? 3 : Math.max(3, Math.min(6, neededY));
+    const maxLoadedArc = (Math.hypot(spanX, spanY) + 0.25) * tileArcRad;
+    const desiredInnerArc = Math.max(groundDiagHalf * 1.06, (Math.min(spanX, spanY) + 0.15) * tileArcRad);
+    const outerArcRad = Math.min(Math.PI * 0.48, Math.min(maxLoadedArc, desiredInnerArc * 1.18));
+    const innerArcRad = Math.min(desiredInnerArc, outerArcRad * 0.88);
     const featherOuterCos = Math.cos(outerArcRad);
     const featherInnerCos = Math.cos(innerArcRad);
 
@@ -854,7 +858,7 @@ export class EarthMapOverlayController {
         for (let dx = -spanX; dx <= spanX; dx++) {
           const nx = dx / Math.max(1, spanX);
           const ny = dy / Math.max(1, spanY);
-          if (targetZ > 4 && nx * nx + ny * ny > 1.45) continue;
+          if (targetZ > 4 && nx * nx + ny * ny > 2.15) continue;
           offsets.push({ dx, dy, d2: dx * dx + dy * dy });
         }
       }

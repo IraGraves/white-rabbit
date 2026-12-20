@@ -8,6 +8,8 @@
  */
 import * as THREE from 'three';
 import { AU_TO_SCENE, config } from '../config';
+import type { FocusableObject, OriginAwareControls } from '../types';
+import { focusOnObject } from './focusMode';
 
 // Obliquity of the J2000 ecliptic (matches astronomy-engine / planets.ts Ecliptic frame)
 const GM_SUN_AU3_DAY2 = 0.0002959122082855911; // k^2 (Gaussian gravitational constant squared)
@@ -310,6 +312,25 @@ function buildIconicShapeGeometry(id: string, baseRadius = 0.16): THREE.BufferGe
   return geo;
 }
 
+let sharedComaTex: THREE.CanvasTexture | null = null;
+function getComaSpriteTexture(): THREE.CanvasTexture {
+  if (sharedComaTex) return sharedComaTex;
+  const canvas = document.createElement('canvas');
+  canvas.width = 64;
+  canvas.height = 64;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    const g = ctx.createRadialGradient(32, 32, 2, 32, 32, 30);
+    g.addColorStop(0.0, 'rgba(220, 250, 255, 0.95)');
+    g.addColorStop(0.35, 'rgba(130, 225, 255, 0.45)');
+    g.addColorStop(1.0, 'rgba(60, 140, 255, 0.0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 64, 64);
+  }
+  sharedComaTex = new THREE.CanvasTexture(canvas);
+  return sharedComaTex;
+}
+
 function createCometTailVisuals(baseRadius: number): {
   group: THREE.Group;
   ionMat: THREE.ShaderMaterial;
@@ -414,10 +435,205 @@ interface BinaryMoonletEntry {
   periodDays: number;
 }
 
+export interface IconicSmallBodyCatalogEntry {
+  id: string;
+  fullname: string;
+  wikiName: string;
+  kind: 'asteroid' | 'binary' | 'comet' | 'interstellar';
+  badge: string;
+  orbitClass: string;
+  aliases: string[];
+  summary: string;
+}
+
+export const ICONIC_SMALL_BODY_CATALOG: readonly IconicSmallBodyCatalogEntry[] = [
+  {
+    id: 'churyumov_gerasimenko',
+    fullname: '67P/Churyumov-Gerasimenko',
+    wikiName: '67P/Churyumov–Gerasimenko',
+    kind: 'comet',
+    badge: 'Comet',
+    orbitClass: 'Jupiter-family Comet (Rosetta / Philae)',
+    aliases: ['67p', 'churyumov', 'gerasimenko', 'rosetta', 'philae', 'comet'],
+    summary: 'Bilobed Jupiter-family comet explored in 2014–2016 by ESA Rosetta and lander Philae.',
+  },
+  {
+    id: 'halley',
+    fullname: '1P/Halley',
+    wikiName: "Halley's Comet",
+    kind: 'comet',
+    badge: 'Comet',
+    orbitClass: 'Halley-type Periodic Comet (75–76 yr)',
+    aliases: ['1p', 'halley', 'halleys comet', 'comet'],
+    summary: 'The most famous short-period comet, returning to the inner Solar System every ~76 years.',
+  },
+  {
+    id: 'hale_bopp',
+    fullname: 'C/1995 O1 (Hale-Bopp)',
+    wikiName: 'Comet Hale–Bopp',
+    kind: 'comet',
+    badge: 'Great Comet',
+    orbitClass: 'Long-Period Great Comet (1997)',
+    aliases: ['hale-bopp', 'hale bopp', 'c/1995 o1', 'comet'],
+    summary: 'One of the brightest and largest comets of the 20th century, visible to the naked eye for 18 months.',
+  },
+  {
+    id: 'neowise',
+    fullname: 'C/2020 F3 (NEOWISE)',
+    wikiName: 'Comet NEOWISE',
+    kind: 'comet',
+    badge: 'Comet',
+    orbitClass: 'Long-Period Comet (2020)',
+    aliases: ['neowise', 'c/2020 f3', 'comet'],
+    summary: 'Spectacular naked-eye comet of July 2020 with twin blue ion and golden dust tails.',
+  },
+  {
+    id: 'tsuchinshan_atlas',
+    fullname: 'C/2023 A3 (Tsuchinshan-ATLAS)',
+    wikiName: 'C/2023 A3 (Tsuchinshan–ATLAS)',
+    kind: 'comet',
+    badge: 'Comet',
+    orbitClass: 'Oort Cloud Comet (2024)',
+    aliases: ['tsuchinshan', 'atlas', 'c/2023 a3', 'comet'],
+    summary: 'Bright Oort Cloud comet that reached perihelion in September 2024 with a sweeping dust tail.',
+  },
+  {
+    id: 'sl9',
+    fullname: 'D/1993 F2 (Shoemaker-Levy 9)',
+    wikiName: 'Comet Shoemaker–Levy 9',
+    kind: 'comet',
+    badge: 'Comet Train',
+    orbitClass: 'Tidal Fragment Train (1994 Jupiter Impact)',
+    aliases: ['shoemaker', 'levy', 'sl9', 'd/1993 f2', 'comet'],
+    summary: 'Comet torn by Jupiter’s gravity into a pearl-necklace chain of fragments that impacted Jupiter in July 1994.',
+  },
+  {
+    id: 'bennu',
+    fullname: '101955 Bennu',
+    wikiName: '101955 Bennu',
+    kind: 'asteroid',
+    badge: 'NEO Asteroid',
+    orbitClass: 'Apollo Carbonaceous NEO (OSIRIS-REx)',
+    aliases: ['bennu', '101955', 'osiris-rex', 'asteroid'],
+    summary: 'Diamond-shaped carbonaceous rubble-pile asteroid sampled by NASA’s OSIRIS-REx mission.',
+  },
+  {
+    id: 'ryugu',
+    fullname: '162173 Ryugu',
+    wikiName: '162173 Ryugu',
+    kind: 'asteroid',
+    badge: 'NEO Asteroid',
+    orbitClass: 'Apollo Carbonaceous NEO (Hayabusa2)',
+    aliases: ['ryugu', '162173', 'hayabusa2', 'asteroid'],
+    summary: 'Spinning-top carbonaceous asteroid explored and sampled by JAXA’s Hayabusa2 mission.',
+  },
+  {
+    id: 'psyche',
+    fullname: '16 Psyche',
+    wikiName: '16 Psyche',
+    kind: 'asteroid',
+    badge: 'Metallic Asteroid',
+    orbitClass: 'M-Type Main-Belt Asteroid (NASA Psyche)',
+    aliases: ['psyche', '16 psyche', 'asteroid'],
+    summary: 'Massive nickel-iron M-type asteroid—possibly the exposed core of a protoplanet—targeted by NASA’s Psyche probe.',
+  },
+  {
+    id: 'didymos',
+    fullname: '65803 Didymos & Dimorphos',
+    wikiName: '65803 Didymos',
+    kind: 'binary',
+    badge: 'Binary Asteroid',
+    orbitClass: 'Apollo Binary NEO (NASA DART / ESA Hera)',
+    aliases: ['didymos', 'dimorphos', '65803', 'dart', 'hera', 'asteroid'],
+    summary: 'Binary near-Earth asteroid whose moonlet Dimorphos was deflected by NASA’s DART kinetic impactor in 2022.',
+  },
+  {
+    id: 'ida',
+    fullname: '243 Ida & Dactyl',
+    wikiName: '243 Ida',
+    kind: 'binary',
+    badge: 'Binary Asteroid',
+    orbitClass: 'Koronis Main-Belt Binary (Galileo)',
+    aliases: ['ida', 'dactyl', '243 ida', 'asteroid'],
+    summary: 'First asteroid discovered to have a natural moon (Dactyl), imaged during Galileo’s 1993 flyby.',
+  },
+  {
+    id: 'itokawa',
+    fullname: '25143 Itokawa',
+    wikiName: '25143 Itokawa',
+    kind: 'asteroid',
+    badge: 'NEO Asteroid',
+    orbitClass: 'Apollo Rubble-Pile NEO (Hayabusa)',
+    aliases: ['itokawa', '25143', 'hayabusa', 'asteroid'],
+    summary: 'Peanut-shaped rubble-pile asteroid and first asteroid ever sampled by JAXA’s Hayabusa spacecraft.',
+  },
+  {
+    id: 'eros',
+    fullname: '433 Eros',
+    wikiName: '433 Eros',
+    kind: 'asteroid',
+    badge: 'NEO Asteroid',
+    orbitClass: 'Amor S-Type NEO (NEAR Shoemaker)',
+    aliases: ['eros', '433 eros', 'near', 'asteroid'],
+    summary: 'Elongated 34-km near-Earth asteroid orbited and landed upon by NASA’s NEAR Shoemaker spacecraft.',
+  },
+  {
+    id: 'apophis',
+    fullname: '99942 Apophis',
+    wikiName: '99942 Apophis',
+    kind: 'asteroid',
+    badge: 'NEO Asteroid',
+    orbitClass: 'Aten Potentially Hazardous NEO (2029 Flyby)',
+    aliases: ['apophis', '99942', 'osiris-apex', 'asteroid'],
+    summary: '370-meter asteroid that will pass just 31,600 km from Earth on April 13, 2029, inside geosynchronous orbit.',
+  },
+  {
+    id: 'oumuamua',
+    fullname: '1I/ʻOumuamua',
+    wikiName: 'ʻOumuamua',
+    kind: 'interstellar',
+    badge: 'Interstellar',
+    orbitClass: 'Hyperbolic Interstellar Visitor (2017)',
+    aliases: ['oumuamua', '1i', 'interstellar', 'a/2017 u1'],
+    summary: 'The first known interstellar object detected passing through our Solar System in October 2017.',
+  },
+  {
+    id: 'borisov',
+    fullname: '2I/Borisov',
+    wikiName: '2I/Borisov',
+    kind: 'interstellar',
+    badge: 'Interstellar Comet',
+    orbitClass: 'Hyperbolic Interstellar Comet (2019)',
+    aliases: ['borisov', '2i', 'c/2019 q4', 'interstellar', 'comet'],
+    summary: 'The first observed rogue interstellar comet, originating from another star system.',
+  },
+];
+
+let activeSmallBodiesController: SmallBodiesController | null = null;
+
+export function getActiveSmallBodiesController(): SmallBodiesController | null {
+  return activeSmallBodiesController;
+}
+
+/**
+ * Ensures the Small Bodies & Comets layer is loaded & visible, propagates orbits to the
+ * current simulation date, and focuses the camera smoothly on the chosen iconic 3D asteroid or comet.
+ */
+export async function focusIconicSmallBody(
+  id: string,
+  camera: THREE.Camera,
+  controls: OriginAwareControls
+): Promise<boolean> {
+  const ctrl = activeSmallBodiesController;
+  if (!ctrl) return false;
+  return ctrl.focusIconicById(id, camera, controls);
+}
+
 export class SmallBodiesController {
   public readonly group: THREE.Group;
   private loaded = false;
   private loading = false;
+  private loadPromise: Promise<void> | null = null;
   private swarmData: CompactSwarmData | null = null;
   private swarmPoints: THREE.Points | null = null;
   private iconicBodies: IconicSmallBody[] = [];
@@ -431,6 +647,7 @@ export class SmallBodiesController {
   private readonly tmpLookTarget = new THREE.Vector3();
 
   constructor(universeGroup: THREE.Group) {
+    activeSmallBodiesController = this;
     this.group = new THREE.Group();
     this.group.name = 'SmallBodiesGroup';
     this.group.visible = config.showSmallBodies;
@@ -450,6 +667,38 @@ export class SmallBodiesController {
     return out;
   }
 
+  public async focusIconicById(
+    id: string,
+    camera: THREE.Camera,
+    controls: OriginAwareControls
+  ): Promise<boolean> {
+    this.setVisible(true);
+    window.dispatchEvent(new CustomEvent('whiterabbit:display-sync'));
+    if (!this.loaded) {
+      await this.load();
+    }
+    this.lastPropagatedJd = Number.NaN;
+    this.update(config.date);
+
+    const mesh = this.iconicMeshes.get(id);
+    const info = this.iconicBodies.find((b) => b.id === id);
+    if (!mesh || !info) return false;
+
+    const isComet = info.kind.startsWith('c') || info.orbitClass.toLowerCase().includes('comet');
+    const isSl9 = id.toLowerCase() === 'sl9';
+    const target: FocusableObject = {
+      mesh,
+      data: {
+        name: info.fullname,
+        radius: isSl9 ? 0.72 : isComet ? 0.42 : 0.24,
+        isExoplanet: true, // Keeps scale = 1 (unaffected by global planetScale) and preserves custom 3D mesh
+      } as unknown as FocusableObject['data'],
+      type: 'planet',
+    };
+    focusOnObject(target, camera, controls, 0.34);
+    return true;
+  }
+
   public setVisible(visible: boolean): void {
     config.showSmallBodies = visible;
     this.group.visible = visible;
@@ -458,23 +707,28 @@ export class SmallBodiesController {
     }
   }
 
-  public async load(): Promise<void> {
-    if (this.loaded || this.loading) return;
+  public load(): Promise<void> {
+    if (this.loaded) return Promise.resolve();
+    if (this.loadPromise) return this.loadPromise;
     this.loading = true;
-    try {
-      const res = await fetch(`${import.meta.env.BASE_URL}assets/data/small_bodies.json`);
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const json = (await res.json()) as SmallBodiesJson;
-      this.buildSwarm(json);
-      this.buildIconic(json);
-      this.loaded = true;
-      this.lastPropagatedJd = Number.NaN;
-      this.update(config.date);
-    } catch (err) {
-      console.warn('[SmallBodies] Failed to load small_bodies.json:', err);
-    } finally {
-      this.loading = false;
-    }
+    this.loadPromise = (async () => {
+      try {
+        const res = await fetch(`${import.meta.env.BASE_URL}assets/data/small_bodies.json`);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const json = (await res.json()) as SmallBodiesJson;
+        this.buildSwarm(json);
+        this.buildIconic(json);
+        this.loaded = true;
+        this.lastPropagatedJd = Number.NaN;
+        this.update(config.date);
+      } catch (err) {
+        console.warn('[SmallBodies] Failed to load small_bodies.json:', err);
+      } finally {
+        this.loading = false;
+        this.loadPromise = null;
+      }
+    })();
+    return this.loadPromise;
   }
 
   private buildSwarm(json: SmallBodiesJson): void {
@@ -569,6 +823,7 @@ export class SmallBodiesController {
 
       const baseRadius = isComet ? 0.16 : 0.17;
       const shapeGeo = buildIconicShapeGeometry(id, baseRadius);
+      shapeGeo.userData.preserveCustomShape = true;
       const shapeMat = new THREE.MeshStandardMaterial({
         color: rockColorHex,
         roughness: isMetallic ? 0.36 : 0.92,
@@ -606,15 +861,33 @@ export class SmallBodiesController {
         });
       }
 
-      // Pearl-necklace fragment train for historic Comet Shoemaker-Levy 9
+      // Pearl-necklace fragment train for historic Comet Shoemaker-Levy 9 (21 fragments -> 11 luminous hero pearls + coma halos)
       if (lowerId === 'sl9') {
-        const fragGeo = new THREE.SphereGeometry(baseRadius * 0.32, 8, 8);
-        const fragMat = new THREE.MeshBasicMaterial({ color: 0xb8f0ff });
+        const fragGeo = new THREE.SphereGeometry(baseRadius * 0.48, 12, 10);
+        const fragMat = new THREE.MeshBasicMaterial({ color: 0xe6f8ff });
+        const comaTex = getComaSpriteTexture();
+        const comaMat = new THREE.SpriteMaterial({
+          map: comaTex,
+          color: 0x7be6ff,
+          transparent: true,
+          opacity: 0.78,
+          depthWrite: false,
+          blending: THREE.AdditiveBlending,
+        });
         for (let f = -5; f <= 5; f++) {
           if (f === 0) continue;
+          const sz = 1.0 - Math.abs(f) * 0.08;
+          const fx = f * baseRadius * 2.15;
+          const fy = f * baseRadius * 0.22;
+          const fz = f * baseRadius * 0.52 + f * f * baseRadius * 0.04;
           const frag = new THREE.Mesh(fragGeo, fragMat);
-          frag.position.set(f * baseRadius * 1.35, f * baseRadius * 0.14, f * baseRadius * 0.35);
+          frag.scale.setScalar(sz);
+          frag.position.set(fx, fy, fz);
           mesh.add(frag);
+          const puff = new THREE.Sprite(comaMat);
+          puff.scale.setScalar(baseRadius * 3.8 * sz);
+          puff.position.set(fx, fy, fz);
+          mesh.add(puff);
         }
       }
 

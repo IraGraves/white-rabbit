@@ -28,7 +28,8 @@ interface MobileShellOptions {
   onResetHome: () => void;
 }
 
-const MOBILE_QUERY = '(max-width: 768px), (pointer: coarse) and (max-height: 540px)';
+const MOBILE_QUERY =
+  '(max-width: 768px), (max-width: 960px) and (max-height: 500px), (pointer: coarse) and (max-height: 540px)';
 
 const WINDOW_IDS = [
   'explorer-window',
