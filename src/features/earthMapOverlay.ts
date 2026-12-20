@@ -400,8 +400,8 @@ interface CachedMapTile {
   lastUsed: number;
 }
 
-const MAX_CACHE_TILES = 360;
-const MAX_CONCURRENT_LOADS = 20;
+const MAX_CACHE_TILES = 480;
+const MAX_CONCURRENT_LOADS = 24;
 const AUTO_HD_START_ALT_RATIO = 0.068; // ~433 km above Earth (seamless handoff from earth_z6 -> Sentinel-2)
 const AUTO_HD_FULL_ALT_RATIO = 0.028; // ~178 km above Earth
 const AUTO_HD_SUBMETER_MIN_Z = 13; // Z8..12 = uniform EOX Sentinel-2 Cloudless 10m; Z13..18 = 10-50cm aerial!
@@ -800,8 +800,8 @@ export class EarthMapOverlayController {
     const tileArcRad = ((2 * Math.PI) / nTarget) * cosLat;
     const neededX = Math.ceil((groundHalfW * 1.24) / Math.max(1e-6, tileArcRad));
     const neededY = Math.ceil((groundHalfH * 1.24) / Math.max(1e-6, tileArcRad));
-    const spanX = targetZ <= 4 ? 3 : Math.max(4, Math.min(9, neededX));
-    const spanY = targetZ <= 4 ? 3 : Math.max(3, Math.min(6, neededY));
+    const spanX = targetZ <= 4 ? 3 : Math.max(4, Math.min(13, neededX));
+    const spanY = targetZ <= 4 ? 3 : Math.max(3, Math.min(7, neededY));
     const maxLoadedArc = (Math.hypot(spanX, spanY) + 0.25) * tileArcRad;
     const desiredInnerArc = Math.max(groundDiagHalf * 1.06, (Math.min(spanX, spanY) + 0.15) * tileArcRad);
     const outerArcRad = Math.min(Math.PI * 0.48, Math.min(maxLoadedArc, desiredInnerArc * 1.18));
