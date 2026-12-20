@@ -403,6 +403,7 @@ const de: Record<string, string> = {
   'Ambient Light': 'Umgebungslicht',
   'Gamma': 'Gamma',
   'HD Surface Tiles (S2)': 'HD-Oberflächenkacheln (S2)',
+  'Zoom to Cursor': 'Zoom Richtung Cursor',
   'FPS Counter': 'FPS-Anzeige',
   // Missions / Tours / Radar micro-strings
   Visible: 'Sichtbar',

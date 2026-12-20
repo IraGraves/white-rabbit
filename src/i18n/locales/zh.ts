@@ -383,6 +383,7 @@ const zh: Record<string, string> = {
   'Ambient Light': '环境光',
   'Gamma': '伽马值',
   'HD Surface Tiles (S2)': '高清地表瓦片 (S2)',
+  'Zoom to Cursor': '向光标缩放',
   'FPS Counter': 'FPS 帧率显示',
   Visible: '已显示',
   chapters: '章',

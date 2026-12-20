@@ -63,7 +63,7 @@ Alle zugehörigen 3D-Modelle und wissenschaftlichen Kataloge sind bereits herunt
   - [x] **Globale `🌍 Earth Atlas` Suite (Phase 1 — PC Globe, Science & Street/NASA Maps):** Eigenes 4-Tab-Fenster (`src/ui/modules/earthAtlasWindow.ts`), `4096×2048` Country-ID-GPU-Choropleth (`earthPcGlobe.ts`, World Bank 1960–2023), PB2002 Tektonik / 58 Vulkane / Live-USGS-Erdbeben / Unterseekabel (`earthScienceLayers.ts`) & dynamisches 3D-Straßen-/Hybrid-/NASA-GIBS-Quadtree (`earthMapOverlay.ts`).
   - [x] **Earth Atlas „Level 2“:** Live-Polarlicht-Oval (NOAA SWPC OVATION 7-Schicht-3D-Vorhang-Shader), 440 animierte GPU-Windströmungen (Jetstream & Passatwinde), 18 warme/kalte Meeresströmungen, PC-Globe-Länder-Steckbrief + 1960–2023 SVG-Sparklines + 2-Länder-Vergleich, Mobile-Integration & 10-Sprachen-i18n.
   - [ ] **Globales `mars_z7` (~81 m/px Tianwen-1 + 200 m DEM):** Pipeline läuft aktuell in Stage 3 (`planet_tiler.py` Level 7), Virtual-Tile-Übergang (L8–L12) bereits aktiv.
-  - [ ] **Mausrad-Zoom Richtung Cursor:** Zoomen gezielt auf Cursor-Position (Google-Earth-/QGIS-Stil) statt Bildmitte.
+  - [x] **Mausrad-Zoom Richtung Cursor (Smart Hybrid):** Beim Reinzoomen auf fokussierte Planeten/Monde gleitet die Oberfläche unter dem Cursor weich ins Bildzentrum ohne Fokusverlust (im freien Raum klassischer Zentrums-Zoom); im freien Sonnensystem sanfter Pivot-Schub Richtung Cursor; jederzeit umschaltbar unter `⚙️ → Settings → Zoom to Cursor`.
 
 ---
 

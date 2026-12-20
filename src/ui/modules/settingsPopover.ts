@@ -12,6 +12,7 @@ import type * as THREE from 'three';
 import { config } from '../../config';
 import { missionData } from '../../data/missions';
 import { windowManager } from '../WindowManager';
+import { isZoomToCursorEnabled, setZoomToCursorEnabled } from '../../features/cameraNavigation';
 import { DISPLAY_SYNC_EVENT } from './visual';
 
 interface SettingsPopoverDeps {
@@ -245,6 +246,16 @@ export function setupSettingsPopover(deps: SettingsPopoverDeps): void {
       () => config.enableS2Terrain,
       (v) => {
         config.enableS2Terrain = v;
+      }
+    )
+  );
+
+  syncFns.push(
+    makeToggle(
+      'Zoom to Cursor',
+      () => isZoomToCursorEnabled(),
+      (v) => {
+        setZoomToCursorEnabled(v);
       }
     )
   );

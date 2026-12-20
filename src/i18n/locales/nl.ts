@@ -383,6 +383,7 @@ const nl: Record<string, string> = {
   'Ambient Light': 'Omgevingslicht',
   'Gamma': 'Gamma',
   'HD Surface Tiles (S2)': 'HD-oppervlaktetegels (S2)',
+  'Zoom to Cursor': 'Zoomen naar cursor',
   'FPS Counter': 'FPS-teller',
   Visible: 'Zichtbaar',
   chapters: 'hoofdstukken',

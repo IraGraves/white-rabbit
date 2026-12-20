@@ -383,6 +383,7 @@ const ru: Record<string, string> = {
   'Ambient Light': 'Фоновый свет',
   'Gamma': 'Гамма',
   'HD Surface Tiles (S2)': 'HD-поверхность (S2)',
+  'Zoom to Cursor': 'Масштаб к курсору',
   'FPS Counter': 'Счётчик FPS',
   Visible: 'Видимые',
   chapters: 'гл.',

@@ -383,6 +383,7 @@ const ja: Record<string, string> = {
   'Ambient Light': '環境光',
   'Gamma': 'ガンマ',
   'HD Surface Tiles (S2)': '高精細地表タイル (S2)',
+  'Zoom to Cursor': 'カーソル位置へズーム',
   'FPS Counter': 'FPS カウンター',
   Visible: '表示中',
   chapters: '章',

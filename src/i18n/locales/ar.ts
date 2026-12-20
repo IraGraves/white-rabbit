@@ -383,6 +383,7 @@ const ar: Record<string, string> = {
   'Ambient Light': 'الإضاءة المحيطة',
   'Gamma': 'غاما',
   'HD Surface Tiles (S2)': 'تضاريس عالية الدقة (S2)',
+  'Zoom to Cursor': 'التكبير نحو المؤشر',
   'FPS Counter': 'عداد الإطارات FPS',
   Visible: 'مرئية',
   chapters: 'فصول',

@@ -383,6 +383,7 @@ const fr: Record<string, string> = {
   'Ambient Light': 'Lumière ambiante',
   'Gamma': 'Gamma',
   'HD Surface Tiles (S2)': 'Tuiles de surface HD (S2)',
+  'Zoom to Cursor': 'Zoom vers le curseur',
   'FPS Counter': 'Compteur FPS',
   Visible: 'Visibles',
   chapters: 'chapitres',

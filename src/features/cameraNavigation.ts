@@ -178,6 +178,29 @@ const QUICK_PLANET_NAMES = [
 
 let activeController: CameraNavigationController | null = null;
 
+const ZOOM_TO_CURSOR_STORAGE_KEY = 'whiterabbit_zoom_to_cursor';
+let zoomToCursorEnabled = (() => {
+  try {
+    const saved = window.localStorage.getItem(ZOOM_TO_CURSOR_STORAGE_KEY);
+    return saved === null ? true : saved !== '0' && saved !== 'false';
+  } catch {
+    return true;
+  }
+})();
+
+export function isZoomToCursorEnabled(): boolean {
+  return zoomToCursorEnabled;
+}
+
+export function setZoomToCursorEnabled(enabled: boolean): void {
+  zoomToCursorEnabled = !!enabled;
+  try {
+    window.localStorage.setItem(ZOOM_TO_CURSOR_STORAGE_KEY, zoomToCursorEnabled ? '1' : '0');
+  } catch {
+    // ignore storage restrictions
+  }
+}
+
 export function getCameraMode(): CameraMode {
   return activeController?.getMode() ?? 'orbit';
 }
@@ -2033,6 +2056,122 @@ export class CameraNavigationController {
     }
   }
 
+  /**
+   * Smart Hybrid Zoom-to-Cursor (active when zooming IN via mouse wheel in Orbit mode):
+   * - Focused on a planet/moon/sun: analytical ray-sphere hit test against the focused globe.
+   *   If the cursor is over the surface, smoothly slerps the orbit camera around the body center
+   *   toward the surface point under the cursor (Google-Earth feel without ever losing focus).
+   *   If the cursor is in empty space beside the body, keeps classic center zoom.
+   * - Free Solar System / Interstellar Orbit (no focused body): gently translates both camera
+   *   and orbit target toward the cursor ray on the view-perpendicular target plane.
+   */
+  private applyOrbitZoomToCursor(e: WheelEvent): void {
+    if (!zoomToCursorEnabled || e.deltaY >= 0) return;
+    if (e.ctrlKey || e.metaKey || e.shiftKey) return;
+
+    const { camera, controls, domElement } = this.deps;
+    if (!controls.enabled || isFocusAnimating()) return;
+
+    const rawDelta = Math.abs(e.deltaY);
+    if (rawDelta < 1e-4) return;
+    const pixelDelta =
+      e.deltaMode === 1 ? rawDelta * 28 : e.deltaMode === 2 ? rawDelta * 300 : rawDelta;
+    const notches = THREE.MathUtils.clamp(pixelDelta / 100, 0.05, 2.5);
+    const blend = Math.min(0.28, notches * 0.14);
+
+    const rect = domElement.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+    const ndcX = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+    const ndcY = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+    if (Math.abs(ndcX) > 1.05 || Math.abs(ndcY) > 1.05) return;
+
+    camera.updateMatrixWorld();
+    const rayDir = new THREE.Vector3(ndcX, ndcY, 0.5)
+      .unproject(camera)
+      .sub(camera.position)
+      .normalize();
+    if (!Number.isFinite(rayDir.x) || rayDir.lengthSq() < 0.5) return;
+
+    const focused = getFocusedObject();
+    if (focused) {
+      const metrics = getFocusedSurfaceMetrics(camera, controls);
+      if (!metrics || !controls.rotateVirtualCameraAroundTarget) return;
+
+      const camPos = controls.getVirtualPosition
+        ? controls.getVirtualPosition()
+        : camera.position.clone();
+      const bodyCenter = metrics.bodyCenter;
+      const radius = Math.max(metrics.localSurfaceRadius, metrics.visualRadius, 1e-12);
+
+      const oc = camPos.clone().sub(bodyCenter);
+      const distSq = oc.lengthSq();
+      if (distSq <= radius * radius * 1.0001) return;
+
+      const b = oc.dot(rayDir);
+      const c = distSq - radius * radius;
+      const disc = b * b - c;
+      if (disc < 0) return; // Cursor in empty space beside planet -> classic center zoom
+
+      const t = -b - Math.sqrt(disc);
+      if (t <= 0) return;
+
+      const hitPoint = camPos.clone().addScaledVector(rayDir, t);
+      const curDir = oc.clone().normalize();
+      const hitDir = hitPoint.sub(bodyCenter).normalize();
+      const dot = THREE.MathUtils.clamp(curDir.dot(hitDir), -1, 1);
+      if (dot > 0.999999) return;
+
+      const fullQuat = new THREE.Quaternion().setFromUnitVectors(curDir, hitDir);
+      const stepQuat = new THREE.Quaternion().slerp(fullQuat, blend);
+      controls.rotateVirtualCameraAroundTarget(stepQuat, bodyCenter);
+      return;
+    }
+
+    // Free Solar System / Star System Orbit (no focused object)
+    if (controls.enablePan === false || !controls.offsetVirtualCamera) return;
+
+    const camPos = controls.getVirtualPosition
+      ? controls.getVirtualPosition()
+      : camera.position.clone();
+    const camQuat = controls.getVirtualOrientation
+      ? controls.getVirtualOrientation()
+      : camera.quaternion.clone();
+    const target = controls.getVirtualTarget
+      ? controls.getVirtualTarget()
+      : controls.target.clone();
+    const toTarget = target.clone().sub(camPos);
+    const dist = toTarget.length();
+    if (dist <= 1e-9 || !Number.isFinite(dist)) return;
+
+    // Protect galactic / interstellar return: beyond 100 AU (outer Kuiper Belt), keep pure
+    // center zoom so zooming back in from the Milky Way or extragalactic space ALWAYS lands
+    // cleanly back on the Sun & Solar System instead of drifting thousands of light-years off!
+    const SOLAR_FULL_DIST = 50 * AU_TO_SCENE;
+    const SOLAR_MAX_DIST = 100 * AU_TO_SCENE;
+    if (dist >= SOLAR_MAX_DIST) return;
+    const solarFade =
+      dist <= SOLAR_FULL_DIST
+        ? 1
+        : 1 - (dist - SOLAR_FULL_DIST) / (SOLAR_MAX_DIST - SOLAR_FULL_DIST);
+
+    const camForward = new THREE.Vector3(0, 0, -1).applyQuaternion(camQuat).normalize();
+    const denom = rayDir.dot(camForward);
+    if (denom <= 0.08) return;
+
+    const tPlane = toTarget.dot(camForward) / denom;
+    if (tPlane <= 0 || !Number.isFinite(tPlane)) return;
+
+    const planeHit = camPos.clone().addScaledVector(rayDir, tPlane);
+    const delta = planeHit.sub(target).multiplyScalar(blend * 0.65 * solarFade);
+    const maxStep = dist * 0.35;
+    if (delta.length() > maxStep) {
+      delta.setLength(maxStep);
+    }
+    if (delta.lengthSq() > 1e-18) {
+      controls.offsetVirtualCamera(delta);
+    }
+  }
+
   private bindEvents(): void {
     const dom = this.deps.domElement;
 
@@ -2079,11 +2218,14 @@ export class CameraNavigationController {
       }
     });
 
-    // --- Wheel in Free-Fly (cruise speed) & Surface (altitude) ---
+    // --- Wheel in Orbit (Smart Hybrid Zoom-to-Cursor), Free-Fly (cruise speed) & Surface (altitude) ---
     dom.addEventListener(
       'wheel',
       (e: WheelEvent) => {
-        if (this.mode === 'orbit') return;
+        if (this.mode === 'orbit') {
+          this.applyOrbitZoomToCursor(e);
+          return;
+        }
         e.preventDefault();
         e.stopPropagation();
 
