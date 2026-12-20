@@ -463,23 +463,72 @@ export class OriginAwareArcballControls extends ArcballControls {
 
   /**
    * Altitude-aware, damped mobile pinch-to-zoom.
-   * Replaces ArcballControls' raw linear finger-ratio zoom (which ignored `scaleFactor` and
-   * slammed straight into planet surfaces) with smooth logarithmic wheel-equivalent steps.
+   * Directly adjusts radial distance along (camera - target) using `this.scaleFactor` so
+   * two-finger pinch matches desktop mouse-wheel zoom across every scale (silky slow near
+   * Earth/Moon/Mars surface, brisk in interstellar/extragalactic space) and can never be
+   * reverted or twisted by ArcballControls' concurrent two-finger Z-rotate handler.
    */
   private _applyScaledPinchNotches(notches: number): void {
     if (!this.enabled || !this.enableZoom || !Number.isFinite(notches) || Math.abs(notches) < 1e-5) {
       return;
     }
+    const cam = this.originAwareEnabled ? this._virtualCamera : this._realCamera;
+    const pivot = this.target;
+    const offset = cam.position.clone().sub(pivot);
+    const curDist = offset.length();
+    if (curDist <= 1e-12) return;
+
     const sf = Math.max(1.0005, this.scaleFactor || 1.1);
     const clampedNotches = THREE.MathUtils.clamp(notches, -4.0, 4.0);
-    const stepAmount = Math.pow(sf, clampedNotches);
-    if (!Number.isFinite(stepAmount) || stepAmount <= 0) return;
+    const minD = Number.isFinite(this.minDistance) && this.minDistance > 0 ? this.minDistance : 1e-6;
+    const maxD = Number.isFinite(this.maxDistance) && this.maxDistance > minD ? this.maxDistance : 1e18;
+    const nextDist = THREE.MathUtils.clamp(curDist / Math.pow(sf, clampedNotches), minD, maxD);
 
-    // Snapshot current camera/gizmo matrices so `scale()` applies strictly incrementally
-    const curState = this._state;
-    this.updateTbState(curState, true);
-    const pivot = this._gizmos ? this._gizmos.position : this.target;
-    this.applyTransformMatrix(this.scale(stepAmount, pivot));
+    offset.multiplyScalar(nextDist / curDist);
+    cam.position.copy(pivot).add(offset);
+    cam.updateMatrix();
+
+    if (this._cameraMatrixState) {
+      this._cameraMatrixState.copy(cam.matrix);
+    }
+    if (this._gizmos && this._gizmoMatrixState) {
+      this._gizmos.position.copy(pivot);
+      this._gizmos.updateMatrix();
+      this._gizmoMatrixState.copy(this._gizmos.matrix);
+    }
+    this._syncState();
+  }
+
+  // Disable ArcballControls' concurrent two-finger Z-roll rotation:
+  // 1-finger drag already gives full 3D Arcball rotation, while 2-finger Z-rotate otherwise
+  // hijacks pinch-to-zoom and overwrites `_cameraMatrixState` with the pre-zoom camera pose!
+  onRotateStart(): void {
+    // intentionally no-op so 2-finger touch performs clean pinch-to-zoom
+  }
+
+  onRotateMove(): void {
+    // intentionally no-op so 2-finger pinch never spins the camera or reverts zoom
+  }
+
+  onRotateEnd(): void {
+    // intentionally no-op
+  }
+
+  onDoublePanStart(): void {
+    if (!this.enabled || !this.enablePan) return;
+    const proto = Object.getPrototypeOf(Object.getPrototypeOf(this));
+    if (proto && typeof proto.onDoublePanStart === 'function') {
+      proto.onDoublePanStart.call(this);
+    }
+  }
+
+  onDoublePanMove(): void {
+    // Suppress 2-finger pan whenever pan is disabled (e.g. planet focus) or actively pinching
+    if (!this.enabled || !this.enablePan || Math.abs(this._pinchLogVel) > 0.04) return;
+    const proto = Object.getPrototypeOf(Object.getPrototypeOf(this));
+    if (proto && typeof proto.onDoublePanMove === 'function') {
+      proto.onDoublePanMove.call(this);
+    }
   }
 
   onPinchStart(): void {
@@ -516,11 +565,11 @@ export class OriginAwareArcballControls extends ArcballControls {
     const rawRatio = THREE.MathUtils.clamp(curDist / this._lastPinchDist, 0.75, 1.33);
     this._lastPinchDist = curDist;
 
-    // Map 2x finger spread -> ~4.5 smooth wheel notches, modulated automatically by `scaleFactor`
+    // Map 2x finger spread -> ~5.5 smooth wheel notches, modulated automatically by `scaleFactor`
     // (silky slow near Earth/Moon/Mars surface, brisk in interstellar/extragalactic space)
-    const rawNotches = Math.log2(rawRatio) * 4.5;
+    const rawNotches = Math.log2(rawRatio) * 5.5;
     const smoothedNotches = this._pinchLogVel * 0.4 + rawNotches * 0.6;
-    this._pinchLogVel = THREE.MathUtils.clamp(smoothedNotches, -1.6, 1.6);
+    this._pinchLogVel = THREE.MathUtils.clamp(smoothedNotches, -1.8, 1.8);
 
     this._applyScaledPinchNotches(smoothedNotches);
     this.dispatchEvent({ type: 'change' } as never);
