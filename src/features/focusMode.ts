@@ -878,7 +878,9 @@ function enableHighRes(objectWrapper: FocusableObject): void {
   if (currentGeo?.userData?.isCutawayGeo) return;
 
   objectWrapper.originalGeometry = currentGeo;
-  const radius = (objectWrapper.data as Partial<CelestialBodyData>).radius || 5;
+  const radius =
+    (objectWrapper.data as Partial<CelestialBodyData>).radius ||
+    (objectWrapper.type === 'sun' ? 4.65 : 5);
   const highResGeo = new THREE.SphereGeometry(radius, 128, 128);
   (objectWrapper.mesh as THREE.Mesh).geometry = highResGeo;
 }

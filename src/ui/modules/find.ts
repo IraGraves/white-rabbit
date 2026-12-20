@@ -92,6 +92,7 @@ import {
   getLocalTextureUrl,
   getSpectralColor,
 } from './finderMedia';
+import { LOCALE_CHANGE_EVENT } from '../../i18n';
 import { DISPLAY_SYNC_EVENT, emitDisplaySyncEvent, updateEarthDisplay } from './visual';
 
 type FinderCategory = 'all' | 'planets' | 'moons' | 'stars' | 'dso';
@@ -2191,6 +2192,12 @@ export function setupFindControlsCustom(
     const entry = pickSceneObjectForFinder(e.clientX, e.clientY);
     if (entry) {
       selectEntry(entry);
+    }
+  });
+
+  window.addEventListener(LOCALE_CHANGE_EVENT, () => {
+    if (selectedEntry) {
+      selectEntry(selectedEntry);
     }
   });
 }

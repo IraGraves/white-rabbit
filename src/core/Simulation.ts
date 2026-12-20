@@ -66,6 +66,7 @@ import { resizeRelativeOrbits, updateRelativeOrbits } from '../systems/relativeO
 import { setupTooltipSystem } from '../systems/tooltips';
 import { alignZodiacSigns, createZodiacSigns } from '../systems/zodiacSigns';
 import type { CustomWindow, GUIControls, PlanetWrapper, RabbitSystem } from '../types';
+import { initI18n } from '../i18n';
 import { setupGUI, updateUI } from '../ui/gui';
 import {
   updateAsterismsVisibility,
@@ -375,6 +376,7 @@ export class Simulation {
           constellationsGroup,
           this.ambientLight // Pass ambientLight
         );
+        void initI18n();
       }
 
       setupTooltipSystem(camera, planets, sun, this.starsRef, zodiacGroup, asterismsGroup);

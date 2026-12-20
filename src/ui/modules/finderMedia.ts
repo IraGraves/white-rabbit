@@ -5,6 +5,8 @@
  * instant zero-latency local visual fallbacks (shaded local planet textures & Planck spectral star plates).
  */
 
+import { getLocale, type LocaleCode } from '../../i18n';
+
 export interface WikiMediaResult {
   imageUrl: string | null;
   extract: string | null;
@@ -253,11 +255,14 @@ export function resolveWikiTitle(
   return { primary: name };
 }
 
-async function fetchSummaryOnce(title: string): Promise<{
+async function fetchSummaryOnce(
+  title: string,
+  lang: LocaleCode = 'en'
+): Promise<{
   result: WikiMediaResult | null;
   isDisambiguation: boolean;
 }> {
-  const url = `https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(title.replace(/ /g, '_'))}`;
+  const url = `https://${lang}.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(title.replace(/ /g, '_'))}`;
   try {
     const res = await fetch(url, { headers: { Accept: 'application/json' } });
     if (!res.ok) return { result: null, isDisambiguation: false };
@@ -274,7 +279,7 @@ async function fetchSummaryOnce(title: string): Promise<{
     }
     // Use Wikimedia's exact pre-bucketed thumbnail URL verbatim (arbitrary px rewrites return 400/ORB)
     const imageUrl = data.thumbnail?.source ?? null;
-    const extract = data.extract ? trimSummary(data.extract, 420) : null;
+    const extract = data.extract ? trimSummary(data.extract, lang === 'zh' || lang === 'ja' ? 180 : 420) : null;
     return {
       result: {
         imageUrl,
@@ -289,17 +294,45 @@ async function fetchSummaryOnce(title: string): Promise<{
   }
 }
 
+async function resolveLocalizedWikiTitle(enTitle: string, lang: LocaleCode): Promise<string | null> {
+  if (lang === 'en') return enTitle;
+  try {
+    const url =
+      `https://en.wikipedia.org/w/api.php?action=query&titles=${encodeURIComponent(enTitle)}` +
+      `&prop=langlinks&lllang=${encodeURIComponent(lang)}&redirects=1&format=json&origin=*`;
+    const res = await fetch(url);
+    if (!res.ok) return null;
+    const data = (await res.json()) as {
+      query?: { pages?: Record<string, { langlinks?: Array<{ '*'?: string }> }> };
+    };
+    const pages = data.query?.pages;
+    if (!pages) return null;
+    for (const page of Object.values(pages)) {
+      const target = page.langlinks?.[0]?.['*'];
+      if (target) return target;
+    }
+  } catch {
+    // ignore network errors
+  }
+  return null;
+}
+
 function trimSummary(text: string, maxChars: number): string {
   const clean = text.replace(/\s+/g, ' ').trim();
   if (clean.length <= maxChars) return clean;
-  // Prefer ending cleanly at the last complete sentence boundary within maxChars
+  // Prefer ending cleanly at the last complete sentence boundary within maxChars (Latin or CJK 。)
   const slice = clean.slice(0, maxChars);
-  const lastPeriod = slice.lastIndexOf('. ');
-  if (lastPeriod >= 60) {
+  const lastPeriod = Math.max(slice.lastIndexOf('. '), slice.lastIndexOf('。'));
+  if (lastPeriod >= Math.min(60, Math.floor(maxChars * 0.3))) {
     return slice.slice(0, lastPeriod + 1);
   }
   // If the first sentence extends slightly beyond maxChars, keep the full sentence instead of cutting mid-sentence
-  const firstPeriod = clean.indexOf('. ');
+  const firstLatin = clean.indexOf('. ');
+  const firstCjk = clean.indexOf('。');
+  const firstPeriod =
+    firstLatin > 0 && firstCjk > 0
+      ? Math.min(firstLatin, firstCjk)
+      : Math.max(firstLatin, firstCjk);
   if (firstPeriod > 0 && firstPeriod <= maxChars + 140) {
     return clean.slice(0, firstPeriod + 1);
   }
@@ -308,7 +341,8 @@ function trimSummary(text: string, maxChars: number): string {
 }
 
 /**
- * Fetches cached Wikipedia thumbnail + short extract for an astronomical object.
+ * Fetches cached Wikipedia thumbnail + short extract for an astronomical object in the active UI language
+ * (via Wikipedia langlinks -> localized REST summary, with automatic English fallback).
  * Never throws; returns empty fields on offline/miss so local fallbacks stay seamless.
  */
 export function fetchObjectWikiMedia(
@@ -321,7 +355,8 @@ export function fetchObjectWikiMedia(
     return Promise.resolve({ imageUrl: null, extract: null, pageUrl: null, title: null });
   }
 
-  const cacheKey = `${kind}:${resolved.primary}`;
+  const lang = getLocale();
+  const cacheKey = `${lang}:${kind}:${resolved.primary}`;
   const cached = mediaCache.get(cacheKey);
   if (cached) return Promise.resolve(cached);
 
@@ -329,13 +364,33 @@ export function fetchObjectWikiMedia(
   if (pending) return pending;
 
   const task = (async (): Promise<WikiMediaResult> => {
-    const first = await fetchSummaryOnce(resolved.primary);
+    if (lang !== 'en') {
+      const localizedTitle =
+        (await resolveLocalizedWikiTitle(resolved.primary, lang)) ??
+        (resolved.fallback ? await resolveLocalizedWikiTitle(resolved.fallback, lang) : null);
+      if (localizedTitle) {
+        const loc = await fetchSummaryOnce(localizedTitle, lang);
+        if (loc.result && loc.result.extract) {
+          // If the localized article lacks a thumbnail, borrow the English thumbnail seamlessly
+          if (!loc.result.imageUrl) {
+            const enFallback = await fetchSummaryOnce(resolved.primary, 'en');
+            if (enFallback.result?.imageUrl) {
+              loc.result.imageUrl = enFallback.result.imageUrl;
+            }
+          }
+          mediaCache.set(cacheKey, loc.result);
+          return loc.result;
+        }
+      }
+    }
+
+    const first = await fetchSummaryOnce(resolved.primary, 'en');
     if (first.result && (first.result.imageUrl || first.result.extract)) {
       mediaCache.set(cacheKey, first.result);
       return first.result;
     }
     if (resolved.fallback) {
-      const second = await fetchSummaryOnce(resolved.fallback);
+      const second = await fetchSummaryOnce(resolved.fallback, 'en');
       if (second.result) {
         mediaCache.set(cacheKey, second.result);
         return second.result;
