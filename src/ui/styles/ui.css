@@ -2298,7 +2298,34 @@ body.cinema-mode .planet-tooltip {
   width: 4px;
   height: 4px;
   border-radius: 50%;
-  background: #9ce6ff;
+  background: #e6b97a;
+  flex-shrink: 0;
+}
+
+.earth-geo-district {
+  background: rgba(18, 12, 28, 0.38);
+  border: 1px solid rgba(180, 156, 255, 0.24);
+  color: rgba(206, 190, 255, 0.82);
+  font-size: 8.5px;
+  font-weight: 500;
+  font-style: italic;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.92);
+}
+
+.earth-geo-town {
+  background: rgba(14, 10, 22, 0.52);
+  border: 1px solid rgba(180, 156, 255, 0.24);
+  color: rgba(226, 214, 255, 0.88);
+  font-size: 9px;
+  font-weight: 500;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9);
+}
+
+.earth-geo-town-dot {
+  width: 3.5px;
+  height: 3.5px;
+  border-radius: 50%;
+  background: #b49cff;
   flex-shrink: 0;
 }
 

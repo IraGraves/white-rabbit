@@ -48,6 +48,13 @@ import {
   toggleStationaryFocus,
 } from '../../features/focusMode';
 import {
+  hasCutawayForBody,
+  isCutawayActiveForBody,
+  isInteriorLabelsVisibleForBody,
+  setCutawayActiveForBody,
+  setInteriorLabelsVisibleForBody,
+} from '../../features/planetaryCutaways';
+import {
   flyToSurfaceLatLon,
   focusAndFlyToFeature,
   hasSurfaceLabelsForBody,
@@ -1269,6 +1276,17 @@ export function setupFindControlsCustom(
           },
         },
         {
+          id: 'earth-districts',
+          icon: '🏘️',
+          label: 'Districts & Towns',
+          title: 'Toggle fine sub-state borders (Landkreise, US Counties, Départements, Bezirke) & regional towns on close zoom',
+          isActive: () => config.earthDistricts,
+          toggle: () => {
+            config.earthDistricts = !config.earthDistricts;
+            emitDisplaySyncEvent();
+          },
+        },
+        {
           id: 'earth-capital-flags',
           icon: '🚩',
           label: 'Flags',
@@ -1282,34 +1300,6 @@ export function setupFindControlsCustom(
               config.earthBorders = true;
             }
             emitDisplaySyncEvent();
-          },
-        },
-        {
-          id: 'earth-cutaway',
-          icon: '🌋',
-          label: 'Cutaway',
-          title: 'Toggle 1/8 Earth interior cutaway showing Crust, Mantle, Outer Core & Solid Inner Core (time-synced flow)',
-          isActive: () => config.earthCutaway,
-          toggle: () => {
-            const next = !config.earthCutaway;
-            config.earthCutaway = next;
-            updateEarthDisplay(planets);
-            emitDisplaySyncEvent();
-            // If focused on Earth and currently viewing the far side, swing cleanly to face the open 1/8 cutaway!
-            if (next && camera && controls && mesh && getFocusedObject()?.mesh === mesh) {
-              mesh.updateWorldMatrix(true, false);
-              const earthPos = new THREE.Vector3();
-              const earthQ = new THREE.Quaternion();
-              mesh.getWorldPosition(earthPos);
-              mesh.getWorldQuaternion(earthQ);
-              const invQ = earthQ.clone().invert();
-              const camLocal = camera.position.clone().sub(earthPos).applyQuaternion(invQ).normalize();
-              const facingCutaway = (camLocal.x + camLocal.y + camLocal.z) * 0.57735;
-              if (facingCutaway < 0.25) {
-                const baseRadius = entry.planetWrapper?.data.radius || 1;
-                flyToSurfaceLatLon(mesh, baseRadius, 28, -45, 'Earth Interior Cutaway', camera, controls, 2.55);
-              }
-            }
           },
         },
         {
@@ -1549,6 +1539,82 @@ export function setupFindControlsCustom(
             },
           }
         );
+      }
+    }
+
+    // 4. Scientifically grounded 1/8 Interior Cutaway for 17 Solar System worlds (Sun, Planets, Major Moons, Pluto, Ceres)
+    const cutawayMesh = entry.kind === 'sun' ? sun : mesh;
+    if (
+      cutawayMesh &&
+      (entry.kind === 'sun' || entry.kind === 'planet' || entry.kind === 'dwarf' || entry.kind === 'moon') &&
+      hasCutawayForBody(entry.name)
+    ) {
+      toggles.push({
+        id: 'body-cutaway',
+        icon: '🌋',
+        label: 'Cutaway',
+        title: `Toggle 1/8 interior cutaway of ${entry.name} (time-synced internal structure)`,
+        isActive: () => isCutawayActiveForBody(entry.name),
+        toggle: () => {
+          const next = !isCutawayActiveForBody(entry.name);
+          setCutawayActiveForBody(entry.name, next);
+          if (entry.name === 'Earth') {
+            updateEarthDisplay(planets);
+          }
+          emitDisplaySyncEvent();
+          // If focused on this body and viewing the far side, swing smoothly to face the open 1/8 octant
+          if (next && camera && controls && getFocusedObject()?.mesh === cutawayMesh) {
+            cutawayMesh.updateWorldMatrix(true, false);
+            const bodyPos = new THREE.Vector3();
+            const bodyQ = new THREE.Quaternion();
+            cutawayMesh.getWorldPosition(bodyPos);
+            cutawayMesh.getWorldQuaternion(bodyQ);
+            const invQ = bodyQ.clone().invert();
+            const camLocal = camera.position.clone().sub(bodyPos).applyQuaternion(invQ).normalize();
+            const facingCutaway = (camLocal.x + camLocal.y + camLocal.z) * 0.57735;
+            if (facingCutaway < 0.25) {
+              const baseRadius =
+                entry.kind === 'sun'
+                  ? 4.65
+                  : entry.planetWrapper?.data.radius ?? entry.moonData?.radius ?? 1;
+              flyToSurfaceLatLon(
+                cutawayMesh,
+                baseRadius,
+                28,
+                -45,
+                `${entry.name} Interior Cutaway`,
+                camera,
+                controls,
+                2.55
+              );
+            }
+          }
+        },
+      });
+
+      // Worlds without Surface Labels (Sun, Gas & Ice Giants) get an explicit toggle for cutaway layer names (OFF by default)
+      if (!hasSurfaceLabelsForBody(entry.name)) {
+        toggles.push({
+          id: 'body-interior-labels',
+          icon: '🏷️',
+          label: 'Layer Labels',
+          title: `Toggle interior layer callouts for ${entry.name} cutaway`,
+          isActive: () =>
+            isCutawayActiveForBody(entry.name) && isInteriorLabelsVisibleForBody(entry.name),
+          isDimmed: () => !isCutawayActiveForBody(entry.name),
+          toggle: () => {
+            if (!isCutawayActiveForBody(entry.name)) {
+              setCutawayActiveForBody(entry.name, true);
+              setInteriorLabelsVisibleForBody(entry.name, true);
+            } else {
+              setInteriorLabelsVisibleForBody(
+                entry.name,
+                !isInteriorLabelsVisibleForBody(entry.name)
+              );
+            }
+            emitDisplaySyncEvent();
+          },
+        });
       }
     }
 

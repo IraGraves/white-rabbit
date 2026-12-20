@@ -660,6 +660,12 @@ export function setupEarthControlsCustom(container: HTMLElement, planets: Planet
       updateFn: () => {},
     },
     {
+      configKey: 'earthDistricts',
+      label: 'Districts & Towns',
+      icon: '🏘️',
+      updateFn: () => {},
+    },
+    {
       configKey: 'earthCapitalFlags',
       label: 'Capital Flags',
       icon: '🚩',

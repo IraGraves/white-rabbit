@@ -28,7 +28,7 @@ import { initAutoRealScaleListener } from '../features/autoScale';
 import { CameraNavigationController } from '../features/cameraNavigation';
 import { EarthConstellationsController } from '../features/earthConstellations';
 import { EarthGeoLayersController } from '../features/earthGeoLayers';
-import { EarthInteriorCutawayController } from '../features/earthInteriorCutaway';
+import { PlanetaryCutawaysController } from '../features/planetaryCutaways';
 import { ExoplanetsController, resizeExoplanetOrbits } from '../features/exoplanets';
 import { ExtragalacticUniverseController } from '../features/extragalacticUniverse';
 import { GalacticDeepSky3DController } from '../features/galacticDeepSky3D';
@@ -111,7 +111,7 @@ export class Simulation {
   smallBodies: SmallBodiesController | null;
   earthConstellations: EarthConstellationsController | null;
   earthGeoLayers: EarthGeoLayersController | null;
-  earthInteriorCutaway: EarthInteriorCutawayController | null;
+  planetaryCutaways: PlanetaryCutawaysController | null;
   spacecraftFleets: SpacecraftFleetsController | null;
   exoplanets: ExoplanetsController | null;
   extragalactic: ExtragalacticUniverseController | null;
@@ -168,7 +168,7 @@ export class Simulation {
     this.smallBodies = null;
     this.earthConstellations = null;
     this.earthGeoLayers = null;
-    this.earthInteriorCutaway = null;
+    this.planetaryCutaways = null;
     this.spacecraftFleets = null;
     this.exoplanets = null;
     this.extragalactic = null;
@@ -385,7 +385,7 @@ export class Simulation {
           }
           this.spacecraftFleets = new SpacecraftFleetsController(this.universeGroup, planets, sun);
           this.earthGeoLayers = new EarthGeoLayersController(planets, this.controls);
-          this.earthInteriorCutaway = new EarthInteriorCutawayController(planets);
+          this.planetaryCutaways = new PlanetaryCutawaysController(planets, sun, 4.65);
         }
         if (this.deepSpace3DGroup) {
           this.exoplanets = new ExoplanetsController(this.deepSpace3DGroup, this.scene ?? undefined);
@@ -782,7 +782,7 @@ export class Simulation {
       updateAllS2Globes(this.camera, this.sun, this.ambientLight);
       this.nomenclature?.update(this.camera);
       this.earthGeoLayers?.update(this.camera);
-      this.earthInteriorCutaway?.update(this.camera, this.sun, this.config.date);
+      this.planetaryCutaways?.update(this.camera, this.sun, this.config.date);
       this.smallBodies?.update(this.config.date);
       this.earthConstellations?.update(this.config.date);
       this.spacecraftFleets?.update(this.config.date, this.camera);

@@ -79,6 +79,7 @@ export const config: Config = {
   earthAtmosphere: true,
   earthBorders: false,
   earthSubNations: false,
+  earthDistricts: false,
   earthCapitalFlags: false,
   earthCutaway: false,
   eclipseShadowMode: 'realistic' as 'realistic' | 'highlight' | 'off',

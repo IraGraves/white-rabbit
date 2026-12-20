@@ -9,6 +9,7 @@
  */
 import * as THREE from 'three';
 import { config } from '../config';
+import { isCutawayActiveForBody } from './planetaryCutaways';
 import type { OriginAwareControls, PlanetWrapper } from '../types';
 import { cancelFocusAnimation, focusOnObject, getFocusedObject, showFocusNotification } from './focusMode';
 
@@ -260,10 +261,9 @@ export class PlanetaryNomenclatureController {
     for (let i = 0; i < features.length && used < maxVisible; i++) {
       const f = features[i];
 
-      // Skip Earth surface landmarks floating inside the removed 1/8 interior cutaway octant
+      // Skip surface landmarks floating inside the removed 1/8 interior cutaway octant
       if (
-        target.key === 'earth' &&
-        config.earthCutaway &&
+        isCutawayActiveForBody(target.key) &&
         f.localUnit.x > 0 &&
         f.localUnit.y > 0 &&
         f.localUnit.z > 0

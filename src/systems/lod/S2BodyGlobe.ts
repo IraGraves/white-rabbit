@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { config } from '../../config';
+import { isCutawayActiveForBody } from '../../features/planetaryCutaways';
 import { getS2TilesetUrl, type S2PlanetId } from '../../config/tilesetUrls';
 import { S2Tileset } from '../../core/tiles/S2Tileset';
 import { warmupS2Shaders } from '../../materials/S2ShaderCache';
@@ -469,6 +470,13 @@ export class S2BodyGlobe {
     // Update analytical eclipse occluder (Moon -> Earth solar eclipse, Earth -> Moon lunar eclipse)
     this.updateEclipseShadow(ts, sunWorldPos);
 
+    // Sync 1/8 interior cutaway clipping across all cutaway-capable S2 bodies & their atmospheres
+    const cutawayActive = isCutawayActiveForBody(this.planetId);
+    ts.cutawayEnabled = cutawayActive;
+    if (this.atmosphereLayer) {
+      this.atmosphereLayer.cutawayEnabled = cutawayActive;
+    }
+
     // Sync Earth's 12-month NASA seasonal phase & cloud drift directly from simulation calendar date
     let simCloudDriftCycles = 0.0;
     if (this.planetId === 'earth') {
@@ -487,12 +495,10 @@ export class S2BodyGlobe {
       ts.cloudDriftCycles = ((simCloudDriftCycles % 1.0) + 1.0) % 1.0;
       ts.useLiveClouds = config.earthLiveClouds;
       ts.seasonsEnabled = config.earthSeasons;
-      ts.cutawayEnabled = config.earthCutaway;
       ts.nightLightsIntensity = config.earthNightLights ? 1.0 : 0.0;
       if (this.atmosphereLayer) {
         this.atmosphereLayer.cloudsEnabled = config.earthClouds;
         this.atmosphereLayer.atmosphereEnabled = config.earthAtmosphere;
-        this.atmosphereLayer.cutawayEnabled = config.earthCutaway;
       }
       ts.cloudShadowStrength =
         this.atmosphereLayer && config.earthClouds && config.earthCloudShadows

@@ -16,6 +16,12 @@ import { flyToSurfaceLatLon, latLonToPlanetLocalUnit } from './planetaryNomencla
 
 const BORDER_BIN_MAGIC_V1 = 0x57524231; // 'WRB1' (150, 150)
 const BORDER_BIN_MAGIC_V2 = 0x57524232; // 'WRB2' (lat*360 ~308m, lon*180 ~395m in Europe)
+const DISTRICTS_BIN_MAGIC = 0x57524432; // 'WRD2' (lat*360, lon*180)
+
+interface EarthTownsJson {
+  districts: Array<{ n: string; cc: string; lat: number; lon: number }>;
+  towns: Array<{ n: string; cc: string; lat: number; lon: number; pop: number }>;
+}
 
 interface GeoCountry {
   n: string;
@@ -58,7 +64,7 @@ interface EarthGeographyJson {
   flags: FlagAtlasMeta;
 }
 
-type LabelTier = 'capital' | 'country' | 'state' | 'city';
+type LabelTier = 'capital' | 'country' | 'state' | 'city' | 'district' | 'town';
 
 interface PrecomputedGeoItem {
   key: string;
@@ -148,12 +154,16 @@ export class EarthGeoLayersController {
   private landLinesMat: THREE.ShaderMaterial | null = null;
   private coastLinesMat: THREE.ShaderMaterial | null = null;
   private stateLinesMat: THREE.ShaderMaterial | null = null;
+  private districtLinesMat: THREE.ShaderMaterial | null = null;
   private overlay: HTMLDivElement;
   private pool: HTMLDivElement[] = [];
 
   private loaded = false;
   private loading = false;
+  private districtsLoaded = false;
+  private districtsLoading = false;
   private items: PrecomputedGeoItem[] = [];
+  private districtItems: PrecomputedGeoItem[] = [];
   private flagsMeta: FlagAtlasMeta | null = null;
   private readonly flagAtlasUrl: string;
 
@@ -329,6 +339,79 @@ export class EarthGeoLayersController {
     }
   }
 
+  private async ensureDistrictsLoaded(): Promise<void> {
+    if (this.districtsLoaded || this.districtsLoading) return;
+    this.districtsLoading = true;
+    try {
+      const [binRes, townsRes] = await Promise.all([
+        fetch(`${import.meta.env.BASE_URL}assets/data/earth_districts.bin`),
+        fetch(`${import.meta.env.BASE_URL}assets/data/earth_towns.json`),
+      ]);
+
+      if (binRes.ok && this.earthMesh) {
+        const buf = await binRes.arrayBuffer();
+        const header = new Uint32Array(buf, 0, 2);
+        if (header[0] === DISTRICTS_BIN_MAGIC) {
+          const vertCount = header[1];
+          const i16 = new Int16Array(buf, 8);
+          const distGeo = buildLineSegmentsFromInt16(
+            i16,
+            0,
+            vertCount,
+            this.earthRadius * 1.00165,
+            1.0 / 360.0,
+            1.0 / 180.0
+          );
+          // Distinct subtle lavender-violet hue for sub-state districts/Landkreise/counties
+          this.districtLinesMat = createBorderLineMaterial(0xb49cff, 0.0);
+          const distLines = new THREE.LineSegments(distGeo, this.districtLinesMat);
+          distLines.frustumCulled = false;
+          this.bordersGroup.add(distLines);
+        }
+      }
+
+      if (townsRes.ok) {
+        const data = (await townsRes.json()) as EarthTownsJson;
+        const compiled: PrecomputedGeoItem[] = [];
+
+        for (const t of data.towns) {
+          compiled.push({
+            key: `town:${t.cc}:${t.n}`,
+            name: t.n,
+            cc: t.cc,
+            tier: 'town',
+            lat: t.lat,
+            lon: t.lon,
+            priority: 410 + Math.log10(Math.max(t.pop, 1000)) * 16,
+            localUnit: latLonToPlanetLocalUnit(t.lat, t.lon, new THREE.Vector3()),
+          });
+        }
+
+        for (const d of data.districts) {
+          compiled.push({
+            key: `dist:${d.cc}:${d.n}`,
+            name: d.n,
+            cc: d.cc,
+            tier: 'district',
+            lat: d.lat,
+            lon: d.lon,
+            priority: 360,
+            localUnit: latLonToPlanetLocalUnit(d.lat, d.lon, new THREE.Vector3()),
+          });
+        }
+
+        compiled.sort((a, b) => b.priority - a.priority);
+        this.districtItems = compiled;
+      }
+
+      this.districtsLoaded = true;
+    } catch {
+      // Non-fatal
+    } finally {
+      this.districtsLoading = false;
+    }
+  }
+
   private hideLabels(): void {
     for (let i = 0; i < this.pool.length; i++) {
       if (this.pool[i].style.display !== 'none') {
@@ -353,15 +436,24 @@ export class EarthGeoLayersController {
   }
 
   public update(camera: THREE.Camera): void {
-    const enabled = config.earthBorders || config.earthSubNations || config.earthCapitalFlags;
+    const enabled =
+      config.earthBorders ||
+      config.earthSubNations ||
+      config.earthDistricts ||
+      config.earthCapitalFlags;
     if (!enabled || !this.earthMesh || !this.earthMesh.visible) {
       this.bordersGroup.visible = false;
       this.hideLabels();
       return;
     }
 
-    if (!this.loaded) {
+    if ((config.earthBorders || config.earthSubNations || config.earthCapitalFlags) && !this.loaded) {
       void this.ensureLoaded();
+    }
+    if (config.earthDistricts && !this.districtsLoaded) {
+      void this.ensureDistrictsLoaded();
+    }
+    if (!this.loaded && !this.districtsLoaded) {
       return;
     }
 
@@ -374,12 +466,14 @@ export class EarthGeoLayersController {
 
     const cutawayFlag = config.earthCutaway ? 1.0 : 0.0;
 
-    // 1. Update 3D 1:10m HD vector border lines:
-    //    - Nation-level (land borders + coastlines): visible up to 8.5R when config.earthBorders is ON
-    //    - Sub-nation-level (Bundesländer, US States, provinces): subtler warm-amber & ONLY when zoomed < 2.35R!
+    // 1. Update 3D 1:10m HD vector border lines across all 3 progressive hierarchy levels:
+    //    - Level 1 (Nations): cyan land borders & coastlines (< 8.5R)
+    //    - Level 2 (States & Cities): warm-amber Bundesländer/US States (< 2.35R)
+    //    - Level 3 (Districts & Towns): delicate lavender Landkreise/Counties/Départements (< 1.62R)
     const showNationBorders = config.earthBorders && distInRadii < 8.5;
     const showSubBorders = config.earthSubNations && distInRadii < 2.35;
-    this.bordersGroup.visible = showNationBorders || showSubBorders;
+    const showDistBorders = config.earthDistricts && distInRadii < 1.62;
+    this.bordersGroup.visible = showNationBorders || showSubBorders || showDistBorders;
     if (this.bordersGroup.visible) {
       const nationFade = showNationBorders
         ? Math.max(0, Math.min(1, (8.5 - distInRadii) / 2.2))
@@ -399,9 +493,16 @@ export class EarthGeoLayersController {
         this.stateLinesMat.uniforms.uOpacity.value = 0.42 * subFade;
         this.stateLinesMat.uniforms.uCutawayEnabled.value = cutawayFlag;
       }
+      if (this.districtLinesMat) {
+        const distFade = showDistBorders
+          ? Math.max(0, Math.min(1, (1.62 - distInRadii) / 0.32))
+          : 0.0;
+        this.districtLinesMat.uniforms.uOpacity.value = 0.34 * distFade;
+        this.districtLinesMat.uniforms.uCutawayEnabled.value = cutawayFlag;
+      }
     }
 
-    // 2. Project progressive zoom-adaptive labels (Nations/Capitals+Flags vs Sub-Nations/Cities)
+    // 2. Project progressive zoom-adaptive labels
     if (distInRadii > 5.8 || document.body.classList.contains('cinema-mode')) {
       this.hideLabels();
       return;
@@ -414,103 +515,121 @@ export class EarthGeoLayersController {
     const showCountries = config.earthBorders && distInRadii > 1.22;
     const showStates = config.earthSubNations && distInRadii < 2.3;
     const showCities = config.earthSubNations && distInRadii < 2.15;
+    const showTowns = config.earthDistricts && distInRadii < 1.56;
+    const showDistricts = config.earthDistricts && distInRadii < 1.42;
 
     const maxVisible =
       distInRadii > 3.6 ? 14 : distInRadii > 2.3 ? 24 : distInRadii > 1.5 ? 32 : MAX_GEO_LABELS;
-    const minSpacingPx = distInRadii > 2.8 ? 84 : distInRadii > 1.7 ? 68 : 56;
+    const minSpacingPx = distInRadii > 2.8 ? 84 : distInRadii > 1.7 ? 68 : 54;
     const globalAlpha = Math.max(0, Math.min(1, (5.8 - distInRadii) / 1.1));
 
     const placed: Array<{ x: number; y: number }> = [];
     let used = 0;
 
-    for (let i = 0; i < this.items.length && used < maxVisible; i++) {
-      const item = this.items[i];
+    const lists: PrecomputedGeoItem[][] = [this.items];
+    if (showTowns || showDistricts) {
+      lists.push(this.districtItems);
+    }
 
-      if (item.tier === 'capital' && !showCapitals) continue;
-      if (item.tier === 'country' && !showCountries) continue;
-      if (item.tier === 'state' && !showStates) continue;
-      if (item.tier === 'city' && !showCities) continue;
+    for (const list of lists) {
+      for (let i = 0; i < list.length && used < maxVisible; i++) {
+        const item = list[i];
 
-      // Skip labels floating inside the removed 1/8 Earth cutaway octant!
-      if (
-        config.earthCutaway &&
-        item.localUnit.x > 0 &&
-        item.localUnit.y > 0 &&
-        item.localUnit.z > 0
-      ) {
-        continue;
-      }
+        if (item.tier === 'capital' && !showCapitals) continue;
+        if (item.tier === 'country' && !showCountries) continue;
+        if (item.tier === 'state' && !showStates) continue;
+        if (item.tier === 'city' && !showCities) continue;
+        if (item.tier === 'town' && !showTowns) continue;
+        if (item.tier === 'district' && !showDistricts) continue;
 
-      this.tmpWorldNormal.copy(item.localUnit).applyQuaternion(this.tmpQuat).normalize();
-      this.tmpWorldPt
-        .copy(this.tmpEarthPos)
-        .addScaledVector(this.tmpWorldNormal, visualRadius * 1.005);
-
-      // Horizon occlusion
-      this.tmpToCam.subVectors(camera.position, this.tmpWorldPt);
-      const d = this.tmpToCam.length();
-      if (d < 1e-12) continue;
-      const facing = this.tmpWorldNormal.dot(this.tmpToCam) / d;
-      if (facing < 0.18) continue;
-
-      this.tmpProj.copy(this.tmpWorldPt).project(camera);
-      if (this.tmpProj.z < -1 || this.tmpProj.z > 1) continue;
-      const sx = (this.tmpProj.x * 0.5 + 0.5) * w;
-      const sy = (-this.tmpProj.y * 0.5 + 0.5) * h;
-      if (sx < 40 || sx > w - 40 || sy < 44 || sy > h - 74) continue;
-
-      // Anti-overlap decluttering
-      let overlaps = false;
-      for (let j = 0; j < placed.length; j++) {
-        const dx = sx - placed[j].x;
-        const dy = sy - placed[j].y;
-        if (dx * dx + dy * dy < minSpacingPx * minSpacingPx) {
-          overlaps = true;
-          break;
+        // Skip labels floating inside the removed 1/8 Earth cutaway octant!
+        if (
+          config.earthCutaway &&
+          item.localUnit.x > 0 &&
+          item.localUnit.y > 0 &&
+          item.localUnit.z > 0
+        ) {
+          continue;
         }
-      }
-      if (overlaps) continue;
-      placed.push({ x: sx, y: sy });
 
-      const el = this.pool[used];
-      const opacity = globalAlpha * Math.min(1, (facing - 0.18) / 0.25);
-      el.style.display = 'inline-flex';
-      el.style.opacity = opacity.toFixed(2);
-      el.style.transform = `translate3d(${sx.toFixed(1)}px, ${sy.toFixed(1)}px, 0)`;
+        this.tmpWorldNormal.copy(item.localUnit).applyQuaternion(this.tmpQuat).normalize();
+        this.tmpWorldPt
+          .copy(this.tmpEarthPos)
+          .addScaledVector(this.tmpWorldNormal, visualRadius * 1.003);
 
-      const renderKey = `${item.key}|f:${config.earthCapitalFlags ? 1 : 0}`;
-      if (el.dataset.key !== renderKey) {
-        el.dataset.key = renderKey;
-        el.className = `earth-geo-label earth-geo-${item.tier}`;
-        if (item.tier === 'capital') {
-          const flagHtml = this.buildFlagBadgeHtml(item.cc);
-          const dotHtml = flagHtml ? '' : '<span class="earth-geo-cap-dot"></span>';
-          el.innerHTML = `${flagHtml}${dotHtml}<span class="earth-geo-name">${item.name}</span>`;
-        } else if (item.tier === 'country') {
-          el.innerHTML = `<span class="earth-geo-name">${item.name}</span>`;
-        } else if (item.tier === 'state') {
-          el.innerHTML = `<span class="earth-geo-name">${item.name}</span>`;
-        } else {
-          el.innerHTML = `<span class="earth-geo-city-dot"></span><span class="earth-geo-name">${item.name}</span>`;
-        }
-        el.onclick = (ev) => {
-          ev.stopPropagation();
-          if (this.controls && this.earthMesh) {
-            const alt = item.tier === 'country' ? 1.55 : item.tier === 'state' ? 1.32 : 1.2;
-            flyToSurfaceLatLon(
-              this.earthMesh,
-              this.earthRadius,
-              item.lat,
-              item.lon,
-              item.name,
-              camera,
-              this.controls,
-              alt
-            );
+        // Horizon occlusion
+        this.tmpToCam.subVectors(camera.position, this.tmpWorldPt);
+        const d = this.tmpToCam.length();
+        if (d < 1e-12) continue;
+        const facing = this.tmpWorldNormal.dot(this.tmpToCam) / d;
+        if (facing < 0.18) continue;
+
+        this.tmpProj.copy(this.tmpWorldPt).project(camera);
+        if (this.tmpProj.z < -1 || this.tmpProj.z > 1) continue;
+        const sx = (this.tmpProj.x * 0.5 + 0.5) * w;
+        const sy = (-this.tmpProj.y * 0.5 + 0.5) * h;
+        if (sx < 40 || sx > w - 40 || sy < 44 || sy > h - 74) continue;
+
+        // Anti-overlap decluttering
+        let overlaps = false;
+        for (let j = 0; j < placed.length; j++) {
+          const dx = sx - placed[j].x;
+          const dy = sy - placed[j].y;
+          if (dx * dx + dy * dy < minSpacingPx * minSpacingPx) {
+            overlaps = true;
+            break;
           }
-        };
+        }
+        if (overlaps) continue;
+        placed.push({ x: sx, y: sy });
+
+        const el = this.pool[used];
+        const opacity = globalAlpha * Math.min(1, (facing - 0.18) / 0.25);
+        el.style.display = 'inline-flex';
+        el.style.opacity = opacity.toFixed(2);
+        el.style.transform = `translate3d(${sx.toFixed(1)}px, ${sy.toFixed(1)}px, 0)`;
+
+        const renderKey = `${item.key}|f:${config.earthCapitalFlags ? 1 : 0}`;
+        if (el.dataset.key !== renderKey) {
+          el.dataset.key = renderKey;
+          el.className = `earth-geo-label earth-geo-${item.tier}`;
+          if (item.tier === 'capital') {
+            const flagHtml = this.buildFlagBadgeHtml(item.cc);
+            const dotHtml = flagHtml ? '' : '<span class="earth-geo-cap-dot"></span>';
+            el.innerHTML = `${flagHtml}${dotHtml}<span class="earth-geo-name">${item.name}</span>`;
+          } else if (item.tier === 'country' || item.tier === 'state' || item.tier === 'district') {
+            el.innerHTML = `<span class="earth-geo-name">${item.name}</span>`;
+          } else if (item.tier === 'town') {
+            el.innerHTML = `<span class="earth-geo-town-dot"></span><span class="earth-geo-name">${item.name}</span>`;
+          } else {
+            el.innerHTML = `<span class="earth-geo-city-dot"></span><span class="earth-geo-name">${item.name}</span>`;
+          }
+          el.onclick = (ev) => {
+            ev.stopPropagation();
+            if (this.controls && this.earthMesh) {
+              const alt =
+                item.tier === 'country'
+                  ? 1.55
+                  : item.tier === 'state'
+                    ? 1.32
+                    : item.tier === 'district' || item.tier === 'town'
+                      ? 1.12
+                      : 1.2;
+              flyToSurfaceLatLon(
+                this.earthMesh,
+                this.earthRadius,
+                item.lat,
+                item.lon,
+                item.name,
+                camera,
+                this.controls,
+                alt
+              );
+            }
+          };
+        }
+        used++;
       }
-      used++;
     }
 
     for (let i = used; i < this.pool.length; i++) {

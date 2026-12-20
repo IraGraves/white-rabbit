@@ -447,9 +447,7 @@ export class S2HeightmapMaterial extends THREE.ShaderMaterial {
           varying vec3 vViewPosition;
           varying float vLocalDist;
           varying vec3 vLocalSurfacePos;
-          #ifdef USE_EARTH_OCEAN
           varying vec3 vSpherePos;
-          #endif
 
         // Quadratic S2 Warping & analytical derivative d(s2StToUv)/ds
         float s2StToUv(float s) {
@@ -655,9 +653,7 @@ export class S2HeightmapMaterial extends THREE.ShaderMaterial {
           vTangentU = mvRot * ((dsDu * uStep) * rEff);
           vTangentV = mvRot * ((dsDv * uStep) * rEff);
           vRadialDir = mvRot * spherePos;
-          #ifdef USE_EARTH_OCEAN
           vSpherePos = spherePos;
-          #endif
 
           vViewSunDir = (viewMatrix * vec4(uSunDirWorld, 0.0)).xyz;
         }
@@ -707,6 +703,7 @@ export class S2HeightmapMaterial extends THREE.ShaderMaterial {
         uniform vec4 uEclipseOccluder;
         uniform vec3 uEclipseSunDirLocal;
         uniform vec3 uEclipseParams;
+        uniform float uCutawayEnabled;
         #ifdef USE_EARTH_OCEAN
         uniform sampler2D uNightLightsMap;
         uniform bool uHasNightLights;
@@ -721,7 +718,6 @@ export class S2HeightmapMaterial extends THREE.ShaderMaterial {
         uniform sampler2D uSeasonsMap;
         uniform bool uHasSeasonsMap;
         uniform float uSeasonMonth;
-        uniform float uCutawayEnabled;
         #endif
 
         varying vec3 vViewSunDir;
@@ -733,9 +729,7 @@ export class S2HeightmapMaterial extends THREE.ShaderMaterial {
         varying vec3 vViewPosition;
         varying float vLocalDist;
         varying vec3 vLocalSurfacePos;
-        #ifdef USE_EARTH_OCEAN
         varying vec3 vSpherePos;
-        #endif
 
         ${SHARED_UNPACK_AND_PROCEDURAL_GLSL}
 
@@ -835,11 +829,9 @@ export class S2HeightmapMaterial extends THREE.ShaderMaterial {
 
         void main() {
           #include <logdepthbuf_fragment>
-          #ifdef USE_EARTH_OCEAN
           if (uCutawayEnabled > 0.5 && vSpherePos.x > 0.0 && vSpherePos.y > 0.0 && vSpherePos.z > 0.0) {
             discard;
           }
-          #endif
 
           // Map tile-local vUv into real source tile UV space (identity for real tiles)
           vec2 srcUv = uSourceUvRect.xy + vUv * uSourceUvRect.z;

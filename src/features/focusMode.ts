@@ -873,8 +873,11 @@ function enableHighRes(objectWrapper: FocusableObject): void {
   if (!objectWrapper || !objectWrapper.mesh) return;
   // Already upgraded to high-res geometry: avoid allocating & leaking a second SphereGeometry
   if (objectWrapper.originalGeometry) return;
+  const currentGeo = (objectWrapper.mesh as THREE.Mesh).geometry;
+  // Do not overwrite an active 7/8 interior cutaway geometry (already high-res!)
+  if (currentGeo?.userData?.isCutawayGeo) return;
 
-  objectWrapper.originalGeometry = (objectWrapper.mesh as THREE.Mesh).geometry;
+  objectWrapper.originalGeometry = currentGeo;
   const radius = (objectWrapper.data as Partial<CelestialBodyData>).radius || 5;
   const highResGeo = new THREE.SphereGeometry(radius, 128, 128);
   (objectWrapper.mesh as THREE.Mesh).geometry = highResGeo;
@@ -882,7 +885,13 @@ function enableHighRes(objectWrapper: FocusableObject): void {
 
 function disableHighRes(objectWrapper: FocusableObject): void {
   if (!objectWrapper || !objectWrapper.mesh || !objectWrapper.originalGeometry) return;
-  (objectWrapper.mesh as THREE.Mesh).geometry.dispose();
+  const currentGeo = (objectWrapper.mesh as THREE.Mesh).geometry;
+  // Never dispose or replace an active 7/8 cutaway geometry; PlanetaryCutawaysController manages it
+  if (currentGeo?.userData?.isCutawayGeo) {
+    delete objectWrapper.originalGeometry;
+    return;
+  }
+  currentGeo.dispose();
   (objectWrapper.mesh as THREE.Mesh).geometry = objectWrapper.originalGeometry;
   delete objectWrapper.originalGeometry;
 }
