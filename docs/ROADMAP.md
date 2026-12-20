@@ -56,9 +56,11 @@ Alle zugehörigen 3D-Modelle und wissenschaftlichen Kataloge sind bereits herunt
   - **Deep Gaia DR3 Extension (Chunks 5–8, R2 `stars/stars_data_5..8.bin`, `58,3 MB`):** `3.644.721` deduplizierte echte 3D-Gaia-DR3-Sterne (`Mag 11,0 – 12,8`, davon `1,45 Mio.` jenseits von 1.000 pc), on-demand per Slider (`Mag 2,0 – All`) + Presets (`Eye 6`, `Binoc 8`, `AT-HYG 11`, `Gaia Max`) nachladbar.
 - [x] **Kamera- & Navigations-Ausbau (Feinschliff)**
   - [x] **3 Kamera-Modi (Orbit / Free-Fly 6-DOF / Surface-Landemodus)**, dock-togglebares **Flight-HUD**, Tastatur-Flug (`WASD`/`R-F`/`Q-E`), **Horizont-Ausrichtung (`N`)**, **Auto-Orbit (`O`)**, **Geostationary Lock (`G`)**, **Cinema Mode (`H`)**, **Shortcut-Hilfe (`?`)** & einheitliche Dock-Active-States.
-  - [x] **Kamera-Bookmarks & Shareable Camera Links (`B` / `🔗`):** Aktuelle Perspektive, Fokus-Ziel, Kamera-Modus & Simulationszeitpunkt als URL-Hash (`#view=...`) teilbar & automatisch beim Laden wiederherstellbar.
-  - [x] **Nord-fixierter Orbit-Modus (Turntable, `U` / `⊥`):** Ruhige Orbit-Variante mit sanfter Roll-Stabilisierung am Nordpol.
-  - [x] **Sonnen- / Terminator-Lock (`T` / `☀`):** Kamera bleibt relativ zur Linie Planet–Sonne fixiert.
+  - [x] **Kurz-Share-Links (`#s=<id>` über Cloudflare Worker + R2):** Vollständige 1:1-Wiederherstellung von Kamera, Fokus, Zeit, Skalierung, allen Layern/Cutaways & UI-Fenstern.
+  - [x] **Nord-fixierter Orbit-Modus (Turntable, `U` / `⊥`)** & **Sonnen-/Terminator-Lock (`T` / `☀`)**.
+  - [x] **Smartphone- & Touch-Modus:** Höhenabhängiger 2-Finger-Pinch-Zoom, bodengesteuerte 1-Finger-Geschwindigkeit, harter Bodenstopp, kompaktes 5-Tab-Bottom-Sheet-Menü (Hoch- & Querformat) & DPR-2×-Cap.
+  - [x] **10-Sprachen-i18n** (`en`, `de`, `nl`, `fr`, `es`, `pt`, `ru`, `ar` inkl. RTL, `zh`, `ja`), GeoIP-Spracherkennung, 17-Welten-Cutaways, 3-stufige Erdgrenzen (78 Länder), Glass-Settings-Popover & skalierbares Mini-Orrery.
+  - [ ] **Globales `mars_z7` (~81 m/px Tianwen-1 + 200 m DEM):** Pipeline läuft aktuell (`scripts/texture-pipeline/tools/build_mars_z7.py`), Virtual-Tile-Übergang (L8–L12) bereits vorbereitet.
   - [ ] **Mausrad-Zoom Richtung Cursor (optional später):** Zoomen gezielt auf Cursor-Position statt Bildmitte.
 
 ---
@@ -73,15 +75,19 @@ Erweiterung der bereits vorhandenen 3D-Milchstraße (`src/core/milkyWay3D.ts`) a
 
 ---
 
-## 4. Planetariums-Touren (Skript-Engine + MCP-Regie + Stories)
+## 4. Planetariums-Touren (Skript-Engine + MCP-Regie + Online-KI-Guide)
 
 Einheitliches deklaratives Tour-Format (`.tour.json`), das sowohl eigenständig im Browser (inkl. VR) als auch live per KI-Agent über MCP gesteuert wird.
 
 - [x] **Deklarative `TourEngine` im Browser (`src/features/tourEngine.ts` + `🎬 Tours`-Tab im Explorer)**
-  - Kamera-Choreografie (`targetBody`, `surfaceLatLon`, `extragalacticId`, `exoplanetHost`), `jumpToDate`, Zeitraffer, Koordinatensystem-Wechsel, Kino-Untertitel-Player (Pause/Weiter/Kapitel/Vorlesen).
-- [x] **Alle 7 Pilot-Planetariums-Stories spielbar**
+  - Kamera-Choreografie (`targetBody`, `surfaceLatLon`, `extragalacticId`, `exoplanetHost`), `jumpToDate`, Zeitraffer, Koordinatensystem-Wechsel, Kino-Untertitel-Player (Pause/Weiter/Kapitel/Vorlesen in allen 10 Sprachen, automatisches Ausblenden des Mobile-GUIs).
+- [x] **Alle 7 Pilot-Planetariums-Stories vollständig in 10 Sprachen spielbar**
   - *Powers of Ten*, *Pale Blue Dot (1990)*, *The Voyager Grand Tour*, *Weltbilder im Wandel*, *Back to the Moon – Apollo to Artemis*, *Century Eclipses 2026 & 2027*, *Ocean Worlds & Alien Suns*.
-- [ ] **Optional später:** Live-MCP-Regie-Tools (`sim_tour_load` etc.) & WorldWide-Telescope-`.wtt`-Import.
+- [x] **Lokale MCP-Regie- & Diagnose-Tools (`scripts/mcp-server/index.mjs`)**
+  - `sim_tour_control` (list/start/step/pause/stop + `customTour`), `sim_fly_latlon`, `sim_s2_stats`, erweitertes `sim_set_state` sowie `wr_ui_inspect` & `wr_ui_action`.
+- [ ] **Teilbare eigene Touren (`#tour=<id>` über Cloudflare Worker + R2):** Eigene oder KI-erstellte Touren als Kurz-Link speichern & per Klick direkt abspielen (inkl. kleinem Tour-Builder/Export).
+- [ ] **Online-KI-Planetariums-Guide (serverlos im Cloudflare Worker):** Besucher tippen ein Thema/Wunschziel ein (z. B. *„Zeig mir die Vulkane auf Io, dann Olympus Mons auf dem Mars und die Finsternis 2027“*) → Worker generiert ein validiertes `TourDefinition`-JSON in der aktiven Sprache → `TourEngine` fliegt die individuelle Live-Tour sofort ab (inkl. Sprachausgabe & Share-Link!).
+- [ ] **Optional später:** WorldWide-Telescope-`.wtt`-Import.
 
 ---
 
@@ -98,8 +104,6 @@ Einheitliches deklaratives Tour-Format (`.tour.json`), das sowohl eigenständig 
 ## 6. Wartung, Git & Speicherplatz-Aufräumen
 
 - [x] **Git Commit & Push (`dev` / `main`) & Live-Deployment (`whiterabbit.vision`)**
-  - S2-Pipeline, Erde (8K-Wolken, Jahreszeiten, Live-Wetter, Cron-Worker), Navigation & UI sauber committet, gepusht und live ausgerollt.
-- [ ] **Aktiven Workspace in der IDE umstellen**
-  - Auf `E:\WhiteRabbit\repo` wechseln; anschließend kann die alte Backup-Kopie `C:\Users\Bernhard\.gemini\antigravity\scratch\white-rabbit` (~5,9 GB) gelöscht werden.
-- [ ] **Prüfen: `E:\Mars_Tianwen` (~81 GB)**
-  - Älterer Rohdaten-Ordner von vor `Mars_Tianwen_clean` auf `E:\` — entscheiden, ob löschen oder nach `E:\WhiteRabbit\data\raw\` verschieben.
+  - S2-Pipeline, Erde (8K-Wolken, Jahreszeiten, Live-Wetter, Cron-Worker), Navigation, Mobile-UX & i18n sauber committet, gepusht und live ausgerollt.
+- [x] **Alte Backup-Kopien auf `C:` und `E:` aufgeräumt**
+  - `C:\Users\Bernhard\.gemini\antigravity\scratch\white-rabbit` (`10,7 GB`), `scratch\Justinian` (`7,1 GB`) und defektes `E:\Mars_Tianwen` (`81 GB`) gelöscht.
