@@ -1249,11 +1249,22 @@ export function setupFindControlsCustom(
         {
           id: 'earth-borders',
           icon: '🗺️',
-          label: 'Borders & Cities',
-          title: 'Toggle 3D country & state borders (Bundesländer, US States) + Country, Capital & City labels',
+          label: 'Nations',
+          title: 'Toggle 1:10m 3D country borders, coastlines, country names & national capitals',
           isActive: () => config.earthBorders,
           toggle: () => {
             config.earthBorders = !config.earthBorders;
+            emitDisplaySyncEvent();
+          },
+        },
+        {
+          id: 'earth-subnations',
+          icon: '🏛️',
+          label: 'States & Cities',
+          title: 'Toggle subtle 1:10m state/province borders (Bundesländer, US States) & major cities when zoomed closer',
+          isActive: () => config.earthSubNations,
+          toggle: () => {
+            config.earthSubNations = !config.earthSubNations;
             emitDisplaySyncEvent();
           },
         },

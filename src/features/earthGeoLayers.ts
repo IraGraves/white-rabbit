@@ -14,10 +14,8 @@ import { config } from '../config';
 import type { OriginAwareControls, PlanetWrapper } from '../types';
 import { flyToSurfaceLatLon, latLonToPlanetLocalUnit } from './planetaryNomenclature';
 
-interface EarthBordersJson {
-  countries: number[][];
-  states: number[][];
-}
+const BORDER_BIN_MAGIC = 0x57524231; // 'WRB1'
+const BORDER_DEG_INV_SCALE = 1.0 / 150.0;
 
 interface GeoCountry {
   n: string;
@@ -115,40 +113,28 @@ function createBorderLineMaterial(colorHex: number, opacity: number): THREE.Shad
   });
 }
 
-function buildLineSegmentsGeometry(polylines: number[][], radius: number): THREE.BufferGeometry {
-  let segCount = 0;
-  for (const line of polylines) {
-    if (line.length >= 4) segCount += line.length / 2 - 1;
-  }
-  const positions = new Float32Array(segCount * 2 * 3);
-  const v0 = new THREE.Vector3();
-  const v1 = new THREE.Vector3();
+function buildLineSegmentsFromInt16(
+  i16: Int16Array,
+  vertOffset: number,
+  vertCount: number,
+  radius: number
+): THREE.BufferGeometry {
+  const positions = new Float32Array(vertCount * 3);
+  const v = new THREE.Vector3();
+  const base = vertOffset * 2;
   let ptr = 0;
 
-  for (const line of polylines) {
-    const pts = line.length / 2;
-    for (let i = 0; i < pts - 1; i++) {
-      const lat0 = line[i * 2];
-      const lon0 = line[i * 2 + 1];
-      const lat1 = line[(i + 1) * 2];
-      const lon1 = line[(i + 1) * 2 + 1];
-      // Skip antimeridian wrap artifacts (> 160° longitude jump)
-      if (Math.abs(lon1 - lon0) > 160) continue;
-
-      latLonToPlanetLocalUnit(lat0, lon0, v0).multiplyScalar(radius);
-      latLonToPlanetLocalUnit(lat1, lon1, v1).multiplyScalar(radius);
-
-      positions[ptr++] = v0.x;
-      positions[ptr++] = v0.y;
-      positions[ptr++] = v0.z;
-      positions[ptr++] = v1.x;
-      positions[ptr++] = v1.y;
-      positions[ptr++] = v1.z;
-    }
+  for (let i = 0; i < vertCount; i++) {
+    const lat = i16[base + i * 2] * BORDER_DEG_INV_SCALE;
+    const lon = i16[base + i * 2 + 1] * BORDER_DEG_INV_SCALE;
+    latLonToPlanetLocalUnit(lat, lon, v).multiplyScalar(radius);
+    positions[ptr++] = v.x;
+    positions[ptr++] = v.y;
+    positions[ptr++] = v.z;
   }
 
   const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.BufferAttribute(positions.subarray(0, ptr), 3));
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
   return geo;
 }
 
@@ -157,7 +143,8 @@ export class EarthGeoLayersController {
   private readonly earthRadius: number;
   private readonly controls: OriginAwareControls | null;
   private readonly bordersGroup: THREE.Group;
-  private countryLinesMat: THREE.ShaderMaterial | null = null;
+  private landLinesMat: THREE.ShaderMaterial | null = null;
+  private coastLinesMat: THREE.ShaderMaterial | null = null;
   private stateLinesMat: THREE.ShaderMaterial | null = null;
   private overlay: HTMLDivElement;
   private pool: HTMLDivElement[] = [];
@@ -208,24 +195,54 @@ export class EarthGeoLayersController {
     this.loading = true;
     try {
       const [bordersRes, geoRes] = await Promise.all([
-        fetch(`${import.meta.env.BASE_URL}assets/data/earth_borders.json`),
+        fetch(`${import.meta.env.BASE_URL}assets/data/earth_borders.bin`),
         fetch(`${import.meta.env.BASE_URL}assets/data/earth_geography.json`),
       ]);
 
       if (bordersRes.ok && this.earthMesh) {
-        const borders = (await bordersRes.json()) as EarthBordersJson;
-        // Sit slightly above S2 terrain (1.0042 R) so borders hug continents crisply without Z-fighting
-        const countryGeo = buildLineSegmentsGeometry(borders.countries, this.earthRadius * 1.0044);
-        this.countryLinesMat = createBorderLineMaterial(0x7beeff, 0.68);
-        const countryLines = new THREE.LineSegments(countryGeo, this.countryLinesMat);
-        countryLines.frustumCulled = false;
-        this.bordersGroup.add(countryLines);
+        const buf = await bordersRes.arrayBuffer();
+        const header = new Uint32Array(buf, 0, 4);
+        if (header[0] === BORDER_BIN_MAGIC) {
+          const landVerts = header[1];
+          const coastVerts = header[2];
+          const stateVerts = header[3];
+          const i16 = new Int16Array(buf, 16);
 
-        const stateGeo = buildLineSegmentsGeometry(borders.states, this.earthRadius * 1.0041);
-        this.stateLinesMat = createBorderLineMaterial(0x70c6db, 0.0);
-        const stateLines = new THREE.LineSegments(stateGeo, this.stateLinesMat);
-        stateLines.frustumCulled = false;
-        this.bordersGroup.add(stateLines);
+          // Hug Earth closely (1.0017R ~10.8 km, above Mt. Everest 8.85 km) for minimal oblique parallax!
+          const landGeo = buildLineSegmentsFromInt16(
+            i16,
+            0,
+            landVerts,
+            this.earthRadius * 1.0018
+          );
+          this.landLinesMat = createBorderLineMaterial(0x88f4ff, 0.78);
+          const landLines = new THREE.LineSegments(landGeo, this.landLinesMat);
+          landLines.frustumCulled = false;
+          this.bordersGroup.add(landLines);
+
+          const coastGeo = buildLineSegmentsFromInt16(
+            i16,
+            landVerts,
+            coastVerts,
+            this.earthRadius * 1.0016
+          );
+          this.coastLinesMat = createBorderLineMaterial(0x4cc8e6, 0.36);
+          const coastLines = new THREE.LineSegments(coastGeo, this.coastLinesMat);
+          coastLines.frustumCulled = false;
+          this.bordersGroup.add(coastLines);
+
+          const stateGeo = buildLineSegmentsFromInt16(
+            i16,
+            landVerts + coastVerts,
+            stateVerts,
+            this.earthRadius * 1.0017
+          );
+          // Distinct softer warm-amber hue for sub-national borders (Bundesländer, US States, Cantons...)
+          this.stateLinesMat = createBorderLineMaterial(0xe6b97a, 0.0);
+          const stateLines = new THREE.LineSegments(stateGeo, this.stateLinesMat);
+          stateLines.frustumCulled = false;
+          this.bordersGroup.add(stateLines);
+        }
       }
 
       if (geoRes.ok) {
@@ -325,7 +342,7 @@ export class EarthGeoLayersController {
   }
 
   public update(camera: THREE.Camera): void {
-    const enabled = config.earthBorders || config.earthCapitalFlags;
+    const enabled = config.earthBorders || config.earthSubNations || config.earthCapitalFlags;
     if (!enabled || !this.earthMesh || !this.earthMesh.visible) {
       this.bordersGroup.visible = false;
       this.hideLabels();
@@ -346,24 +363,34 @@ export class EarthGeoLayersController {
 
     const cutawayFlag = config.earthCutaway ? 1.0 : 0.0;
 
-    // 1. Update 3D vector border lines visibility & zoom-adaptive state-border fade
-    const showBorders = config.earthBorders && distInRadii < 8.5;
-    this.bordersGroup.visible = showBorders;
-    if (showBorders) {
-      if (this.countryLinesMat) {
-        const countryFade = Math.max(0, Math.min(1, (8.5 - distInRadii) / 2.2));
-        this.countryLinesMat.uniforms.uOpacity.value = 0.65 * countryFade;
-        this.countryLinesMat.uniforms.uCutawayEnabled.value = cutawayFlag;
+    // 1. Update 3D 1:10m HD vector border lines:
+    //    - Nation-level (land borders + coastlines): visible up to 8.5R when config.earthBorders is ON
+    //    - Sub-nation-level (Bundesländer, US States, provinces): subtler warm-amber & ONLY when zoomed < 2.35R!
+    const showNationBorders = config.earthBorders && distInRadii < 8.5;
+    const showSubBorders = config.earthSubNations && distInRadii < 2.35;
+    this.bordersGroup.visible = showNationBorders || showSubBorders;
+    if (this.bordersGroup.visible) {
+      const nationFade = showNationBorders
+        ? Math.max(0, Math.min(1, (8.5 - distInRadii) / 2.2))
+        : 0.0;
+      if (this.landLinesMat) {
+        this.landLinesMat.uniforms.uOpacity.value = 0.78 * nationFade;
+        this.landLinesMat.uniforms.uCutawayEnabled.value = cutawayFlag;
+      }
+      if (this.coastLinesMat) {
+        this.coastLinesMat.uniforms.uOpacity.value = 0.34 * nationFade;
+        this.coastLinesMat.uniforms.uCutawayEnabled.value = cutawayFlag;
       }
       if (this.stateLinesMat) {
-        // Reveal Bundesländer / US State border lines smoothly below 2.7R!
-        const stateFade = Math.max(0, Math.min(1, (2.7 - distInRadii) / 0.95));
-        this.stateLinesMat.uniforms.uOpacity.value = 0.42 * stateFade;
+        const subFade = showSubBorders
+          ? Math.max(0, Math.min(1, (2.35 - distInRadii) / 0.65))
+          : 0.0;
+        this.stateLinesMat.uniforms.uOpacity.value = 0.42 * subFade;
         this.stateLinesMat.uniforms.uCutawayEnabled.value = cutawayFlag;
       }
     }
 
-    // 2. Project progressive zoom-adaptive labels (Countries -> Capitals+Flags -> States -> Cities)
+    // 2. Project progressive zoom-adaptive labels (Nations/Capitals+Flags vs Sub-Nations/Cities)
     if (distInRadii > 5.8 || document.body.classList.contains('cinema-mode')) {
       this.hideLabels();
       return;
@@ -372,10 +399,10 @@ export class EarthGeoLayersController {
     this.earthMesh.getWorldQuaternion(this.tmpQuat);
     const w = window.innerWidth;
     const h = window.innerHeight;
-    const flagsOnly = !config.earthBorders && config.earthCapitalFlags;
-    const showStates = config.earthBorders && distInRadii < 2.5;
-    const showCities = config.earthBorders && distInRadii < 2.25;
-    const showCountries = config.earthBorders && distInRadii > 1.25;
+    const showCapitals = config.earthBorders || config.earthCapitalFlags;
+    const showCountries = config.earthBorders && distInRadii > 1.22;
+    const showStates = config.earthSubNations && distInRadii < 2.3;
+    const showCities = config.earthSubNations && distInRadii < 2.15;
 
     const maxVisible =
       distInRadii > 3.6 ? 14 : distInRadii > 2.3 ? 24 : distInRadii > 1.5 ? 32 : MAX_GEO_LABELS;
@@ -388,7 +415,7 @@ export class EarthGeoLayersController {
     for (let i = 0; i < this.items.length && used < maxVisible; i++) {
       const item = this.items[i];
 
-      if (flagsOnly && item.tier !== 'capital') continue;
+      if (item.tier === 'capital' && !showCapitals) continue;
       if (item.tier === 'country' && !showCountries) continue;
       if (item.tier === 'state' && !showStates) continue;
       if (item.tier === 'city' && !showCities) continue;

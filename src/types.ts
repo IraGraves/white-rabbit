@@ -334,6 +334,7 @@ export interface Config {
   earthNightLights: boolean;
   earthAtmosphere: boolean;
   earthBorders: boolean;
+  earthSubNations: boolean;
   earthCapitalFlags: boolean;
   earthCutaway: boolean;
   eclipseShadowMode: 'realistic' | 'highlight' | 'off';

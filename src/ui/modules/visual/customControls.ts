@@ -649,8 +649,14 @@ export function setupEarthControlsCustom(container: HTMLElement, planets: Planet
     },
     {
       configKey: 'earthBorders',
-      label: 'Borders & Cities',
+      label: 'Nations & Borders',
       icon: '🗺️',
+      updateFn: () => {},
+    },
+    {
+      configKey: 'earthSubNations',
+      label: 'States & Cities',
+      icon: '🏛️',
       updateFn: () => {},
     },
     {
