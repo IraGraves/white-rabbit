@@ -190,6 +190,25 @@ export function enterSurfaceModeForObject(target: FocusableObject): void {
   activeController?.landOnObject(target);
 }
 
+export function landOnBodyLatLon(
+  bodyName: string,
+  latDeg: number,
+  lonDeg: number,
+  options?: {
+    azimuthDeg?: number;
+    pitchDeg?: number;
+    altMeters?: number;
+    label?: string;
+    skyView?: boolean;
+  }
+): boolean {
+  return activeController?.landOnLatLon(bodyName, latDeg, lonDeg, options) ?? false;
+}
+
+export function pointSurfaceCameraToward(worldDir: THREE.Vector3): void {
+  activeController?.pointSurfaceCameraToward(worldDir);
+}
+
 export function isSurfaceModeActiveForMesh(mesh?: THREE.Object3D): boolean {
   if (!activeController || activeController.getMode() !== 'surface') return false;
   const focused = getFocusedObject();
@@ -487,6 +506,138 @@ export class CameraNavigationController {
     }
 
     this.emitModeChange();
+  }
+
+  /**
+   * Immediately teleports the observer onto exact planetographic coordinates (latDeg, lonDeg)
+   * in Surface / Stellarium Sky View mode, aligned to local North with specified compass azimuth & sky pitch.
+   */
+  landOnLatLon(
+    bodyName: string,
+    latDeg: number,
+    lonDeg: number,
+    options: {
+      azimuthDeg?: number;
+      pitchDeg?: number;
+      altMeters?: number;
+      label?: string;
+      skyView?: boolean;
+    } = {}
+  ): boolean {
+    const target = this.findBodyByName(bodyName);
+    if (!target || (target.type !== 'planet' && target.type !== 'moon')) return false;
+
+    const { camera, controls } = this.deps;
+    this.autoOrbit = false;
+    this.alignAnim = null;
+    this.landingAnim = null;
+    this.isPointerDragging = false;
+    this.surfaceYawVel = 0;
+    this.surfacePitchVel = 0;
+    this.surfaceGlideVel.set(0, 0);
+    this.isEnteringSurface = true;
+    this.surfaceTargetMesh = target.mesh;
+
+    try {
+      const prevFocused = getFocusedObject();
+      if (!prevFocused || prevFocused.mesh !== target.mesh) {
+        this.surfaceHadStationaryBefore = false;
+        focusOnObject(target, camera, controls);
+      } else if (this.mode !== 'surface') {
+        this.surfaceHadStationaryBefore = isStationaryFocusActive(target.mesh);
+      }
+      cancelFocusAnimation(controls);
+      setStationaryFocus(true, true);
+    } finally {
+      this.isEnteringSurface = false;
+    }
+
+    setExternalControlsOverride(true);
+    controls.resetMomentum?.();
+    controls.enabled = false;
+    this.mode = 'surface';
+
+    const metrics = getFocusedSurfaceMetrics(camera, controls);
+    if (!metrics) return false;
+
+    const latRad = THREE.MathUtils.degToRad(latDeg);
+    const lonRad = THREE.MathUtils.degToRad(lonDeg);
+    const localNormal = new THREE.Vector3(
+      Math.cos(latRad) * Math.cos(lonRad),
+      Math.sin(latRad),
+      -Math.cos(latRad) * Math.sin(lonRad)
+    ).normalize();
+
+    target.mesh.updateWorldMatrix(true, false);
+    const bodyQuat = new THREE.Quaternion();
+    target.mesh.getWorldQuaternion(bodyQuat);
+    const normalWorld = localNormal.clone().applyQuaternion(bodyQuat).normalize();
+    const northAxis = new THREE.Vector3(0, 1, 0).applyQuaternion(bodyQuat).normalize();
+
+    let localNorth = northAxis.clone().addScaledVector(normalWorld, -northAxis.dot(normalWorld));
+    if (localNorth.lengthSq() < 1e-6) {
+      localNorth = new THREE.Vector3(1, 0, 0).applyQuaternion(bodyQuat);
+      localNorth.addScaledVector(normalWorld, -localNorth.dot(normalWorld));
+    }
+    localNorth.normalize();
+    const localEast = new THREE.Vector3().crossVectors(localNorth, normalWorld).normalize();
+
+    const azRad = THREE.MathUtils.degToRad(options.azimuthDeg ?? 180);
+    const pitchRad = THREE.MathUtils.degToRad(options.pitchDeg ?? (options.skyView ? 24 : 8));
+    this.surfacePitch = Math.max(-1.36, Math.min(1.55, pitchRad));
+
+    const horizFwd = localNorth
+      .clone()
+      .multiplyScalar(Math.cos(azRad))
+      .addScaledVector(localEast, Math.sin(azRad))
+      .normalize();
+
+    const altMeters = options.altMeters ?? (options.skyView ? 120 : 1200);
+    this.surfaceAltScene = Math.max(
+      (25 / Math.max(metrics.meanRadiusMeters, 1)) * metrics.visualRadius,
+      (altMeters / Math.max(metrics.meanRadiusMeters, 1)) * metrics.visualRadius
+    );
+
+    const pos = metrics.bodyCenter
+      .clone()
+      .addScaledVector(normalWorld, metrics.visualRadius + this.surfaceAltScene);
+    const lookDir = horizFwd
+      .clone()
+      .multiplyScalar(Math.cos(this.surfacePitch))
+      .addScaledVector(normalWorld, Math.sin(this.surfacePitch))
+      .normalize();
+    const quat = buildQuaternionFromForwardUp(lookDir, normalWorld, this.tmpQuatB);
+    const lookTarget = pos.clone().addScaledVector(lookDir, Math.max(metrics.visualRadius * 0.2, 1e-4));
+    controls.setVirtualPose?.(pos, quat, lookTarget, normalWorld);
+
+    this.syncHudState();
+    this.emitModeChange();
+    if (options.label) {
+      showFocusNotification(`🔭 ${options.label}`);
+    }
+    return true;
+  }
+
+  /** Smoothly points the Surface camera toward an arbitrary world-space direction (e.g. clicking a planet in the sky). */
+  pointSurfaceCameraToward(worldDir: THREE.Vector3): void {
+    if (this.mode !== 'surface') return;
+    const metrics = getFocusedSurfaceMetrics(this.deps.camera, this.deps.controls);
+    if (!metrics) return;
+    const dir = worldDir.clone().normalize();
+    const normal = metrics.surfaceNormal.clone().normalize();
+    const sinAlt = Math.max(-0.96, Math.min(0.995, dir.dot(normal)));
+    this.surfacePitch = Math.max(-1.36, Math.min(1.55, Math.asin(sinAlt)));
+    const horiz = dir.clone().addScaledVector(normal, -sinAlt);
+    if (horiz.lengthSq() < 1e-8) return;
+    horiz.normalize();
+    const camPos = this.getCamPos();
+    const lookDir = horiz
+      .multiplyScalar(Math.cos(this.surfacePitch))
+      .addScaledVector(normal, Math.sin(this.surfacePitch))
+      .normalize();
+    const quat = buildQuaternionFromForwardUp(lookDir, normal, this.tmpQuatB);
+    const lookTarget = camPos.clone().addScaledVector(lookDir, Math.max(metrics.visualRadius * 0.2, 1e-4));
+    this.deps.controls.setVirtualPose?.(camPos, quat, lookTarget, normal);
   }
 
   /**
@@ -1713,7 +1864,7 @@ export class CameraNavigationController {
     if (Math.abs(this.surfacePitchVel) > 1e-6) {
       this.surfacePitch = Math.max(
         -1.36, // -78° down into craters
-        Math.min(1.48, this.surfacePitch + this.surfacePitchVel * dt) // +85° up at rings/sky
+        Math.min(1.55, this.surfacePitch + this.surfacePitchVel * dt) // +88.8° up to zenith
       );
     }
 

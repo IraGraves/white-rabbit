@@ -2824,6 +2824,174 @@ body.tour-hide-hud .flight-hud {
   background: linear-gradient(90deg, #ff8f3f, #ffd86b);
 }
 
+/* ==================== STELLARIUM GROUND-OBSERVER SKY VIEW ==================== */
+.stellarium-overlay-layer {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 920;
+  overflow: hidden;
+}
+
+.stellarium-cardinal {
+  position: fixed;
+  top: 0;
+  left: 0;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: rgba(255, 138, 108, 0.85);
+  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.92), 0 0 10px rgba(255, 92, 62, 0.4);
+  pointer-events: none;
+  user-select: none;
+  display: none;
+}
+
+.stellarium-cardinal.major {
+  font-size: 15px;
+  color: #ff6b57;
+  text-shadow: 0 1px 8px rgba(0, 0, 0, 0.96), 0 0 12px rgba(255, 86, 60, 0.65);
+}
+
+.stellarium-sky-label {
+  position: fixed;
+  top: 0;
+  left: 0;
+  appearance: none;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(6, 15, 32, 0.74);
+  border: 1px solid rgba(110, 210, 255, 0.4);
+  color: #e4f4ff;
+  font-size: 10.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  pointer-events: auto;
+  backdrop-filter: blur(6px);
+  transition: background 0.14s ease, border-color 0.14s ease;
+}
+
+.stellarium-sky-label:hover {
+  background: rgba(0, 200, 255, 0.28);
+  border-color: rgba(0, 232, 255, 0.85);
+  color: #ffffff;
+}
+
+.stellarium-bar {
+  position: fixed;
+  left: 50%;
+  bottom: 76px;
+  transform: translate(-50%, 16px);
+  z-index: 1080;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 12px;
+  border-radius: 13px;
+  background: rgba(7, 16, 34, 0.86);
+  border: 1px solid rgba(110, 205, 255, 0.32);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.55);
+  backdrop-filter: blur(12px);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.22s ease, transform 0.22s ease;
+  max-width: calc(100vw - 24px);
+}
+
+.stellarium-bar.visible {
+  opacity: 1;
+  pointer-events: auto;
+  transform: translate(-50%, 0);
+}
+
+body.cinema-mode .stellarium-bar.visible {
+  bottom: 18px;
+}
+
+body.is-mobile .stellarium-bar.visible {
+  bottom: calc(max(8px, env(safe-area-inset-bottom)) + 64px);
+  padding: 6px 8px;
+}
+
+.st-bar-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.st-telemetry {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: #d8f0ff;
+  font-variant-numeric: tabular-nums;
+}
+
+.st-select {
+  border-radius: 7px;
+  background: rgba(12, 26, 52, 0.9);
+  border: 1px solid rgba(120, 205, 255, 0.34);
+  color: #eef7ff;
+  font-size: 11px;
+  padding: 3px 7px;
+  outline: none;
+  cursor: pointer;
+}
+
+.st-bar-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.st-pill {
+  appearance: none;
+  border: 1px solid rgba(130, 195, 255, 0.22);
+  background: rgba(18, 34, 62, 0.7);
+  color: #d4ebff;
+  border-radius: 999px;
+  padding: 3px 9px;
+  font-size: 10.5px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.14s ease, border-color 0.14s ease;
+}
+
+.st-pill:hover {
+  background: rgba(0, 210, 255, 0.18);
+  color: #ffffff;
+}
+
+.st-pill.active {
+  background: rgba(0, 210, 255, 0.26);
+  border-color: rgba(0, 230, 255, 0.7);
+  color: #ffffff;
+}
+
+.st-pill-exit {
+  border-color: rgba(255, 145, 110, 0.4);
+  background: rgba(255, 105, 70, 0.16);
+  color: #ffdcd2;
+}
+
+.st-pill-exit:hover {
+  background: rgba(255, 105, 70, 0.3);
+  color: #ffffff;
+}
+
+.st-sep {
+  width: 1px;
+  height: 16px;
+  background: rgba(130, 195, 255, 0.22);
+  margin: 0 2px;
+}
+
 .tour-player-top {
   display: flex;
   align-items: center;

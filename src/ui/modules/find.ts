@@ -18,6 +18,7 @@ import {
   getActiveEarthAtlasLayerCount,
 } from '../../features/earthAtlasState';
 import { openEarthAtlasWindow } from './earthAtlasWindow';
+import { enterSkyViewOnBody } from '../../features/stellariumSky';
 import {
   CAMERA_MODE_CHANGE_EVENT,
   enterSurfaceModeForObject,
@@ -1588,6 +1589,9 @@ export function setupFindControlsCustom(
     const surfaceBtnHtml = supportsSurface
       ? `<button type="button" id="btn-surface" class="finder-btn finder-btn-surface" title="${escapeHtml(surfaceTitle)}">${surfaceLabel}</button>`
       : '';
+    const skyViewBtnHtml = supportsSurface
+      ? `<button type="button" id="btn-sky-view" class="finder-btn" title="Stellarium Sky View: stand on ${escapeHtml(entry.name)} and look up at the real starry sky, horizon compass & eclipses">🔭 Sky View</button>`
+      : '';
 
     detailEl.innerHTML = `
       <div class="finder-detail-topbar">
@@ -1608,6 +1612,7 @@ export function setupFindControlsCustom(
             <button type="button" id="btn-go-to" class="finder-btn finder-btn-primary">🚀 Go To</button>
             ${stationaryBtnHtml}
             ${surfaceBtnHtml}
+            ${skyViewBtnHtml}
           </div>
         </div>
       </div>
@@ -1649,6 +1654,14 @@ export function setupFindControlsCustom(
         syncSurfaceBtn();
       };
       syncSurfaceBtn();
+    }
+
+    const skyViewBtn = detailEl.querySelector('#btn-sky-view') as HTMLButtonElement | null;
+    if (skyViewBtn) {
+      skyViewBtn.onclick = () => {
+        ensureEntryVisible(entry);
+        enterSkyViewOnBody(entry.name);
+      };
     }
 
     const togglesRow = detailEl.querySelector('.finder-toggles-row') as HTMLDivElement | null;
