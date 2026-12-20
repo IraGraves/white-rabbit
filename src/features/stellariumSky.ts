@@ -26,11 +26,15 @@ import { applyScalePreset } from './autoScale';
 import {
   CAMERA_MODE_CHANGE_EVENT,
   getCameraMode,
+  getSurfaceFovDeg,
   landOnBodyLatLon,
   pointSurfaceCameraToward,
+  resetSurfaceFov,
   setCameraMode,
+  setSurfaceFovDeg,
 } from './cameraNavigation';
 import { getFocusedObject, getFocusedSurfaceMetrics, showFocusNotification } from './focusMode';
+import { AU_TO_SCENE } from '../config';
 
 interface SkyPreset {
   id: string;
@@ -152,12 +156,12 @@ export const STELLARIUM_PRESETS: readonly SkyPreset[] = [
     id: 'mars_jezero',
     label: '🔴 Mars · Jezero Crater (Blue Sunset)',
     body: 'Mars',
-    lat: 18.38,
-    lon: 77.58,
-    azDeg: 270,
+    lat: 19.1,
+    lon: 76.2,
+    azDeg: 272,
     pitchDeg: 14,
     altMeters: 120,
-    localSolarHour: 18.1,
+    localSolarHour: 18.15,
   },
   {
     id: 'mars_olympus',
@@ -281,6 +285,8 @@ const SKY_DOME_VERT = /* glsl */ `
 const SKY_DOME_FRAG = /* glsl */ `
   uniform vec3 uZenithDir;
   uniform vec3 uSunDir;
+  uniform vec3 uMoonDir;
+  uniform float uMoonIllum;    // 0..1 illuminated Moon fraction (above horizon on Earth)
   uniform float uSunElev;      // sin(sunAltitude) in [-1, +1]
   uniform float uAtmoType;     // 0 = airless, 1 = Earth, 2 = Mars, 3 = Titan, 4 = Venus, 5 = Pluto/Triton tenuous blue haze
   uniform float uTotality;     // 0..1 Total Solar Eclipse darkness & corona factor
@@ -294,71 +300,102 @@ const SKY_DOME_FRAG = /* glsl */ `
     if (uEnabled < 0.01 || uAtmoType < 0.5) discard;
 
     vec3 dir = normalize(vWorldDir);
-    float cosZen = dot(dir, normalize(uZenithDir));
+    vec3 zen = normalize(uZenithDir);
+    vec3 sunD = normalize(uSunDir);
+    float cosZen = dot(dir, zen);
     // Below local horizon: let solid S2 terrain draw over it; fade gently below -3 deg
-    float aboveHorizon = smoothstep(-0.06, 0.02, cosZen);
+    float aboveHorizon = smoothstep(-0.06, 0.018, cosZen);
     if (aboveHorizon < 0.005) discard;
 
     float h = clamp(cosZen, 0.0, 1.0);
-    float cosSun = dot(dir, normalize(uSunDir));
+    float cosSun = dot(dir, sunD);
     float sunAngle = acos(clamp(cosSun, -1.0, 1.0));
 
     // Effective solar illumination depressed dramatically during Total Solar Eclipse!
     float effSunElev = mix(uSunElev, -0.11, uTotality * 0.94);
 
-    float dayFactor = smoothstep(-0.04, 0.24, effSunElev);
-    float twilight = smoothstep(-0.30, -0.02, effSunElev) * (1.0 - smoothstep(0.05, 0.26, effSunElev));
-    float sunAzAlign = smoothstep(-0.1, 0.95, cosSun);
+    float dayFactor = smoothstep(-0.035, 0.24, effSunElev);
+    float twilight = smoothstep(-0.30, -0.015, effSunElev) * (1.0 - smoothstep(0.06, 0.26, effSunElev));
+    float goldenBand = smoothstep(-0.14, 0.01, effSunElev) * (1.0 - smoothstep(0.05, 0.22, effSunElev));
+    float sunAzAlign = smoothstep(-0.15, 0.95, cosSun);
+    float antiSunAlign = smoothstep(0.10, 0.95, -cosSun);
+
+    // Kasten-Young optical airmass approximation (1 at zenith, ~10 near horizon)
+    float airmass = clamp(1.0 / (h + 0.11 * pow(h + 0.09, -0.35)), 1.0, 9.5);
+    float horizonDepth = clamp((airmass - 1.0) / 8.5, 0.0, 1.0);
 
     vec3 skyCol = vec3(0.0);
     float skyAlpha = 0.0;
 
     if (uAtmoType < 1.5) {
-      // === EARTH: Rayleigh Blue + Mie Horizon + Twilight + Total Solar Eclipse ===
-      vec3 dayZenith  = vec3(0.055, 0.23, 0.62);
-      vec3 dayHorizon = vec3(0.42, 0.68, 0.94);
-      vec3 daySky = mix(dayHorizon, dayZenith, pow(h, 0.52));
-      // Mie forward solar aureole
-      float mie = pow(max(0.0, cosSun), 12.0) * 0.45 + pow(max(0.0, cosSun), 120.0) * 0.85;
-      daySky += vec3(1.0, 0.94, 0.82) * mie * dayFactor;
+      // === EARTH (ShowMySky-inspired): Rayleigh + Chappuis Ozone + Belt of Venus + Lunar Halo ===
+      vec3 dayZenith  = vec3(0.042, 0.195, 0.58);
+      vec3 dayMid     = vec3(0.16, 0.44, 0.82);
+      vec3 dayHorizon = vec3(0.56, 0.76, 0.95);
+      vec3 daySky = mix(dayZenith, dayMid, smoothstep(0.0, 0.45, horizonDepth));
+      daySky = mix(daySky, dayHorizon, smoothstep(0.32, 1.0, horizonDepth));
 
-      // Golden hour & twilight colors
-      vec3 twiZenith  = vec3(0.025, 0.055, 0.19);
-      vec3 twiHorizon = mix(vec3(0.16, 0.22, 0.42), vec3(0.95, 0.36, 0.14), sunAzAlign);
-      vec3 twiSky = mix(twiHorizon, twiZenith, pow(h, 0.38));
+      // Mie forward solar aureole + subtle warm horizon glow near Sun
+      float mie = pow(max(0.0, cosSun), 10.0) * 0.38 + pow(max(0.0, cosSun), 96.0) * 0.92;
+      daySky += vec3(1.0, 0.94, 0.80) * mie * dayFactor;
 
-      // Night subtle airglow right near horizon
-      vec3 nightAirglow = vec3(0.02, 0.05, 0.09) * pow(1.0 - h, 4.5);
+      // Chappuis ozone deep cobalt-sapphire twilight zenith + rich sunset amber
+      vec3 twiZenith  = vec3(0.018, 0.052, 0.22);
+      vec3 twiHorizon = mix(vec3(0.14, 0.20, 0.38), vec3(0.98, 0.39, 0.13), pow(sunAzAlign, 1.15));
+      vec3 twiSky = mix(twiHorizon, twiZenith, pow(h, 0.34));
 
-      skyCol = daySky * dayFactor + twiSky * twilight + nightAirglow * (1.0 - dayFactor);
+      // ShowMySky signature: Belt of Venus (pinkish-rose antitwilight arch ~5-18 deg opposite Sun)
+      // above Earth's rising dark slate-blue shadow wedge (0-6 deg opposite Sun)!
+      float beltArch = exp(-pow((h - 0.16) / 0.11, 2.0)) * antiSunAlign * goldenBand;
+      float earthShadow = (1.0 - smoothstep(0.01, 0.11, h)) * antiSunAlign * goldenBand;
+      twiSky += vec3(0.76, 0.34, 0.48) * beltArch * 0.48;
+      twiSky = mix(twiSky, vec3(0.04, 0.07, 0.18), earthShadow * 0.62);
 
-      // 360-degree amber sunset horizon ring during Total Solar Eclipse!
+      // Subtle night airglow + faint horizon atmospheric mist
+      vec3 nightAirglow = vec3(0.016, 0.042, 0.085) * pow(1.0 - h, 4.8);
+
+      // Atmospheric Lunar Halo & subtle moonlight sky-glow at night (Stellarium-style!)
+      vec3 moonGlow = vec3(0.0);
+      float moonGlowAlpha = 0.0;
+      if (uMoonIllum > 0.03) {
+        vec3 moonD = normalize(uMoonDir);
+        float cosMoon = max(0.0, dot(dir, moonD));
+        float nightWeight = clamp(1.0 - dayFactor * 1.4, 0.0, 1.0);
+        float aureole = pow(cosMoon, 32.0) * 0.14 + pow(cosMoon, 340.0) * 0.55;
+        float skyScatter = (0.012 + 0.028 * horizonDepth) * uMoonIllum;
+        moonGlow = vec3(0.68, 0.80, 0.98) * (aureole * uMoonIllum + skyScatter) * nightWeight;
+        moonGlowAlpha = clamp((aureole * 0.65 + skyScatter * 1.5) * uMoonIllum * nightWeight, 0.0, 0.48);
+      }
+
+      skyCol = daySky * dayFactor + twiSky * twilight + nightAirglow * (1.0 - dayFactor) + moonGlow;
+
+      // 360-degree amber-coral-to-violet sunset horizon ring during Total Solar Eclipse!
       if (uTotality > 0.02) {
-        vec3 eclipseHorizon = vec3(0.92, 0.42, 0.16) * pow(1.0 - h, 4.2) * uTotality * 0.72;
-        vec3 eclipseZenith  = vec3(0.015, 0.035, 0.11) * uTotality * 0.35;
-        skyCol += eclipseHorizon + eclipseZenith;
+        vec3 eclipseHorizon = vec3(0.95, 0.43, 0.16) * pow(1.0 - h, 4.0) * uTotality * 0.78;
+        vec3 eclipseMid     = vec3(0.24, 0.14, 0.30) * exp(-pow((h - 0.18) / 0.16, 2.0)) * uTotality * 0.35;
+        vec3 eclipseZenith  = vec3(0.014, 0.034, 0.115) * uTotality * 0.36;
+        skyCol += eclipseHorizon + eclipseMid + eclipseZenith;
       }
 
       // Alpha hides faint stars during daytime, turns crystal-transparent at night & during totality!
       skyAlpha = clamp(
-        dayFactor * mix(0.94, 0.78, h) +
-        twilight * mix(0.76, 0.28, h) +
-        (1.0 - dayFactor) * pow(1.0 - h, 5.0) * 0.14 +
-        uTotality * (pow(1.0 - h, 4.0) * 0.38),
+        dayFactor * mix(0.95, 0.80, h) +
+        twilight * mix(0.78, 0.28, h) +
+        (1.0 - dayFactor) * pow(1.0 - h, 5.2) * 0.15 +
+        uTotality * (pow(1.0 - h, 4.0) * 0.40) +
+        moonGlowAlpha,
         0.0,
-        0.96
+        0.97
       );
 
       // === PEARLESCENT SOLAR CORONA + RADIAL STREAMERS + DIAMOND RING DURING TOTALITY ===
       if (uTotality > 0.05) {
-        // Solar angular radius ~ 0.00465 rad (0.266 deg). Streamers stretch to ~3 deg (~0.052 rad).
-        float rSun = sunAngle / 0.00465; // in solar radii
+        float rSun = sunAngle / 0.00465;
         if (rSun < 16.0) {
-          // Local polar angle around the Sun for radial helmet streamers & polar plumes
-          vec3 refUp = abs(uSunDir.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
-          vec3 tX = normalize(cross(refUp, uSunDir));
-          vec3 tY = cross(uSunDir, tX);
-          vec3 delta = dir - uSunDir * cosSun;
+          vec3 refUp = abs(sunD.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
+          vec3 tX = normalize(cross(refUp, sunD));
+          vec3 tY = cross(sunD, tX);
+          vec3 delta = dir - sunD * cosSun;
           float phi = atan(dot(delta, tY), dot(delta, tX));
 
           float streamer = 0.65 + 0.35 * pow(0.5 + 0.5 * cos(phi * 2.0 + 0.35), 2.0);
@@ -367,11 +404,9 @@ const SKY_DOME_FRAG = /* glsl */ `
           float outerCrown = smoothstep(0.95, 1.25, rSun) * exp(-(rSun - 1.0) * 0.34) * streamer * fineRays;
           float corona = (innerCrown * 1.45 + outerCrown * 0.72) * uTotality;
 
-          // Subtle ruby-rose chromosphere rim right at rSun ~ 1.0
           float chromo = exp(-pow((rSun - 1.02) / 0.09, 2.0)) * uTotality * 0.85;
           vec3 coronaCol = vec3(0.86, 0.94, 1.0) * corona + vec3(1.0, 0.24, 0.48) * chromo;
 
-          // Diamond Ring flash right at 2nd/3rd contact!
           if (uDiamondRing > 0.02) {
             float dAngle = abs(phi - 0.8);
             float dSpot = exp(-pow((rSun - 1.02) / 0.16, 2.0)) * exp(-pow(dAngle / 0.22, 2.0));
@@ -384,15 +419,15 @@ const SKY_DOME_FRAG = /* glsl */ `
         }
       }
     } else if (uAtmoType < 2.5) {
-      // === MARS: Dusty Butterscotch Daytime + Authentic Blue Mie Martian Sunset! ===
-      vec3 marsDayZen = vec3(0.46, 0.25, 0.14);
-      vec3 marsDayHor = vec3(0.76, 0.48, 0.28);
-      vec3 marsDay = mix(marsDayHor, marsDayZen, pow(h, 0.55));
-      // Real Martian dust Mie scattering shifts sunset glow near the Sun toward cool ice-blue!
-      vec3 blueSunset = vec3(0.28, 0.56, 0.92) * pow(max(0.0, cosSun), 6.0) * (twilight + 0.35 * dayFactor);
-      vec3 marsTwi = mix(vec3(0.42, 0.24, 0.16), vec3(0.06, 0.07, 0.12), pow(h, 0.45)) + blueSunset;
+      // === MARS: Dusty Butterscotch Optical-Depth Sky + Authentic Curiosity Blue Mie Sunset! ===
+      vec3 marsDayZen = vec3(0.42, 0.22, 0.12);
+      vec3 marsDayHor = vec3(0.79, 0.50, 0.30);
+      vec3 marsDay = mix(marsDayZen, marsDayHor, smoothstep(0.0, 1.0, horizonDepth));
+      // Real Martian dust forward Mie scattering shifts glow around the low Sun to cool steel-blue!
+      vec3 blueSunset = vec3(0.32, 0.62, 0.96) * pow(max(0.0, cosSun), 7.0) * (twilight * 1.15 + 0.30 * dayFactor);
+      vec3 marsTwi = mix(vec3(0.46, 0.25, 0.16), vec3(0.05, 0.06, 0.11), pow(h, 0.42)) + blueSunset;
       skyCol = marsDay * dayFactor + marsTwi * twilight;
-      skyAlpha = clamp(dayFactor * 0.78 + twilight * 0.55, 0.0, 0.84);
+      skyAlpha = clamp(dayFactor * 0.80 + twilight * 0.58, 0.0, 0.86);
     } else if (uAtmoType < 3.5) {
       // === TITAN: Thick Golden-Amber Methane/Nitrogen Haze ===
       vec3 titZen = vec3(0.48, 0.30, 0.08);
@@ -416,6 +451,106 @@ const SKY_DOME_FRAG = /* glsl */ `
     gl_FragColor = vec4(skyCol, skyAlpha * aboveHorizon);
   }
 `;
+
+interface NavStarEntry {
+  name: string;
+  bayer: string;
+  raDeg: number;
+  decDeg: number;
+  vmag: number;
+  distLy: number;
+  kind: 'Star' | 'Galaxy' | 'Nebula' | 'Cluster';
+  color: string;
+  dir: THREE.Vector3;
+}
+
+function makeNavStar(
+  name: string,
+  bayer: string,
+  raDeg: number,
+  decDeg: number,
+  vmag: number,
+  distLy: number,
+  color: string,
+  kind: NavStarEntry['kind'] = 'Star'
+): NavStarEntry {
+  const ra = THREE.MathUtils.degToRad(raDeg);
+  const dec = THREE.MathUtils.degToRad(decDeg);
+  const dir = new THREE.Vector3(
+    Math.cos(dec) * Math.cos(ra),
+    Math.sin(dec),
+    -Math.cos(dec) * Math.sin(ra)
+  ).normalize();
+  return { name, bayer, raDeg, decDeg, vmag, distLy, kind, color, dir };
+}
+
+/** 36 brightest J2000 navigation stars & iconic naked-eye DSOs for optional Stellarium Sky Labels. */
+const BRIGHT_NAV_STARS: readonly NavStarEntry[] = [
+  makeNavStar('Sirius', 'α CMa', 101.287, -16.716, -1.46, 8.6, '#cfe4ff'),
+  makeNavStar('Canopus', 'α Car', 95.988, -52.696, -0.74, 310, '#fff5e4'),
+  makeNavStar('Rigil Kentaurus', 'α Cen', 219.902, -60.834, -0.27, 4.37, '#fff2d2'),
+  makeNavStar('Arcturus', 'α Boo', 213.915, 19.182, -0.05, 36.7, '#ffd2a1'),
+  makeNavStar('Vega', 'α Lyr', 279.235, 38.784, 0.03, 25.0, '#d8eaff'),
+  makeNavStar('Capella', 'α Aur', 79.172, 45.998, 0.08, 42.9, '#fff0c8'),
+  makeNavStar('Rigel', 'β Ori', 78.634, -8.202, 0.13, 860, '#c8e0ff'),
+  makeNavStar('Procyon', 'α CMi', 114.825, 5.225, 0.34, 11.5, '#fff6e4'),
+  makeNavStar('Achernar', 'α Eri', 24.429, -57.237, 0.46, 139, '#c6deff'),
+  makeNavStar('Betelgeuse', 'α Ori', 88.793, 7.407, 0.5, 548, '#ffbe8a'),
+  makeNavStar('Hadar', 'β Cen', 210.956, -60.373, 0.61, 390, '#c2dcff'),
+  makeNavStar('Altair', 'α Aql', 297.696, 8.868, 0.76, 16.7, '#e6f0ff'),
+  makeNavStar('Acrux', 'α Cru', 186.65, -63.099, 0.77, 320, '#c0daff'),
+  makeNavStar('Aldebaran', 'α Tau', 68.98, 16.509, 0.86, 65.3, '#ffc892'),
+  makeNavStar('Antares', 'α Sco', 247.352, -26.432, 0.96, 550, '#ffb480'),
+  makeNavStar('Spica', 'α Vir', 201.298, -11.161, 0.97, 250, '#c2dcff'),
+  makeNavStar('Pollux', 'β Gem', 116.329, 28.026, 1.14, 33.8, '#ffdeb0'),
+  makeNavStar('Fomalhaut', 'α PsA', 344.413, -29.622, 1.16, 25.1, '#e2eeff'),
+  makeNavStar('Deneb', 'α Cyg', 310.358, 45.28, 1.25, 2615, '#e0eeff'),
+  makeNavStar('Mimosa', 'β Cru', 191.93, -59.689, 1.25, 280, '#c2dcff'),
+  makeNavStar('Regulus', 'α Leo', 152.093, 11.967, 1.35, 79.3, '#cae2ff'),
+  makeNavStar('Adhara', 'ε CMa', 104.656, -28.972, 1.5, 430, '#c4dcff'),
+  makeNavStar('Castor', 'α Gem', 113.65, 31.888, 1.58, 51, '#dceaff'),
+  makeNavStar('Shaula', 'λ Sco', 263.402, -37.104, 1.62, 570, '#c4dcff'),
+  makeNavStar('Bellatrix', 'γ Ori', 81.283, 6.35, 1.64, 250, '#c4dcff'),
+  makeNavStar('Elnath', 'β Tau', 81.573, 28.608, 1.65, 134, '#cce2ff'),
+  makeNavStar('Alnilam', 'ε Ori', 84.053, -1.202, 1.69, 2000, '#c2dcff'),
+  makeNavStar('Alnair', 'α Gru', 332.058, -46.961, 1.74, 101, '#cae2ff'),
+  makeNavStar('Alnitak', 'ζ Ori', 85.19, -1.943, 1.77, 1260, '#c2dcff'),
+  makeNavStar('Alioth', 'ε UMa', 193.507, 55.96, 1.77, 82.6, '#e2eeff'),
+  makeNavStar('Dubhe', 'α UMa', 165.932, 61.751, 1.79, 123, '#ffdfb0'),
+  makeNavStar('Mirfak', 'α Per', 51.081, 49.861, 1.8, 510, '#fff2d8'),
+  makeNavStar('Polaris', 'α UMi', 37.955, 89.264, 1.98, 433, '#fff4da'),
+  makeNavStar('M45 Pleiades', 'Cluster', 56.75, 24.117, 1.6, 444, '#b8dcff', 'Cluster'),
+  makeNavStar('M31 Andromeda', 'Galaxy', 10.685, 41.269, 3.44, 2537000, '#e8d8ff', 'Galaxy'),
+  makeNavStar('M42 Orion Nebula', 'Nebula', 83.822, -5.391, 4.0, 1344, '#ffb8dc', 'Nebula'),
+];
+
+interface InspectedSkyTarget {
+  kind: 'body' | 'star';
+  name: string;
+  subtitle: string;
+  icon: string;
+  mesh?: THREE.Object3D;
+  radiusKm?: number;
+  star?: NavStarEntry;
+}
+
+function formatRaHms(raDegRaw: number): string {
+  const raDeg = ((raDegRaw % 360) + 360) % 360;
+  const totalSec = (raDeg / 15) * 3600;
+  const h = Math.floor(totalSec / 3600) % 24;
+  const m = Math.floor((totalSec % 3600) / 60);
+  const s = totalSec % 60;
+  return `${String(h).padStart(2, '0')}h ${String(m).padStart(2, '0')}m ${s.toFixed(1).padStart(4, '0')}s`;
+}
+
+function formatDecDms(decDeg: number): string {
+  const sign = decDeg >= 0 ? '+' : '−';
+  const abs = Math.abs(decDeg);
+  const d = Math.floor(abs);
+  const m = Math.floor((abs - d) * 60);
+  const s = Math.floor(((abs - d) * 60 - m) * 60);
+  return `${sign}${String(d).padStart(2, '0')}° ${String(m).padStart(2, '0')}′ ${String(s).padStart(2, '0')}″`;
+}
 
 const CARDINALS: Array<{ label: string; azDeg: number; major: boolean }> = [
   { label: 'N', azDeg: 0, major: true },
@@ -519,16 +654,38 @@ export class StellariumSkyController {
   private altAzGrid: THREE.LineSegments;
   private altAzGridMat: THREE.LineBasicMaterial;
 
-  // DOM Overlays: Cardinal Compass + Sky Planet Markers + Compact Observer Bar
+  // 3D J2000 Equatorial (RA/Dec) Grid & Golden Ecliptic Line
+  private eqGrid: THREE.LineSegments;
+  private eqGridMat: THREE.LineBasicMaterial;
+  private eclipticLine: THREE.LineLoop;
+  private eclipticLineMat: THREE.LineBasicMaterial;
+
+  // DOM Overlays: Cardinal Compass + Alt/Az Degree Ticks + Optional Planet & Star Markers + Info Card + Bar
   private overlayRoot: HTMLDivElement;
   private cardinalEls: HTMLDivElement[] = [];
+  private gridTickPool: HTMLDivElement[] = [];
   private planetLabelPool: HTMLButtonElement[] = [];
+  private starLabelPool: HTMLButtonElement[] = [];
+  private infoCardEl: HTMLDivElement;
   private barEl: HTMLDivElement;
 
   private showAtmosphere = true;
   private showAltAzGrid = false;
+  private showEqEclGrid = false;
   private showCompass = true;
-  private showSkyLabels = true;
+  // All object labels OFF by default (pure discovery sky; toggleable with 1 click!)
+  private showSkyLabels = false;
+  private showStarLabels = false;
+
+  // Auto-hide 3D orbital lines while standing on a planet/moon surface & restore on exit
+  private wasSurfaceActive = false;
+  private savedOrbitFlags: {
+    showOrbits: boolean;
+    showPlanetOrbits: boolean;
+    showMoonOrbits: boolean;
+    showDwarfPlanetOrbits: boolean;
+  } | null = null;
+  private inspectedTarget: InspectedSkyTarget | null = null;
 
   private elapsed = 0;
   private lastHudUpdate = 0;
@@ -557,6 +714,8 @@ export class StellariumSkyController {
       uniforms: {
         uZenithDir: { value: new THREE.Vector3(0, 1, 0) },
         uSunDir: { value: new THREE.Vector3(1, 0, 0) },
+        uMoonDir: { value: new THREE.Vector3(0, 1, 0) },
+        uMoonIllum: { value: 0.0 },
         uSunElev: { value: -0.5 },
         uAtmoType: { value: 1.0 },
         uTotality: { value: 0.0 },
@@ -610,7 +769,32 @@ export class StellariumSkyController {
     this.altAzGrid.visible = false;
     deps.worldScene.add(this.altAzGrid);
 
-    // 3) DOM Overlay layer for Cardinal Compass & Sky Object Labels
+    // 2b) 3D Equatorial J2000 Grid (RA/Dec) & Golden Ecliptic Line
+    this.eqGridMat = new THREE.LineBasicMaterial({
+      color: 0x6f8cff,
+      transparent: true,
+      opacity: 0.22,
+      depthTest: false,
+      depthWrite: false,
+    });
+    this.eqGrid = this.buildEquatorialGrid(238);
+    this.eqGrid.renderOrder = -96;
+    this.eqGrid.visible = false;
+    deps.worldScene.add(this.eqGrid);
+
+    this.eclipticLineMat = new THREE.LineBasicMaterial({
+      color: 0xffb84d,
+      transparent: true,
+      opacity: 0.42,
+      depthTest: false,
+      depthWrite: false,
+    });
+    this.eclipticLine = this.buildEclipticLine(237);
+    this.eclipticLine.renderOrder = -94;
+    this.eclipticLine.visible = false;
+    deps.worldScene.add(this.eclipticLine);
+
+    // 3) DOM Overlay layer for Cardinal Compass, Grid Ticks, Optional Labels & Stellarium Info Card
     this.overlayRoot = document.createElement('div');
     this.overlayRoot.className = 'stellarium-overlay-layer';
     this.overlayRoot.style.display = 'none';
@@ -624,7 +808,15 @@ export class StellariumSkyController {
       this.cardinalEls.push(el);
     }
 
-    for (let i = 0; i < 12; i++) {
+    for (let i = 0; i < 20; i++) {
+      const tick = document.createElement('div');
+      tick.className = 'stellarium-grid-tick';
+      tick.style.display = 'none';
+      this.overlayRoot.appendChild(tick);
+      this.gridTickPool.push(tick);
+    }
+
+    for (let i = 0; i < 16; i++) {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'stellarium-sky-label';
@@ -632,6 +824,21 @@ export class StellariumSkyController {
       this.overlayRoot.appendChild(btn);
       this.planetLabelPool.push(btn);
     }
+
+    for (let i = 0; i < BRIGHT_NAV_STARS.length; i++) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'stellarium-star-label';
+      btn.style.display = 'none';
+      this.overlayRoot.appendChild(btn);
+      this.starLabelPool.push(btn);
+    }
+
+    // Stellarium-style translucent top-left Astronomical Info Card (hidden until an object is clicked)
+    this.infoCardEl = document.createElement('div');
+    this.infoCardEl.className = 'stellarium-info-card';
+    this.infoCardEl.style.display = 'none';
+    this.overlayRoot.appendChild(this.infoCardEl);
 
     // 4) Compact Stellarium Bottom Observer Bar (only shown in Surface mode)
     this.barEl = document.createElement('div');
@@ -641,18 +848,23 @@ export class StellariumSkyController {
     ).join('');
     this.barEl.innerHTML = `
       <div class="st-bar-top">
-        <div class="st-telemetry" id="st-telemetry">🔭 Sky View</div>
+        <div class="st-telemetry-wrap">
+          <div class="st-telemetry" id="st-telemetry">🔭 Sky View</div>
+          <button type="button" class="st-fov-badge" id="st-fov-badge" title="Optical Eyepiece FOV (Wheel = Zoom · Alt+Wheel = Altitude · Click to reset 1×)">FOV 60°</button>
+        </div>
         <select id="st-preset" class="st-select" title="Teleport to Observatory or Eclipse site">
           <option value="">📍 Jump to Sky Location…</option>
           ${presetOpts}
         </select>
       </div>
       <div class="st-bar-controls">
-        <button type="button" class="st-pill active" id="st-btn-atmo" title="Toggle daytime atmosphere (A)">🌫️ Sky</button>
+        <button type="button" class="st-pill active" id="st-btn-atmo" title="Toggle daytime atmosphere">🌫️ Sky</button>
         <button type="button" class="st-pill" id="st-btn-const" title="Toggle constellation lines">✨ Constellations</button>
-        <button type="button" class="st-pill" id="st-btn-grid" title="Toggle Alt/Az dome grid (Z)">🌐 Grid</button>
+        <button type="button" class="st-pill" id="st-btn-grid" title="Toggle Alt/Az dome grid with degree ticks">🌐 Alt/Az</button>
+        <button type="button" class="st-pill" id="st-btn-eq" title="Toggle Equatorial RA/Dec grid & Ecliptic line">🌀 Eq/Ecl</button>
         <button type="button" class="st-pill active" id="st-btn-compass" title="Toggle N/E/S/W horizon compass">🧭 Compass</button>
-        <button type="button" class="st-pill active" id="st-btn-labels" title="Toggle planet & Moon sky labels">🏷️ Planets</button>
+        <button type="button" class="st-pill" id="st-btn-labels" title="Toggle Planet & Moon sky labels (optional)">🏷️ Planets</button>
+        <button type="button" class="st-pill" id="st-btn-stars" title="Toggle bright navigation star labels (optional)">⭐ Stars</button>
         <span class="st-sep"></span>
         <button type="button" class="st-pill" id="st-btn-night" title="Jump to local midnight for starry night sky">🌙 Night</button>
         <button type="button" class="st-pill" id="st-btn-sunset" title="Jump to local sunset / golden hour">🌅 Sunset</button>
@@ -703,6 +915,61 @@ export class StellariumSkyController {
     return lines;
   }
 
+  private buildEquatorialGrid(radius: number): THREE.LineSegments {
+    const pts: number[] = [];
+    const pushEqSeg = (ra0: number, dec0: number, ra1: number, dec1: number) => {
+      const r0 = THREE.MathUtils.degToRad(ra0);
+      const d0 = THREE.MathUtils.degToRad(dec0);
+      const r1 = THREE.MathUtils.degToRad(ra1);
+      const d1 = THREE.MathUtils.degToRad(dec1);
+      // White Rabbit J2000 scene coords: X = cos(dec)cos(ra), Y = sin(dec), Z = -cos(dec)sin(ra)
+      pts.push(
+        radius * Math.cos(d0) * Math.cos(r0),
+        radius * Math.sin(d0),
+        -radius * Math.cos(d0) * Math.sin(r0),
+        radius * Math.cos(d1) * Math.cos(r1),
+        radius * Math.sin(d1),
+        -radius * Math.cos(d1) * Math.sin(r1)
+      );
+    };
+    // Declination circles (-60°, -30°, 0° Celestial Equator, +30°, +60°)
+    for (const dec of [-60, -30, 0, 30, 60]) {
+      for (let ra = 0; ra < 360; ra += 6) {
+        pushEqSeg(ra, dec, ra + 6, dec);
+      }
+    }
+    // Right Ascension hour circles every 2h (30°)
+    for (let ra = 0; ra < 360; ra += 30) {
+      for (let dec = -75; dec < 75; dec += 6) {
+        pushEqSeg(ra, dec, ra, dec + 6);
+      }
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
+    const lines = new THREE.LineSegments(geo, this.eqGridMat);
+    lines.frustumCulled = false;
+    return lines;
+  }
+
+  private buildEclipticLine(radius: number): THREE.LineLoop {
+    const eps = THREE.MathUtils.degToRad(23.4392911);
+    const cosE = Math.cos(eps);
+    const sinE = Math.sin(eps);
+    const pts: number[] = [];
+    for (let lon = 0; lon < 360; lon += 3) {
+      const l = THREE.MathUtils.degToRad(lon);
+      const xEq = Math.cos(l);
+      const yEq = Math.sin(l) * cosE;
+      const zEq = Math.sin(l) * sinE;
+      pts.push(radius * xEq, radius * zEq, -radius * yEq);
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
+    const loop = new THREE.LineLoop(geo, this.eclipticLineMat);
+    loop.frustumCulled = false;
+    return loop;
+  }
+
   private wireBarEvents(): void {
     const presetSel = this.barEl.querySelector('#st-preset') as HTMLSelectElement;
     presetSel.addEventListener('change', () => {
@@ -713,11 +980,19 @@ export class StellariumSkyController {
       }
     });
 
+    const fovBadge = this.barEl.querySelector('#st-fov-badge') as HTMLButtonElement | null;
+    fovBadge?.addEventListener('click', () => {
+      resetSurfaceFov();
+      showFocusNotification('🔭 Optical FOV reset (1×)');
+    });
+
     const btnAtmo = this.barEl.querySelector('#st-btn-atmo') as HTMLButtonElement;
     const btnConst = this.barEl.querySelector('#st-btn-const') as HTMLButtonElement;
     const btnGrid = this.barEl.querySelector('#st-btn-grid') as HTMLButtonElement;
+    const btnEq = this.barEl.querySelector('#st-btn-eq') as HTMLButtonElement;
     const btnCompass = this.barEl.querySelector('#st-btn-compass') as HTMLButtonElement;
     const btnLabels = this.barEl.querySelector('#st-btn-labels') as HTMLButtonElement;
+    const btnStars = this.barEl.querySelector('#st-btn-stars') as HTMLButtonElement;
 
     btnAtmo.addEventListener('click', () => {
       this.showAtmosphere = !this.showAtmosphere;
@@ -733,6 +1008,10 @@ export class StellariumSkyController {
       this.showAltAzGrid = !this.showAltAzGrid;
       btnGrid.classList.toggle('active', this.showAltAzGrid);
     });
+    btnEq.addEventListener('click', () => {
+      this.showEqEclGrid = !this.showEqEclGrid;
+      btnEq.classList.toggle('active', this.showEqEclGrid);
+    });
     btnCompass.addEventListener('click', () => {
       this.showCompass = !this.showCompass;
       btnCompass.classList.toggle('active', this.showCompass);
@@ -740,6 +1019,10 @@ export class StellariumSkyController {
     btnLabels.addEventListener('click', () => {
       this.showSkyLabels = !this.showSkyLabels;
       btnLabels.classList.toggle('active', this.showSkyLabels);
+    });
+    btnStars.addEventListener('click', () => {
+      this.showStarLabels = !this.showStarLabels;
+      btnStars.classList.toggle('active', this.showStarLabels);
     });
 
     this.barEl.querySelector('#st-btn-night')?.addEventListener('click', () => {
@@ -1006,9 +1289,43 @@ export class StellariumSkyController {
 
   private syncVisibility(): void {
     const active = getCameraMode() === 'surface';
+
+    // Automatically suppress 3D planetary/moon orbit tubes in Sky View for a clean photographic sky,
+    // and restore the user's exact pre-Surface orbit settings upon returning to Orbit/Free-Fly!
+    if (active && !this.wasSurfaceActive) {
+      this.wasSurfaceActive = true;
+      this.savedOrbitFlags = {
+        showOrbits: config.showOrbits,
+        showPlanetOrbits: config.showPlanetOrbits,
+        showMoonOrbits: config.showMoonOrbits,
+        showDwarfPlanetOrbits: config.showDwarfPlanetOrbits,
+      };
+      config.showOrbits = false;
+      config.showPlanetOrbits = false;
+      config.showMoonOrbits = false;
+      config.showDwarfPlanetOrbits = false;
+      this.deps.onSceneSync?.();
+      window.dispatchEvent(new CustomEvent('whiterabbit:display-sync'));
+    } else if (!active && this.wasSurfaceActive) {
+      this.wasSurfaceActive = false;
+      this.inspectedTarget = null;
+      this.infoCardEl.style.display = 'none';
+      if (this.savedOrbitFlags) {
+        config.showOrbits = this.savedOrbitFlags.showOrbits;
+        config.showPlanetOrbits = this.savedOrbitFlags.showPlanetOrbits;
+        config.showMoonOrbits = this.savedOrbitFlags.showMoonOrbits;
+        config.showDwarfPlanetOrbits = this.savedOrbitFlags.showDwarfPlanetOrbits;
+        this.savedOrbitFlags = null;
+        this.deps.onSceneSync?.();
+        window.dispatchEvent(new CustomEvent('whiterabbit:display-sync'));
+      }
+    }
+
     this.skyDomeMesh.visible = active && this.showAtmosphere;
     if (!active) this.eclipseBillboard.visible = false;
     this.altAzGrid.visible = active && this.showAltAzGrid;
+    this.eqGrid.visible = active && this.showEqEclGrid;
+    this.eclipticLine.visible = active && this.showEqEclGrid;
     this.overlayRoot.style.display = active ? 'block' : 'none';
     this.barEl.classList.toggle('visible', active);
     const btnConst = this.barEl.querySelector('#st-btn-const');
@@ -1067,24 +1384,30 @@ export class StellariumSkyController {
     this.tmpSunDir.sub(this.deps.camera.position).normalize();
     const sunElevSin = this.tmpSunDir.dot(this.tmpNormal);
 
-    // Check real-time Total Solar Eclipse geometry when standing on Earth!
+    // Check real-time Total Solar Eclipse geometry & Lunar Halo phase when standing on Earth!
     let totality = 0;
     let diamondRing = 0;
-    if (atmoType === 1.0 && sunElevSin > -0.05) {
+    let moonIllum = 0;
+    if (atmoType === 1.0) {
       const earthW = this.deps.planets.find((p) => p.data.name === 'Earth');
       const moonW = earthW?.moons?.find((m) => m.data.name === 'Moon');
       if (moonW) {
         moonW.mesh.updateWorldMatrix(true, false);
         moonW.mesh.getWorldPosition(this.tmpMoonDir);
         this.tmpMoonDir.sub(this.deps.camera.position).normalize();
-        const angSepDeg = THREE.MathUtils.radToDeg(
-          Math.acos(Math.max(-1, Math.min(1, this.tmpSunDir.dot(this.tmpMoonDir))))
-        );
-        // Solar angular radius ~0.266 deg, Moon ~0.26..0.28 deg -> Totality when centers within ~0.18 deg!
-        if (angSepDeg < 0.85) {
-          totality = Math.max(0, Math.min(1, (0.55 - angSepDeg) / 0.42));
-          // Diamond ring peaks sharply right at the edge of totality (~0.10..0.26 deg)
-          diamondRing = Math.exp(-Math.pow((angSepDeg - 0.18) / 0.08, 2));
+        const moonElevSin = this.tmpMoonDir.dot(this.tmpNormal);
+        const sunMoonCos = THREE.MathUtils.clamp(this.tmpSunDir.dot(this.tmpMoonDir), -1, 1);
+        // Illuminated fraction: 0 at New Moon (sunMoonCos=+1), 1 at Full Moon (sunMoonCos=-1)
+        if (moonElevSin > -0.02) {
+          moonIllum = ((1 - sunMoonCos) * 0.5) * THREE.MathUtils.smoothstep(moonElevSin, -0.02, 0.08);
+        }
+        if (sunElevSin > -0.05) {
+          const angSepDeg = THREE.MathUtils.radToDeg(Math.acos(sunMoonCos));
+          // Solar angular radius ~0.266 deg, Moon ~0.26..0.28 deg -> Totality when centers within ~0.18 deg!
+          if (angSepDeg < 0.85) {
+            totality = Math.max(0, Math.min(1, (0.55 - angSepDeg) / 0.42));
+            diamondRing = Math.exp(-Math.pow((angSepDeg - 0.18) / 0.08, 2));
+          }
         }
       }
     }
@@ -1095,6 +1418,8 @@ export class StellariumSkyController {
     if (this.skyDomeMesh.visible) {
       this.skyDomeMat.uniforms.uZenithDir.value.copy(this.tmpNormal);
       this.skyDomeMat.uniforms.uSunDir.value.copy(this.tmpSunDir);
+      this.skyDomeMat.uniforms.uMoonDir.value.copy(this.tmpMoonDir);
+      this.skyDomeMat.uniforms.uMoonIllum.value = moonIllum;
       this.skyDomeMat.uniforms.uSunElev.value = sunElevSin;
       this.skyDomeMat.uniforms.uAtmoType.value = atmoType;
       this.skyDomeMat.uniforms.uTotality.value = totality;
@@ -1130,9 +1455,28 @@ export class StellariumSkyController {
       this.altAzGrid.quaternion.setFromRotationMatrix(this.tmpMat);
     }
 
+    // 2b) Keep Equatorial RA/Dec Grid & Ecliptic centered on observer
+    this.eqGrid.visible = this.showEqEclGrid;
+    this.eclipticLine.visible = this.showEqEclGrid;
+    if (this.showEqEclGrid) {
+      this.eqGrid.position.copy(this.deps.camera.position);
+      this.eclipticLine.position.copy(this.deps.camera.position);
+    }
+
     // 3) Project Cardinal Compass Labels along true local 0° horizon
     const w = window.innerWidth;
     const h = window.innerHeight;
+    const camFwdNow = new THREE.Vector3(0, 0, -1).applyQuaternion(this.deps.camera.quaternion).normalize();
+    const horizFwdNow = camFwdNow.clone().addScaledVector(this.tmpNormal, -camFwdNow.dot(this.tmpNormal));
+    let centerAzDeg = 180;
+    if (horizFwdNow.lengthSq() > 1e-6) {
+      horizFwdNow.normalize();
+      centerAzDeg =
+        (THREE.MathUtils.radToDeg(Math.atan2(horizFwdNow.dot(this.tmpEast), horizFwdNow.dot(this.tmpNorth))) +
+          360) %
+        360;
+    }
+
     for (let i = 0; i < CARDINALS.length; i++) {
       const el = this.cardinalEls[i];
       if (!this.showCompass) {
@@ -1144,7 +1488,7 @@ export class StellariumSkyController {
         .copy(this.tmpNorth)
         .multiplyScalar(Math.cos(azRad))
         .addScaledVector(this.tmpEast, Math.sin(azRad))
-        .addScaledVector(this.tmpNormal, 0.015) // sit just cleanly above the horizon line
+        .addScaledVector(this.tmpNormal, 0.015)
         .normalize()
         .multiplyScalar(200)
         .add(this.deps.camera.position);
@@ -1159,18 +1503,72 @@ export class StellariumSkyController {
       }
     }
 
-    // 4) Project Live Sky Object Labels (Sun, Moon & bright planets above local horizon)
+    // 3b) Project Stellarium-style Degree Tick Labels onto the Alt/Az Grid (when Grid is ON)
+    let tickIdx = 0;
+    if (this.showAltAzGrid) {
+      const snapMeridian = Math.round(centerAzDeg / 15) * 15;
+      const merRad = THREE.MathUtils.degToRad(snapMeridian);
+      for (const altDeg of [15, 30, 45, 60, 75]) {
+        if (tickIdx >= this.gridTickPool.length) break;
+        const eRad = THREE.MathUtils.degToRad(altDeg);
+        this.tmpVec
+          .copy(this.tmpNorth)
+          .multiplyScalar(Math.cos(eRad) * Math.cos(merRad))
+          .addScaledVector(this.tmpEast, Math.cos(eRad) * Math.sin(merRad))
+          .addScaledVector(this.tmpNormal, Math.sin(eRad))
+          .normalize()
+          .multiplyScalar(200)
+          .add(this.deps.camera.position);
+        this.tmpVec.project(this.deps.camera);
+        if (this.tmpVec.z > -1 && this.tmpVec.z < 1 && Math.abs(this.tmpVec.x) <= 0.96 && Math.abs(this.tmpVec.y) <= 0.94) {
+          const el = this.gridTickPool[tickIdx++];
+          el.textContent = `+${altDeg}°`;
+          el.style.display = 'block';
+          el.style.transform = `translate3d(${((this.tmpVec.x * 0.5 + 0.5) * w + 6).toFixed(1)}px, ${((-this.tmpVec.y * 0.5 + 0.5) * h - 4).toFixed(1)}px, 0)`;
+        }
+      }
+      for (let azDeg = 0; azDeg < 360; azDeg += 30) {
+        if (tickIdx >= this.gridTickPool.length) break;
+        const aRad = THREE.MathUtils.degToRad(azDeg);
+        const eRad = THREE.MathUtils.degToRad(4.5);
+        this.tmpVec
+          .copy(this.tmpNorth)
+          .multiplyScalar(Math.cos(eRad) * Math.cos(aRad))
+          .addScaledVector(this.tmpEast, Math.cos(eRad) * Math.sin(aRad))
+          .addScaledVector(this.tmpNormal, Math.sin(eRad))
+          .normalize()
+          .multiplyScalar(200)
+          .add(this.deps.camera.position);
+        this.tmpVec.project(this.deps.camera);
+        if (this.tmpVec.z > -1 && this.tmpVec.z < 1 && Math.abs(this.tmpVec.x) <= 0.96 && Math.abs(this.tmpVec.y) <= 0.94) {
+          const el = this.gridTickPool[tickIdx++];
+          el.textContent = `${azDeg}°`;
+          el.style.display = 'block';
+          el.style.transform = `translate3d(${((this.tmpVec.x * 0.5 + 0.5) * w).toFixed(1)}px, ${((-this.tmpVec.y * 0.5 + 0.5) * h).toFixed(1)}px, 0) translate(-50%, -50%)`;
+        }
+      }
+    }
+    for (let i = tickIdx; i < this.gridTickPool.length; i++) {
+      this.gridTickPool[i].style.display = 'none';
+    }
+
+    // 4) Optional Planet & Moon Sky Labels (OFF by default — click centers & opens Stellarium Info Card)
     let poolIdx = 0;
     if (this.showSkyLabels) {
-      const skyTargets: Array<{ name: string; mesh: THREE.Object3D; icon: string }> = [
-        { name: 'Sun', mesh: this.deps.sun, icon: '☀️' },
+      const skyTargets: Array<{ name: string; mesh: THREE.Object3D; icon: string; subtitle: string; radiusKm?: number }> = [
+        { name: 'Sun', mesh: this.deps.sun, icon: '☀️', subtitle: 'G2V Main-Sequence Star', radiusKm: 696340 },
       ];
       for (const p of this.deps.planets) {
         const standingOnItsMoon = (p.moons ?? []).some((m) => m.mesh === focused.mesh);
         if (p.mesh === focused.mesh || standingOnItsMoon) {
-          // Show parent planet (when standing on one of its moons!) + major sibling moons in the sky
           if (standingOnItsMoon) {
-            skyTargets.push({ name: p.data.name, mesh: p.mesh, icon: '🪐' });
+            skyTargets.push({
+              name: p.data.name,
+              mesh: p.mesh,
+              icon: '🪐',
+              subtitle: 'Parent Planet',
+              radiusKm: (p.data.radius || 1) * 6371,
+            });
           }
           for (const m of p.moons ?? []) {
             if (m.mesh === focused.mesh) continue;
@@ -1179,13 +1577,25 @@ export class StellariumSkyController {
                 m.data.name
               )
             ) {
-              skyTargets.push({ name: m.data.name, mesh: m.mesh, icon: '🌙' });
+              skyTargets.push({
+                name: m.data.name,
+                mesh: m.mesh,
+                icon: '🌙',
+                subtitle: `Moon of ${p.data.name}`,
+                radiusKm: (m.data.radius || 0.2) * 6371,
+              });
             }
           }
           continue;
         }
         if (['Mercury', 'Venus', 'Earth', 'Mars', 'Jupiter', 'Saturn', 'Uranus', 'Neptune'].includes(p.data.name)) {
-          skyTargets.push({ name: p.data.name, mesh: p.mesh, icon: '🪐' });
+          skyTargets.push({
+            name: p.data.name,
+            mesh: p.mesh,
+            icon: '🪐',
+            subtitle: 'Solar System Planet',
+            radiusKm: (p.data.radius || 1) * 6371,
+          });
         }
       }
 
@@ -1200,15 +1610,13 @@ export class StellariumSkyController {
         const geomAltDeg = THREE.MathUtils.radToDeg(
           Math.asin(Math.max(-1, Math.min(1, toObj.dot(this.tmpNormal))))
         );
-        // Apply Saemundsson standard atmospheric refraction on Earth when Sky Atmosphere is active
-        // (matching Stellarium's apparent refracted altitude near the horizon: ~+0.57° at 0°, +0.33° at 1.3°)
         let altDeg = geomAltDeg;
         if (atmoType === 1.0 && this.showAtmosphere && geomAltDeg > -1.0 && geomAltDeg < 89.5) {
           const rArcMin =
             1.02 / Math.tan(THREE.MathUtils.degToRad(geomAltDeg + 10.3 / (geomAltDeg + 5.11)));
           altDeg = geomAltDeg + Math.max(0, rArcMin / 60);
         }
-        if (altDeg < -1.5) continue; // Below local horizon
+        if (altDeg < -1.5) continue;
 
         const horizObj = toObj.clone().addScaledVector(this.tmpNormal, -toObj.dot(this.tmpNormal));
         let objAzDeg = 0;
@@ -1233,25 +1641,78 @@ export class StellariumSkyController {
         btn.textContent = `${item.icon} ${item.name} · ${altDeg >= 0 ? '+' : ''}${altDeg.toFixed(1)}°`;
         btn.title = `${item.name} — Az ${objAzDeg.toFixed(1)}° · Alt ${altDeg >= 0 ? '+' : ''}${altDeg.toFixed(2)}°`;
         const dirSnap = toObj.clone();
-        btn.onclick = () => pointSurfaceCameraToward(dirSnap);
+        btn.onclick = () => {
+          pointSurfaceCameraToward(dirSnap);
+          this.inspectedTarget = {
+            kind: 'body',
+            name: item.name,
+            subtitle: item.subtitle,
+            icon: item.icon,
+            mesh: item.mesh,
+            radiusKm: item.radiusKm,
+          };
+          this.renderInfoCard(atmoType);
+        };
       }
     }
     for (let i = poolIdx; i < this.planetLabelPool.length; i++) {
       this.planetLabelPool[i].style.display = 'none';
     }
 
-    // 5) Throttled HUD Telemetry (4 Hz)
+    // 4b) Optional Bright Navigation Star & DSO Labels (OFF by default — fades in daylight & near horizon!)
+    const effSunElevForStars = THREE.MathUtils.lerp(sunElevSin, -0.14, totality * 0.95);
+    const skyDarkness =
+      atmoType > 0.5 && this.showAtmosphere
+        ? 1.0 - THREE.MathUtils.smoothstep(effSunElevForStars, -0.12, 0.08)
+        : 1.0;
+
+    for (let i = 0; i < BRIGHT_NAV_STARS.length; i++) {
+      const btn = this.starLabelPool[i];
+      if (!this.showStarLabels || skyDarkness < 0.08) {
+        btn.style.display = 'none';
+        continue;
+      }
+      const st = BRIGHT_NAV_STARS[i];
+      const sinAlt = st.dir.dot(this.tmpNormal);
+      if (sinAlt < 0.015) {
+        btn.style.display = 'none';
+        continue;
+      }
+      const proj = this.deps.camera.position.clone().addScaledVector(st.dir, 200).project(this.deps.camera);
+      if (proj.z <= -1 || proj.z >= 1 || Math.abs(proj.x) > 0.96 || Math.abs(proj.y) > 0.92) {
+        btn.style.display = 'none';
+        continue;
+      }
+      // Atmospheric extinction near horizon when standing inside an atmosphere
+      const horizonFade =
+        atmoType > 0.5 && this.showAtmosphere ? THREE.MathUtils.smoothstep(sinAlt, 0.015, 0.22) : 1.0;
+      const alpha = THREE.MathUtils.clamp(skyDarkness * (0.35 + 0.65 * horizonFade), 0.15, 0.96);
+      const sx = (proj.x * 0.5 + 0.5) * w;
+      const sy = (-proj.y * 0.5 + 0.5) * h;
+      btn.style.display = 'inline-flex';
+      btn.style.opacity = alpha.toFixed(2);
+      btn.style.color = st.color;
+      btn.style.transform = `translate3d(${(sx + 8).toFixed(1)}px, ${(sy - 6).toFixed(1)}px, 0)`;
+      btn.textContent = st.name;
+      btn.title = `${st.name} (${st.bayer}) · Vmag ${st.vmag.toFixed(2)}`;
+      btn.onclick = () => {
+        pointSurfaceCameraToward(st.dir);
+        this.inspectedTarget = {
+          kind: 'star',
+          name: st.name,
+          subtitle: `${st.bayer} · ${st.kind} · Vmag ${st.vmag.toFixed(2)}`,
+          icon: st.kind === 'Star' ? '⭐' : '🌌',
+          star: st,
+        };
+        this.renderInfoCard(atmoType);
+      };
+    }
+
+    // 5) Throttled HUD Telemetry + Eyepiece FOV Badge + Live Inspected Info Card (4 Hz)
     const now = performance.now();
     if (now - this.lastHudUpdate > 240) {
       this.lastHudUpdate = now;
-      const camFwd = new THREE.Vector3(0, 0, -1).applyQuaternion(this.deps.camera.quaternion).normalize();
-      const lookAlt = THREE.MathUtils.radToDeg(Math.asin(Math.max(-1, Math.min(1, camFwd.dot(this.tmpNormal)))));
-      const horiz = camFwd.clone().addScaledVector(this.tmpNormal, -camFwd.dot(this.tmpNormal));
-      let lookAz = 0;
-      if (horiz.lengthSq() > 1e-6) {
-        horiz.normalize();
-        lookAz = (THREE.MathUtils.radToDeg(Math.atan2(horiz.dot(this.tmpEast), horiz.dot(this.tmpNorth))) + 360) % 360;
-      }
+      const lookAlt = THREE.MathUtils.radToDeg(Math.asin(Math.max(-1, Math.min(1, camFwdNow.dot(this.tmpNormal)))));
       const sunAltDeg = THREE.MathUtils.radToDeg(Math.asin(Math.max(-1, Math.min(1, sunElevSin))));
       let phaseTag = '🌙 Night';
       if (totality > 0.45) phaseTag = '🌑 TOTALITY!';
@@ -1263,21 +1724,142 @@ export class StellariumSkyController {
       const lonStr = `${Math.abs(this.lastLonDeg).toFixed(1)}°${this.lastLonDeg >= 0 ? 'E' : 'W'}`;
       const telEl = this.barEl.querySelector('#st-telemetry');
       if (telEl) {
-        telEl.textContent = `🔭 ${this.lastBodyName} (${latStr}, ${lonStr}) · Az ${Math.round(lookAz)}° · Alt ${lookAlt >= 0 ? '+' : ''}${Math.round(lookAlt)}° · ${phaseTag}`;
+        telEl.textContent = `🔭 ${this.lastBodyName} (${latStr}, ${lonStr}) · Az ${Math.round(centerAzDeg)}° · Alt ${lookAlt >= 0 ? '+' : ''}${Math.round(lookAlt)}° · ${phaseTag}`;
+      }
+      const fovBadge = this.barEl.querySelector('#st-fov-badge');
+      if (fovBadge) {
+        const curFov = getSurfaceFovDeg();
+        const mag = 60 / Math.max(0.35, curFov);
+        const isZoomed = Math.abs(curFov - 60) > 2.5;
+        fovBadge.classList.toggle('zoomed', isZoomed);
+        fovBadge.textContent =
+          curFov < 10 ? `FOV ${curFov.toFixed(1)}° (${Math.round(mag)}×)` : `FOV ${Math.round(curFov)}°`;
+      }
+      if (this.inspectedTarget) {
+        this.renderInfoCard(atmoType);
       }
     }
+  }
+
+  private renderInfoCard(atmoType: number): void {
+    const t = this.inspectedTarget;
+    if (!t) {
+      this.infoCardEl.style.display = 'none';
+      return;
+    }
+
+    let dir = new THREE.Vector3();
+    let distText = '—';
+    let sizeText = '';
+    let raDeg = 0;
+    let decDeg = 0;
+
+    if (t.kind === 'body' && t.mesh) {
+      t.mesh.updateWorldMatrix(true, false);
+      t.mesh.getWorldPosition(this.tmpVec);
+      const rel = this.tmpVec.clone().sub(this.deps.camera.position);
+      const distScene = rel.length();
+      if (distScene < 1e-9) return;
+      dir.copy(rel).divideScalar(distScene);
+
+      const distAu = distScene / AU_TO_SCENE;
+      const distKm = distAu * 149597870.7;
+      distText =
+        distAu >= 0.05
+          ? `${distAu.toFixed(4)} AU`
+          : `${Math.round(distKm).toLocaleString('en-US')} km`;
+
+      if (t.radiusKm && distKm > t.radiusKm) {
+        const angDeg = THREE.MathUtils.radToDeg(2 * Math.asin(Math.min(1, t.radiusKm / distKm)));
+        if (angDeg >= 0.5) sizeText = `${angDeg.toFixed(2)}°`;
+        else if (angDeg >= 1 / 60) sizeText = `${(angDeg * 60).toFixed(1)}′`;
+        else sizeText = `${(angDeg * 3600).toFixed(1)}″`;
+      }
+
+      // J2000 scene dir (X = cos(d)cos(ra), Y = sin(d), Z = -cos(d)sin(ra))
+      decDeg = THREE.MathUtils.radToDeg(Math.asin(THREE.MathUtils.clamp(dir.y, -1, 1)));
+      raDeg = (THREE.MathUtils.radToDeg(Math.atan2(-dir.z, dir.x)) + 360) % 360;
+    } else if (t.kind === 'star' && t.star) {
+      dir.copy(t.star.dir);
+      raDeg = t.star.raDeg;
+      decDeg = t.star.decDeg;
+      distText =
+        t.star.distLy >= 10000
+          ? `${(t.star.distLy / 1e6).toFixed(2)} Mly`
+          : `${t.star.distLy.toLocaleString('en-US')} ly`;
+    } else {
+      return;
+    }
+
+    const geomAlt = THREE.MathUtils.radToDeg(Math.asin(THREE.MathUtils.clamp(dir.dot(this.tmpNormal), -1, 1)));
+    let appAlt = geomAlt;
+    if (atmoType === 1.0 && this.showAtmosphere && geomAlt > -1.0 && geomAlt < 89.5) {
+      const rArcMin = 1.02 / Math.tan(THREE.MathUtils.degToRad(geomAlt + 10.3 / (geomAlt + 5.11)));
+      appAlt = geomAlt + Math.max(0, rArcMin / 60);
+    }
+    const horiz = dir.clone().addScaledVector(this.tmpNormal, -dir.dot(this.tmpNormal));
+    let azDeg = 0;
+    if (horiz.lengthSq() > 1e-8) {
+      horiz.normalize();
+      azDeg = (THREE.MathUtils.radToDeg(Math.atan2(horiz.dot(this.tmpEast), horiz.dot(this.tmpNorth))) + 360) % 360;
+    }
+
+    this.infoCardEl.style.display = 'block';
+    this.infoCardEl.innerHTML = `
+      <div class="st-info-head">
+        <div>
+          <div class="st-info-title">${t.icon} ${t.name}</div>
+          <div class="st-info-sub">${t.subtitle}</div>
+        </div>
+        <button type="button" class="st-info-close" id="st-info-close" title="Close">×</button>
+      </div>
+      <div class="st-info-rows">
+        <div><span>Az / Alt</span><b>${azDeg.toFixed(2)}° / ${appAlt >= 0 ? '+' : ''}${appAlt.toFixed(2)}°</b></div>
+        ${Math.abs(appAlt - geomAlt) > 0.01 ? `<div><span>Alt (geom.)</span><b>${geomAlt >= 0 ? '+' : ''}${geomAlt.toFixed(2)}°</b></div>` : ''}
+        <div><span>RA / Dec (J2000)</span><b>${formatRaHms(raDeg)} · ${formatDecDms(decDeg)}</b></div>
+        <div><span>Distance</span><b>${distText}</b></div>
+        ${sizeText ? `<div><span>Apparent Ø</span><b>${sizeText}</b></div>` : ''}
+      </div>
+      <div class="st-info-actions">
+        <button type="button" class="st-pill" id="st-info-center">🎯 Center</button>
+        <button type="button" class="st-pill" id="st-info-zoom10">🔭 Zoom 10×</button>
+        <button type="button" class="st-pill" id="st-info-zoom1">1×</button>
+      </div>
+    `;
+
+    this.infoCardEl.querySelector('#st-info-close')?.addEventListener('click', () => {
+      this.inspectedTarget = null;
+      this.infoCardEl.style.display = 'none';
+    });
+    const dirCopy = dir.clone();
+    this.infoCardEl.querySelector('#st-info-center')?.addEventListener('click', () => {
+      pointSurfaceCameraToward(dirCopy);
+    });
+    this.infoCardEl.querySelector('#st-info-zoom10')?.addEventListener('click', () => {
+      pointSurfaceCameraToward(dirCopy);
+      setSurfaceFovDeg(6);
+    });
+    this.infoCardEl.querySelector('#st-info-zoom1')?.addEventListener('click', () => {
+      resetSurfaceFov();
+    });
   }
 
   public dispose(): void {
     this.deps.worldScene.remove(this.skyDomeMesh);
     this.deps.worldScene.remove(this.eclipseBillboard);
     this.deps.worldScene.remove(this.altAzGrid);
+    this.deps.worldScene.remove(this.eqGrid);
+    this.deps.worldScene.remove(this.eclipticLine);
     this.skyDomeMesh.geometry.dispose();
     this.skyDomeMat.dispose();
     this.eclipseBillboard.geometry.dispose();
     this.eclipseBillboardMat.dispose();
     this.altAzGrid.geometry.dispose();
     this.altAzGridMat.dispose();
+    this.eqGrid.geometry.dispose();
+    this.eqGridMat.dispose();
+    this.eclipticLine.geometry.dispose();
+    this.eclipticLineMat.dispose();
     this.overlayRoot.remove();
     this.barEl.remove();
   }

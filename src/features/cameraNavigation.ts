@@ -232,6 +232,18 @@ export function pointSurfaceCameraToward(worldDir: THREE.Vector3): void {
   activeController?.pointSurfaceCameraToward(worldDir);
 }
 
+export function getSurfaceFovDeg(): number {
+  return activeController?.getSurfaceFovDeg() ?? 60;
+}
+
+export function setSurfaceFovDeg(fovDeg: number): void {
+  activeController?.setSurfaceFovDeg(fovDeg);
+}
+
+export function resetSurfaceFov(): void {
+  activeController?.resetSurfaceFov();
+}
+
 export function isSurfaceModeActiveForMesh(mesh?: THREE.Object3D): boolean {
   if (!activeController || activeController.getMode() !== 'surface') return false;
   const focused = getFocusedObject();
@@ -378,6 +390,8 @@ export class CameraNavigationController {
   private surfacePitchVel = 0;
   private surfaceGlideVel = new THREE.Vector2(); // forward, right
   private surfaceHadStationaryBefore = false;
+  private surfaceBaseFov = 60;
+  private surfaceTargetFov = 60;
   private landingAnim: LandingAnimation | null = null;
 
   // Pointer drag state (used in Free-Fly & Surface modes)
@@ -472,8 +486,10 @@ export class CameraNavigationController {
     this.surfacePitchVel = 0;
     this.surfaceGlideVel.set(0, 0);
 
-    // Leaving Surface Mode: restore stationaryLock; only lift & recenter target when returning to Orbit
+    // Leaving Surface Mode: restore FOV, stationaryLock; only lift & recenter target when returning to Orbit
     if (prevMode === 'surface') {
+      this.applyCameraFov(this.surfaceBaseFov);
+      this.surfaceTargetFov = this.surfaceBaseFov;
       const focused = getFocusedObject();
       if (focused && !this.surfaceHadStationaryBefore) {
         setStationaryFocus(false, true);
@@ -575,6 +591,14 @@ export class CameraNavigationController {
       this.isEnteringSurface = false;
     }
 
+    if (this.mode !== 'surface' && this.deps.camera instanceof THREE.PerspectiveCamera) {
+      this.surfaceBaseFov = this.deps.camera.fov;
+      this.surfaceTargetFov = this.surfaceBaseFov;
+    } else if (options.skyView) {
+      this.surfaceTargetFov = this.surfaceBaseFov;
+      this.applyCameraFov(this.surfaceBaseFov);
+    }
+
     setExternalControlsOverride(true);
     controls.resetMomentum?.();
     controls.enabled = false;
@@ -641,6 +665,35 @@ export class CameraNavigationController {
     return true;
   }
 
+  private applyCameraFov(fovDeg: number): void {
+    const clamped = THREE.MathUtils.clamp(fovDeg, 0.35, 85);
+    if (this.deps.camera instanceof THREE.PerspectiveCamera) {
+      this.deps.camera.fov = clamped;
+      this.deps.camera.updateProjectionMatrix();
+    }
+    if (
+      this.deps.controls.object instanceof THREE.PerspectiveCamera &&
+      this.deps.controls.object !== this.deps.camera
+    ) {
+      this.deps.controls.object.fov = clamped;
+      this.deps.controls.object.updateProjectionMatrix();
+    }
+  }
+
+  getSurfaceFovDeg(): number {
+    return this.deps.camera instanceof THREE.PerspectiveCamera
+      ? this.deps.camera.fov
+      : this.surfaceTargetFov;
+  }
+
+  setSurfaceFovDeg(fovDeg: number): void {
+    this.surfaceTargetFov = THREE.MathUtils.clamp(fovDeg, 0.35, 85);
+  }
+
+  resetSurfaceFov(): void {
+    this.surfaceTargetFov = this.surfaceBaseFov;
+  }
+
   /** Smoothly points the Surface camera toward an arbitrary world-space direction (e.g. clicking a planet in the sky). */
   pointSurfaceCameraToward(worldDir: THREE.Vector3): void {
     if (this.mode !== 'surface') return;
@@ -701,6 +754,10 @@ export class CameraNavigationController {
       setStationaryFocus(true, true);
     } finally {
       this.isEnteringSurface = false;
+    }
+    if (this.mode !== 'surface' && this.deps.camera instanceof THREE.PerspectiveCamera) {
+      this.surfaceBaseFov = this.deps.camera.fov;
+      this.surfaceTargetFov = this.surfaceBaseFov;
     }
     setExternalControlsOverride(true);
     controls.resetMomentum?.();
@@ -1891,6 +1948,15 @@ export class CameraNavigationController {
       );
     }
 
+    // 1b. Smooth optical telescope / eyepiece FOV damping (0.35° .. 85°)
+    if (this.deps.camera instanceof THREE.PerspectiveCamera) {
+      const curFov = this.deps.camera.fov;
+      if (Math.abs(this.surfaceTargetFov - curFov) > 0.002) {
+        const fovLerp = 1 - Math.exp(-14 * dt);
+        this.applyCameraFov(curFov + (this.surfaceTargetFov - curFov) * fovLerp);
+      }
+    }
+
     // 2. Altitude control (R = climb, F = descend)
     const altIn = (this.pressedKeys.has('KeyR') ? 1 : 0) - (this.pressedKeys.has('KeyF') ? 1 : 0);
     const minClearanceScene = Math.max(
@@ -2199,9 +2265,12 @@ export class CameraNavigationController {
 
       const sensitivity = this.mode === 'surface' ? 0.042 : 0.038;
       if (this.mode === 'surface') {
-        // Natural look-around: drag right pans view smoothly across horizon
-        this.surfaceYawVel += dx * sensitivity;
-        this.surfacePitchVel += dy * sensitivity;
+        // Natural look-around scaled by optical eyepiece FOV so 1° telescope panning is micro-precise!
+        const curFov =
+          this.deps.camera instanceof THREE.PerspectiveCamera ? this.deps.camera.fov : 60;
+        const fovScale = THREE.MathUtils.clamp(curFov / 60, 0.012, 1.4);
+        this.surfaceYawVel += dx * sensitivity * fovScale;
+        this.surfacePitchVel += dy * sensitivity * fovScale;
       } else if (this.mode === 'freefly') {
         this.freeFlyAngVel.x += dx * sensitivity;
         this.freeFlyAngVel.y += dy * sensitivity;
@@ -2238,8 +2307,15 @@ export class CameraNavigationController {
           this.updateTelemetryThrottled(true);
         } else if (this.mode === 'surface') {
           this.landingAnim = null;
-          const factor = dir > 0 ? 1.24 : 1 / 1.24;
-          this.surfaceAltScene *= factor;
+          if (e.altKey) {
+            // Alt + Wheel adjusts hover altitude (in addition to R / F keys)
+            const factor = dir > 0 ? 1.24 : 1 / 1.24;
+            this.surfaceAltScene *= factor;
+          } else {
+            // Stellarium-style optical eyepiece / telescope zoom (FOV 85° down to 0.35°!)
+            const factor = dir > 0 ? 1.16 : 1 / 1.16;
+            this.surfaceTargetFov = THREE.MathUtils.clamp(this.surfaceTargetFov * factor, 0.35, 85);
+          }
           this.updateTelemetryThrottled(true);
         }
       },
