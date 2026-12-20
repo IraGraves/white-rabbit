@@ -462,10 +462,14 @@ export class S2BodyGlobe {
       ts.sunDirection.copy(tempSunDir);
     }
 
-    // Sync subtle ambient intensity with global Visual -> Ambient Light slider
+    // Sync subtle ambient intensity with global Visual -> Ambient Light slider (and Planetarium Tour boosts)
     if (ambientLight) {
-      ts.ambientIntensity = Math.min(0.35, Math.max(0.004, ambientLight.intensity * 0.016));
+      const aInt = ambientLight.intensity;
+      const s2Ambient = aInt <= 1.2 ? aInt * 0.016 : 0.0192 + (aInt - 1.2) * 0.16;
+      ts.ambientIntensity = Math.min(0.85, Math.max(0.004, s2Ambient));
     }
+    ts.headlampIntensity = tourHeadlampIntensity;
+    ts.headlampColor.copy(tourHeadlampColor);
 
     // Update analytical eclipse occluder (Moon -> Earth solar eclipse, Earth -> Moon lunar eclipse)
     this.updateEclipseShadow(ts, sunWorldPos);
@@ -704,6 +708,27 @@ export class S2BodyGlobe {
     }
     meshToGlobe.delete(this.parentMesh);
   }
+}
+
+// Planetarium Headlamp state (camera-aligned fill light for dark night sides, polar craters & outer worlds)
+let tourHeadlampIntensity = 0;
+const tourHeadlampColor = new THREE.Color(0xf4f8ff);
+
+export function setTourHeadlamp(intensity: number, color?: string | number): void {
+  tourHeadlampIntensity = Number.isFinite(intensity) ? Math.max(0, Math.min(3.0, intensity)) : 0;
+  if (color !== undefined) {
+    try {
+      tourHeadlampColor.set(color);
+    } catch {
+      tourHeadlampColor.set(0xf4f8ff);
+    }
+  } else if (tourHeadlampIntensity === 0) {
+    tourHeadlampColor.set(0xf4f8ff);
+  }
+}
+
+export function getTourHeadlamp(): { intensity: number; color: THREE.Color } {
+  return { intensity: tourHeadlampIntensity, color: tourHeadlampColor };
 }
 
 export function getS2GlobeForMesh(mesh: THREE.Object3D | null | undefined): S2BodyGlobe | null {

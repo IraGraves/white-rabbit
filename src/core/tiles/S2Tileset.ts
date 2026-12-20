@@ -101,6 +101,8 @@ export class S2Tileset {
   public sunDirection: THREE.Vector3 = new THREE.Vector3(1, 1, 1).normalize();
   public sunIntensity: number = 2.2;
   public ambientIntensity: number = 0.008;
+  public headlampIntensity: number = 0.0;
+  public headlampColor: THREE.Color = new THREE.Color(0xf4f8ff);
   public shading = {
     roughness: 0.95,
     regolithFactor: 0.35,
@@ -792,7 +794,7 @@ export class S2Tileset {
     // Refresh uniformVersion only when shared sun/shading/debug uniforms actually change
     const uSig =
       `${this.sunDirection.x.toFixed(5)},${this.sunDirection.y.toFixed(5)},${this.sunDirection.z.toFixed(5)}|` +
-      `${this.sunIntensity}|${this.ambientIntensity}|${this.debug.disableHeightmap}|${this.debug.colorSmoothness}|` +
+      `${this.sunIntensity}|${this.ambientIntensity}|${this.headlampIntensity.toFixed(3)}|${this.headlampColor.getHexString()}|${this.debug.disableHeightmap}|${this.debug.colorSmoothness}|` +
       `${this.debug.enablePanSharpening}|${this.debug.polarUvMode}|${this.debug.showNormals}|${this.debug.showOccPoints}|` +
       `${this.debug.colorByLevel}|${this.shading.roughness}|${this.shading.regolithFactor}|${this.shading.reliefStrength}|` +
       `${this.shading.normalSharpness}|${this.shading.microBumpStrength}|${this.shading.selfShadowStrength}|${this.shading.detailStrength}|${this.shading.surfaceMode}|${this.detailMap ? 1 : 0}|${this.nightLightsMap ? 1 : 0}|${this.hasPerTileNightLights ? 1 : 0}|${this.nightLightsIntensity}|` +

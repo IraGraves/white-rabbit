@@ -280,6 +280,8 @@ export interface S2HeightmapMaterialUniforms {
   uSunDirWorld: { value: THREE.Vector3 };
   uSunIntensity: { value: number };
   uAmbientIntensity: { value: number };
+  uHeadlampIntensity: { value: number };
+  uHeadlampColor: { value: THREE.Color };
   uOpacity: { value: number };
   uDisableHeightmap: { value: boolean };
   uHeightEncoding: { value: number };
@@ -354,6 +356,8 @@ export class S2HeightmapMaterial extends THREE.ShaderMaterial {
       },
       uSunIntensity: { value: params.uSunIntensity?.value ?? 2.2 },
       uAmbientIntensity: { value: params.uAmbientIntensity?.value ?? 0.008 },
+      uHeadlampIntensity: { value: params.uHeadlampIntensity?.value ?? 0.0 },
+      uHeadlampColor: { value: params.uHeadlampColor?.value ?? new THREE.Color(0xf4f8ff) },
       uOpacity: { value: params.uOpacity?.value ?? 1.0 },
       uDisableHeightmap: { value: params.uDisableHeightmap?.value ?? false },
       uHeightEncoding: { value: params.uHeightEncoding?.value ?? 0 },
@@ -677,6 +681,8 @@ export class S2HeightmapMaterial extends THREE.ShaderMaterial {
         uniform float uPolarUvMode; // 0-8: UV transformations for polar faces
         uniform float uSunIntensity;
         uniform float uAmbientIntensity;
+        uniform float uHeadlampIntensity;
+        uniform vec3 uHeadlampColor;
         uniform float uOpacity;
         uniform bool uShowNormals;
         uniform bool uColorByLevel;
@@ -1556,12 +1562,19 @@ export class S2HeightmapMaterial extends THREE.ShaderMaterial {
           float diffuse = mix(orenNayar, lommelSeeliger, effRegolith) * terminatorMask * effSelfShadow * eclipseFactor * cloudShadow * uSunIntensity;
           float ambient = uAmbientIntensity;
           #ifdef USE_EARTH_OCEAN
-          // Keep Earth's unlit night side authentically deep dark (prevents bright snow/Antarctica
-          // and oceans from looking artificially grey-lit on the night hemisphere)
-          ambient *= mix(0.18, 1.0, smoothstep(-0.18, 0.10, geomNdotL));
+          // Keep Earth's unlit night side authentically deep dark at default ambient,
+          // while allowing explicit ambient boosts (e.g. Planetarium Tour lighting) to reveal dark terrain.
+          float nightKeep = mix(0.18, 1.0, smoothstep(0.05, 0.25, uAmbientIntensity));
+          ambient *= mix(nightKeep, 1.0, smoothstep(-0.18, 0.10, geomNdotL));
           #endif
 
           vec3 litColor = color.rgb * (diffuse + ambient) + eclipseHighlightOverlay;
+          if (uHeadlampIntensity > 0.001) {
+            // Soft camera-aligned Planetarium Headlamp: sculpts 3D terrain relief even on pitch-black night sides & shadowed polar craters
+            float hNdotV = max(dot(normal, viewDir), 0.0);
+            float headlampDiffuse = pow(hNdotV * 0.78 + 0.22, 1.15) * uHeadlampIntensity;
+            litColor += color.rgb * uHeadlampColor * headlampDiffuse;
+          }
           if (bloodMoonGlow > 0.001) {
             // Refracted solar light through Earth's atmosphere during total lunar eclipse (copper-red Blood Moon)
             litColor += color.rgb * vec3(0.11, 0.022, 0.006) * (bloodMoonGlow * NdotL * terminatorMask * uSunIntensity);

@@ -2,7 +2,7 @@
   "schema": "whiterabbit-ai-tour/v2",
   "project": "White Rabbit 3D Solar System & Universe Simulator",
   "website": "https://whiterabbit.vision/",
-  "description": "AI Planetarium Guide API: POST a declarative multi-chapter TourDefinition JSON to create a permanent shareable Planetarium Show link (https://whiterabbit.vision/#tour=<id>) that auto-plays with camera choreography, 3D interior cutaways, visualizations, spacecraft/missions, and optional TTS voice narration.",
+  "description": "AI Planetarium Guide API: POST a declarative multi-chapter TourDefinition JSON to create a permanent shareable Planetarium Show link (https://whiterabbit.vision/#tour=<id>) with camera choreography, 3D interior cutaways, visualizations, spacecraft/missions, GUI control, 3D/surface/UI highlights, custom lighting/headlamp, and optional TTS voice narration.",
   "endpoint": "https://whiterabbit-share-links.live-clouds-mirror.workers.dev/tour",
   "method": "POST",
   "contentType": "application/json",
@@ -26,6 +26,9 @@
   ],
   "exampleSpacecraftTargets": [
     "ISS", "JWST", "Hubble", "Tiangong", "LRO", "Gateway", "MRO"
+  ],
+  "uiWindowAliases": [
+    "finder", "visual", "time", "info", "nav", "music", "credits"
   ],
   "stepSchema": {
     "title": "Chapter heading (max 120 chars)",
@@ -78,6 +81,34 @@
       "satellites": "boolean | bodyName | bodyName[]",
       "showSpacecraftTrails": "boolean",
       "missions": "string[] (mission IDs to display)"
+    },
+    "ui": {
+      "hideAll": "boolean (hides all UI chrome except tour subtitle bar)",
+      "hideDock": "boolean",
+      "hideOrrery": "boolean",
+      "hideTopControls": "boolean",
+      "hideFlightHud": "boolean",
+      "showWindows": "string[] (e.g. ['info', 'finder', 'visual', 'time', 'nav'])",
+      "hideWindows": "string[]",
+      "closeOtherWindows": "boolean"
+    },
+    "highlights": [
+      {
+        "kind": "surface | body | spacecraft | ui",
+        "target": "Body or spacecraft name (for surface/body/spacecraft)",
+        "lat": "Latitude in degrees (kind='surface')",
+        "lon": "Longitude in degrees (kind='surface')",
+        "selector": "CSS selector or alias ('radar', 'finder', 'time', 'visual', 'info', 'dock', 'nav', 'settings', 'lang') for kind='ui'",
+        "style": "reticle | ring | beacon | pulse | spotlight",
+        "label": "Floating callout title",
+        "sublabel": "Optional secondary caption",
+        "color": "Hex accent color (default '#00e5ff')"
+      }
+    ],
+    "lighting": {
+      "ambientIntensity": "number 0..8 (boost to 1.5..4.0 to brighten dark worlds & night sides)",
+      "gamma": "number 0.2..3.5 (exposure override)",
+      "headlamp": "boolean | number (0..3.0) | { intensity, color } — camera-aligned fill light sculpting dark craters & night sides in 3D"
     }
   }
 }

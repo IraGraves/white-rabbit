@@ -21,6 +21,7 @@ import {
   BUILTIN_TOURS,
   getActiveTourState,
   loadAndStartTourById,
+  setActiveTourHighlights,
   shareActiveTour,
   startBuiltinTour,
   startCustomTour,
@@ -29,8 +30,9 @@ import {
   togglePauseActiveTour,
   type TourDefinition,
 } from '../features/tourEngine';
+import type { TourHighlightSpec } from '../features/tourHighlights';
 import { getLocale, setLocale, type LocaleCode } from '../i18n';
-import { getRegisteredS2Globes } from '../systems/lod/S2BodyGlobe';
+import { getRegisteredS2Globes, setTourHeadlamp } from '../systems/lod/S2BodyGlobe';
 import { musicSystem } from '../systems/music';
 import { updateRelativeOrbits } from '../systems/relativeOrbits';
 import type {
@@ -394,6 +396,23 @@ export function attachSimDebugHarness(ctx: SimDebugContext): SimDebugApi {
           if (visible === true) windowManager.showWindow(winId);
           else if (visible === false) windowManager.hideWindow(winId);
         }
+      }
+      if (typeof args.gamma === 'number' && Number.isFinite(args.gamma)) {
+        config.gamma = Math.max(0.2, Math.min(3.5, args.gamma));
+        ctx.renderer.toneMappingExposure = config.gamma;
+      }
+      if (args.headlamp !== undefined) {
+        if (typeof args.headlamp === 'boolean') {
+          setTourHeadlamp(args.headlamp ? 0.75 : 0);
+        } else if (typeof args.headlamp === 'number') {
+          setTourHeadlamp(args.headlamp);
+        } else if (args.headlamp && typeof args.headlamp === 'object') {
+          const hl = args.headlamp as { intensity?: number; color?: string };
+          setTourHeadlamp(hl.intensity ?? 0.75, hl.color);
+        }
+      }
+      if (Array.isArray(args.highlights)) {
+        setActiveTourHighlights(args.highlights as TourHighlightSpec[]);
       }
       return {
         ...getTelemetry(),

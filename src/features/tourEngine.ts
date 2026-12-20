@@ -20,8 +20,17 @@ import { updateCoordinateSystem } from '../systems/coordinates';
 import { updateRelativeOrbits } from '../systems/relativeOrbits';
 import type { CelestialBodyData, CustomWindow, OriginAwareControls, PlanetWrapper } from '../types';
 import { updateEarthDisplay } from '../ui/modules/visual/sceneUpdates';
+import { windowManager } from '../ui/WindowManager';
+import { setTourHeadlamp, getTourHeadlamp } from '../systems/lod/S2BodyGlobe';
 import { applyScalePreset, getScalePreset } from './autoScale';
-import { enterSurfaceModeForObject, setCameraMode, toggleCinemaMode } from './cameraNavigation';
+import {
+  enterSurfaceModeForObject,
+  isFlightHudVisible,
+  setCameraMode,
+  setFlightHudVisible,
+  toggleCinemaMode,
+} from './cameraNavigation';
+import { TourHighlightController, type TourHighlightSpec } from './tourHighlights';
 import { focusExoplanetSystem, loadExoplanetSystems } from './exoplanets';
 import { flyToExtragalacticLandmark } from './extragalacticUniverse';
 import {
@@ -114,6 +123,31 @@ export interface TourVisuals {
   missions?: string[];
 }
 
+export interface TourUiControl {
+  /** Hide all UI chrome (same as cinemaMode: true; tour subtitle bar stays visible) */
+  hideAll?: boolean;
+  /** Fine-grained chrome toggles */
+  hideDock?: boolean;
+  hideOrrery?: boolean;
+  hideTopControls?: boolean;
+  hideFlightHud?: boolean;
+  /** Floating windows to open (IDs or aliases: 'finder', 'visual', 'time', 'info', 'nav', 'music') */
+  showWindows?: string[];
+  /** Floating windows to hide */
+  hideWindows?: string[];
+  /** Close all floating windows not listed in showWindows */
+  closeOtherWindows?: boolean;
+}
+
+export interface TourLighting {
+  /** Ambient light intensity (default ~0.12..0.15; e.g. 1.5..4.0 reveals dark worlds & night sides) */
+  ambientIntensity?: number;
+  /** Renderer exposure / gamma (default 1.0; e.g. 1.3..1.8 for dim deep-space targets) */
+  gamma?: number;
+  /** Camera-aligned Planetarium Headlamp (true = 0.75, number = 0..3.0, or { intensity, color }) */
+  headlamp?: boolean | number | { intensity?: number; color?: string };
+}
+
 export interface TourStep {
   title: string;
   narration: string;
@@ -140,8 +174,11 @@ export interface TourStep {
   // Legacy top-level shortcuts (backward compatible)
   showExoplanets?: boolean;
   showSmallBodies?: boolean;
-  // Full visualization choreography for this step
+  // Full visualization, GUI, highlight & lighting choreography for this step
   visuals?: TourVisuals;
+  ui?: TourUiControl;
+  highlights?: TourHighlightSpec[];
+  lighting?: TourLighting;
 }
 
 export interface TourDefinition {
@@ -416,6 +453,18 @@ export const BUILTIN_TOURS: readonly TourDefinition[] = [
         targetBody: 'Moon',
         surfaceLatLon: { lat: 0.674, lon: 23.473, altMult: 1.5 },
         simSpeed: 1,
+        highlights: [
+          {
+            kind: 'surface',
+            target: 'Moon',
+            lat: 0.674,
+            lon: 23.473,
+            style: 'beacon',
+            label: 'Tranquility Base',
+            sublabel: 'Apollo 11 · 20 Jul 1969',
+            color: '#ffd166',
+          },
+        ],
       },
       {
         title: 'Tycho Crater · 85 km Impact',
@@ -424,6 +473,18 @@ export const BUILTIN_TOURS: readonly TourDefinition[] = [
         durationSec: 8,
         targetBody: 'Moon',
         surfaceLatLon: { lat: -43.31, lon: -11.36, altMult: 1.45 },
+        highlights: [
+          {
+            kind: 'surface',
+            target: 'Moon',
+            lat: -43.31,
+            lon: -11.36,
+            style: 'beacon',
+            label: 'Tycho Crater',
+            sublabel: '85 km diameter · 4.8 km deep',
+            color: '#00e5ff',
+          },
+        ],
       },
       {
         title: 'South Pole · Shackleton & Artemis',
@@ -432,6 +493,19 @@ export const BUILTIN_TOURS: readonly TourDefinition[] = [
         durationSec: 8,
         targetBody: 'Moon',
         surfaceLatLon: { lat: -89.6, lon: 129.8, altMult: 1.55 },
+        lighting: { headlamp: 0.45 },
+        highlights: [
+          {
+            kind: 'surface',
+            target: 'Moon',
+            lat: -89.6,
+            lon: 129.8,
+            style: 'beacon',
+            label: 'Shackleton Crater',
+            sublabel: 'Artemis South Pole Target',
+            color: '#7df9ff',
+          },
+        ],
       },
     ],
   },
@@ -514,6 +588,7 @@ export interface TourEngineDeps {
   universeGroup: THREE.Group;
   orbitGroup: THREE.Group;
   relativeOrbitGroup: THREE.Group;
+  ambientLight?: THREE.AmbientLight | null;
   onSceneSync?: () => void;
 }
 
@@ -566,6 +641,12 @@ interface TourPreSnapshot {
   spacecraftBodies: string[];
   stationaryLock: boolean;
   cinemaMode: boolean;
+  gamma: number;
+  ambientIntensity: number;
+  headlampIntensity: number;
+  headlampColorHex: string;
+  flightHudVisible: boolean;
+  openWindowIds: string[];
 }
 
 let activeTourEngine: TourEngine | null = null;
@@ -708,6 +789,10 @@ export function stopActiveTour(): void {
   activeTourEngine?.stop();
 }
 
+export function setActiveTourHighlights(specs: TourHighlightSpec[] | undefined, fallbackBody?: string): void {
+  activeTourEngine?.setHighlights(specs, fallbackBody);
+}
+
 function resolveBodyList(
   val: boolean | string | string[] | undefined,
   fallbackBody?: string
@@ -725,8 +810,28 @@ function resolveBodyList(
   return null;
 }
 
+const WINDOW_ID_ALIASES: Record<string, string> = {
+  finder: 'finder-window',
+  explorer: 'finder-window',
+  visual: 'visual-tools',
+  visuals: 'visual-tools',
+  time: 'time-window',
+  info: 'object-info-window',
+  'object-info': 'object-info-window',
+  nav: 'navigation-window',
+  navigation: 'navigation-window',
+  music: 'music-window',
+  credits: 'credits-window',
+};
+
+function resolveWindowId(raw: string): string {
+  const clean = raw.trim().toLowerCase();
+  return WINDOW_ID_ALIASES[clean] ?? raw.trim();
+}
+
 export class TourEngine {
   private deps: TourEngineDeps;
+  private highlights: TourHighlightController;
   private activeTour: TourDefinition | null = null;
   private preSnapshot: TourPreSnapshot | null = null;
   private stepIdx = 0;
@@ -745,6 +850,7 @@ export class TourEngine {
   constructor(deps: TourEngineDeps) {
     this.deps = deps;
     activeTourEngine = this;
+    this.highlights = new TourHighlightController(deps.planets, deps.sun);
 
     this.barEl = document.createElement('div');
     this.barEl.className = 'tour-player-bar';
@@ -801,6 +907,14 @@ export class TourEngine {
       }
       window.addEventListener('hashchange', checkHash);
     }
+  }
+
+  public update(camera: THREE.Camera, deltaSec: number): void {
+    this.highlights.update(camera, deltaSec);
+  }
+
+  public setHighlights(specs: TourHighlightSpec[] | undefined, fallbackBody?: string): void {
+    this.highlights.setHighlights(specs, fallbackBody);
   }
 
   public getActiveTour(): TourDefinition | null {
@@ -875,6 +989,14 @@ export class TourEngine {
       spacecraftBodies: getActiveSpacecraftBodies(),
       stationaryLock: isStationaryFocusActive(),
       cinemaMode: document.body.classList.contains('cinema-mode'),
+      gamma: config.gamma,
+      ambientIntensity: this.deps.ambientLight?.intensity ?? 0.15,
+      headlampIntensity: getTourHeadlamp().intensity,
+      headlampColorHex: `#${getTourHeadlamp().color.getHexString()}`,
+      flightHudVisible: isFlightHudVisible(),
+      openWindowIds: Array.from(windowManager.windows.entries())
+        .filter(([, w]) => w.element.style.display !== 'none')
+        .map(([id]) => id),
     };
   }
 
@@ -942,6 +1064,17 @@ export class TourEngine {
     if (document.body.classList.contains('cinema-mode') !== snap.cinemaMode) {
       toggleCinemaMode();
     }
+    this.clearTourUiClasses();
+    setFlightHudVisible(snap.flightHudVisible);
+    const openSet = new Set(snap.openWindowIds);
+    for (const id of windowManager.windows.keys()) {
+      if (openSet.has(id)) windowManager.showWindow(id);
+      else windowManager.hideWindow(id);
+    }
+
+    config.gamma = snap.gamma;
+    if (this.deps.ambientLight) this.deps.ambientLight.intensity = snap.ambientIntensity;
+    setTourHeadlamp(snap.headlampIntensity, snap.headlampColorHex);
 
     updateCoordinateSystem(universeGroup, planets, sun);
     updateRelativeOrbits(orbitGroup, relativeOrbitGroup, planets, sun);
@@ -974,6 +1107,7 @@ export class TourEngine {
       this.stepTimer = null;
     }
     window.speechSynthesis?.cancel();
+    this.highlights.clear();
     const wasActive = this.activeTour !== null;
     const shouldRestore = this.activeTour?.restoreOnEnd !== false;
     this.activeTour = null;
@@ -981,6 +1115,8 @@ export class TourEngine {
     if (wasActive && shouldRestore) {
       this.restoreSnapshot();
     } else {
+      this.clearTourUiClasses();
+      setTourHeadlamp(0);
       this.preSnapshot = null;
     }
     if (wasActive && !silent) {
@@ -1339,6 +1475,84 @@ export class TourEngine {
     return localOctantDir.applyQuaternion(worldQuat).normalize();
   }
 
+  private clearTourUiClasses(): void {
+    document.body.classList.remove(
+      'tour-hide-dock',
+      'tour-hide-orrery',
+      'tour-hide-top',
+      'tour-hide-hud'
+    );
+  }
+
+  private applyUiControl(step: TourStep): void {
+    const ui = step.ui;
+    const desiredCinema =
+      typeof ui?.hideAll === 'boolean'
+        ? ui.hideAll
+        : typeof step.cinemaMode === 'boolean'
+          ? step.cinemaMode
+          : undefined;
+    if (desiredCinema !== undefined) {
+      if (document.body.classList.contains('cinema-mode') !== desiredCinema) {
+        toggleCinemaMode();
+      }
+    }
+    if (!ui) return;
+
+    if (typeof ui.hideDock === 'boolean') {
+      document.body.classList.toggle('tour-hide-dock', ui.hideDock);
+    }
+    if (typeof ui.hideOrrery === 'boolean') {
+      document.body.classList.toggle('tour-hide-orrery', ui.hideOrrery);
+    }
+    if (typeof ui.hideTopControls === 'boolean') {
+      document.body.classList.toggle('tour-hide-top', ui.hideTopControls);
+    }
+    if (typeof ui.hideFlightHud === 'boolean') {
+      document.body.classList.toggle('tour-hide-hud', ui.hideFlightHud);
+      if (ui.hideFlightHud) setFlightHudVisible(false);
+    }
+
+    const showSet = new Set((ui.showWindows ?? []).map(resolveWindowId));
+    const hideSet = new Set((ui.hideWindows ?? []).map(resolveWindowId));
+
+    if (ui.closeOtherWindows) {
+      for (const id of windowManager.windows.keys()) {
+        if (!showSet.has(id)) windowManager.hideWindow(id);
+      }
+    }
+    for (const id of hideSet) windowManager.hideWindow(id);
+    for (const id of showSet) windowManager.showWindow(id);
+  }
+
+  private applyLighting(step: TourStep): boolean {
+    const lt = step.lighting;
+    let needsSync = false;
+    if (!lt) {
+      // Reset headlamp cleanly between chapters unless explicitly kept on
+      if (getTourHeadlamp().intensity > 0) setTourHeadlamp(0);
+      return false;
+    }
+    if (typeof lt.ambientIntensity === 'number' && Number.isFinite(lt.ambientIntensity) && this.deps.ambientLight) {
+      this.deps.ambientLight.intensity = Math.max(0, Math.min(8, lt.ambientIntensity));
+      needsSync = true;
+    }
+    if (typeof lt.gamma === 'number' && Number.isFinite(lt.gamma)) {
+      config.gamma = Math.max(0.2, Math.min(3.5, lt.gamma));
+      needsSync = true;
+    }
+    if (lt.headlamp !== undefined) {
+      if (typeof lt.headlamp === 'boolean') {
+        setTourHeadlamp(lt.headlamp ? 0.75 : 0);
+      } else if (typeof lt.headlamp === 'number') {
+        setTourHeadlamp(lt.headlamp);
+      } else if (typeof lt.headlamp === 'object' && lt.headlamp !== null) {
+        setTourHeadlamp(lt.headlamp.intensity ?? 0.75, lt.headlamp.color);
+      }
+    }
+    return needsSync;
+  }
+
   private async applyStep(step: TourStep): Promise<void> {
     const { camera, controls, planets, sun, universeGroup, orbitGroup, relativeOrbitGroup } = this.deps;
 
@@ -1360,17 +1574,16 @@ export class TourEngine {
       updateCoordinateSystem(universeGroup, planets, sun);
       updateRelativeOrbits(orbitGroup, relativeOrbitGroup, planets, sun);
     }
-    if (typeof step.cinemaMode === 'boolean') {
-      if (document.body.classList.contains('cinema-mode') !== step.cinemaMode) {
-        toggleCinemaMode();
-      }
-    }
 
-    const synced = this.applyVisuals(step);
+    this.applyUiControl(step);
+    const lightingSynced = this.applyLighting(step);
+    const synced = this.applyVisuals(step) || lightingSynced;
     if (synced) {
       this.deps.onSceneSync?.();
       window.dispatchEvent(new CustomEvent('whiterabbit:display-sync'));
     }
+
+    this.highlights.setHighlights(step.highlights, step.targetBody ?? step.targetSpacecraft);
 
     setCameraMode('orbit');
 

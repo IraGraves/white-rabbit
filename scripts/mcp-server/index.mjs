@@ -151,7 +151,20 @@ server.registerTool(
       windows: z
         .record(z.string(), z.boolean())
         .optional()
-        .describe('Show/hide floating windows by id (explorer-window, visual-tools, radar-window, time-window, object-info, music-window)'),
+        .describe('Show/hide floating windows by id (finder-window, visual-tools, radar-window, time-window, object-info-window, navigation-window, music-window)'),
+      gamma: z.number().min(0.2).max(3.5).optional().describe('Override exposure/gamma'),
+      headlamp: z
+        .union([
+          z.boolean(),
+          z.number().min(0).max(3),
+          z.object({ intensity: z.number().min(0).max(3).optional(), color: z.string().optional() }),
+        ])
+        .optional()
+        .describe('Camera-aligned Planetarium Headlamp fill light for dark night sides & polar craters'),
+      highlights: z
+        .array(z.record(z.string(), z.unknown()))
+        .optional()
+        .describe('Set live 3D body, surface beacon, spacecraft or UI highlights (pass [] to clear)'),
       clientId: z.string().optional(),
     },
   },

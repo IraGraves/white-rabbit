@@ -1603,6 +1603,12 @@ export class S2Tile {
         if (mat.uniforms.uAmbientIntensity) {
           mat.uniforms.uAmbientIntensity.value = this.tileset.ambientIntensity;
         }
+        if (mat.uniforms.uHeadlampIntensity) {
+          mat.uniforms.uHeadlampIntensity.value = this.tileset.headlampIntensity;
+        }
+        if (mat.uniforms.uHeadlampColor) {
+          mat.uniforms.uHeadlampColor.value.copy(this.tileset.headlampColor);
+        }
         if (mat.uniforms.uDisableHeightmap) {
           mat.uniforms.uDisableHeightmap.value = this.tileset.debug.disableHeightmap;
         }

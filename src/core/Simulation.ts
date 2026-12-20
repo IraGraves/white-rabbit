@@ -57,7 +57,7 @@ import {
   createSunMagneticFieldBasic,
 } from '../systems/magneticFields';
 import { resizeMoons, updateAllMoonOrbitGradients } from '../systems/moons';
-import { updateAllS2Globes } from '../systems/lod/S2BodyGlobe';
+import { getTourHeadlamp, updateAllS2Globes } from '../systems/lod/S2BodyGlobe';
 import { warmupS2Shaders } from '../materials/S2ShaderCache';
 import { musicSystem } from '../systems/music';
 import { resizeHeliocentricOrbits, updateAllOrbitGradients } from '../systems/orbits';
@@ -144,6 +144,9 @@ export class Simulation {
   cleanupMissionInteraction: (() => void) | null;
   stats: Stats | null;
   ambientLight: THREE.AmbientLight | null;
+  private worldHeadlampLight: THREE.DirectionalLight | null;
+  private fgHeadlampLight: THREE.DirectionalLight | null;
+  private tempHeadlampDir: THREE.Vector3;
   private frameCount: number;
   private currentFps: number;
   private fpsAccumTime: number;
@@ -201,6 +204,9 @@ export class Simulation {
     this.cleanupMissionInteraction = null;
     this.stats = null;
     this.ambientLight = null;
+    this.worldHeadlampLight = null;
+    this.fgHeadlampLight = null;
+    this.tempHeadlampDir = new THREE.Vector3();
     this.frameCount = 0;
     this.currentFps = 0;
     this.fpsAccumTime = 0;
@@ -296,6 +302,13 @@ export class Simulation {
       this.universeGroup.add(sunLight);
       this.universeGroup.add(shadowLight);
       // AmbientLight in scene.ts was added to worldScene and acts globally on layers 0 & 1.
+      // Camera-aligned Planetarium Headlamp lights (intensity 0 by default -> zero overhead unless active)
+      this.worldHeadlampLight = new THREE.DirectionalLight(0xf4f8ff, 0);
+      this.composition.worldScene.add(this.worldHeadlampLight);
+      this.composition.worldScene.add(this.worldHeadlampLight.target);
+      this.fgHeadlampLight = new THREE.DirectionalLight(0xf4f8ff, 0);
+      this.composition.foregroundScene.add(this.fgHeadlampLight);
+      this.composition.foregroundScene.add(this.fgHeadlampLight.target);
 
       // Add groups to universe / background
       this.universeGroup.add(orbitGroup);
@@ -496,6 +509,7 @@ export class Simulation {
             universeGroup: this.universeGroup,
             orbitGroup: this.orbitGroup,
             relativeOrbitGroup: this.relativeOrbitGroup,
+            ambientLight: this.ambientLight,
             onSceneSync: syncFullSceneFromConfig,
           });
         }
@@ -893,6 +907,25 @@ export class Simulation {
         );
       }
       this.aliceCockpit?.update();
+      this.tourEngine?.update(this.camera, delta);
+
+      // Sync camera-aligned Planetarium Headlamp DirectionalLights for non-S2 worlds & spacecraft
+      if (this.worldHeadlampLight && this.fgHeadlampLight) {
+        const hl = getTourHeadlamp();
+        this.worldHeadlampLight.intensity = hl.intensity * 1.35;
+        this.fgHeadlampLight.intensity = hl.intensity * 1.35;
+        if (hl.intensity > 0.001) {
+          this.worldHeadlampLight.color.copy(hl.color);
+          this.fgHeadlampLight.color.copy(hl.color);
+          this.camera.getWorldDirection(this.tempHeadlampDir);
+          this.worldHeadlampLight.position.copy(this.tempHeadlampDir).multiplyScalar(-10);
+          this.worldHeadlampLight.target.position.set(0, 0, 0);
+          this.worldHeadlampLight.target.updateMatrixWorld();
+          this.fgHeadlampLight.position.copy(this.tempHeadlampDir).multiplyScalar(-10);
+          this.fgHeadlampLight.target.position.set(0, 0, 0);
+          this.fgHeadlampLight.target.updateMatrixWorld();
+        }
+      }
     }
 
     // Update Mission Trajectories (re-calculate if coordinate system changed)
