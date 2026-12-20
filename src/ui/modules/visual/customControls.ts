@@ -532,6 +532,12 @@ export function setupGuidesControlsCustom(
       icon: '🌌',
       updateFn: () => {},
     },
+    {
+      configKey: 'showExtragalacticLabels',
+      label: 'Galaxy Labels',
+      icon: '🏷️',
+      updateFn: () => {},
+    },
   ];
 
   const list = document.createElement('div');

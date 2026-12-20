@@ -310,7 +310,7 @@ export class ExtragalacticUniverseController {
       .multiplyScalar(-MPC_TO_RENDER);
     this.group.updateMatrixWorld(true);
 
-    if (document.body.classList.contains('cinema-mode')) {
+    if (!config.showExtragalacticLabels || document.body.classList.contains('cinema-mode')) {
       this.hideLabels();
       return;
     }

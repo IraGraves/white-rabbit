@@ -340,6 +340,7 @@ export interface Config {
   showExoplanets: boolean;
   showSpacecraftFleets: boolean;
   showExtragalactic: boolean;
+  showExtragalacticLabels: boolean;
   showFPS: boolean;
   showMissions: MissionVisibility;
   date: Date;
