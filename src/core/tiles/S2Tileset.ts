@@ -161,9 +161,9 @@ export class S2Tileset {
   public faceSubtreeLevels: number[] = [5, 5, 5, 5, 5, 5];
 
   // Config
-  // Tuned for high-res curved S2 heightmap (256px) + albedo (512px) tiles:
-  // keeps ~35-50 crisp tiles visible at all altitudes (1:1+ screen resolution) without over-refining full-globe views.
-  public maxScreenSpaceError: number = 36;
+  // Tuned for crisp 1:1+ physical-pixel S2 heightmap (256px) + albedo (512px) tiles across
+  // standard and HiDPI/scaled displays (eliminates premature Level 3-4 plateaus on Earth & Mars).
+  public maxScreenSpaceError: number = 22;
   public maxScreenSpaceErrorHysteresis: number = 1.2; // 20% leeway
 
   // Stats
@@ -1830,7 +1830,11 @@ export class S2Tileset {
     if (distance <= 0) return 999999;
     if (!(this.camera instanceof THREE.PerspectiveCamera)) return 0;
 
-    const height = this.renderer.domElement.clientHeight || window.innerHeight;
+    // Use physical rendered pixel height (capped at 2x DPR) so HiDPI / 150%-scaled laptops
+    // refine to the same crisp S2 level as 100%-scaled desktop monitors instead of stalling early.
+    const dpr = Math.min(typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1, 2);
+    const cssHeight = this.renderer.domElement.clientHeight || window.innerHeight || 900;
+    const height = Math.max(this.renderer.domElement.height || 0, cssHeight * dpr);
     const sse =
       (tile.geometricError * height) /
       (2 * distance * Math.tan(THREE.MathUtils.degToRad(this.camera.fov) / 2));

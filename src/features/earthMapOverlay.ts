@@ -384,10 +384,10 @@ interface CachedMapTile {
   lastUsed: number;
 }
 
-const MAX_CACHE_TILES = 160;
-const MAX_CONCURRENT_LOADS = 10;
-const AUTO_HD_START_ALT_RATIO = 0.030; // ~191 km above Earth
-const AUTO_HD_FULL_ALT_RATIO = 0.012; // ~76 km above Earth
+const MAX_CACHE_TILES = 240;
+const MAX_CONCURRENT_LOADS = 16;
+const AUTO_HD_START_ALT_RATIO = 0.068; // ~433 km above Earth (seamless handoff from earth_z6)
+const AUTO_HD_FULL_ALT_RATIO = 0.028; // ~178 km above Earth (full HD before earth_z6 softens)
 
 const tmpCamLocal = new THREE.Vector3();
 const tmpWorldScale = new THREE.Vector3();
@@ -716,10 +716,23 @@ export class EarthMapOverlayController {
         centerLon <= provider.bounds.maxLon);
     const effMaxZoom =
       insideRegional || !fallbackSpec ? provider.maxZoom : fallbackSpec.maxZoom;
-    const effMinZoom = isAutoHd ? 9 : fallbackSpec ? Math.min(provider.minZoom, fallbackSpec.minZoom) : provider.minZoom;
+    const effMinZoom = isAutoHd
+      ? 8
+      : fallbackSpec
+        ? Math.min(provider.minZoom, fallbackSpec.minZoom)
+        : provider.minZoom;
 
-    // Crisp ~1:1 screen-pixel Web-Mercator zoom level from ground distance ratio
-    const idealZ = Math.round(3.8 - Math.log2(Math.max(1e-6, effectiveDistRatio)));
+    // Crisp ~1:1 physical-pixel Web-Mercator zoom level from ground distance ratio + FOV
+    const vFovRad =
+      camera instanceof THREE.PerspectiveCamera
+        ? THREE.MathUtils.degToRad(camera.fov)
+        : THREE.MathUtils.degToRad(45);
+    const aspect =
+      camera instanceof THREE.PerspectiveCamera && camera.aspect > 0.2 ? camera.aspect : 16 / 9;
+    const fovScale = Math.tan(THREE.MathUtils.degToRad(22.5)) / Math.max(0.05, Math.tan(vFovRad * 0.5));
+    const idealZ = Math.round(
+      4.15 - Math.log2(Math.max(1e-6, effectiveDistRatio / Math.max(0.5, fovScale)))
+    );
     const targetZ = Math.max(effMinZoom, Math.min(effMaxZoom, idealZ));
 
     // Hide all meshes first; selectively reveal ready targetZ tiles or cached ancestors
@@ -760,46 +773,67 @@ export class EarthMapOverlayController {
       const n = 1 << targetZ;
       const cx = lonDegToTileX(centerLon, targetZ);
       const cy = latDegToTileY(centerLat, targetZ);
-      const spanY = targetZ <= 4 ? 3 : 2;
-      const spanX =
-        targetZ <= 4 ? 3 : Math.abs(centerLat) > 42 ? 3 : 2;
+
+      // Dynamically compute tile span from real camera FOV, widescreen aspect ratio, latitude
+      // foreshortening, and diagonal safety margin (Earth's 23.4° axial tilt rotates the grid!)
+      // so 100% of even ultrawide monitors is covered edge-to-edge with zero blurry margins.
+      const groundHalfH = effectiveDistRatio * Math.tan(vFovRad * 0.5);
+      const groundHalfW = groundHalfH * aspect;
+      const groundDiagHalf = Math.hypot(groundHalfW, groundHalfH);
+      const cosLat = Math.max(0.28, Math.cos((centerLat * Math.PI) / 180));
+      const tileArcRad = ((2 * Math.PI) / n) * cosLat;
+      const neededX = Math.ceil((groundDiagHalf * 1.15) / Math.max(1e-6, tileArcRad));
+      const neededY = Math.ceil((groundDiagHalf * 0.95) / Math.max(1e-6, tileArcRad));
+      const spanX = targetZ <= 4 ? 3 : Math.max(3, Math.min(6, neededX));
+      const spanY = targetZ <= 4 ? 3 : Math.max(2, Math.min(5, neededY));
       const missingParents = new Set<string>();
 
+      // Request center-out (radial spiral) so the middle of the screen sharpens instantaneously,
+      // then fills all the way out to ultrawide corners without wasting sockets on offscreen corners.
+      const offsets: Array<{ dx: number; dy: number; d2: number }> = [];
       for (let dy = -spanY; dy <= spanY; dy++) {
+        for (let dx = -spanX; dx <= spanX; dx++) {
+          const nx = dx / Math.max(1, spanX);
+          const ny = dy / Math.max(1, spanY);
+          if (targetZ > 4 && nx * nx + ny * ny > 1.45) continue;
+          offsets.push({ dx, dy, d2: dx * dx + dy * dy });
+        }
+      }
+      offsets.sort((a, b) => a.d2 - b.d2);
+
+      for (const { dx, dy } of offsets) {
         const ty = cy + dy;
         if (ty < 0 || ty >= n) continue;
-        for (let dx = -spanX; dx <= spanX; dx++) {
-          const tx = (((cx + dx) % n) + n) % n;
-          const tile = this.requestTile(provider, targetZ, tx, ty, drapeOnTerrain);
-          if (tile.state === 'ready') {
-            applyUniforms(tile);
-          } else {
-            // Walk up to nearest cached ancestor so zooming stays seamless
-            let pz = targetZ - 1;
-            let px = tx >> 1;
-            let py = ty >> 1;
-            let foundAncestor = false;
-            const ancestorFloor = isAutoHd ? Math.max(9, targetZ - 3) : baseZ;
-            while (pz >= ancestorFloor) {
-              const pKey = `${this.activeSessionKey}:${pz}/${px}/${py}`;
-              const parent = this.tiles.get(pKey);
-              if (parent && parent.state === 'ready') {
-                parent.lastUsed = this.frameCounter;
-                applyUniforms(parent);
-                foundAncestor = true;
-                break;
-              }
-              if (pz === ancestorFloor) {
-                missingParents.add(`${pz}/${px}/${py}`);
-              }
-              pz--;
-              px >>= 1;
-              py >>= 1;
+        const tx = (((cx + dx) % n) + n) % n;
+        const tile = this.requestTile(provider, targetZ, tx, ty, drapeOnTerrain);
+        if (tile.state === 'ready') {
+          applyUniforms(tile);
+        } else {
+          // Walk up to nearest cached ancestor so zooming stays seamless
+          let pz = targetZ - 1;
+          let px = tx >> 1;
+          let py = ty >> 1;
+          let foundAncestor = false;
+          const ancestorFloor = isAutoHd ? Math.max(8, targetZ - 3) : baseZ;
+          while (pz >= ancestorFloor) {
+            const pKey = `${this.activeSessionKey}:${pz}/${px}/${py}`;
+            const parent = this.tiles.get(pKey);
+            if (parent && parent.state === 'ready') {
+              parent.lastUsed = this.frameCounter;
+              applyUniforms(parent);
+              foundAncestor = true;
+              break;
             }
-            // In Auto-HD, if no ancestor is ready yet, the native S2 globe shines cleanly underneath!
-            if (!foundAncestor && !isAutoHd && targetZ === baseZ) {
-              missingParents.add(`${baseZ}/${tx}/${ty}`);
+            if (pz === ancestorFloor) {
+              missingParents.add(`${pz}/${px}/${py}`);
             }
+            pz--;
+            px >>= 1;
+            py >>= 1;
+          }
+          // In Auto-HD, if no ancestor is ready yet, the native S2 globe shines cleanly underneath!
+          if (!foundAncestor && !isAutoHd && targetZ === baseZ) {
+            missingParents.add(`${baseZ}/${tx}/${ty}`);
           }
         }
       }

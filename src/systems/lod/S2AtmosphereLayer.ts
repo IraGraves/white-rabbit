@@ -617,8 +617,9 @@ export class S2AtmosphereLayer {
       const showClouds = this.cloudsEnabled && this.cloudOpacity > 0.005;
       this.cloudMesh.visible = showClouds;
       if (showClouds) {
-        // Fade clouds out smoothly between 3x and 1.15x cloud altitude as camera descends toward ground
-        const closeFade = THREE.MathUtils.smoothstep(camAlt, cloudAlt * 1.15, cloudAlt * 3.8);
+        // Part clouds smoothly between ~260 km and ~75 km altitude as camera descends toward
+        // Auto-HD ground imagery so close-up views aren't veiled by magnified orbital cloud wisps.
+        const closeFade = THREE.MathUtils.smoothstep(camAlt, cloudAlt * 3.6, cloudAlt * 13.0);
         this.cloudMat.uniforms.uSunDirLocal.value.copy(this.localSunDir);
         this.cloudMat.uniforms.uSunIntensity.value = sunIntensity;
         this.cloudMat.uniforms.uAmbientIntensity.value = ambientIntensity;
