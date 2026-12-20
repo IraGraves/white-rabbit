@@ -3025,6 +3025,225 @@ body.tour-hide-hud .flight-hud {
   color: #ffffff;
 }
 
+.stellarium-const-label {
+  position: fixed;
+  top: 0;
+  left: 0;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: rgba(154, 198, 255, 0.62);
+  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.95);
+  pointer-events: none;
+  user-select: none;
+  white-space: nowrap;
+}
+
+.stellarium-ruler-badge {
+  position: fixed;
+  top: 0;
+  left: 0;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(4, 18, 36, 0.86);
+  border: 1px solid rgba(62, 240, 255, 0.75);
+  color: #96f8ff;
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+  white-space: nowrap;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.55);
+}
+
+.stellarium-tools-drawer {
+  position: fixed;
+  left: 50%;
+  bottom: 162px;
+  transform: translate(-50%, 10px);
+  width: min(440px, calc(100vw - 24px));
+  padding: 10px 12px;
+  border-radius: 13px;
+  background: rgba(6, 15, 32, 0.9);
+  border: 1px solid rgba(110, 205, 255, 0.34);
+  box-shadow: 0 12px 34px rgba(0, 0, 0, 0.6);
+  backdrop-filter: blur(14px);
+  color: #e2f2ff;
+  font-size: 11px;
+  z-index: 1085;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.18s ease, transform 0.18s ease;
+}
+
+.stellarium-tools-drawer.visible {
+  opacity: 1;
+  pointer-events: auto;
+  transform: translate(-50%, 0);
+}
+
+body.cinema-mode .stellarium-tools-drawer.visible {
+  bottom: 104px;
+}
+
+.st-drawer-tabs {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-bottom: 8px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid rgba(120, 205, 255, 0.2);
+}
+
+.st-dtab {
+  appearance: none;
+  border: 1px solid rgba(120, 195, 255, 0.2);
+  background: rgba(16, 32, 58, 0.65);
+  color: #b8dcff;
+  border-radius: 8px;
+  padding: 4px 9px;
+  font-size: 10.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.st-dtab.active {
+  background: rgba(0, 200, 255, 0.26);
+  border-color: rgba(0, 232, 255, 0.72);
+  color: #ffffff;
+}
+
+.st-drawer-tabs .st-info-close {
+  margin-left: auto;
+}
+
+.st-dpanel {
+  display: none;
+}
+
+.st-dpanel.active {
+  display: block;
+}
+
+.st-drow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+
+.st-dlabel {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: rgba(182, 220, 255, 0.88);
+}
+
+.st-dval {
+  font-size: 10.5px;
+  color: #82e6ff;
+  font-variant-numeric: tabular-nums;
+}
+
+.st-slider {
+  width: 100%;
+  accent-color: #26d4ff;
+  cursor: pointer;
+}
+
+.st-dgroup {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.st-dnote {
+  margin-top: 6px;
+  font-size: 10px;
+  color: rgba(160, 208, 245, 0.78);
+}
+
+.st-coord-lbl {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 10.5px;
+  color: #c6e4ff;
+}
+
+.st-coord-in {
+  width: 72px;
+  border-radius: 6px;
+  border: 1px solid rgba(120, 205, 255, 0.34);
+  background: rgba(10, 24, 48, 0.9);
+  color: #ffffff;
+  font-size: 11px;
+  padding: 3px 6px;
+  font-variant-numeric: tabular-nums;
+}
+
+.st-calc-table {
+  display: grid;
+  grid-template-columns: 74px repeat(4, 1fr);
+  gap: 2px 6px;
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  padding: 4px 0;
+}
+
+.st-calc-hdr {
+  color: rgba(145, 200, 248, 0.72);
+  font-weight: 600;
+  border-bottom: 1px solid rgba(120, 205, 255, 0.16);
+  padding-bottom: 2px;
+}
+
+.st-calc-events {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 4px;
+}
+
+.st-calc-ev {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 7px;
+  border-radius: 7px;
+  background: rgba(14, 30, 56, 0.72);
+  border: 1px solid rgba(120, 200, 255, 0.18);
+}
+
+.st-calc-ev-info {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.st-calc-ev-date {
+  font-size: 9.5px;
+  color: rgba(164, 212, 248, 0.8);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Stellarium Red-Light Night Vision Mode (preserves telescope dark adaptation!) */
+body.night-vision-mode canvas {
+  filter: sepia(1) hue-rotate(-52deg) saturate(3.2) brightness(0.84) contrast(1.06);
+}
+
+body.night-vision-mode .stellarium-bar,
+body.night-vision-mode .stellarium-tools-drawer,
+body.night-vision-mode .stellarium-info-card,
+body.night-vision-mode .stellarium-sky-label,
+body.night-vision-mode .dock-bar,
+body.night-vision-mode .flight-hud {
+  filter: sepia(1) hue-rotate(-52deg) saturate(3.6) brightness(0.76);
+}
+
 .stellarium-bar {
   position: fixed;
   left: 50%;

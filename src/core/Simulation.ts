@@ -530,6 +530,7 @@ export class Simulation {
             controls: this.controls,
             planets,
             sun,
+            starsRef: this.starsRef,
             onSceneSync: syncFullSceneFromConfig,
           });
         }

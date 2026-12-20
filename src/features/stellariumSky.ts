@@ -35,6 +35,13 @@ import {
 } from './cameraNavigation';
 import { getFocusedObject, getFocusedSurfaceMetrics, showFocusNotification } from './focusMode';
 import { AU_TO_SCENE } from '../config';
+import {
+  computeAstroCalc,
+  CONSTELLATION_LABELS,
+  getActiveMeteorShowers,
+  MeteorShowerSystem,
+  WORLD_CITIES,
+} from './skyViewExtras';
 
 interface SkyPreset {
   id: string;
@@ -287,6 +294,8 @@ const SKY_DOME_FRAG = /* glsl */ `
   uniform vec3 uSunDir;
   uniform vec3 uMoonDir;
   uniform float uMoonIllum;    // 0..1 illuminated Moon fraction (above horizon on Earth)
+  uniform float uLunarEclipse; // 0..1 Total Lunar Eclipse (Blood Moon copper umbra)
+  uniform float uBortle;       // 1..9 light pollution Bortle scale
   uniform float uSunElev;      // sin(sunAltitude) in [-1, +1]
   uniform float uAtmoType;     // 0 = airless, 1 = Earth, 2 = Mars, 3 = Titan, 4 = Venus, 5 = Pluto/Triton tenuous blue haze
   uniform float uTotality;     // 0..1 Total Solar Eclipse darkness & corona factor
@@ -354,20 +363,43 @@ const SKY_DOME_FRAG = /* glsl */ `
       // Subtle night airglow + faint horizon atmospheric mist
       vec3 nightAirglow = vec3(0.016, 0.042, 0.085) * pow(1.0 - h, 4.8);
 
-      // Atmospheric Lunar Halo & subtle moonlight sky-glow at night (Stellarium-style!)
+      // Bortle Light Pollution Sky-Glow Dome (Bortle 1 dark sky -> Bortle 9 bright orange city horizon)
+      float bortleNorm = clamp((uBortle - 1.5) / 7.5, 0.0, 1.0);
+      float nightWeight = clamp(1.0 - dayFactor * 1.35, 0.0, 1.0);
+      vec3 cityGlow = vec3(0.72, 0.44, 0.22) * pow(1.0 - h, mix(4.2, 1.65, bortleNorm)) * bortleNorm * 0.44 * nightWeight;
+      float cityGlowAlpha = pow(1.0 - h, mix(3.6, 1.4, bortleNorm)) * bortleNorm * 0.42 * nightWeight;
+
+      // Zodiacal Light & Gegenschein along true J2000 Ecliptic (visible on dark Bortle <= 4.5 nights!)
+      vec3 zodiGlow = vec3(0.0);
+      float zodiAlpha = 0.0;
+      float darkSite = clamp(1.0 - (uBortle - 1.0) / 4.2, 0.0, 1.0) * nightWeight * (1.0 - twilight * 0.7);
+      if (darkSite > 0.05) {
+        // J2000 Ecliptic North Pole in White Rabbit scene coords (X=0, Y=cos 23.44°, Z=sin 23.44° -> wait: y_eq=-sinE, z_eq=cosE => Z=-y_eq=+sinE)
+        vec3 eclPole = normalize(vec3(0.0, 0.917482, 0.397777));
+        float eclLat = abs(dot(dir, eclPole));
+        float eclBand = exp(-pow(eclLat / 0.16, 2.0));
+        float sunCone = pow(max(0.0, cosSun), 2.2) * (1.0 - smoothstep(0.0, 0.75, h));
+        float gegenschein = pow(max(0.0, -cosSun), 16.0) * 0.42;
+        float zodiStrength = eclBand * (sunCone * 0.11 + gegenschein * 0.07) * darkSite;
+        zodiGlow = vec3(0.76, 0.80, 0.92) * zodiStrength;
+        zodiAlpha = zodiStrength * 0.75;
+      }
+
+      // Atmospheric Lunar Halo & subtle moonlight sky-glow (turns copper-red during Blood Moon Lunar Eclipse!)
       vec3 moonGlow = vec3(0.0);
       float moonGlowAlpha = 0.0;
       if (uMoonIllum > 0.03) {
         vec3 moonD = normalize(uMoonDir);
         float cosMoon = max(0.0, dot(dir, moonD));
-        float nightWeight = clamp(1.0 - dayFactor * 1.4, 0.0, 1.0);
         float aureole = pow(cosMoon, 32.0) * 0.14 + pow(cosMoon, 340.0) * 0.55;
         float skyScatter = (0.012 + 0.028 * horizonDepth) * uMoonIllum;
-        moonGlow = vec3(0.68, 0.80, 0.98) * (aureole * uMoonIllum + skyScatter) * nightWeight;
-        moonGlowAlpha = clamp((aureole * 0.65 + skyScatter * 1.5) * uMoonIllum * nightWeight, 0.0, 0.48);
+        vec3 haloTint = mix(vec3(0.68, 0.80, 0.98), vec3(0.92, 0.24, 0.08), uLunarEclipse);
+        float lumScale = mix(1.0, 0.42, uLunarEclipse);
+        moonGlow = haloTint * (aureole * uMoonIllum + skyScatter) * nightWeight * lumScale;
+        moonGlowAlpha = clamp((aureole * 0.65 + skyScatter * 1.5) * uMoonIllum * nightWeight * lumScale, 0.0, 0.48);
       }
 
-      skyCol = daySky * dayFactor + twiSky * twilight + nightAirglow * (1.0 - dayFactor) + moonGlow;
+      skyCol = daySky * dayFactor + twiSky * twilight + nightAirglow * (1.0 - dayFactor) + cityGlow + zodiGlow + moonGlow;
 
       // 360-degree amber-coral-to-violet sunset horizon ring during Total Solar Eclipse!
       if (uTotality > 0.02) {
@@ -383,6 +415,8 @@ const SKY_DOME_FRAG = /* glsl */ `
         twilight * mix(0.78, 0.28, h) +
         (1.0 - dayFactor) * pow(1.0 - h, 5.2) * 0.15 +
         uTotality * (pow(1.0 - h, 4.0) * 0.40) +
+        cityGlowAlpha +
+        zodiAlpha +
         moonGlowAlpha,
         0.0,
         0.97
@@ -569,6 +603,7 @@ export interface StellariumSkyDeps {
   controls: OriginAwareControls;
   planets: PlanetWrapper[];
   sun: THREE.Mesh;
+  starsRef?: { value: THREE.Group | null };
   onSceneSync?: () => void;
 }
 
@@ -660,13 +695,23 @@ export class StellariumSkyController {
   private eclipticLine: THREE.LineLoop;
   private eclipticLineMat: THREE.LineBasicMaterial;
 
-  // DOM Overlays: Cardinal Compass + Alt/Az Degree Ticks + Optional Planet & Star Markers + Info Card + Bar
+  // 3D Meteor Showers & Angular Distance Ruler great-circle arc
+  private meteorSystem: MeteorShowerSystem;
+  private rulerLine: THREE.Line;
+  private rulerLineMat: THREE.LineBasicMaterial;
+  private rulerPointA: THREE.Vector3 | null = null;
+  private rulerPointB: THREE.Vector3 | null = null;
+  private rulerBadgeEl: HTMLDivElement;
+
+  // DOM Overlays: Cardinal Compass + Alt/Az Degree Ticks + Optional Labels + Info Card + Tools Drawer + Bar
   private overlayRoot: HTMLDivElement;
   private cardinalEls: HTMLDivElement[] = [];
   private gridTickPool: HTMLDivElement[] = [];
   private planetLabelPool: HTMLButtonElement[] = [];
   private starLabelPool: HTMLButtonElement[] = [];
+  private constLabelPool: HTMLDivElement[] = [];
   private infoCardEl: HTMLDivElement;
+  private toolsDrawerEl: HTMLDivElement;
   private barEl: HTMLDivElement;
 
   private showAtmosphere = true;
@@ -676,6 +721,13 @@ export class StellariumSkyController {
   // All object labels OFF by default (pure discovery sky; toggleable with 1 click!)
   private showSkyLabels = false;
   private showStarLabels = false;
+  private showConstellationNames = false;
+  private showMeteors = true;
+  private bortleScale = 2; // 1 = Pristine Dark Sky .. 9 = Inner City
+  private rulerMode = false;
+  private toolsOpen = false;
+  private activeToolsTab: 'sky' | 'loc' | 'calc' = 'sky';
+  private nightVision = false;
 
   // Auto-hide 3D orbital lines while standing on a planet/moon surface & restore on exit
   private wasSurfaceActive = false;
@@ -686,6 +738,9 @@ export class StellariumSkyController {
     showDwarfPlanetOrbits: boolean;
   } | null = null;
   private inspectedTarget: InspectedSkyTarget | null = null;
+  private onCanvasPointerDownBound: (e: PointerEvent) => void;
+  private rulerDownPos = new THREE.Vector2();
+  private onCanvasPointerUpBound: (e: PointerEvent) => void;
 
   private elapsed = 0;
   private lastHudUpdate = 0;
@@ -716,6 +771,8 @@ export class StellariumSkyController {
         uSunDir: { value: new THREE.Vector3(1, 0, 0) },
         uMoonDir: { value: new THREE.Vector3(0, 1, 0) },
         uMoonIllum: { value: 0.0 },
+        uLunarEclipse: { value: 0.0 },
+        uBortle: { value: 2.0 },
         uSunElev: { value: -0.5 },
         uAtmoType: { value: 1.0 },
         uTotality: { value: 0.0 },
@@ -794,7 +851,27 @@ export class StellariumSkyController {
     this.eclipticLine.visible = false;
     deps.worldScene.add(this.eclipticLine);
 
-    // 3) DOM Overlay layer for Cardinal Compass, Grid Ticks, Optional Labels & Stellarium Info Card
+    // 2c) 3D Meteor Showers & Angular Distance Ruler Geodesic Arc
+    this.meteorSystem = new MeteorShowerSystem();
+    this.meteorSystem.group.visible = false;
+    deps.worldScene.add(this.meteorSystem.group);
+
+    this.rulerLineMat = new THREE.LineBasicMaterial({
+      color: 0x3ef0ff,
+      transparent: true,
+      opacity: 0.92,
+      depthTest: false,
+      depthWrite: false,
+    });
+    const rulerGeo = new THREE.BufferGeometry();
+    rulerGeo.setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(33 * 3), 3));
+    this.rulerLine = new THREE.Line(rulerGeo, this.rulerLineMat);
+    this.rulerLine.frustumCulled = false;
+    this.rulerLine.renderOrder = 55;
+    this.rulerLine.visible = false;
+    deps.worldScene.add(this.rulerLine);
+
+    // 3) DOM Overlay layer for Cardinal Compass, Grid Ticks, Optional Labels, Ruler Badge & Info Card
     this.overlayRoot = document.createElement('div');
     this.overlayRoot.className = 'stellarium-overlay-layer';
     this.overlayRoot.style.display = 'none';
@@ -834,11 +911,88 @@ export class StellariumSkyController {
       this.starLabelPool.push(btn);
     }
 
+    for (let i = 0; i < CONSTELLATION_LABELS.length; i++) {
+      const el = document.createElement('div');
+      el.className = 'stellarium-const-label';
+      el.textContent = CONSTELLATION_LABELS[i].name;
+      el.style.display = 'none';
+      this.overlayRoot.appendChild(el);
+      this.constLabelPool.push(el);
+    }
+
+    this.rulerBadgeEl = document.createElement('div');
+    this.rulerBadgeEl.className = 'stellarium-ruler-badge';
+    this.rulerBadgeEl.style.display = 'none';
+    this.overlayRoot.appendChild(this.rulerBadgeEl);
+
     // Stellarium-style translucent top-left Astronomical Info Card (hidden until an object is clicked)
     this.infoCardEl = document.createElement('div');
     this.infoCardEl.className = 'stellarium-info-card';
     this.infoCardEl.style.display = 'none';
     this.overlayRoot.appendChild(this.infoCardEl);
+
+    // 3b) Collapsible Sky Tools Drawer (only visible when user clicks 🧰 Tools in Sky View!)
+    this.toolsDrawerEl = document.createElement('div');
+    this.toolsDrawerEl.className = 'stellarium-tools-drawer';
+    const cityOpts = WORLD_CITIES.map(
+      (c, idx) => `<option value="${idx}">${c.name}</option>`
+    ).join('');
+    this.toolsDrawerEl.innerHTML = `
+      <div class="st-drawer-tabs">
+        <button type="button" class="st-dtab active" data-tab="sky">🌌 Sky &amp; Optics</button>
+        <button type="button" class="st-dtab" data-tab="loc">📍 Location</button>
+        <button type="button" class="st-dtab" data-tab="calc">📈 AstroCalc</button>
+        <button type="button" class="st-info-close" id="st-drawer-close" title="Close">×</button>
+      </div>
+      <div class="st-dpanel active" data-panel="sky">
+        <div class="st-drow">
+          <span class="st-dlabel">Bortle Light Pollution</span>
+          <span class="st-dval" id="st-bortle-val">Bortle 2 · Dark Sky</span>
+        </div>
+        <input type="range" id="st-bortle-slider" class="st-slider" min="1" max="9" step="1" value="2" />
+        <div class="st-drow" style="margin-top:6px;">
+          <span class="st-dlabel">Optical FOV</span>
+          <div class="st-dgroup">
+            <button type="button" class="st-pill" data-fov="110">110° Wide</button>
+            <button type="button" class="st-pill" data-fov="60">60° Eye</button>
+            <button type="button" class="st-pill" data-fov="10">10° Binoc</button>
+            <button type="button" class="st-pill" data-fov="1.5">1.5° Scope</button>
+          </div>
+        </div>
+        <div class="st-dgroup" style="margin-top:6px;">
+          <button type="button" class="st-pill" id="st-btn-const-names" title="Toggle 55 IAU Constellation names (optional)">🏛️ Const. Names</button>
+          <button type="button" class="st-pill" id="st-btn-zodiac-art" title="Toggle Zodiac mythological artwork">🎨 Zodiac Art</button>
+          <button type="button" class="st-pill active" id="st-btn-meteors" title="Toggle animated seasonal meteor showers">☄️ Meteors</button>
+          <button type="button" class="st-pill" id="st-btn-ruler" title="Click any 2 points in the sky to measure exact angular distance">📐 Measure</button>
+          <button type="button" class="st-pill" id="st-btn-red" title="Red-light Night Vision mode for telescope use">🔴 Night Vision</button>
+        </div>
+        <div class="st-dnote" id="st-shower-note">☄️ Seasonal Meteor Showers active on dark nights</div>
+      </div>
+      <div class="st-dpanel" data-panel="loc">
+        <div class="st-dgroup">
+          <button type="button" class="st-pill" id="st-btn-gps">📍 Use My GPS</button>
+          <select id="st-city-select" class="st-select" style="flex:1;">
+            <option value="">🌍 Jump to City…</option>
+            ${cityOpts}
+          </select>
+        </div>
+        <div class="st-dgroup" style="margin-top:6px;">
+          <label class="st-coord-lbl">Lat <input type="number" id="st-in-lat" class="st-coord-in" step="0.01" min="-89.9" max="89.9" value="52.52" /></label>
+          <label class="st-coord-lbl">Lon <input type="number" id="st-in-lon" class="st-coord-in" step="0.01" min="-180" max="180" value="13.40" /></label>
+          <button type="button" class="st-pill active" id="st-btn-go-coords">Go</button>
+        </div>
+      </div>
+      <div class="st-dpanel" data-panel="calc">
+        <div class="st-drow">
+          <span class="st-dlabel" id="st-calc-header">Tonight's Rise / Transit / Set (UTC)</span>
+          <button type="button" class="st-pill" id="st-btn-calc-refresh">↻ Refresh</button>
+        </div>
+        <div class="st-calc-table" id="st-calc-table"></div>
+        <div class="st-dlabel" style="margin-top:6px;">Upcoming Celestial Events</div>
+        <div class="st-calc-events" id="st-calc-events"></div>
+      </div>
+    `;
+    document.body.appendChild(this.toolsDrawerEl);
 
     // 4) Compact Stellarium Bottom Observer Bar (only shown in Surface mode)
     this.barEl = document.createElement('div');
@@ -859,7 +1013,7 @@ export class StellariumSkyController {
       </div>
       <div class="st-bar-controls">
         <button type="button" class="st-pill active" id="st-btn-atmo" title="Toggle daytime atmosphere">🌫️ Sky</button>
-        <button type="button" class="st-pill" id="st-btn-const" title="Toggle constellation lines">✨ Constellations</button>
+        <button type="button" class="st-pill" id="st-btn-const" title="Toggle all 88 IAU constellation lines">✨ Constellations</button>
         <button type="button" class="st-pill" id="st-btn-grid" title="Toggle Alt/Az dome grid with degree ticks">🌐 Alt/Az</button>
         <button type="button" class="st-pill" id="st-btn-eq" title="Toggle Equatorial RA/Dec grid & Ecliptic line">🌀 Eq/Ecl</button>
         <button type="button" class="st-pill active" id="st-btn-compass" title="Toggle N/E/S/W horizon compass">🧭 Compass</button>
@@ -868,10 +1022,26 @@ export class StellariumSkyController {
         <span class="st-sep"></span>
         <button type="button" class="st-pill" id="st-btn-night" title="Jump to local midnight for starry night sky">🌙 Night</button>
         <button type="button" class="st-pill" id="st-btn-sunset" title="Jump to local sunset / golden hour">🌅 Sunset</button>
+        <button type="button" class="st-pill" id="st-btn-tools" title="Open Sky Tools (Bortle, Meteors, GPS, AstroCalc, Angle Ruler, Night Vision)">🧰 Tools</button>
         <button type="button" class="st-pill st-pill-exit" id="st-btn-orbit" title="Leave Surface Mode back to Orbit">🚀 Orbit</button>
       </div>
     `;
     document.body.appendChild(this.barEl);
+
+    this.onCanvasPointerDownBound = (e: PointerEvent) => {
+      if (!this.rulerMode || getCameraMode() !== 'surface') return;
+      if ((e.target as HTMLElement | null)?.tagName !== 'CANVAS') return;
+      this.rulerDownPos.set(e.clientX, e.clientY);
+    };
+    this.onCanvasPointerUpBound = (e: PointerEvent) => {
+      if (!this.rulerMode || getCameraMode() !== 'surface') return;
+      if ((e.target as HTMLElement | null)?.tagName !== 'CANVAS') return;
+      if (Math.hypot(e.clientX - this.rulerDownPos.x, e.clientY - this.rulerDownPos.y) > 6) return;
+      this.handleRulerClick(e.clientX, e.clientY);
+    };
+    window.addEventListener('pointerdown', this.onCanvasPointerDownBound);
+    window.addEventListener('pointerup', this.onCanvasPointerUpBound);
+
     this.wireBarEvents();
 
     window.addEventListener(CAMERA_MODE_CHANGE_EVENT, () => this.syncVisibility());
@@ -999,9 +1169,12 @@ export class StellariumSkyController {
       btnAtmo.classList.toggle('active', this.showAtmosphere);
     });
     btnConst.addEventListener('click', () => {
-      config.showZodiacs = !config.showZodiacs;
-      config.showAsterisms = config.showZodiacs;
-      btnConst.classList.toggle('active', config.showZodiacs);
+      const next = !(config.showConstellations || config.showZodiacs);
+      config.showConstellations = next;
+      config.showZodiacs = next;
+      config.showAsterisms = next;
+      btnConst.classList.toggle('active', next);
+      this.deps.onSceneSync?.();
       window.dispatchEvent(new CustomEvent('whiterabbit:display-sync'));
     });
     btnGrid.addEventListener('click', () => {
@@ -1035,6 +1208,165 @@ export class StellariumSkyController {
     });
     this.barEl.querySelector('#st-btn-orbit')?.addEventListener('click', () => {
       setCameraMode('orbit');
+    });
+
+    const btnTools = this.barEl.querySelector('#st-btn-tools') as HTMLButtonElement | null;
+    const setToolsOpen = (open: boolean) => {
+      this.toolsOpen = open;
+      this.toolsDrawerEl.classList.toggle('visible', open && getCameraMode() === 'surface');
+      btnTools?.classList.toggle('active', open);
+      if (open && this.activeToolsTab === 'calc') {
+        this.refreshAstroCalcPanel();
+      }
+      if (open) {
+        const latIn = this.toolsDrawerEl.querySelector('#st-in-lat') as HTMLInputElement | null;
+        const lonIn = this.toolsDrawerEl.querySelector('#st-in-lon') as HTMLInputElement | null;
+        if (latIn && Number.isFinite(this.lastLatDeg)) latIn.value = this.lastLatDeg.toFixed(2);
+        if (lonIn && Number.isFinite(this.lastLonDeg)) lonIn.value = this.lastLonDeg.toFixed(2);
+      }
+    };
+    btnTools?.addEventListener('click', () => setToolsOpen(!this.toolsOpen));
+    this.toolsDrawerEl.querySelector('#st-drawer-close')?.addEventListener('click', () => setToolsOpen(false));
+
+    // Drawer tab switching
+    this.toolsDrawerEl.querySelectorAll<HTMLButtonElement>('.st-dtab').forEach((tab) => {
+      tab.addEventListener('click', () => {
+        const name = tab.dataset.tab as 'sky' | 'loc' | 'calc';
+        this.activeToolsTab = name;
+        this.toolsDrawerEl.querySelectorAll('.st-dtab').forEach((b) => b.classList.toggle('active', b === tab));
+        this.toolsDrawerEl
+          .querySelectorAll<HTMLElement>('.st-dpanel')
+          .forEach((p) => p.classList.toggle('active', p.dataset.panel === name));
+        if (name === 'calc') this.refreshAstroCalcPanel();
+      });
+    });
+
+    // Bortle slider
+    const bortleNames = [
+      '',
+      'Pristine Dark',
+      'Dark Sky',
+      'Rural Sky',
+      'Rural/Suburban',
+      'Suburban',
+      'Bright Suburban',
+      'Urban Edge',
+      'City Sky',
+      'Inner City',
+    ];
+    const bortleSlider = this.toolsDrawerEl.querySelector('#st-bortle-slider') as HTMLInputElement | null;
+    const bortleVal = this.toolsDrawerEl.querySelector('#st-bortle-val');
+    bortleSlider?.addEventListener('input', () => {
+      this.bortleScale = Math.max(1, Math.min(9, parseInt(bortleSlider.value, 10) || 2));
+      if (bortleVal) bortleVal.textContent = `Bortle ${this.bortleScale} · ${bortleNames[this.bortleScale]}`;
+    });
+
+    // FOV quick presets
+    this.toolsDrawerEl.querySelectorAll<HTMLButtonElement>('[data-fov]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const fov = parseFloat(btn.dataset.fov || '60');
+        if (Number.isFinite(fov)) setSurfaceFovDeg(fov);
+      });
+    });
+
+    // Optional Constellation Names, Zodiac Art, Meteors, Angle Ruler, Red Night Vision
+    const btnConstNames = this.toolsDrawerEl.querySelector('#st-btn-const-names') as HTMLButtonElement | null;
+    btnConstNames?.addEventListener('click', () => {
+      this.showConstellationNames = !this.showConstellationNames;
+      btnConstNames.classList.toggle('active', this.showConstellationNames);
+    });
+
+    const btnZodiacArt = this.toolsDrawerEl.querySelector('#st-btn-zodiac-art') as HTMLButtonElement | null;
+    btnZodiacArt?.addEventListener('click', () => {
+      config.showZodiacSigns = !config.showZodiacSigns;
+      btnZodiacArt.classList.toggle('active', config.showZodiacSigns);
+      this.deps.onSceneSync?.();
+      window.dispatchEvent(new CustomEvent('whiterabbit:display-sync'));
+    });
+
+    const btnMeteors = this.toolsDrawerEl.querySelector('#st-btn-meteors') as HTMLButtonElement | null;
+    btnMeteors?.addEventListener('click', () => {
+      this.showMeteors = !this.showMeteors;
+      btnMeteors.classList.toggle('active', this.showMeteors);
+    });
+
+    const btnRuler = this.toolsDrawerEl.querySelector('#st-btn-ruler') as HTMLButtonElement | null;
+    btnRuler?.addEventListener('click', () => {
+      this.rulerMode = !this.rulerMode;
+      btnRuler.classList.toggle('active', this.rulerMode);
+      if (!this.rulerMode) {
+        this.rulerPointA = null;
+        this.rulerPointB = null;
+        this.rulerLine.visible = false;
+        this.rulerBadgeEl.style.display = 'none';
+      } else {
+        showFocusNotification('📐 Angle Ruler ON — Click any 2 points in the sky');
+      }
+    });
+
+    const btnRed = this.toolsDrawerEl.querySelector('#st-btn-red') as HTMLButtonElement | null;
+    btnRed?.addEventListener('click', () => {
+      this.nightVision = !this.nightVision;
+      btnRed.classList.toggle('active', this.nightVision);
+      document.body.classList.toggle('night-vision-mode', this.nightVision);
+    });
+
+    // Location tab: GPS, World Cities, manual Lat/Lon
+    this.toolsDrawerEl.querySelector('#st-btn-gps')?.addEventListener('click', () => {
+      if (!navigator.geolocation) {
+        showFocusNotification('GPS Geolocation not supported in this browser');
+        return;
+      }
+      showFocusNotification('📍 Locating via GPS…');
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          const lat = pos.coords.latitude;
+          const lon = pos.coords.longitude;
+          applyScalePreset('Realistic');
+          landOnBodyLatLon('Earth', lat, lon, {
+            azimuthDeg: 180,
+            pitchDeg: 24,
+            skyView: true,
+            label: `My Location (${lat.toFixed(2)}°, ${lon.toFixed(2)}°)`,
+          });
+        },
+        () => showFocusNotification('GPS permission denied — enter Lat/Lon manually'),
+        { enableHighAccuracy: false, timeout: 8000 }
+      );
+    });
+
+    const citySel = this.toolsDrawerEl.querySelector('#st-city-select') as HTMLSelectElement | null;
+    citySel?.addEventListener('change', () => {
+      const idx = parseInt(citySel.value, 10);
+      const city = WORLD_CITIES[idx];
+      if (!city) return;
+      applyScalePreset('Realistic');
+      landOnBodyLatLon('Earth', city.lat, city.lon, {
+        azimuthDeg: 180,
+        pitchDeg: 25,
+        skyView: true,
+        label: `${city.name} · Sky View`,
+      });
+      citySel.value = '';
+    });
+
+    this.toolsDrawerEl.querySelector('#st-btn-go-coords')?.addEventListener('click', () => {
+      const latIn = this.toolsDrawerEl.querySelector('#st-in-lat') as HTMLInputElement | null;
+      const lonIn = this.toolsDrawerEl.querySelector('#st-in-lon') as HTMLInputElement | null;
+      const lat = THREE.MathUtils.clamp(parseFloat(latIn?.value || '0') || 0, -89.9, 89.9);
+      const lon = THREE.MathUtils.clamp(parseFloat(lonIn?.value || '0') || 0, -180, 180);
+      applyScalePreset('Realistic');
+      landOnBodyLatLon(this.lastBodyName || 'Earth', lat, lon, {
+        azimuthDeg: 180,
+        pitchDeg: 24,
+        skyView: true,
+        label: `${this.lastBodyName || 'Earth'} (${lat.toFixed(2)}°, ${lon.toFixed(2)}°)`,
+      });
+    });
+
+    // AstroCalc refresh
+    this.toolsDrawerEl.querySelector('#st-btn-calc-refresh')?.addEventListener('click', () => {
+      this.refreshAstroCalcPanel();
     });
   }
 
@@ -1310,6 +1642,16 @@ export class StellariumSkyController {
       this.wasSurfaceActive = false;
       this.inspectedTarget = null;
       this.infoCardEl.style.display = 'none';
+      this.toolsOpen = false;
+      this.toolsDrawerEl.classList.remove('visible');
+      this.barEl.querySelector('#st-btn-tools')?.classList.remove('active');
+      this.rulerLine.visible = false;
+      this.rulerBadgeEl.style.display = 'none';
+      this.meteorSystem.group.visible = false;
+      const starMgr = this.deps.starsRef?.value?.userData?.manager as
+        | { setSkyAtmosphereParams?: (z: THREE.Vector3 | null, s: number, b: number, t: number) => void }
+        | undefined;
+      starMgr?.setSkyAtmosphereParams?.(null, 0, this.bortleScale, 0);
       if (this.savedOrbitFlags) {
         config.showOrbits = this.savedOrbitFlags.showOrbits;
         config.showPlanetOrbits = this.savedOrbitFlags.showPlanetOrbits;
@@ -1328,8 +1670,11 @@ export class StellariumSkyController {
     this.eclipticLine.visible = active && this.showEqEclGrid;
     this.overlayRoot.style.display = active ? 'block' : 'none';
     this.barEl.classList.toggle('visible', active);
+    this.toolsDrawerEl.classList.toggle('visible', active && this.toolsOpen);
     const btnConst = this.barEl.querySelector('#st-btn-const');
-    btnConst?.classList.toggle('active', config.showZodiacs);
+    btnConst?.classList.toggle('active', config.showConstellations || config.showZodiacs);
+    const btnZArt = this.toolsDrawerEl.querySelector('#st-btn-zodiac-art');
+    btnZArt?.classList.toggle('active', config.showZodiacSigns);
   }
 
   private getAtmoType(bodyName: string): number {
@@ -1384,10 +1729,11 @@ export class StellariumSkyController {
     this.tmpSunDir.sub(this.deps.camera.position).normalize();
     const sunElevSin = this.tmpSunDir.dot(this.tmpNormal);
 
-    // Check real-time Total Solar Eclipse geometry & Lunar Halo phase when standing on Earth!
+    // Check real-time Solar Eclipse, Lunar Eclipse (Blood Moon!) & Lunar Halo phase when standing on Earth!
     let totality = 0;
     let diamondRing = 0;
     let moonIllum = 0;
+    let lunarEclipse = 0;
     if (atmoType === 1.0) {
       const earthW = this.deps.planets.find((p) => p.data.name === 'Earth');
       const moonW = earthW?.moons?.find((m) => m.data.name === 'Moon');
@@ -1397,13 +1743,16 @@ export class StellariumSkyController {
         this.tmpMoonDir.sub(this.deps.camera.position).normalize();
         const moonElevSin = this.tmpMoonDir.dot(this.tmpNormal);
         const sunMoonCos = THREE.MathUtils.clamp(this.tmpSunDir.dot(this.tmpMoonDir), -1, 1);
-        // Illuminated fraction: 0 at New Moon (sunMoonCos=+1), 1 at Full Moon (sunMoonCos=-1)
         if (moonElevSin > -0.02) {
           moonIllum = ((1 - sunMoonCos) * 0.5) * THREE.MathUtils.smoothstep(moonElevSin, -0.02, 0.08);
+          // Earth's umbral shadow cone sits opposite the Sun (anti-solar radius ~0.72 deg + Moon 0.27 deg)
+          const antiSunSepDeg = THREE.MathUtils.radToDeg(Math.acos(THREE.MathUtils.clamp(-sunMoonCos, -1, 1)));
+          if (antiSunSepDeg < 1.35) {
+            lunarEclipse = THREE.MathUtils.clamp((1.25 - antiSunSepDeg) / 0.72, 0, 1);
+          }
         }
         if (sunElevSin > -0.05) {
           const angSepDeg = THREE.MathUtils.radToDeg(Math.acos(sunMoonCos));
-          // Solar angular radius ~0.266 deg, Moon ~0.26..0.28 deg -> Totality when centers within ~0.18 deg!
           if (angSepDeg < 0.85) {
             totality = Math.max(0, Math.min(1, (0.55 - angSepDeg) / 0.42));
             diamondRing = Math.exp(-Math.pow((angSepDeg - 0.18) / 0.08, 2));
@@ -1412,7 +1761,7 @@ export class StellariumSkyController {
       }
     }
 
-    // 1) Update Sky Dome uniforms
+    // 1) Update Sky Dome uniforms + GPU Starfield Atmospheric Extinction / Bortle / Scintillation
     this.skyDomeMesh.position.copy(this.deps.camera.position);
     this.skyDomeMesh.visible = this.showAtmosphere && atmoType > 0.5;
     if (this.skyDomeMesh.visible) {
@@ -1420,6 +1769,8 @@ export class StellariumSkyController {
       this.skyDomeMat.uniforms.uSunDir.value.copy(this.tmpSunDir);
       this.skyDomeMat.uniforms.uMoonDir.value.copy(this.tmpMoonDir);
       this.skyDomeMat.uniforms.uMoonIllum.value = moonIllum;
+      this.skyDomeMat.uniforms.uLunarEclipse.value = lunarEclipse;
+      this.skyDomeMat.uniforms.uBortle.value = this.bortleScale;
       this.skyDomeMat.uniforms.uSunElev.value = sunElevSin;
       this.skyDomeMat.uniforms.uAtmoType.value = atmoType;
       this.skyDomeMat.uniforms.uTotality.value = totality;
@@ -1427,6 +1778,13 @@ export class StellariumSkyController {
       this.skyDomeMat.uniforms.uEnabled.value = 1.0;
       this.skyDomeMat.uniforms.uTime.value = this.elapsed;
     }
+
+    const starMgr = this.deps.starsRef?.value?.userData?.manager as
+      | { setSkyAtmosphereParams?: (z: THREE.Vector3 | null, s: number, b: number, t: number) => void }
+      | undefined;
+    const starAtmoStrength = this.showAtmosphere && atmoType > 0.5 ? (atmoType === 1.0 ? 1.0 : 0.65) : 0.0;
+    const effectiveBortle = atmoType === 1.0 ? this.bortleScale : 1.0;
+    starMgr?.setSkyAtmosphereParams?.(this.tmpNormal, starAtmoStrength, effectiveBortle, this.elapsed);
 
     // 1b) Foreground Total Solar Eclipse Corona + Black Lunar Silhouette right over the Sun
     if (totality > 0.05 && atmoType === 1.0) {
@@ -1708,6 +2066,62 @@ export class StellariumSkyController {
       };
     }
 
+    // 4c) Optional IAU Constellation Name Labels (OFF by default!)
+    for (let i = 0; i < CONSTELLATION_LABELS.length; i++) {
+      const el = this.constLabelPool[i];
+      if (!this.showConstellationNames || skyDarkness < 0.1) {
+        el.style.display = 'none';
+        continue;
+      }
+      const c = CONSTELLATION_LABELS[i];
+      if (c.dir.dot(this.tmpNormal) < 0.04) {
+        el.style.display = 'none';
+        continue;
+      }
+      const proj = this.deps.camera.position.clone().addScaledVector(c.dir, 200).project(this.deps.camera);
+      if (proj.z <= -1 || proj.z >= 1 || Math.abs(proj.x) > 0.94 || Math.abs(proj.y) > 0.9) {
+        el.style.display = 'none';
+        continue;
+      }
+      el.style.display = 'block';
+      el.style.opacity = (skyDarkness * 0.8).toFixed(2);
+      el.style.transform = `translate3d(${((proj.x * 0.5 + 0.5) * w).toFixed(1)}px, ${((-proj.y * 0.5 + 0.5) * h).toFixed(1)}px, 0) translate(-50%, -50%)`;
+    }
+
+    // 4d) Seasonal 3D Meteor Showers (on Earth at dark night / twilight)
+    this.meteorSystem.update(
+      deltaSec,
+      this.showMeteors && atmoType === 1.0,
+      this.deps.camera.position,
+      this.tmpNormal,
+      config.date,
+      skyDarkness
+    );
+
+    // 4e) Angular Distance Ruler geodesic arc & badge
+    if (this.rulerMode && this.rulerPointA && this.rulerPointB) {
+      this.rulerLine.visible = true;
+      this.rulerLine.position.copy(this.deps.camera.position);
+      const midDir = this.rulerPointA.clone().add(this.rulerPointB).normalize();
+      const projMid = this.deps.camera.position.clone().addScaledVector(midDir, 200).project(this.deps.camera);
+      if (projMid.z > -1 && projMid.z < 1 && Math.abs(projMid.x) < 0.98 && Math.abs(projMid.y) < 0.96) {
+        const angDeg = THREE.MathUtils.radToDeg(
+          Math.acos(THREE.MathUtils.clamp(this.rulerPointA.dot(this.rulerPointB), -1, 1))
+        );
+        const deg = Math.floor(angDeg);
+        const min = Math.floor((angDeg - deg) * 60);
+        const sec = Math.round(((angDeg - deg) * 60 - min) * 60);
+        this.rulerBadgeEl.textContent = `📐 ${deg}° ${String(min).padStart(2, '0')}′ ${String(sec).padStart(2, '0')}″ (${angDeg.toFixed(2)}°)`;
+        this.rulerBadgeEl.style.display = 'block';
+        this.rulerBadgeEl.style.transform = `translate3d(${((projMid.x * 0.5 + 0.5) * w).toFixed(1)}px, ${((-projMid.y * 0.5 + 0.5) * h - 14).toFixed(1)}px, 0) translate(-50%, -100%)`;
+      } else {
+        this.rulerBadgeEl.style.display = 'none';
+      }
+    } else {
+      this.rulerLine.visible = false;
+      this.rulerBadgeEl.style.display = 'none';
+    }
+
     // 5) Throttled HUD Telemetry + Eyepiece FOV Badge + Live Inspected Info Card (4 Hz)
     const now = performance.now();
     if (now - this.lastHudUpdate > 240) {
@@ -1716,6 +2130,7 @@ export class StellariumSkyController {
       const sunAltDeg = THREE.MathUtils.radToDeg(Math.asin(Math.max(-1, Math.min(1, sunElevSin))));
       let phaseTag = '🌙 Night';
       if (totality > 0.45) phaseTag = '🌑 TOTALITY!';
+      else if (lunarEclipse > 0.4) phaseTag = '🩸 BLOOD MOON!';
       else if (sunAltDeg > 6) phaseTag = '☀️ Day';
       else if (sunAltDeg > -6) phaseTag = '🌅 Twilight';
       else if (sunAltDeg > -18) phaseTag = '🌌 Astro Twilight';
@@ -1725,6 +2140,14 @@ export class StellariumSkyController {
       const telEl = this.barEl.querySelector('#st-telemetry');
       if (telEl) {
         telEl.textContent = `🔭 ${this.lastBodyName} (${latStr}, ${lonStr}) · Az ${Math.round(centerAzDeg)}° · Alt ${lookAlt >= 0 ? '+' : ''}${Math.round(lookAlt)}° · ${phaseTag}`;
+      }
+      const showerNote = this.toolsDrawerEl.querySelector('#st-shower-note');
+      if (showerNote && this.toolsOpen && this.activeToolsTab === 'sky') {
+        const activeShowers = getActiveMeteorShowers(config.date);
+        showerNote.textContent =
+          activeShowers.length > 0
+            ? `☄️ Active now: ${activeShowers.slice(0, 2).map((s) => `${s.shower.name} (ZHR ${Math.round(s.shower.zhr * s.activity)})`).join(' · ')}`
+            : '☄️ Sporadic meteors active (~10/hr) — see AstroCalc to jump to Perseids/Geminids';
       }
       const fovBadge = this.barEl.querySelector('#st-fov-badge');
       if (fovBadge) {
@@ -1844,12 +2267,119 @@ export class StellariumSkyController {
     });
   }
 
+  private handleRulerClick(clientX: number, clientY: number): void {
+    const ndcX = (clientX / Math.max(1, window.innerWidth)) * 2 - 1;
+    const ndcY = -(clientY / Math.max(1, window.innerHeight)) * 2 + 1;
+    this.deps.camera.updateMatrixWorld();
+    const dir = new THREE.Vector3(ndcX, ndcY, 0.5)
+      .unproject(this.deps.camera)
+      .sub(this.deps.camera.position)
+      .normalize();
+
+    if (!this.rulerPointA || this.rulerPointB) {
+      this.rulerPointA = dir;
+      this.rulerPointB = null;
+      this.rulerLine.visible = false;
+      this.rulerBadgeEl.style.display = 'none';
+      showFocusNotification('📐 Start point set — click a 2nd point to measure angle');
+      return;
+    }
+
+    this.rulerPointB = dir;
+    const posAttr = this.rulerLine.geometry.getAttribute('position') as THREE.BufferAttribute;
+    const radius = 225;
+    const omega = Math.acos(THREE.MathUtils.clamp(this.rulerPointA.dot(this.rulerPointB), -1, 1));
+    const sinO = Math.sin(omega);
+    const p = new THREE.Vector3();
+    for (let i = 0; i <= 32; i++) {
+      const t = i / 32;
+      if (sinO < 1e-4) {
+        p.copy(this.rulerPointA).lerp(this.rulerPointB, t).normalize();
+      } else {
+        const wA = Math.sin((1 - t) * omega) / sinO;
+        const wB = Math.sin(t * omega) / sinO;
+        p.copy(this.rulerPointA).multiplyScalar(wA).addScaledVector(this.rulerPointB, wB).normalize();
+      }
+      posAttr.setXYZ(i, p.x * radius, p.y * radius, p.z * radius);
+    }
+    posAttr.needsUpdate = true;
+  }
+
+  private refreshAstroCalcPanel(): void {
+    const tableEl = this.toolsDrawerEl.querySelector('#st-calc-table');
+    const evEl = this.toolsDrawerEl.querySelector('#st-calc-events');
+    if (!tableEl || !evEl) return;
+
+    const lat = Number.isFinite(this.lastLatDeg) ? this.lastLatDeg : 52.52;
+    const lon = Number.isFinite(this.lastLonDeg) ? this.lastLonDeg : 13.405;
+    const report = computeAstroCalc(lat, lon, config.date);
+
+    tableEl.innerHTML =
+      `<div class="st-calc-hdr">Body</div><div class="st-calc-hdr">Rise</div><div class="st-calc-hdr">Max</div><div class="st-calc-hdr">Alt</div><div class="st-calc-hdr">Set</div>` +
+      report.rows
+        .map(
+          (r) =>
+            `<div>${r.name}${r.extra ? ` <span style="opacity:.7">(${r.extra})</span>` : ''}</div>` +
+            `<div>${r.riseUtc}</div><div>${r.transitUtc}</div><div>${r.maxAltDeg.toFixed(0)}°</div><div>${r.setUtc}</div>`
+        )
+        .join('');
+
+    evEl.innerHTML = '';
+    for (const ev of report.events) {
+      const row = document.createElement('div');
+      row.className = 'st-calc-ev';
+      row.innerHTML = `
+        <div class="st-calc-ev-info">
+          <span>${ev.icon} ${ev.title}</span>
+          <span class="st-calc-ev-date">${ev.dateLabel}</span>
+        </div>
+        <button type="button" class="st-pill">⏩ Jump</button>
+      `;
+      row.querySelector('button')?.addEventListener('click', () => {
+        applyScalePreset('Realistic');
+        config.date.setTime(new Date(ev.jumpDateIso).getTime());
+        config.simulationSpeed = 2;
+        if (typeof ev.lat === 'number' && typeof ev.lon === 'number') {
+          landOnBodyLatLon('Earth', ev.lat, ev.lon, {
+            azimuthDeg: 180,
+            pitchDeg: 26,
+            skyView: true,
+            label: `${ev.icon} ${ev.title}`,
+          });
+          if (ev.pointAt) {
+            window.setTimeout(() => {
+              const targetMesh =
+                ev.pointAt === 'Sun'
+                  ? this.deps.sun
+                  : this.deps.planets.find((p) => p.data.name === 'Earth')?.moons?.find((m) => m.data.name === 'Moon')?.mesh;
+              if (targetMesh) {
+                targetMesh.updateWorldMatrix(true, false);
+                const wp = new THREE.Vector3();
+                targetMesh.getWorldPosition(wp);
+                pointSurfaceCameraToward(wp.sub(this.deps.camera.position).normalize());
+              }
+            }, 180);
+          }
+        } else {
+          showFocusNotification(`${ev.icon} Jumped to ${ev.title}`);
+        }
+        this.refreshAstroCalcPanel();
+      });
+      evEl.appendChild(row);
+    }
+  }
+
   public dispose(): void {
+    window.removeEventListener('pointerdown', this.onCanvasPointerDownBound);
+    window.removeEventListener('pointerup', this.onCanvasPointerUpBound);
+    document.body.classList.remove('night-vision-mode');
     this.deps.worldScene.remove(this.skyDomeMesh);
     this.deps.worldScene.remove(this.eclipseBillboard);
     this.deps.worldScene.remove(this.altAzGrid);
     this.deps.worldScene.remove(this.eqGrid);
     this.deps.worldScene.remove(this.eclipticLine);
+    this.deps.worldScene.remove(this.meteorSystem.group);
+    this.deps.worldScene.remove(this.rulerLine);
     this.skyDomeMesh.geometry.dispose();
     this.skyDomeMat.dispose();
     this.eclipseBillboard.geometry.dispose();
@@ -1860,7 +2390,11 @@ export class StellariumSkyController {
     this.eqGridMat.dispose();
     this.eclipticLine.geometry.dispose();
     this.eclipticLineMat.dispose();
+    this.meteorSystem.dispose();
+    this.rulerLine.geometry.dispose();
+    this.rulerLineMat.dispose();
     this.overlayRoot.remove();
+    this.toolsDrawerEl.remove();
     this.barEl.remove();
   }
 }

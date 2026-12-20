@@ -666,7 +666,7 @@ export class CameraNavigationController {
   }
 
   private applyCameraFov(fovDeg: number): void {
-    const clamped = THREE.MathUtils.clamp(fovDeg, 0.35, 85);
+    const clamped = THREE.MathUtils.clamp(fovDeg, 0.35, 115);
     if (this.deps.camera instanceof THREE.PerspectiveCamera) {
       this.deps.camera.fov = clamped;
       this.deps.camera.updateProjectionMatrix();
@@ -687,7 +687,7 @@ export class CameraNavigationController {
   }
 
   setSurfaceFovDeg(fovDeg: number): void {
-    this.surfaceTargetFov = THREE.MathUtils.clamp(fovDeg, 0.35, 85);
+    this.surfaceTargetFov = THREE.MathUtils.clamp(fovDeg, 0.35, 115);
   }
 
   resetSurfaceFov(): void {
@@ -2312,9 +2312,9 @@ export class CameraNavigationController {
             const factor = dir > 0 ? 1.24 : 1 / 1.24;
             this.surfaceAltScene *= factor;
           } else {
-            // Stellarium-style optical eyepiece / telescope zoom (FOV 85° down to 0.35°!)
+            // Stellarium-style optical eyepiece / telescope zoom (FOV 115° wide down to 0.35°!)
             const factor = dir > 0 ? 1.16 : 1 / 1.16;
-            this.surfaceTargetFov = THREE.MathUtils.clamp(this.surfaceTargetFov * factor, 0.35, 85);
+            this.surfaceTargetFov = THREE.MathUtils.clamp(this.surfaceTargetFov * factor, 0.35, 115);
           }
           this.updateTelemetryThrottled(true);
         }

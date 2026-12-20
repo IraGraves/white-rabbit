@@ -47,17 +47,52 @@ function buildStarVertexShader(hasVelocity: boolean): string {
     uniform float uFovScale;
     uniform float uPixelRatio;
     uniform float uDeltaYears;
+    uniform vec3 uSkyZenith;
+    uniform float uSkyAtmoStrength;
+    uniform float uSkyBortle;
+    uniform float uSkyTime;
 
     varying vec3 vColor;
     varying float vMag;
+    varying float vAtmoAtten;
+    varying float vAtmoRedden;
 
     void main() {
       vColor = color;
       vMag = starMag;
+      vAtmoAtten = 1.0;
+      vAtmoRedden = 0.0;
 
       ${hasVelocity ? 'vec3 displaced = position + velocity * uDeltaYears;' : 'vec3 displaced = position;'}
       vec4 mvPosition = modelViewMatrix * vec4(displaced, 1.0);
       gl_Position = projectionMatrix * mvPosition;
+
+      // Ground-Observer atmospheric effects (0 cost in space / airless worlds when uSkyAtmoStrength == 0)
+      if (uSkyAtmoStrength > 0.005) {
+        vec3 sDir = normalize(displaced);
+        float sinAlt = dot(sDir, normalize(uSkyZenith));
+        // 1) Horizon airmass extinction (dims & gently reddens stars below ~20 deg)
+        float airmass = clamp(1.0 / (max(sinAlt, 0.015) + 0.08 * pow(max(sinAlt, 0.0) + 0.06, -0.35)), 1.0, 10.0);
+        float extMag = (airmass - 1.0) * 0.22 * uSkyAtmoStrength;
+        float extFactor = exp(-extMag * 0.65) * smoothstep(-0.04, 0.03, sinAlt);
+
+        // 2) Bortle light-pollution limiting magnitude (Bortle 1 dark sky -> Bortle 9 bright city)
+        float bortleT = clamp((uSkyBortle - 1.0) / 8.0, 0.0, 1.0);
+        float limMag = mix(9.8, 3.3, bortleT);
+        float bortleFade = smoothstep(limMag + 0.9, limMag - 0.8, starMag + extMag * 0.5);
+        float bortleFactor = mix(1.0, bortleFade, uSkyAtmoStrength * smoothstep(0.0, 0.15, bortleT));
+
+        // 3) Subtle real-time atmospheric scintillation (stronger near horizon & for bright stars)
+        float hSeed = fract(sin(dot(sDir, vec3(12.9898, 78.233, 37.719))) * 43758.5453);
+        float lowAltWeight = clamp(1.0 - smoothstep(0.02, 0.55, sinAlt), 0.12, 1.0);
+        float brightTwinkle = 1.0 - smoothstep(-1.0, 4.2, starMag);
+        float twWave = sin(uSkyTime * (5.2 + hSeed * 7.4) + hSeed * 62.83) *
+                       cos(uSkyTime * (3.1 + hSeed * 4.3) + hSeed * 21.7);
+        float twinkle = 1.0 + twWave * (0.14 + 0.24 * lowAltWeight) * (0.35 + 0.65 * brightTwinkle) * uSkyAtmoStrength;
+
+        vAtmoAtten = clamp(extFactor * bortleFactor * twinkle, 0.0, 1.35);
+        vAtmoRedden = clamp((airmass - 1.0) * 0.08 * uSkyAtmoStrength, 0.0, 0.55);
+      }
 
       // Bright stars get generous halo room; faint stars stay crisp pinpoints even when zooming in
       float fovFactor = mix(1.0, uFovScale, smoothstep(2.0, 7.5, starMag));
@@ -74,8 +109,11 @@ const STAR_FRAGMENT_SHADER = /* glsl */ `
 
   varying vec3 vColor;
   varying float vMag;
+  varying float vAtmoAtten;
+  varying float vAtmoRedden;
 
   void main() {
+    if (vAtmoAtten < 0.004) discard;
     vec2 p = gl_PointCoord - vec2(0.5);
     float r2 = dot(p, p);
     if (r2 > 0.25) discard;
@@ -127,7 +165,10 @@ const STAR_FRAGMENT_SHADER = /* glsl */ `
 
     // White-hot saturation in the very center of bright stars (realistic sensor/eye blooming)
     vec3 finalRgb = mix(col, max(col, vec3(1.0) * uBrightness * 0.75), core * 0.55 * brightFactor);
-    gl_FragColor = vec4(finalRgb * psf, uOpacity * clamp(psf, 0.0, 1.0));
+    if (vAtmoRedden > 0.005) {
+      finalRgb *= mix(vec3(1.0), vec3(1.12, 0.86, 0.62), vAtmoRedden);
+    }
+    gl_FragColor = vec4(finalRgb * psf * vAtmoAtten, uOpacity * clamp(psf * vAtmoAtten, 0.0, 1.0));
   }
 `;
 
@@ -204,6 +245,10 @@ class StarManager {
   fovScaleUniform: { value: number };
   pixelRatioUniform: { value: number };
   deltaYearsUniform: { value: number };
+  skyZenithUniform: { value: THREE.Vector3 };
+  skyAtmoStrengthUniform: { value: number };
+  skyBortleUniform: { value: number };
+  skyTimeUniform: { value: number };
   private lastFov: number = 60;
   private lastEpochMs: number = Number.NaN;
   private lastProperMotionEnabled: boolean = true;
@@ -240,6 +285,10 @@ class StarManager {
       value: typeof window !== 'undefined' ? Math.min(window.devicePixelRatio || 1, 2) : 1,
     };
     this.deltaYearsUniform = { value: 0.0 };
+    this.skyZenithUniform = { value: new THREE.Vector3(0, 1, 0) };
+    this.skyAtmoStrengthUniform = { value: 0.0 };
+    this.skyBortleUniform = { value: 3.0 };
+    this.skyTimeUniform = { value: 0.0 };
 
     this.applyBrightness(this.currentBrightness);
     this.setEpoch(config.date);
@@ -274,6 +323,22 @@ class StarManager {
     // Gentle dampening so zooming in sharpens faint stars rather than bloating them
     const ratio = Math.pow(refTan / Math.max(curTan, 0.02), 0.25);
     this.fovScaleUniform.value = Math.max(0.55, Math.min(1.65, ratio));
+  }
+
+  /**
+   * Ground-Observer Sky View atmospheric shader hooks (Bortle light pollution, horizon extinction,
+   * and real-time scintillation). Pass `atmoStrength = 0` outside Surface Mode for zero impact.
+   */
+  setSkyAtmosphereParams(
+    zenithDir: THREE.Vector3 | null,
+    atmoStrength: number,
+    bortle: number,
+    timeSec: number
+  ): void {
+    if (zenithDir) this.skyZenithUniform.value.copy(zenithDir);
+    this.skyAtmoStrengthUniform.value = Math.max(0, Math.min(1, atmoStrength));
+    this.skyBortleUniform.value = Math.max(1, Math.min(9, bortle));
+    this.skyTimeUniform.value = timeSec;
   }
 
   /**
@@ -624,6 +689,10 @@ class StarManager {
           uFovScale: this.fovScaleUniform,
           uPixelRatio: this.pixelRatioUniform,
           uDeltaYears: this.deltaYearsUniform,
+          uSkyZenith: this.skyZenithUniform,
+          uSkyAtmoStrength: this.skyAtmoStrengthUniform,
+          uSkyBortle: this.skyBortleUniform,
+          uSkyTime: this.skyTimeUniform,
         },
         vertexShader: buildStarVertexShader(Boolean(velocitiesScene)),
         fragmentShader: STAR_FRAGMENT_SHADER,
