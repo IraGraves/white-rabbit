@@ -9,6 +9,7 @@
 import type * as THREE from 'three';
 import { config } from '../../config';
 import { STARS_CHANGED_EVENT } from '../../core/stars';
+import { DISPLAY_SYNC_EVENT, emitDisplaySyncEvent } from './visual';
 
 export function setupStarsTab(
   container: HTMLElement,
@@ -278,10 +279,11 @@ export function setupStarsTab(
   window.addEventListener(STARS_CHANGED_EVENT, syncStarStatus);
 
   // --- SKY & DEEP SPACE (Paket B + C) ---
+  const toggleSyncFns: Array<() => void> = [];
   const createToggleRow = (
     parent: HTMLElement,
     labelText: string,
-    getInitial: () => boolean,
+    getValue: () => boolean,
     onToggle: (active: boolean) => void
   ) => {
     const row = document.createElement('div');
@@ -294,23 +296,30 @@ export function setupStarsTab(
 
     const toggle = document.createElement('div');
     toggle.className = 'object-toggle';
-    let active = getInitial();
     const sync = () => {
+      const active = getValue();
       toggle.textContent = active ? 'On' : 'Off';
       if (active) toggle.classList.add('active');
       else toggle.classList.remove('active');
     };
     sync();
+    toggleSyncFns.push(sync);
 
     toggle.addEventListener('click', () => {
-      active = !active;
+      const next = !getValue();
+      onToggle(next);
       sync();
-      onToggle(active);
+      emitDisplaySyncEvent();
     });
 
     row.appendChild(toggle);
     parent.appendChild(row);
   };
+
+  window.addEventListener(DISPLAY_SYNC_EVENT, () => {
+    if (!document.body.contains(list)) return;
+    toggleSyncFns.forEach((fn) => fn());
+  });
 
   const skySec = createSection('Sky & Deep Space');
 

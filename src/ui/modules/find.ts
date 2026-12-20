@@ -514,6 +514,7 @@ export function setupFindControlsCustom(
           if (dsoGroup && !dsoGroup.visible) {
             dsoGroup.visible = true;
             config.showDeepSky = true;
+            emitDisplaySyncEvent();
           }
         },
       },
@@ -530,6 +531,7 @@ export function setupFindControlsCustom(
         // Sky-chart DSO reticle on background celestial sphere: ensure DSO layer visible & center view on it
         if (dsoGroup) dsoGroup.visible = true;
         config.showDeepSky = true;
+        emitDisplaySyncEvent();
         performLookAt(entry);
         showFocusNotification(`Centered on ${displayName} (Sky Chart)`);
       },
