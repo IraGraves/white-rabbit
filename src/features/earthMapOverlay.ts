@@ -221,6 +221,12 @@ const TILE_FRAG = /* glsl */ `
   uniform float uFadeNight;
   uniform float uAmbientIntensity;
   uniform vec3 uSunDirLocal;
+  uniform float uColorSat;
+  uniform float uColorGamma;
+  uniform float uFeatherEnabled;
+  uniform vec3 uFocusDirLocal;
+  uniform float uFeatherInnerCos;
+  uniform float uFeatherOuterCos;
   varying vec2 vUv;
   varying vec3 vUnitPos;
   void main() {
@@ -232,15 +238,24 @@ const TILE_FRAG = /* glsl */ `
     vec3 rgb = tex.rgb;
     float a = tex.a * uOpacity;
     if (uUseLighting > 0.5) {
-      float ndotl = dot(normalize(vUnitPos), normalize(uSunDirLocal));
-      float sunDiff = clamp(ndotl * 1.12 + 0.06, 0.0, 1.0);
-      float lit = max(uAmbientIntensity, pow(sunDiff, 0.72));
-      rgb *= lit;
+      vec3 n = normalize(vUnitPos);
+      float ndotl = dot(n, normalize(uSunDirLocal));
+      // Match S2HeightmapMaterial PBR Lambertian irradiance (sunIntensity=2.0 / PI ≈ 0.637)
+      // so Sentinel-2 & Esri/Swisstopo tiles blend seamlessly in brightness with earth_z6!
+      float sunDiff = max(0.0, ndotl) * 0.65;
+      float amb = max(0.025, uAmbientIntensity * 0.55);
+      float luma = dot(rgb, vec3(0.2126, 0.7152, 0.0722));
+      vec3 graded = mix(vec3(luma), rgb, uColorSat);
+      rgb = pow(max(graded, vec3(0.0)), vec3(uColorGamma)) * (sunDiff + amb);
       if (uFadeNight > 0.5) {
-        float dayMask = smoothstep(-0.14, 0.06, ndotl);
-        float ambOverride = smoothstep(0.28, 0.70, uAmbientIntensity);
+        float dayMask = smoothstep(-0.12, 0.08, ndotl);
+        float ambOverride = smoothstep(0.32, 0.75, uAmbientIntensity);
         a *= max(dayMask, ambOverride);
       }
+    }
+    if (uFeatherEnabled > 0.5) {
+      float cosAng = dot(normalize(vUnitPos), normalize(uFocusDirLocal));
+      a *= smoothstep(uFeatherOuterCos, uFeatherInnerCos, cosAng);
     }
     if (a < 0.015) discard;
     gl_FragColor = vec4(rgb, a);
@@ -378,6 +393,7 @@ interface CachedMapTile {
   x: number;
   y: number;
   state: 'loading' | 'ready' | 'error';
+  readyAtMs: number;
   mesh: THREE.Mesh | null;
   material: THREE.ShaderMaterial | null;
   texture: THREE.Texture | null;
@@ -386,8 +402,10 @@ interface CachedMapTile {
 
 const MAX_CACHE_TILES = 240;
 const MAX_CONCURRENT_LOADS = 16;
-const AUTO_HD_START_ALT_RATIO = 0.068; // ~433 km above Earth (seamless handoff from earth_z6)
-const AUTO_HD_FULL_ALT_RATIO = 0.028; // ~178 km above Earth (full HD before earth_z6 softens)
+const AUTO_HD_START_ALT_RATIO = 0.068; // ~433 km above Earth (seamless handoff from earth_z6 -> Sentinel-2)
+const AUTO_HD_FULL_ALT_RATIO = 0.028; // ~178 km above Earth
+const AUTO_HD_SUBMETER_MIN_Z = 13; // Z8..12 = uniform EOX Sentinel-2 Cloudless 10m; Z13..18 = 10-50cm aerial!
+const TILE_FADE_IN_MS = 280;
 
 const tmpCamLocal = new THREE.Vector3();
 const tmpWorldScale = new THREE.Vector3();
@@ -465,8 +483,18 @@ export class EarthMapOverlayController {
     primary: MapProviderSpec,
     z: number,
     x: number,
-    y: number
+    y: number,
+    isAutoHd: boolean
   ): { provider: MapProviderSpec; fallback: MapProviderSpec | null } {
+    // In seamless Auto-HD mode, use color-calibrated EOX Sentinel-2 Cloudless 2024 (10 m) for
+    // regional zoom levels Z8..Z12 (~400 km -> ~40 km) to avoid Esri's seasonal patchwork mosaics,
+    // then hand off seamlessly at Z13..Z18 (< ~40 km) to the selected sub-meter aerial source!
+    if (isAutoHd && z < AUTO_HD_SUBMETER_MIN_Z) {
+      return {
+        provider: EARTH_MAP_PROVIDERS.sat_sentinel2,
+        fallback: EARTH_MAP_PROVIDERS.sat_esri,
+      };
+    }
     const fallback = primary.fallbackId ? EARTH_MAP_PROVIDERS[primary.fallbackId] : null;
     if (isTileInsideProviderBounds(primary, z, x, y)) {
       return { provider: primary, fallback };
@@ -482,7 +510,8 @@ export class EarthMapOverlayController {
     z: number,
     x: number,
     y: number,
-    drapeOnTerrain: boolean
+    drapeOnTerrain: boolean,
+    isAutoHd: boolean
   ): CachedMapTile {
     const key = `${this.activeSessionKey}:${z}/${x}/${y}`;
     const existing = this.tiles.get(key);
@@ -497,6 +526,7 @@ export class EarthMapOverlayController {
       x,
       y,
       state: 'loading',
+      readyAtMs: 0,
       mesh: null,
       material: null,
       texture: null,
@@ -511,7 +541,8 @@ export class EarthMapOverlayController {
       primary,
       z,
       x,
-      y
+      y,
+      isAutoHd
     );
 
     this.tiles.set(key, entry);
@@ -555,6 +586,12 @@ export class EarthMapOverlayController {
             uFadeNight: { value: drapeOnTerrain ? 1.0 : 0.0 },
             uAmbientIntensity: { value: 0.12 },
             uSunDirLocal: { value: tmpSunLocal.clone() },
+            uColorSat: { value: 1.06 },
+            uColorGamma: { value: 1.06 },
+            uFeatherEnabled: { value: isAutoHd ? 1.0 : 0.0 },
+            uFocusDirLocal: { value: tmpTargetDir.clone() },
+            uFeatherInnerCos: { value: 0.99 },
+            uFeatherOuterCos: { value: 0.98 },
           },
           transparent: true,
           depthWrite: false,
@@ -563,15 +600,16 @@ export class EarthMapOverlayController {
           polygonOffsetUnits: -4,
         });
         const mesh = new THREE.Mesh(geo, mat);
-        // When draped on 3D terrain (Auto-HD), draw below S2 clouds (renderOrder 2) so clouds float above!
-        // When global map overlay (z<=8), draw above clouds so cartography stays crisp and unobstructed.
-        mesh.renderOrder = drapeOnTerrain ? 1 : 9 + Math.min(12, z);
+        // When draped on 3D terrain (Auto-HD), use 1 + z*0.01 (< 2 so S2 clouds render above,
+        // yet higher-Z tiles always alpha-blend cleanly over fading-out parent tiles!).
+        mesh.renderOrder = drapeOnTerrain ? 1 + z * 0.01 : 9 + Math.min(12, z);
         mesh.visible = false;
         this.rootGroup.add(mesh);
 
         entry.texture = tex;
         entry.material = mat;
         entry.mesh = mesh;
+        entry.readyAtMs = performance.now();
         entry.state = 'ready';
       };
       img.onerror = () => {
@@ -744,16 +782,50 @@ export class EarthMapOverlayController {
     const useLightingVal = isAutoHd ? 1.0 : 0.0;
     const fadeNightVal = isAutoHd ? 1.0 : 0.0;
     const drapeOnTerrain = isAutoHd || Boolean(provider.isSatellite && targetZ >= 9);
+    const nowMs = performance.now();
 
-    const applyUniforms = (tile: CachedMapTile) => {
+    // Subtle color/gamma harmony with Blue Marble at regional heights, relaxing to 100% raw aerials < 25 km
+    const closeRelax = Math.max(0, Math.min(1, (altRatio - 0.004) / 0.024));
+    const colorSat = 1.0 + 0.08 * closeRelax;
+    const colorGamma = 1.0 + 0.08 * closeRelax;
+
+    // Precompute radial angular feather ring for Auto-HD so outer edges dissolve seamlessly into earth_z6
+    const nTarget = 1 << targetZ;
+    const groundHalfH = effectiveDistRatio * Math.tan(vFovRad * 0.5);
+    const groundHalfW = groundHalfH * aspect;
+    const groundDiagHalf = Math.hypot(groundHalfW, groundHalfH);
+    const cosLat = Math.max(0.28, Math.cos((centerLat * Math.PI) / 180));
+    const tileArcRad = ((2 * Math.PI) / nTarget) * cosLat;
+    const neededX = Math.ceil((groundDiagHalf * 1.15) / Math.max(1e-6, tileArcRad));
+    const neededY = Math.ceil((groundDiagHalf * 0.95) / Math.max(1e-6, tileArcRad));
+    const spanX = targetZ <= 4 ? 3 : Math.max(3, Math.min(6, neededX));
+    const spanY = targetZ <= 4 ? 3 : Math.max(3, Math.min(5, neededY));
+    const outerArcRad = Math.min(Math.PI * 0.45, (Math.min(spanX, spanY) + 0.35) * tileArcRad);
+    const innerArcRad = outerArcRad * 0.80;
+    const featherOuterCos = Math.cos(outerArcRad);
+    const featherInnerCos = Math.cos(innerArcRad);
+
+    const applyUniforms = (tile: CachedMapTile, fadeMultiplier = 1.0) => {
       if (!tile.mesh || !tile.material) return;
+      const ageFade =
+        isAutoHd && tile.readyAtMs > 0
+          ? Math.max(0, Math.min(1, (nowMs - tile.readyAtMs) / TILE_FADE_IN_MS))
+          : 1.0;
+      const tileAlpha = effOpacity * ageFade * fadeMultiplier;
+      if (tileAlpha < 0.015) return;
       tile.mesh.visible = true;
-      tile.material.uniforms.uOpacity.value = effOpacity;
+      tile.material.uniforms.uOpacity.value = tileAlpha;
       tile.material.uniforms.uCutawayEnabled.value = cutVal;
       tile.material.uniforms.uUseLighting.value = useLightingVal;
       tile.material.uniforms.uFadeNight.value = fadeNightVal;
       tile.material.uniforms.uAmbientIntensity.value = ambientIntensity;
       tile.material.uniforms.uSunDirLocal.value.copy(tmpSunLocal);
+      tile.material.uniforms.uColorSat.value = colorSat;
+      tile.material.uniforms.uColorGamma.value = colorGamma;
+      tile.material.uniforms.uFeatherEnabled.value = isAutoHd ? 1.0 : 0.0;
+      tile.material.uniforms.uFocusDirLocal.value.copy(tmpTargetDir);
+      tile.material.uniforms.uFeatherInnerCos.value = featherInnerCos;
+      tile.material.uniforms.uFeatherOuterCos.value = featherOuterCos;
     };
 
     const baseZ = effMinZoom;
@@ -763,29 +835,16 @@ export class EarthMapOverlayController {
       const n = 1 << baseZ;
       for (let y = 0; y < n; y++) {
         for (let x = 0; x < n; x++) {
-          const t = this.requestTile(provider, baseZ, x, y, false);
+          const t = this.requestTile(provider, baseZ, x, y, false, false);
           if (t.state === 'ready') applyUniforms(t);
         }
       }
     }
 
     if (isAutoHd || targetZ > baseZ) {
-      const n = 1 << targetZ;
+      const n = nTarget;
       const cx = lonDegToTileX(centerLon, targetZ);
       const cy = latDegToTileY(centerLat, targetZ);
-
-      // Dynamically compute tile span from real camera FOV, widescreen aspect ratio, latitude
-      // foreshortening, and diagonal safety margin (Earth's 23.4° axial tilt rotates the grid!)
-      // so 100% of even ultrawide monitors is covered edge-to-edge with zero blurry margins.
-      const groundHalfH = effectiveDistRatio * Math.tan(vFovRad * 0.5);
-      const groundHalfW = groundHalfH * aspect;
-      const groundDiagHalf = Math.hypot(groundHalfW, groundHalfH);
-      const cosLat = Math.max(0.28, Math.cos((centerLat * Math.PI) / 180));
-      const tileArcRad = ((2 * Math.PI) / n) * cosLat;
-      const neededX = Math.ceil((groundDiagHalf * 1.15) / Math.max(1e-6, tileArcRad));
-      const neededY = Math.ceil((groundDiagHalf * 0.95) / Math.max(1e-6, tileArcRad));
-      const spanX = targetZ <= 4 ? 3 : Math.max(3, Math.min(6, neededX));
-      const spanY = targetZ <= 4 ? 3 : Math.max(2, Math.min(5, neededY));
       const missingParents = new Set<string>();
 
       // Request center-out (radial spiral) so the middle of the screen sharpens instantaneously,
@@ -805,11 +864,14 @@ export class EarthMapOverlayController {
         const ty = cy + dy;
         if (ty < 0 || ty >= n) continue;
         const tx = (((cx + dx) % n) + n) % n;
-        const tile = this.requestTile(provider, targetZ, tx, ty, drapeOnTerrain);
+        const tile = this.requestTile(provider, targetZ, tx, ty, drapeOnTerrain, isAutoHd);
+        const isFadingIn =
+          isAutoHd && tile.state === 'ready' && nowMs - tile.readyAtMs < TILE_FADE_IN_MS;
         if (tile.state === 'ready') {
           applyUniforms(tile);
-        } else {
-          // Walk up to nearest cached ancestor so zooming stays seamless
+        }
+        if (tile.state !== 'ready' || isFadingIn) {
+          // Walk up to nearest cached ancestor so zooming & per-tile fade-in never flash gaps
           let pz = targetZ - 1;
           let px = tx >> 1;
           let py = ty >> 1;
@@ -824,7 +886,7 @@ export class EarthMapOverlayController {
               foundAncestor = true;
               break;
             }
-            if (pz === ancestorFloor) {
+            if (pz === ancestorFloor && tile.state !== 'ready') {
               missingParents.add(`${pz}/${px}/${py}`);
             }
             pz--;
@@ -832,7 +894,7 @@ export class EarthMapOverlayController {
             py >>= 1;
           }
           // In Auto-HD, if no ancestor is ready yet, the native S2 globe shines cleanly underneath!
-          if (!foundAncestor && !isAutoHd && targetZ === baseZ) {
+          if (!foundAncestor && !isAutoHd && targetZ === baseZ && tile.state !== 'ready') {
             missingParents.add(`${baseZ}/${tx}/${ty}`);
           }
         }
@@ -841,7 +903,7 @@ export class EarthMapOverlayController {
       // Request missing fallback parent tiles
       for (const pStr of missingParents) {
         const [pz, px, py] = pStr.split('/').map(Number);
-        this.requestTile(provider, pz, px, py, drapeOnTerrain);
+        this.requestTile(provider, pz, px, py, drapeOnTerrain, isAutoHd);
       }
     }
 
