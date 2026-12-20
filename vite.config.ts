@@ -56,7 +56,7 @@ export default defineConfig({
             },
             {
               name: 'feature-deepspace',
-              test: /src[\\/]features[\\/](galacticDeepSky3D|extragalacticUniverse|exoplanets)/,
+              test: /src[\\/]features[\\/](galacticDeepSky3D|galactic[\\/]|extragalacticUniverse|exoplanets)/,
               priority: 10,
             },
             {
@@ -66,7 +66,7 @@ export default defineConfig({
             },
             {
               name: 'feature-tours',
-              test: /src[\\/](features[\\/]tourEngine|ui[\\/]modules[\\/]toursTab)/,
+              test: /src[\\/](features[\\/](tourEngine|tours[\\/])|ui[\\/]modules[\\/]toursTab)/,
               priority: 10,
             },
           ],
