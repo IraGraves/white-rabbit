@@ -19,6 +19,15 @@ import {
   setCameraMode,
 } from '../../features/cameraNavigation';
 import {
+  type ExoplanetSystem,
+  focusExoplanetSystem,
+  loadExoplanetSystems,
+} from '../../features/exoplanets';
+import {
+  EXTRAGALACTIC_LANDMARKS,
+  flyToExtragalacticLandmark,
+} from '../../features/extragalacticUniverse';
+import {
   exitFocusMode,
   FOCUS_CHANGE_EVENT,
   focusOnObject,
@@ -26,6 +35,15 @@ import {
   isStationaryFocusActive,
   toggleStationaryFocus,
 } from '../../features/focusMode';
+import {
+  focusAndFlyToFeature,
+  loadNomenclatureDataset,
+  type SurfaceFeature,
+} from '../../features/planetaryNomenclature';
+import {
+  focusSpacecraftFleetEntry,
+  getSpacecraftFleetEntries,
+} from '../../features/spacecraftFleets';
 import { getS2GlobeForMesh } from '../../systems/lod/S2BodyGlobe';
 import { calculatePlanetLiveData, calculateSunLiveData } from '../../systems/tooltips/calculations';
 import type {
@@ -77,6 +95,7 @@ interface FinderEntry {
   scoreBoost?: number;
   planetWrapper?: PlanetWrapper;
   moonData?: MoonData;
+  customGoTo?: () => void;
 }
 
 interface BodyToggleSpec {
@@ -88,6 +107,11 @@ interface BodyToggleSpec {
   isDimmed?: () => boolean;
   toggle: () => void;
 }
+
+let cachedExoSystems: ExoplanetSystem[] | null = null;
+let exoLoadStarted = false;
+let cachedNomenclature: Record<string, SurfaceFeature[]> | null = null;
+let nomLoadStarted = false;
 
 function escapeHtml(str: string): string {
   return str
@@ -568,6 +592,169 @@ export function setupFindControlsCustom(
             rank: sc + Math.max(0, 6 - (s.mag ?? 6)),
           });
           count++;
+        }
+      }
+    }
+
+    if (query) {
+      // 6. Spacecraft, Telescopes, Orbiters, Landers, Spaceports & DSN
+      if (category === 'all') {
+        const fleets = getSpacecraftFleetEntries();
+        let fCount = 0;
+        for (const item of fleets) {
+          if (fCount >= 10) break;
+          const sc = Math.max(scoreText(item.name), scoreText(item.id), scoreText(item.parentBody) * 0.4);
+          if (sc >= 30) {
+            matches.push({
+              entry: {
+                id: `fleet:${item.id}`,
+                name: item.name,
+                wikiName: item.name,
+                kind: 'dso',
+                badge: item.category.toUpperCase(),
+                subtitle: `${item.parentBody} · ${item.agency ?? item.category}`,
+                color: '#66f2ff',
+                fallbackSummary: item.summary,
+                object: { mesh: item.mesh, data: { name: item.name, radius: 1 }, type: 'planet' },
+                getFacts: () => [
+                  { label: 'Parent Body', value: item.parentBody },
+                  { label: 'Category', value: item.category },
+                  { label: 'Size', value: `${item.realSizeMeters} m` },
+                  { label: 'Scale Mode', value: item.requiresRealScale ? 'Auto 1:1' : 'Surface' },
+                ],
+                customGoTo: () => {
+                  if (camera && controls) focusSpacecraftFleetEntry(item, camera, controls);
+                },
+              },
+              rank: sc + 18,
+            });
+            fCount++;
+          }
+        }
+
+        // 7. Extragalactic Landmarks (Andromeda, Virgo, Great Attractor, Coma, Laniakea, Shapley)
+        let egCount = 0;
+        for (const lm of EXTRAGALACTIC_LANDMARKS) {
+          if (egCount >= 6) break;
+          const sc = Math.max(scoreText(lm.name), scoreText(lm.id));
+          if (sc >= 35) {
+            const distLabel = lm.distMly < 1 ? `${Math.round(lm.distMly * 1000)}k ly` : `${lm.distMly.toFixed(1)} Mly`;
+            matches.push({
+              entry: {
+                id: `extragal:${lm.id}`,
+                name: lm.name,
+                wikiName: lm.name,
+                kind: 'dso',
+                badge: lm.tier === 'supercluster' ? 'Supercluster' : 'Extragalactic',
+                subtitle: `${lm.kind} · ${distLabel}`,
+                color: '#ffb878',
+                fallbackSummary: lm.summary,
+                object: { mesh: sun, data: { name: lm.name, radius: 10 }, type: 'star' },
+                getFacts: () => [
+                  { label: 'Distance', value: distLabel },
+                  { label: 'Diameter', value: `${lm.diameterMly.toFixed(2)} Mly` },
+                  { label: 'Class', value: lm.kind },
+                  { label: 'Scale Tier', value: lm.tier },
+                ],
+                customGoTo: () => {
+                  if (controls) flyToExtragalacticLandmark(lm.id, controls);
+                },
+              },
+              rank: sc + 10,
+            });
+            egCount++;
+          }
+        }
+
+        // 8. Confirmed Exoplanet Systems (404 hosts / 651 planets, lazily cached)
+        if (cachedExoSystems) {
+          let exCount = 0;
+          for (const sys of cachedExoSystems) {
+            if (exCount >= 8) break;
+            let sc = scoreText(sys.host);
+            for (const pl of sys.planets) {
+              sc = Math.max(sc, scoreText(pl.name));
+            }
+            if (sc >= 35) {
+              matches.push({
+                entry: {
+                  id: `exo:${sys.host}`,
+                  name: `${sys.host} (${sys.planets.length} exoplanets)`,
+                  wikiName: sys.host,
+                  kind: 'star',
+                  badge: 'Exoplanet System',
+                  subtitle: `${sys.distPc.toFixed(1)} pc · ${sys.planets.map((p) => p.name).slice(0, 2).join(', ')}`,
+                  color: '#4de0a8',
+                  fallbackSummary: `Confirmed NASA exoplanet system ${sys.host} at ${(sys.distPc * 3.26156).toFixed(1)} light-years hosting ${sys.planets.length} known planet(s).`,
+                  object: { mesh: sun, data: { name: sys.host, radius: 5 }, type: 'star' },
+                  getFacts: () => [
+                    { label: 'Distance', value: `${(sys.distPc * 3.26156).toFixed(1)} ly` },
+                    { label: 'Planets', value: String(sys.planets.length) },
+                    { label: 'Innermost a', value: `${(sys.planets[0]?.aAu ?? 0).toFixed(3)} AU` },
+                    { label: 'Eq. Temp', value: sys.planets[0]?.eqTempK ? `${sys.planets[0].eqTempK} K` : '—' },
+                  ],
+                  customGoTo: () => {
+                    if (camera && controls) focusExoplanetSystem(sys, camera, controls);
+                  },
+                },
+                rank: sc + 16,
+              });
+              exCount++;
+            }
+          }
+        } else if (!exoLoadStarted) {
+          exoLoadStarted = true;
+          void loadExoplanetSystems().then((list) => {
+            cachedExoSystems = list;
+            if (searchInput.value.trim()) renderResultsList();
+          });
+        }
+
+        // 9. Planetary Nomenclature (1,495 official USGS/IAU craters, mountains & basins)
+        if (cachedNomenclature) {
+          let nCount = 0;
+          for (const [bodyKey, feats] of Object.entries(cachedNomenclature)) {
+            for (const f of feats) {
+              if (nCount >= 8) break;
+              const sc = scoreText(f.n);
+              if (sc >= 40) {
+                const bodyCap = bodyKey.charAt(0).toUpperCase() + bodyKey.slice(1);
+                matches.push({
+                  entry: {
+                    id: `nom:${bodyKey}:${f.n}`,
+                    name: `${f.n} (${bodyCap})`,
+                    wikiName: f.n,
+                    kind: 'dso',
+                    badge: f.t || 'Surface Feature',
+                    subtitle: `${bodyCap} · ${f.lat.toFixed(1)}°, ${f.lon.toFixed(1)}° · Ø ${Math.round(f.d)} km`,
+                    color: '#9be8ff',
+                    fallbackSummary: `Official USGS/IAU ${f.t} on ${bodyCap} (diameter ${f.d.toFixed(1)} km at ${f.lat.toFixed(2)}°N, ${f.lon.toFixed(2)}°E).`,
+                    object: { mesh: sun, data: { name: f.n, radius: 1 }, type: 'planet' },
+                    getFacts: () => [
+                      { label: 'World', value: bodyCap },
+                      { label: 'Type', value: f.t || 'Feature' },
+                      { label: 'Diameter', value: `${f.d.toFixed(1)} km` },
+                      { label: 'Coords', value: `${f.lat.toFixed(1)}°, ${f.lon.toFixed(1)}°` },
+                    ],
+                    customGoTo: () => {
+                      if (camera && controls) {
+                        focusAndFlyToFeature(bodyCap, f, planets, camera, controls);
+                      }
+                    },
+                  },
+                  rank: sc + 8,
+                });
+                nCount++;
+              }
+            }
+            if (nCount >= 8) break;
+          }
+        } else if (!nomLoadStarted) {
+          nomLoadStarted = true;
+          void loadNomenclatureDataset().then((ds) => {
+            cachedNomenclature = ds?.bodies ?? null;
+            if (searchInput.value.trim()) renderResultsList();
+          });
         }
       }
     }
@@ -1208,7 +1395,10 @@ export function setupFindControlsCustom(
       searchInput.focus();
     };
     lookBtn.onclick = () => performLookAt(entry);
-    goBtn.onclick = () => performGoTo(entry);
+    goBtn.onclick = () => {
+      if (entry.customGoTo) entry.customGoTo();
+      else performGoTo(entry);
+    };
 
     // Fetch real astronomical photograph + encyclopedia summary asynchronously (cached)
     const reqId = ++mediaRequestSeq;

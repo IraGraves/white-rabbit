@@ -78,6 +78,12 @@ export const config: Config = {
   earthNightLights: true,
   earthAtmosphere: true,
   eclipseShadowMode: 'realistic' as 'realistic' | 'highlight' | 'off',
+  showNomenclature: true,
+  showSmallBodies: false,
+  showEarthConstellations: false,
+  showExoplanets: false,
+  showSpacecraftFleets: true,
+  showExtragalactic: true,
   showFPS: false,
   showMissions: {
     voyager1: false,

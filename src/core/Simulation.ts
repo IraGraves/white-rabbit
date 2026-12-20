@@ -23,8 +23,17 @@ import { SimulationControl } from '../api/SimulationControl';
 import { attachSimDebugHarness } from '../api/debugHarness';
 import { AU_TO_SCENE, config, PARSEC_TO_SCENE } from '../config';
 import { OriginAwareArcballControls } from '../controls/OriginAwareArcballControls';
+import { AliceCockpitController } from '../features/aliceCockpit';
+import { initAutoRealScaleListener } from '../features/autoScale';
 import { CameraNavigationController } from '../features/cameraNavigation';
+import { EarthConstellationsController } from '../features/earthConstellations';
+import { ExoplanetsController } from '../features/exoplanets';
+import { ExtragalacticUniverseController } from '../features/extragalacticUniverse';
 import { getFocusedObject, setupFocusMode, updateFocusMode } from '../features/focusMode';
+import { PlanetaryNomenclatureController } from '../features/planetaryNomenclature';
+import { SmallBodiesController } from '../features/smallBodies';
+import { SpacecraftFleetsController } from '../features/spacecraftFleets';
+import { TourEngine } from '../features/tourEngine';
 import { VRModeController } from '../features/vrMode';
 import {
   initializeMissions,
@@ -95,6 +104,14 @@ export class Simulation {
   rabbit: RabbitSystem | null;
   vrMode: VRModeController | null;
   cameraNavigation: CameraNavigationController | null;
+  nomenclature: PlanetaryNomenclatureController | null;
+  smallBodies: SmallBodiesController | null;
+  earthConstellations: EarthConstellationsController | null;
+  spacecraftFleets: SpacecraftFleetsController | null;
+  exoplanets: ExoplanetsController | null;
+  extragalactic: ExtragalacticUniverseController | null;
+  tourEngine: TourEngine | null;
+  aliceCockpit: AliceCockpitController | null;
   clock: THREE.Clock;
   magneticFieldTime: number;
   shadowLight: THREE.SpotLight | null;
@@ -141,6 +158,14 @@ export class Simulation {
     this.rabbit = null;
     this.vrMode = null;
     this.cameraNavigation = null;
+    this.nomenclature = null;
+    this.smallBodies = null;
+    this.earthConstellations = null;
+    this.spacecraftFleets = null;
+    this.exoplanets = null;
+    this.extragalactic = null;
+    this.tourEngine = null;
+    this.aliceCockpit = null;
     this.clock = new THREE.Clock();
     this.magneticFieldTime = 0;
     this.shadowLight = null;
@@ -329,12 +354,56 @@ export class Simulation {
       setupTooltipSystem(camera, planets, sun, this.starsRef, zodiacGroup, asterismsGroup);
       if (this.controls) {
         setupFocusMode(camera, this.controls, planets, sun);
+        initAutoRealScaleListener();
         this.cameraNavigation = new CameraNavigationController({
           camera,
           controls: this.controls,
           domElement: renderer.domElement,
           planets,
           sun,
+        });
+        this.nomenclature = new PlanetaryNomenclatureController(planets, this.controls);
+        if (this.universeGroup) {
+          this.smallBodies = new SmallBodiesController(this.universeGroup);
+          const earthWrapper = planets.find((p) => p.data.name === 'Earth');
+          if (earthWrapper) {
+            this.earthConstellations = new EarthConstellationsController(
+              this.universeGroup,
+              earthWrapper.mesh,
+              earthWrapper.data.radius || 1
+            );
+          }
+          this.spacecraftFleets = new SpacecraftFleetsController(this.universeGroup, planets, sun);
+        }
+        if (this.deepSpace3DGroup) {
+          this.exoplanets = new ExoplanetsController(this.deepSpace3DGroup);
+        }
+        if (this.scene) {
+          this.extragalactic = new ExtragalacticUniverseController(this.scene);
+          this.aliceCockpit = new AliceCockpitController(camera, this.controls, this.scene);
+        }
+        if (this.universeGroup && this.orbitGroup && this.relativeOrbitGroup) {
+          this.tourEngine = new TourEngine({
+            camera,
+            controls: this.controls,
+            planets,
+            sun,
+            universeGroup: this.universeGroup,
+            orbitGroup: this.orbitGroup,
+            relativeOrbitGroup: this.relativeOrbitGroup,
+          });
+        }
+
+        // Sync runtime visibility toggles dispatched from Visual Tools -> Guides
+        window.addEventListener('whiterabbit:layer-toggle', (ev: Event) => {
+          const detail = (ev as CustomEvent<{ key: string; visible: boolean }>).detail;
+          if (!detail) return;
+          if (detail.key === 'showSmallBodies') this.smallBodies?.setVisible(detail.visible);
+          else if (detail.key === 'showEarthConstellations')
+            this.earthConstellations?.setVisible(detail.visible);
+          else if (detail.key === 'showSpacecraftFleets')
+            this.spacecraftFleets?.setVisible(detail.visible);
+          else if (detail.key === 'showExoplanets') this.exoplanets?.setVisible(detail.visible);
         });
       }
 
@@ -692,6 +761,19 @@ export class Simulation {
     // Update S2 3D Tiles Globes (Moon & Mars) AFTER controls & focus update so world transforms and Sun vector are final
     if (this.sun && this.camera) {
       updateAllS2Globes(this.camera, this.sun, this.ambientLight);
+      this.nomenclature?.update(this.camera);
+      this.smallBodies?.update(this.config.date);
+      this.earthConstellations?.update(this.config.date);
+      this.spacecraftFleets?.update(this.config.date, this.camera);
+      this.exoplanets?.update(this.config.date);
+      if (this.controls && this.universeGroup) {
+        this.extragalactic?.update(
+          this.camera,
+          this.controls.getVirtualPosition(),
+          this.universeGroup.rotation
+        );
+      }
+      this.aliceCockpit?.update();
     }
 
     // Update Mission Trajectories (re-calculate if coordinate system changed)

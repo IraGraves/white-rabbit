@@ -334,6 +334,12 @@ export interface Config {
   earthNightLights: boolean;
   earthAtmosphere: boolean;
   eclipseShadowMode: 'realistic' | 'highlight' | 'off';
+  showNomenclature: boolean;
+  showSmallBodies: boolean;
+  showEarthConstellations: boolean;
+  showExoplanets: boolean;
+  showSpacecraftFleets: boolean;
+  showExtragalactic: boolean;
   showFPS: boolean;
   showMissions: MissionVisibility;
   date: Date;

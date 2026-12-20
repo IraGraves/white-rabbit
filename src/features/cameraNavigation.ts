@@ -183,6 +183,10 @@ export class CameraNavigationController {
   private deps: CameraNavigationDeps;
   private mode: CameraMode = 'orbit';
   private autoOrbit = false;
+  private sunLock = false;
+  private turntableNorth = false;
+  private lastSunDirToFocused = new THREE.Vector3();
+  private hasLastSunDir = false;
   private cinemaMode = false;
   private helpVisible = false;
   private hudVisible = false;
@@ -220,6 +224,8 @@ export class CameraNavigationController {
   private hudModeBtns = new Map<CameraMode, HTMLButtonElement>();
   private hudTelemetryEl: HTMLSpanElement | null = null;
   private hudAutoOrbitBtn: HTMLButtonElement | null = null;
+  private hudSunLockBtn: HTMLButtonElement | null = null;
+  private hudTurntableBtn: HTMLButtonElement | null = null;
   private hudCinemaExitBtn: HTMLButtonElement | null = null;
   private helpOverlayEl: HTMLDivElement | null = null;
   private lastHudUpdateMs = 0;
@@ -240,6 +246,11 @@ export class CameraNavigationController {
     this.createHelpOverlay();
     this.bindEvents();
     this.syncHudState();
+
+    // Restore shareable #view=... bookmark hash on boot once scene finishes first frame
+    if (typeof window !== 'undefined' && window.location.hash.startsWith('#view=')) {
+      window.setTimeout(() => this.applyUrlHashBookmark(window.location.hash), 600);
+    }
   }
 
   getMode(): CameraMode {
@@ -560,8 +571,152 @@ export class CameraNavigationController {
       this.setMode('orbit', true);
     }
     this.autoOrbit = !this.autoOrbit;
+    if (this.autoOrbit) this.sunLock = false;
     this.syncHudState();
     showFocusNotification(this.autoOrbit ? 'Auto-Orbit ON' : 'Auto-Orbit OFF');
+  }
+
+  toggleSunLock(): void {
+    const focused = getFocusedObject();
+    if (!focused || focused.type === 'sun' || focused.type === 'star') {
+      showFocusNotification('Focus a planet or moon for Sun/Terminator Lock');
+      return;
+    }
+    if (this.mode !== 'orbit') {
+      this.setMode('orbit', true);
+    }
+    this.sunLock = !this.sunLock;
+    this.hasLastSunDir = false;
+    if (this.sunLock) this.autoOrbit = false;
+    this.syncHudState();
+    const name = (focused.data as Partial<CelestialBodyData>).name || 'Target';
+    showFocusNotification(this.sunLock ? `Sun / Terminator Lock: ${name}` : 'Sun Lock OFF');
+  }
+
+  toggleTurntableNorth(): void {
+    if (this.mode !== 'orbit') {
+      this.setMode('orbit', true);
+    }
+    this.turntableNorth = !this.turntableNorth;
+    if (this.turntableNorth) {
+      this.alignNorth();
+    }
+    this.syncHudState();
+    showFocusNotification(this.turntableNorth ? 'North-Locked Turntable ON' : 'Free Arcball Orbit');
+  }
+
+  /**
+   * Serializes the current camera pose, focus target, camera mode, simulation date & speed
+   * into a compact shareable URL hash (#view=...) and copies it to clipboard.
+   */
+  copyShareableViewLink(): string {
+    const focused = getFocusedObject();
+    const focusName = focused ? (focused.data as Partial<CelestialBodyData>).name || '' : '';
+    const camPos = this.getCamPos();
+    const camQuat = this.getCamQuat();
+    const metrics = getFocusedSurfaceMetrics(this.deps.camera, this.deps.controls);
+
+    // Store position relative to focused body center if focused (so link works at any epoch!)
+    const relPos = metrics ? camPos.clone().sub(metrics.bodyCenter) : camPos;
+    const payload = {
+      m: this.mode,
+      f: focusName,
+      p: [Number(relPos.x.toPrecision(6)), Number(relPos.y.toPrecision(6)), Number(relPos.z.toPrecision(6))],
+      q: [
+        Number(camQuat.x.toFixed(5)),
+        Number(camQuat.y.toFixed(5)),
+        Number(camQuat.z.toFixed(5)),
+        Number(camQuat.w.toFixed(5)),
+      ],
+      d: config.date.toISOString(),
+      s: config.simulationSpeed,
+      mg: Number(config.magnitudeLimit.toFixed(1)),
+    };
+
+    const encoded = btoa(JSON.stringify(payload)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    const hash = `#view=${encoded}`;
+    try {
+      window.history.replaceState(null, '', hash);
+    } catch {
+      // ignore in sandboxed contexts
+    }
+    const fullUrl = `${window.location.origin}${window.location.pathname}${hash}`;
+    if (navigator.clipboard?.writeText) {
+      void navigator.clipboard.writeText(fullUrl).catch(() => {});
+    }
+    showFocusNotification('Shareable View Link copied to clipboard!');
+    return fullUrl;
+  }
+
+  private applyUrlHashBookmark(hash: string): void {
+    try {
+      const b64 = hash.replace(/^#view=/, '').replace(/-/g, '+').replace(/_/g, '/');
+      const pad = b64.length % 4 === 0 ? '' : '='.repeat(4 - (b64.length % 4));
+      const parsed = JSON.parse(atob(b64 + pad)) as {
+        m?: CameraMode;
+        f?: string;
+        p?: [number, number, number];
+        q?: [number, number, number, number];
+        d?: string;
+        s?: number;
+        mg?: number;
+      };
+
+      if (parsed.d) {
+        const dt = new Date(parsed.d);
+        if (!Number.isNaN(dt.getTime())) config.date.setTime(dt.getTime());
+      }
+      if (typeof parsed.s === 'number' && Number.isFinite(parsed.s)) {
+        config.simulationSpeed = parsed.s;
+      }
+      if (typeof parsed.mg === 'number' && Number.isFinite(parsed.mg)) {
+        config.magnitudeLimit = parsed.mg;
+      }
+
+      if (parsed.f) {
+        const target = this.findBodyByName(parsed.f);
+        if (target) {
+          focusOnObject(target, this.deps.camera, this.deps.controls);
+          cancelFocusAnimation(this.deps.controls);
+        }
+      }
+
+      if (parsed.p && parsed.q) {
+        const metrics = getFocusedSurfaceMetrics(this.deps.camera, this.deps.controls);
+        const rel = new THREE.Vector3(parsed.p[0], parsed.p[1], parsed.p[2]);
+        const pos = metrics ? metrics.bodyCenter.clone().add(rel) : rel;
+        const quat = new THREE.Quaternion(parsed.q[0], parsed.q[1], parsed.q[2], parsed.q[3]).normalize();
+        const target = metrics
+          ? metrics.bodyCenter
+          : pos.clone().add(new THREE.Vector3(0, 0, -10).applyQuaternion(quat));
+        this.deps.controls.setVirtualPose?.(pos, quat, target);
+      }
+
+      if (parsed.m && parsed.m !== 'orbit') {
+        this.setMode(parsed.m, true);
+      }
+      showFocusNotification(parsed.f ? `Restored View: ${parsed.f}` : 'Restored Shared View');
+    } catch {
+      // Ignore malformed hashes gracefully
+    }
+  }
+
+  private findBodyByName(name: string): FocusableObject | null {
+    const low = name.toLowerCase();
+    if (low === 'sun') {
+      return { mesh: this.deps.sun, data: { name: 'Sun', radius: 4.65 } as CelestialBodyData, type: 'sun' };
+    }
+    for (const p of this.deps.planets) {
+      if (p.data.name.toLowerCase() === low) {
+        return { mesh: p.mesh, data: p.data, type: 'planet' };
+      }
+      for (const m of p.moons ?? []) {
+        if (m.data.name.toLowerCase() === low) {
+          return { mesh: m.mesh, data: m.data, type: 'moon' };
+        }
+      }
+    }
+    return null;
   }
 
   toggleCinemaMode(): void {
@@ -786,6 +941,59 @@ export class CameraNavigationController {
     // Check if user is actively dragging ArcballControls (state !== 0)
     const arcballState = (this.deps.controls as unknown as { _state?: number })._state ?? 0;
     const isArcballDragging = arcballState !== 0;
+
+    // Sun / Terminator Lock: co-rotate camera smoothly with the changing Planet -> Sun angle
+    if (this.sunLock) {
+      const focused = getFocusedObject();
+      const metrics = getFocusedSurfaceMetrics(this.deps.camera, this.deps.controls);
+      if (!focused || !metrics || focused.type === 'sun' || focused.type === 'star') {
+        this.sunLock = false;
+        this.hasLastSunDir = false;
+        this.syncHudState();
+      } else {
+        const sunScene = new THREE.Vector3();
+        this.deps.sun.getWorldPosition(sunScene);
+        const sunVirtual = this.deps.controls.localToWorld
+          ? this.deps.controls.localToWorld(sunScene)
+          : sunScene;
+        const curSunDir = sunVirtual.sub(metrics.bodyCenter).normalize();
+        if (this.hasLastSunDir) {
+          const dot = Math.max(-1, Math.min(1, this.lastSunDirToFocused.dot(curSunDir)));
+          if (dot < 0.99999999) {
+            const deltaQ = new THREE.Quaternion().setFromUnitVectors(this.lastSunDirToFocused, curSunDir);
+            this.deps.controls.rotateVirtualCameraAroundTarget?.(deltaQ, metrics.bodyCenter);
+          }
+        }
+        this.lastSunDirToFocused.copy(curSunDir);
+        this.hasLastSunDir = true;
+      }
+    }
+
+    // North-Locked Turntable stabilizer: gently damp out roll drift whenever not rolling with Q/E
+    if (this.turntableNorth && rollInput === 0 && !this.alignAnim) {
+      const focused = getFocusedObject();
+      const northWorld = new THREE.Vector3(0, 1, 0);
+      if (focused && focused.type !== 'star' && focused.type !== 'probe') {
+        focused.mesh.updateWorldMatrix(true, false);
+        focused.mesh.getWorldQuaternion(this.tmpQuatA);
+        northWorld.set(0, 1, 0).applyQuaternion(this.tmpQuatA).normalize();
+      }
+      const curQuat = this.getCamQuat();
+      const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(curQuat).normalize();
+      if (Math.abs(fwd.dot(northWorld)) < 0.985) {
+        const desiredQ = buildQuaternionFromForwardUp(fwd, northWorld, this.tmpQuatB);
+        if (curQuat.dot(desiredQ) < 0) {
+          desiredQ.set(-desiredQ.x, -desiredQ.y, -desiredQ.z, -desiredQ.w);
+        }
+        const blend = isArcballDragging ? 1 - Math.exp(-6 * dt) : 1 - Math.exp(-10 * dt);
+        curQuat.slerp(desiredQ, blend).normalize();
+        const pos = this.getCamPos();
+        const tgt = this.deps.controls.getVirtualTarget
+          ? this.deps.controls.getVirtualTarget()
+          : this.deps.controls.target.clone();
+        this.deps.controls.setVirtualPose?.(pos, curQuat, tgt);
+      }
+    }
 
     if (!hasKeyInput && (!this.autoOrbit || isArcballDragging)) return;
 
@@ -1317,6 +1525,27 @@ export class CameraNavigationController {
         return;
       }
 
+      // T -> Sun / Terminator Lock
+      if (code === 'KeyT') {
+        e.preventDefault();
+        this.toggleSunLock();
+        return;
+      }
+
+      // U -> North-Locked Turntable Orbit
+      if (code === 'KeyU') {
+        e.preventDefault();
+        this.toggleTurntableNorth();
+        return;
+      }
+
+      // B -> Copy Shareable View Link
+      if (code === 'KeyB') {
+        e.preventDefault();
+        this.copyShareableViewLink();
+        return;
+      }
+
       // G -> Toggle Geostationary / Stationary Lock
       if (code === 'KeyG') {
         const focused = getFocusedObject();
@@ -1449,12 +1678,17 @@ export class CameraNavigationController {
     };
 
     const northBtn = makeIconBtn('N', 'Align North / Level Horizon (N)', () => this.alignNorth());
+    const turntableBtn = makeIconBtn('⊥', 'North-Locked Turntable Orbit (U)', () => this.toggleTurntableNorth());
+    const sunLockBtn = makeIconBtn('☀', 'Sun / Terminator Lock (T)', () => this.toggleSunLock());
     const autoBtn = makeIconBtn('↻', 'Toggle Cinematic Auto-Orbit (O)', () => this.toggleAutoOrbit());
+    const shareBtn = makeIconBtn('🔗', 'Copy Shareable View Link (B)', () => this.copyShareableViewLink());
     const cinemaBtn = makeIconBtn('🎬', 'Cinema Mode / Hide UI (H)', () => this.toggleCinemaMode());
     const helpBtn = makeIconBtn('?', 'Keyboard & Mouse Controls (?)', () => this.toggleHelpOverlay());
 
+    this.hudTurntableBtn = turntableBtn;
+    this.hudSunLockBtn = sunLockBtn;
     this.hudAutoOrbitBtn = autoBtn;
-    actions.append(northBtn, autoBtn, cinemaBtn, helpBtn);
+    actions.append(northBtn, turntableBtn, sunLockBtn, autoBtn, shareBtn, cinemaBtn, helpBtn);
 
     hud.append(modesGroup, divider1, telemetry, divider2, actions);
     document.body.appendChild(hud);
@@ -1484,7 +1718,10 @@ export class CameraNavigationController {
             <div class="controls-help-section-title">Camera Modes</div>
             <div class="controls-help-row"><kbd>C</kbd><span>Cycle Orbit / Free-Fly / Surface</span></div>
             <div class="controls-help-row"><kbd>N</kbd><span>Align North Pole / Level Horizon</span></div>
+            <div class="controls-help-row"><kbd>U</kbd><span>North-Locked Turntable Orbit</span></div>
+            <div class="controls-help-row"><kbd>T</kbd><span>Sun / Terminator Lock</span></div>
             <div class="controls-help-row"><kbd>O</kbd><span>Toggle Cinematic Auto-Orbit</span></div>
+            <div class="controls-help-row"><kbd>B</kbd><span>Copy Shareable View Link</span></div>
             <div class="controls-help-row"><kbd>G</kbd><span>Toggle Geostationary / Stationary Lock</span></div>
             <div class="controls-help-row"><kbd>Home</kbd><span>Reset Solar System Overview</span></div>
             <div class="controls-help-row"><kbd>Esc</kbd><span>Exit Mode / Exit Focus</span></div>
@@ -1532,6 +1769,8 @@ export class CameraNavigationController {
       btn.classList.toggle('active', modeId === this.mode);
     }
     this.hudAutoOrbitBtn?.classList.toggle('active', this.autoOrbit);
+    this.hudSunLockBtn?.classList.toggle('active', this.sunLock);
+    this.hudTurntableBtn?.classList.toggle('active', this.turntableNorth);
     if (this.hudEl) {
       this.hudEl.dataset.mode = this.mode;
       this.hudEl.classList.toggle('visible', this.hudVisible);

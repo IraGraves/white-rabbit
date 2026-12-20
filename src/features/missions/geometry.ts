@@ -30,7 +30,10 @@ import {
 import { updateMissionTrajectories } from './updates';
 
 // Global resolution for Line2 materials
-const resolution = new THREE.Vector2(window.innerWidth, window.innerHeight);
+const resolution = new THREE.Vector2(
+  typeof window !== 'undefined' ? window.innerWidth : 1280,
+  typeof window !== 'undefined' ? window.innerHeight : 720
+);
 
 /**
  * Updates the resolution for mission line materials.

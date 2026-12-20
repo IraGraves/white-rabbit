@@ -54,10 +54,12 @@ export class WindowManager {
   constructor() {
     this.windows = new Map();
     this.zIndexCounter = 1000;
-    this.container = document.body; // Or a specific UI container
+    this.container = (typeof document !== 'undefined' ? document.body : null) as HTMLElement;
 
     // Bind handler (debounce could be added if performance is an issue, but standard resize is usually fine for few windows)
-    window.addEventListener('resize', () => this._handleResize());
+    if (typeof window !== 'undefined') {
+      window.addEventListener('resize', () => this._handleResize());
+    }
   }
 
   /**

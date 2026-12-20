@@ -9,6 +9,10 @@
  */
 import type * as THREE from 'three';
 import { config, REAL_PLANET_SCALE_FACTOR, REAL_SUN_SCALE_FACTOR } from '../../config';
+import {
+  notifyManualScaleOverride,
+  registerScaleControlBridge,
+} from '../../features/autoScale';
 import { updateMissionTrajectories } from '../../features/missions';
 import { updateCoordinateSystem } from '../../systems/coordinates';
 import { updateRelativeOrbits } from '../../systems/relativeOrbits';
@@ -199,6 +203,7 @@ export function setupSystemTab(
     select.value = uiState.scalePreset;
 
     select.addEventListener('change', (e: Event) => {
+      notifyManualScaleOverride();
       uiState.scalePreset = (e.target as HTMLSelectElement).value;
       applyPreset(uiState.scalePreset);
     });
@@ -305,6 +310,7 @@ export function setupSystemTab(
   };
 
   const onPlanetChange = (sliderVal: number) => {
+    notifyManualScaleOverride();
     updatePlanet(sliderVal);
     if (!isPresetChanging && uiState.scalePreset !== 'Custom') {
       uiState.scalePreset = 'Custom';
@@ -333,6 +339,20 @@ export function setupSystemTab(
       applyPreset(preset); // Apply logic
     },
   };
+
+  // Register bridge for smooth automatic 1:1 real-scale switching on spacecraft / orbiters
+  registerScaleControlBridge({
+    setScalePreset: (preset: string) => api.setScalePreset(preset),
+    setCustomScale: (pScale: number, sScale: number, presetLabel: string) => {
+      isPresetChanging = true;
+      updateSun(sScale * REAL_SUN_SCALE_FACTOR);
+      updatePlanet(toTb(pScale * REAL_PLANET_SCALE_FACTOR) * 1000);
+      uiState.scalePreset = presetLabel;
+      presetCtrl.update();
+      isPresetChanging = false;
+    },
+    getPreset: () => uiState.scalePreset,
+  });
 
   // Listen for external scale changes (e.g. from Flyby reset)
   window.addEventListener('planet-scale-changed', () => {

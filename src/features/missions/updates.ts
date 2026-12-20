@@ -106,7 +106,9 @@ declare global {
 }
 
 // Register global update function
-window.updateMissions = updateMissions;
+if (typeof window !== 'undefined') {
+  window.updateMissions = updateMissions;
+}
 
 /**
  * Updates mission trajectories when the coordinate system changes.

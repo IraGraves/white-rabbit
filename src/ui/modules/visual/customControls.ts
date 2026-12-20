@@ -1,4 +1,11 @@
 import type * as THREE from 'three';
+import {
+  COCKPIT_CHANGE_EVENT,
+  isAliceCockpitActive,
+  isAliceHeadlampActive,
+  toggleAliceCockpit,
+  toggleAliceHeadlamp,
+} from '../../../features/aliceCockpit';
 import { config } from '../../../config';
 import { setOrbitTrailLength } from '../../../materials/OrbitLineMaterial';
 import type { Config, PlanetWrapper } from '../../../types';
@@ -470,6 +477,11 @@ export function setupGuidesControlsCustom(
   habitableZone: THREE.Object3D
 ) {
   const cfg = config as unknown as Config;
+  const emitLayerToggle = (key: string, visible: boolean) => {
+    window.dispatchEvent(
+      new CustomEvent('whiterabbit:layer-toggle', { detail: { key, visible } })
+    );
+  };
   const items: ControlItem[] = [
     {
       configKey: 'showAxes',
@@ -482,6 +494,42 @@ export function setupGuidesControlsCustom(
       label: 'Habitable Zone',
       icon: '🟢',
       updateFn: (val: boolean) => updateHabitableZoneVisibility(val, habitableZone),
+    },
+    {
+      configKey: 'showNomenclature',
+      label: 'Surface Labels (IAU)',
+      icon: '🏷️',
+      updateFn: () => {},
+    },
+    {
+      configKey: 'showSpacecraftFleets',
+      label: 'Spacecraft & DSN',
+      icon: '🛰️',
+      updateFn: (val: boolean) => emitLayerToggle('showSpacecraftFleets', val),
+    },
+    {
+      configKey: 'showEarthConstellations',
+      label: 'Earth Satellites',
+      icon: '📡',
+      updateFn: (val: boolean) => emitLayerToggle('showEarthConstellations', val),
+    },
+    {
+      configKey: 'showSmallBodies',
+      label: 'Asteroids & Comets',
+      icon: '☄️',
+      updateFn: (val: boolean) => emitLayerToggle('showSmallBodies', val),
+    },
+    {
+      configKey: 'showExoplanets',
+      label: 'Exoplanets (404)',
+      icon: '🪐',
+      updateFn: (val: boolean) => emitLayerToggle('showExoplanets', val),
+    },
+    {
+      configKey: 'showExtragalactic',
+      label: 'Galaxies & Superclusters',
+      icon: '🌌',
+      updateFn: () => {},
     },
   ];
 
@@ -513,6 +561,26 @@ export function setupGuidesControlsCustom(
 
     list.appendChild(el);
   });
+
+  // ALICE Cockpit & Headlamp quick toggles
+  const cockpitEl = document.createElement('div');
+  cockpitEl.className = 'object-item';
+  cockpitEl.innerHTML = `<div class="object-icon">🛸</div><div class="object-label">ALICE Cockpit (K)</div>`;
+  cockpitEl.onclick = () => toggleAliceCockpit();
+  list.appendChild(cockpitEl);
+
+  const lampEl = document.createElement('div');
+  lampEl.className = 'object-item';
+  lampEl.innerHTML = `<div class="object-icon">🔦</div><div class="object-label">Ship Headlamp (L)</div>`;
+  lampEl.onclick = () => toggleAliceHeadlamp();
+  list.appendChild(lampEl);
+
+  const syncAlice = () => {
+    cockpitEl.classList.toggle('active', isAliceCockpitActive());
+    lampEl.classList.toggle('active', isAliceHeadlampActive());
+  };
+  syncAlice();
+  window.addEventListener(COCKPIT_CHANGE_EVENT, syncAlice);
 
   container.appendChild(list);
 }

@@ -40,6 +40,7 @@ import { setupSystemUI } from './modules/system';
 import { setupSystemTab } from './modules/systemTab';
 import { TabbedWindow } from './modules/TabbedWindow';
 import { setupTimeFolder } from './modules/time';
+import { setupToursTab } from './modules/toursTab';
 import {
   setupAsterismsControlsCustom,
   setupEarthControlsCustom,
@@ -254,7 +255,7 @@ export function setupGUI(
     width: '500px', // Wider for side-by-side details
     height: 'auto',
     snap: { x: 'left', y: 'top' },
-    tabOrder: ['find', 'missions', 'events'],
+    tabOrder: ['find', 'missions', 'events', 'tours'],
   });
   const origExplorerOnClose = explorerWindow.window.onClose;
   explorerWindow.window.onClose = () => {
@@ -287,6 +288,9 @@ export function setupGUI(
   );
   createExplorerTab('events', 'Events', '📅', (container: HTMLElement) =>
     setupEventsControlsCustom(container, camera, controls, planets, scaleCtrl.setScalePreset)
+  );
+  createExplorerTab('tours', 'Tours', '🎬', (container: HTMLElement) =>
+    setupToursTab(container)
   );
 
   // --- STANDALONE RADAR / MINI-ORRERY WINDOW ---
