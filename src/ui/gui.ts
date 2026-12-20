@@ -17,6 +17,12 @@ import * as THREE from 'three';
 import { config, REAL_PLANET_SCALE_FACTOR, REAL_SUN_SCALE_FACTOR } from '../config';
 import type { OriginAwareArcballControls } from '../controls/OriginAwareArcballControls';
 import { getActiveStarCloseup } from '../core/starCloseup';
+import {
+  FLIGHT_HUD_CHANGE_EVENT,
+  isFlightHudVisible,
+  setCameraMode,
+  toggleFlightHud,
+} from '../features/cameraNavigation';
 import { exitFocusMode, isFocusModeActive } from '../features/focusMode';
 import type { GUIControls, PlanetWrapper, UIState } from '../types';
 import { menuDock } from './MenuDock';
@@ -43,7 +49,7 @@ import {
   setupOrbitsControlsCustom,
   setupVisualFolder,
 } from './modules/visual';
-import { windowManager } from './WindowManager';
+import { WINDOW_VISIBILITY_EVENT, windowManager } from './WindowManager';
 
 /**
  * Sets up the GUI with Scale, Visual, Time, and Navigation sections
@@ -314,7 +320,17 @@ export function setupGUI(
     visualWindow.toggle();
   });
 
+  menuDock.addItem('navigation', '🕹️', 'Navigation Panel (Orbit / Free-Fly / Surface)', () => {
+    const visible = toggleFlightHud();
+    menuDock.setActive('navigation', visible);
+  });
+  menuDock.setActive('navigation', isFlightHudVisible());
+  window.addEventListener(FLIGHT_HUD_CHANGE_EVENT, () => {
+    menuDock.setActive('navigation', isFlightHudVisible());
+  });
+
   const resetHomeView = () => {
+    setCameraMode('orbit');
     if (isFocusModeActive()) {
       exitFocusMode(controls, true);
     }
@@ -373,6 +389,37 @@ export function setupGUI(
         docAny.webkitExitFullscreen();
       }
     }
+  });
+
+  // Unified subtle active-state sync for all toggleable Dock items
+  const windowToDockId: Record<string, string> = {
+    'object-info': 'objects',
+    'time-window': 'time',
+    'music-window': 'music',
+    'explorer-window': 'explorer',
+    'radar-window': 'radar',
+    'visual-window': 'visuals',
+  };
+
+  const syncWindowDockStates = () => {
+    for (const [winId, dockId] of Object.entries(windowToDockId)) {
+      const win = windowManager.getWindow(winId);
+      const isOpen = Boolean(win && win.element.style.display !== 'none');
+      menuDock.setActive(dockId, isOpen);
+    }
+  };
+  syncWindowDockStates();
+
+  window.addEventListener(WINDOW_VISIBILITY_EVENT, (ev: Event) => {
+    const detail = (ev as CustomEvent<{ id?: string; visible?: boolean }>).detail;
+    if (detail?.id && windowToDockId[detail.id]) {
+      menuDock.setActive(windowToDockId[detail.id], Boolean(detail.visible));
+    }
+  });
+
+  document.addEventListener('fullscreenchange', () => {
+    const docAny = document as Document & { webkitFullscreenElement?: Element | null };
+    menuDock.setActive('fullscreen', Boolean(document.fullscreenElement || docAny.webkitFullscreenElement));
   });
 
   // --- SCALE SECTION ---

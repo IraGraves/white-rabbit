@@ -1815,7 +1815,9 @@ export class S2Tileset {
         Math.abs((n.x * y0 + n.y * y1 + n.z * y2) * halfSize.y) +
         Math.abs((n.x * z0 + n.y * z1 + n.z * z2) * halfSize.z);
       const d = plane.distanceToPoint(center);
-      if (d + r < 0) return false;
+      // 12% conservative OBB padding prevents grazing-angle foreground tiles in Surface Mode
+      // from being clipped at the bottom frustum edge due to patch curvature / terrain relief.
+      if (d + r * 1.12 < 0) return false;
     }
     return true;
   }

@@ -23,6 +23,7 @@ import { SimulationControl } from '../api/SimulationControl';
 import { attachSimDebugHarness } from '../api/debugHarness';
 import { AU_TO_SCENE, config, PARSEC_TO_SCENE } from '../config';
 import { OriginAwareArcballControls } from '../controls/OriginAwareArcballControls';
+import { CameraNavigationController } from '../features/cameraNavigation';
 import { getFocusedObject, setupFocusMode, updateFocusMode } from '../features/focusMode';
 import { VRModeController } from '../features/vrMode';
 import {
@@ -93,6 +94,7 @@ export class Simulation {
   uiControls: GUIControls | null;
   rabbit: RabbitSystem | null;
   vrMode: VRModeController | null;
+  cameraNavigation: CameraNavigationController | null;
   clock: THREE.Clock;
   magneticFieldTime: number;
   shadowLight: THREE.SpotLight | null;
@@ -138,6 +140,7 @@ export class Simulation {
     this.uiControls = null;
     this.rabbit = null;
     this.vrMode = null;
+    this.cameraNavigation = null;
     this.clock = new THREE.Clock();
     this.magneticFieldTime = 0;
     this.shadowLight = null;
@@ -326,6 +329,13 @@ export class Simulation {
       setupTooltipSystem(camera, planets, sun, this.starsRef, zodiacGroup, asterismsGroup);
       if (this.controls) {
         setupFocusMode(camera, this.controls, planets, sun);
+        this.cameraNavigation = new CameraNavigationController({
+          camera,
+          controls: this.controls,
+          domElement: renderer.domElement,
+          planets,
+          sun,
+        });
       }
 
       // Create dedicated group for missions
@@ -605,6 +615,7 @@ export class Simulation {
       if (this.camera) {
         updateFocusMode(this.camera, this.controls);
       }
+      this.cameraNavigation?.update(delta);
 
       // Adaptive deep-space zoom speed + seamless Sun <-> Sagittarius A* pivot glide
       // when not focused on a celestial body: zooming out centers rotation on Sgr A*,

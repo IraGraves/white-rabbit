@@ -13,6 +13,12 @@ import { getActiveStarCloseup } from '../../core/starCloseup';
 import { CONSTELLATION_NAMES } from '../../data/constellationNames';
 import { sunData } from '../../data/sun';
 import {
+  CAMERA_MODE_CHANGE_EVENT,
+  enterSurfaceModeForObject,
+  isSurfaceModeActiveForMesh,
+  setCameraMode,
+} from '../../features/cameraNavigation';
+import {
   exitFocusMode,
   FOCUS_CHANGE_EVENT,
   focusOnObject,
@@ -787,6 +793,9 @@ export function setupFindControlsCustom(
   window.addEventListener(FOCUS_CHANGE_EVENT, () => {
     activeToggleSync?.();
   });
+  window.addEventListener(CAMERA_MODE_CHANGE_EVENT, () => {
+    activeToggleSync?.();
+  });
 
   function buildBodyToggles(entry: FinderEntry): BodyToggleSpec[] {
     const toggles: BodyToggleSpec[] = [];
@@ -1063,6 +1072,10 @@ export function setupFindControlsCustom(
       entry.kind === 'dwarf' ||
       entry.kind === 'moon' ||
       entry.kind === 'sun';
+    const supportsSurface =
+      entry.kind === 'planet' || entry.kind === 'dwarf' || entry.kind === 'moon';
+    const isGasOrIceGiant =
+      entry.badge.toLowerCase().includes('giant');
     const stationaryLabel = entry.name === 'Earth' ? '🛰️ Geostationary' : '🛰️ Stationary';
     const stationaryTitle =
       entry.name === 'Earth'
@@ -1070,6 +1083,13 @@ export function setupFindControlsCustom(
         : `Lock camera to ${entry.name}'s rotation (surface-stationary orbit)`;
     const stationaryBtnHtml = supportsStationary
       ? `<button type="button" id="btn-stationary" class="finder-btn finder-btn-stationary" title="${escapeHtml(stationaryTitle)}">${stationaryLabel}</button>`
+      : '';
+    const surfaceLabel = isGasOrIceGiant ? '☁️ Horizon' : '🏔️ Surface';
+    const surfaceTitle = isGasOrIceGiant
+      ? `Hover above ${entry.name}'s upper cloud deck and look around 360°`
+      : `Land above ${entry.name}'s 3D terrain and look around the horizon (WASD = glide, Drag = look)`;
+    const surfaceBtnHtml = supportsSurface
+      ? `<button type="button" id="btn-surface" class="finder-btn finder-btn-surface" title="${escapeHtml(surfaceTitle)}">${surfaceLabel}</button>`
       : '';
 
     detailEl.innerHTML = `
@@ -1090,6 +1110,7 @@ export function setupFindControlsCustom(
             <button type="button" id="btn-look-at" class="finder-btn">👁 Look At</button>
             <button type="button" id="btn-go-to" class="finder-btn finder-btn-primary">🚀 Go To</button>
             ${stationaryBtnHtml}
+            ${surfaceBtnHtml}
           </div>
         </div>
       </div>
@@ -1113,9 +1134,30 @@ export function setupFindControlsCustom(
       syncStationaryBtn();
     }
 
+    const surfaceBtn = detailEl.querySelector('#btn-surface') as HTMLButtonElement | null;
+    const syncSurfaceBtn = () => {
+      if (!surfaceBtn) return;
+      const active = isSurfaceModeActiveForMesh(entry.object.mesh);
+      surfaceBtn.classList.toggle('active', active);
+    };
+    if (surfaceBtn) {
+      surfaceBtn.onclick = () => {
+        if (!camera || !controls) return;
+        if (isSurfaceModeActiveForMesh(entry.object.mesh)) {
+          setCameraMode('orbit');
+        } else {
+          ensureEntryVisible(entry);
+          enterSurfaceModeForObject(entry.object as FocusableObject);
+        }
+        syncSurfaceBtn();
+      };
+      syncSurfaceBtn();
+    }
+
     const togglesRow = detailEl.querySelector('.finder-toggles-row') as HTMLDivElement | null;
     const syncBodyUiParts: Array<() => void> = [];
     if (stationaryBtn) syncBodyUiParts.push(syncStationaryBtn);
+    if (surfaceBtn) syncBodyUiParts.push(syncSurfaceBtn);
     if (togglesRow && bodyToggles.length > 0) {
       const btnEntries: Array<{ btn: HTMLButtonElement; spec: BodyToggleSpec }> = [];
       for (const spec of bodyToggles) {

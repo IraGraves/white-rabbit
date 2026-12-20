@@ -360,6 +360,13 @@ export interface OriginAwareControls {
   setVirtualTarget?: (target: THREE.Vector3) => void;
   getVirtualPosition?: () => THREE.Vector3;
   setVirtualPosition?: (position: THREE.Vector3) => void;
+  getVirtualOrientation?: () => THREE.Quaternion;
+  setVirtualPose?: (
+    position: THREE.Vector3,
+    quaternion: THREE.Quaternion,
+    target?: THREE.Vector3,
+    up?: THREE.Vector3
+  ) => void;
   offsetVirtualCamera?: (delta: THREE.Vector3) => void;
   rotateVirtualCameraAroundTarget?: (deltaQuat: THREE.Quaternion, pivot?: THREE.Vector3) => void;
   localToWorld?: (vector: THREE.Vector3) => THREE.Vector3;

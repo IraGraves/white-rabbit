@@ -118,9 +118,13 @@ export class OriginAwareArcballControls extends ArcballControls {
       this.object = this._realCamera;
     }
 
-    // 2. Let ArcballControls update custom logic (momentum etc)
-    // Call super.update() without checking - it's always defined
-    super.update();
+    // 2. Let ArcballControls update custom logic (momentum, min/max distance clamping)
+    // ONLY when enabled! When disabled (Free-Fly, Surface Mode, Focus animations, VR),
+    // ArcballControls.update() would otherwise still clamp distance against minDistance/maxDistance
+    // and violently fling the camera!
+    if (this.enabled) {
+      super.update();
+    }
 
     // 3. Sync state from virtual camera to real camera/universe
     this._syncState();
@@ -198,7 +202,49 @@ export class OriginAwareArcballControls extends ArcballControls {
    * Gets the virtual camera position.
    */
   getVirtualPosition(): THREE.Vector3 {
-    return this._virtualCamera.position.clone();
+    const cam = this.originAwareEnabled ? this._virtualCamera : this._realCamera;
+    return cam.position.clone();
+  }
+
+  getVirtualOrientation(): THREE.Quaternion {
+    const cam = this.originAwareEnabled ? this._virtualCamera : this._realCamera;
+    return cam.quaternion.clone();
+  }
+
+  /**
+   * Directly sets virtual camera position, quaternion, and optional up/target
+   * WITHOUT forcing lookAt(target). Keeps ArcballControls internal matrices synced
+   * so Free-Fly, Surface Look-Around, and Horizon Leveling transition seamlessly back to Orbit.
+   */
+  setVirtualPose(
+    position: THREE.Vector3,
+    quaternion: THREE.Quaternion,
+    target?: THREE.Vector3,
+    up?: THREE.Vector3
+  ): void {
+    const cam = this.originAwareEnabled ? this._virtualCamera : this._realCamera;
+    cam.position.copy(position);
+    cam.quaternion.copy(quaternion).normalize();
+    if (up) {
+      cam.up.copy(up).normalize();
+    } else {
+      cam.up.set(0, 1, 0).applyQuaternion(cam.quaternion).normalize();
+    }
+    if (target) {
+      this.target.copy(target);
+    }
+    cam.updateMatrix();
+
+    if (this._cameraMatrixState) {
+      this._cameraMatrixState.copy(cam.matrix);
+    }
+    if (this._gizmoMatrixState && this._gizmos) {
+      this._gizmos.position.copy(this.target);
+      this._gizmos.updateMatrix();
+      this._gizmoMatrixState.copy(this._gizmos.matrix);
+    }
+
+    this._syncState();
   }
 
   setVirtualPosition(pos: THREE.Vector3): void {

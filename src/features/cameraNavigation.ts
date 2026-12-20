@@ -1,0 +1,1603 @@
+/**
+ * @file cameraNavigation.ts
+ * @description Unified camera navigation system for White Rabbit:
+ *   - 3 switchable camera modes: Orbit (enhanced Arcball), Free-Fly (6-DOF spaceship),
+ *     and Surface (horizon-stabilized landing & 360° look-around over S2 3D terrain)
+ *   - Smooth keyboard flight & orbital gliding (WASD / R-F / Q-E / Shift / Alt)
+ *   - Smooth North / Horizon alignment (N)
+ *   - Cinematic Auto-Orbit (O) & Cinema / Hide-UI mode (H)
+ *   - Simulation time shortcuts (Space / + / - / Backspace) & quick body jumps (0-9)
+ *   - Compact glassmorphic Flight-HUD & keyboard shortcut help overlay (?)
+ */
+import * as THREE from 'three';
+import { AU_TO_SCENE, config, PARSEC_TO_SCENE } from '../config';
+import type {
+  CelestialBodyData,
+  FocusableObject,
+  OriginAwareControls,
+  PlanetWrapper,
+} from '../types';
+import {
+  cancelFocusAnimation,
+  FOCUS_CHANGE_EVENT,
+  focusOnObject,
+  getFocusedObject,
+  getFocusedSurfaceMetrics,
+  isFocusAnimating,
+  isStationaryFocusActive,
+  setExternalControlsOverride,
+  setStationaryFocus,
+  showFocusNotification,
+} from './focusMode';
+
+export type CameraMode = 'orbit' | 'freefly' | 'surface';
+export const CAMERA_MODE_CHANGE_EVENT = 'whiterabbit:camera-mode-changed';
+export const FLIGHT_HUD_CHANGE_EVENT = 'whiterabbit:flight-hud-changed';
+
+export interface CameraNavigationDeps {
+  camera: THREE.Camera;
+  controls: OriginAwareControls;
+  domElement: HTMLElement;
+  planets: PlanetWrapper[];
+  sun: THREE.Mesh;
+  resetHomeView?: () => void;
+}
+
+const SCENE_UNIT_TO_KM = 149597870.7 / AU_TO_SCENE; // ~299,196 km per scene unit (500 units = 1 AU)
+const LIGHT_YEAR_IN_SCENE = PARSEC_TO_SCENE / 3.261563777;
+
+const QUICK_PLANET_NAMES = [
+  'Sun',
+  'Mercury',
+  'Venus',
+  'Earth',
+  'Mars',
+  'Jupiter',
+  'Saturn',
+  'Uranus',
+  'Neptune',
+  'Moon',
+] as const;
+
+let activeController: CameraNavigationController | null = null;
+
+export function getCameraMode(): CameraMode {
+  return activeController?.getMode() ?? 'orbit';
+}
+
+export function setCameraMode(mode: CameraMode): void {
+  activeController?.setMode(mode);
+}
+
+export function enterSurfaceModeForObject(target: FocusableObject): void {
+  activeController?.landOnObject(target);
+}
+
+export function isSurfaceModeActiveForMesh(mesh?: THREE.Object3D): boolean {
+  if (!activeController || activeController.getMode() !== 'surface') return false;
+  const focused = getFocusedObject();
+  if (!focused) return false;
+  if (mesh && focused.mesh !== mesh) return false;
+  return true;
+}
+
+export function alignHorizonNorth(): void {
+  activeController?.alignNorth();
+}
+
+export function toggleCinemaMode(): void {
+  activeController?.toggleCinemaMode();
+}
+
+export function toggleControlsHelp(): void {
+  activeController?.toggleHelpOverlay();
+}
+
+export function isFlightHudVisible(): boolean {
+  return activeController?.isHudVisible() ?? false;
+}
+
+export function setFlightHudVisible(visible: boolean): void {
+  activeController?.setHudVisible(visible);
+}
+
+export function toggleFlightHud(): boolean {
+  return activeController?.toggleHudVisible() ?? false;
+}
+
+function isEditableTarget(target: EventTarget | null): boolean {
+  const el = target as HTMLElement | null;
+  if (!el) return false;
+  const tag = el.tagName;
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
+  return Boolean(el.isContentEditable);
+}
+
+function formatAltitudeMeters(meters: number): string {
+  if (!Number.isFinite(meters) || meters < 0) return '0 m';
+  if (meters < 1000) return `${Math.round(meters)} m`;
+  const km = meters / 1000;
+  if (km < 100) return `${km.toFixed(1)} km`;
+  if (km < 1_000_000) return `${Math.round(km).toLocaleString('en-US')} km`;
+  const au = km / 149_597_870.7;
+  if (au < 1000) return `${au.toFixed(2)} AU`;
+  const ly = (au * AU_TO_SCENE) / LIGHT_YEAR_IN_SCENE;
+  return `${ly.toFixed(2)} ly`;
+}
+
+function formatSpeedScenePerSec(scenePerSec: number): string {
+  const kmPerSec = scenePerSec * SCENE_UNIT_TO_KM;
+  if (kmPerSec < 1) return `${Math.round(kmPerSec * 1000)} m/s`;
+  if (kmPerSec < 1000) return `${kmPerSec.toFixed(1)} km/s`;
+  const c = kmPerSec / 299792.458;
+  if (c < 0.05) return `${Math.round(kmPerSec).toLocaleString('en-US')} km/s`;
+  if (c < 100) return `${c.toFixed(2)} c`;
+  const auPerSec = scenePerSec / AU_TO_SCENE;
+  if (auPerSec < 1000) return `${auPerSec.toFixed(1)} AU/s`;
+  const lyPerSec = scenePerSec / LIGHT_YEAR_IN_SCENE;
+  return `${lyPerSec.toFixed(2)} ly/s`;
+}
+
+function buildQuaternionFromForwardUp(
+  forward: THREE.Vector3,
+  upHint: THREE.Vector3,
+  out: THREE.Quaternion
+): THREE.Quaternion {
+  const fwd = forward.clone().normalize();
+  const right = new THREE.Vector3().crossVectors(fwd, upHint);
+  if (right.lengthSq() < 1e-10) {
+    // Fallback when looking nearly straight along upHint
+    const fallback = Math.abs(fwd.y) < 0.9 ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(1, 0, 0);
+    right.crossVectors(fwd, fallback);
+  }
+  right.normalize();
+  const trueUp = new THREE.Vector3().crossVectors(right, fwd).normalize();
+  const m = new THREE.Matrix4().makeBasis(right, trueUp, fwd.clone().negate());
+  return out.setFromRotationMatrix(m).normalize();
+}
+
+interface AlignAnimation {
+  startTime: number;
+  duration: number;
+  startQuat: THREE.Quaternion;
+  endQuat: THREE.Quaternion;
+  // For surface mode, we slerp yaw/pitch instead of world quat so horizon stays locked
+  isSurface: boolean;
+  startYawVec?: THREE.Vector3;
+  endYawVec?: THREE.Vector3;
+  startPitch?: number;
+  endPitch?: number;
+}
+
+interface LandingAnimation {
+  startTime: number;
+  duration: number;
+  startPos: THREE.Vector3;
+  startQuat: THREE.Quaternion;
+  targetNormalLocal: THREE.Vector3; // in body local space so it tracks planet spin smoothly
+  targetAltRatio: number;
+  targetHeadingLocal: THREE.Vector3; // tangent heading in body local space
+}
+
+export class CameraNavigationController {
+  private deps: CameraNavigationDeps;
+  private mode: CameraMode = 'orbit';
+  private autoOrbit = false;
+  private cinemaMode = false;
+  private helpVisible = false;
+  private hudVisible = false;
+
+  // Keyboard state
+  private pressedKeys = new Set<string>();
+  private lastNonZeroSimSpeed = 1;
+
+  // Free-Fly state
+  private freeFlySpeed = 12; // scene units / sec
+  private freeFlyVelocity = new THREE.Vector3();
+  private freeFlyAngVel = new THREE.Vector2(); // x = yaw, y = pitch (rad/s)
+
+  // Surface Mode state
+  private surfaceAltScene = 0.008;
+  private surfacePitch = 0.07; // +4 deg above horizon
+  private surfaceYawVel = 0;
+  private surfacePitchVel = 0;
+  private surfaceGlideVel = new THREE.Vector2(); // forward, right
+  private surfaceHadStationaryBefore = false;
+  private landingAnim: LandingAnimation | null = null;
+
+  // Pointer drag state (used in Free-Fly & Surface modes)
+  private isPointerDragging = false;
+  private lastPointerX = 0;
+  private lastPointerY = 0;
+  private isEnteringSurface = false;
+  private surfaceTargetMesh: THREE.Object3D | null = null;
+
+  // Smooth align animation (N)
+  private alignAnim: AlignAnimation | null = null;
+
+  // UI elements
+  private hudEl: HTMLDivElement | null = null;
+  private hudModeBtns = new Map<CameraMode, HTMLButtonElement>();
+  private hudTelemetryEl: HTMLSpanElement | null = null;
+  private hudAutoOrbitBtn: HTMLButtonElement | null = null;
+  private hudCinemaExitBtn: HTMLButtonElement | null = null;
+  private helpOverlayEl: HTMLDivElement | null = null;
+  private lastHudUpdateMs = 0;
+
+  // Reusable scratch vectors to avoid per-frame GC churn
+  private readonly tmpVecA = new THREE.Vector3();
+  private readonly tmpVecB = new THREE.Vector3();
+  private readonly tmpVecC = new THREE.Vector3();
+  private readonly tmpVecD = new THREE.Vector3();
+  private readonly tmpQuatA = new THREE.Quaternion();
+  private readonly tmpQuatB = new THREE.Quaternion();
+
+  constructor(deps: CameraNavigationDeps) {
+    this.deps = deps;
+    activeController = this;
+
+    this.createHud();
+    this.createHelpOverlay();
+    this.bindEvents();
+    this.syncHudState();
+  }
+
+  getMode(): CameraMode {
+    return this.mode;
+  }
+
+  private emitModeChange(): void {
+    window.dispatchEvent(new CustomEvent(CAMERA_MODE_CHANGE_EVENT, { detail: { mode: this.mode } }));
+    this.syncHudState();
+  }
+
+  /**
+   * Switches camera navigation mode cleanly with zero camera jumps.
+   */
+  setMode(nextMode: CameraMode, silent: boolean = false): void {
+    if (nextMode === this.mode && !this.landingAnim) return;
+
+    if (nextMode === 'surface') {
+      const focused = getFocusedObject();
+      if (focused && (focused.type === 'planet' || focused.type === 'moon')) {
+        this.landOnObject(focused, silent);
+      } else {
+        // Default to Earth if nothing landable is currently focused
+        const earth = this.deps.planets.find((p) => p.data.name === 'Earth');
+        if (earth) {
+          this.landOnObject({ mesh: earth.mesh, data: earth.data, type: 'planet' }, silent);
+        } else {
+          showFocusNotification('Focus a planet or moon first for Surface Mode');
+        }
+      }
+      return;
+    }
+
+    const prevMode = this.mode;
+    this.landingAnim = null;
+    this.alignAnim = null;
+    this.isPointerDragging = false;
+    this.freeFlyVelocity.set(0, 0, 0);
+    this.freeFlyAngVel.set(0, 0);
+    this.surfaceYawVel = 0;
+    this.surfacePitchVel = 0;
+    this.surfaceGlideVel.set(0, 0);
+
+    // Leaving Surface Mode: restore stationaryLock; only lift & recenter target when returning to Orbit
+    if (prevMode === 'surface') {
+      const focused = getFocusedObject();
+      if (focused && !this.surfaceHadStationaryBefore) {
+        setStationaryFocus(false, true);
+      }
+      if (focused && nextMode === 'orbit') {
+        const metrics = getFocusedSurfaceMetrics(this.deps.camera, this.deps.controls);
+        if (metrics) {
+          const camPos = this.getCamPos();
+          const minOrbitDist = metrics.localSurfaceRadius + metrics.visualRadius * 0.02;
+          const dir = camPos.clone().sub(metrics.bodyCenter);
+          const dist = dir.length();
+          if (dist < minOrbitDist && dist > 1e-12) {
+            dir.multiplyScalar(minOrbitDist / dist);
+            const liftedPos = metrics.bodyCenter.clone().add(dir);
+            this.deps.controls.setVirtualTarget?.(metrics.bodyCenter);
+            this.deps.controls.setVirtualPosition?.(liftedPos);
+          } else {
+            this.deps.controls.setVirtualTarget?.(metrics.bodyCenter);
+          }
+        }
+      }
+    }
+
+    this.mode = nextMode;
+
+    if (nextMode === 'orbit') {
+      setExternalControlsOverride(false);
+      // Place target cleanly on focused body or ahead of current view so Arcball pivots naturally
+      const focused = getFocusedObject();
+      if (focused) {
+        const metrics = getFocusedSurfaceMetrics(this.deps.camera, this.deps.controls);
+        if (metrics) {
+          this.deps.controls.setVirtualTarget?.(metrics.bodyCenter);
+        }
+      } else {
+        const pos = this.getCamPos();
+        const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(this.getCamQuat());
+        const targetDist = Math.max(0.5, Math.min(pos.length(), this.freeFlySpeed * 2.5));
+        const newTarget = pos.clone().addScaledVector(fwd, targetDist);
+        this.deps.controls.setVirtualPose?.(pos, this.getCamQuat(), newTarget);
+      }
+      this.deps.controls.resetMomentum?.();
+      this.deps.controls.enabled = true;
+      if (!silent) showFocusNotification('Orbit Mode');
+    } else if (nextMode === 'freefly') {
+      this.autoOrbit = false;
+      cancelFocusAnimation(this.deps.controls);
+      setExternalControlsOverride(true);
+      this.deps.controls.resetMomentum?.();
+      this.deps.controls.enabled = false;
+      this.initFreeFlySpeed();
+      if (!silent) showFocusNotification('Free-Fly Mode (WASD + Drag · Wheel = Speed)');
+    }
+
+    this.emitModeChange();
+  }
+
+  /**
+   * Smoothly lands on a planet or moon and enters horizon-stabilized Surface Look-Around Mode.
+   */
+  landOnObject(target: FocusableObject, silent: boolean = false): void {
+    if (target.type !== 'planet' && target.type !== 'moon') {
+      showFocusNotification('Surface Mode is available for planets and moons');
+      return;
+    }
+
+    const { camera, controls } = this.deps;
+    const prevFocused = getFocusedObject();
+    const alreadyFocused = Boolean(prevFocused && prevFocused.mesh === target.mesh);
+
+    this.autoOrbit = false;
+    this.alignAnim = null;
+    this.isPointerDragging = false;
+    this.surfaceYawVel = 0;
+    this.surfacePitchVel = 0;
+    this.surfaceGlideVel.set(0, 0);
+    this.isEnteringSurface = true;
+    this.surfaceTargetMesh = target.mesh;
+
+    try {
+      if (!alreadyFocused) {
+        this.surfaceHadStationaryBefore = false;
+        focusOnObject(target, camera, controls);
+        cancelFocusAnimation(controls);
+      } else {
+        if (this.mode !== 'surface') {
+          this.surfaceHadStationaryBefore = isStationaryFocusActive(target.mesh);
+        }
+        cancelFocusAnimation(controls);
+      }
+
+      // Lock spin co-rotation silently so the camera stays above the same terrain
+      setStationaryFocus(true, true);
+    } finally {
+      this.isEnteringSurface = false;
+    }
+    setExternalControlsOverride(true);
+    controls.resetMomentum?.();
+    controls.enabled = false;
+    this.mode = 'surface';
+
+    const metrics = getFocusedSurfaceMetrics(camera, controls);
+    if (!metrics) {
+      this.setMode('orbit', true);
+      return;
+    }
+
+    // Compute target landing spot in the body's local coordinate frame
+    target.mesh.updateWorldMatrix(true, false);
+    const bodyQuat = new THREE.Quaternion();
+    target.mesh.getWorldQuaternion(bodyQuat);
+    const invBodyQuat = bodyQuat.clone().invert();
+
+    const startPos = this.getCamPos();
+    const startQuat = this.getCamQuat();
+    const camOffset = startPos.clone().sub(metrics.bodyCenter);
+    const currentDist = camOffset.length();
+
+    // Pick landing normal: if we're already close to this body, land directly beneath our view;
+    // otherwise choose a scenic sunlit mid-latitude spot (~32° off sub-solar, ~22° north)
+    let targetNormalWorld: THREE.Vector3;
+    if (alreadyFocused && currentDist < metrics.visualRadius * 12 && currentDist > 1e-12) {
+      targetNormalWorld = camOffset.clone().divideScalar(currentDist);
+    } else {
+      const sunPos = new THREE.Vector3();
+      this.deps.sun.getWorldPosition(sunPos);
+      const sunVirtual = controls.localToWorld ? controls.localToWorld(sunPos) : sunPos;
+      const toSun = sunVirtual.sub(metrics.bodyCenter);
+      if (toSun.lengthSq() < 1e-10) toSun.set(1, 0, 0);
+      toSun.normalize();
+
+      const bodyNorth = new THREE.Vector3(0, 1, 0).applyQuaternion(bodyQuat).normalize();
+      const east = new THREE.Vector3().crossVectors(bodyNorth, toSun);
+      if (east.lengthSq() < 1e-8) east.set(0, 0, 1);
+      east.normalize();
+      // 35° towards morning/afternoon limb + 24° North -> dramatic oblique lighting!
+      targetNormalWorld = toSun
+        .clone()
+        .multiplyScalar(0.76)
+        .addScaledVector(east, 0.45)
+        .addScaledVector(bodyNorth, 0.42)
+        .normalize();
+    }
+
+    // Desired landing altitude: scenic low hover (~0.8% radius, or stay lower if already skimming)
+    const desiredAltRatio = Math.min(
+      0.008,
+      alreadyFocused && metrics.altitudeScene > 0
+        ? Math.max(0.0004, (metrics.altitudeScene / metrics.visualRadius) * 0.65)
+        : 0.008
+    );
+    this.surfaceAltScene = Math.max(
+      (35 / Math.max(metrics.meanRadiusMeters, 1)) * metrics.visualRadius,
+      metrics.visualRadius * desiredAltRatio
+    );
+    this.surfacePitch = 0.06; // +3.5° gentle upward horizon glance
+
+    // Scenic tangent heading (looking roughly toward sunlit limb / north-east)
+    const bodyNorthWorld = new THREE.Vector3(0, 1, 0).applyQuaternion(bodyQuat).normalize();
+    let headingWorld = bodyNorthWorld
+      .clone()
+      .addScaledVector(targetNormalWorld, -bodyNorthWorld.dot(targetNormalWorld));
+    if (headingWorld.lengthSq() < 1e-6) {
+      headingWorld = new THREE.Vector3(1, 0, 0)
+        .applyQuaternion(bodyQuat)
+        .addScaledVector(targetNormalWorld, -targetNormalWorld.x);
+    }
+    headingWorld.normalize();
+
+    // If starting very far away (e.g. from another planet), snap startPos to an orbital approach
+    // point 3.2x radius above the landing zone so the 1.4s descent feels like a dramatic atmospheric entry!
+    const effectiveStartPos =
+      currentDist > metrics.visualRadius * 14
+        ? metrics.bodyCenter.clone().addScaledVector(targetNormalWorld, metrics.visualRadius * 3.2)
+        : startPos.clone();
+    const effectiveStartQuat =
+      currentDist > metrics.visualRadius * 14
+        ? buildQuaternionFromForwardUp(
+            targetNormalWorld.clone().negate(),
+            bodyNorthWorld,
+            new THREE.Quaternion()
+          )
+        : startQuat.clone();
+
+    this.landingAnim = {
+      startTime: performance.now(),
+      duration: 1350,
+      startPos: effectiveStartPos,
+      startQuat: effectiveStartQuat,
+      targetNormalLocal: targetNormalWorld.clone().applyQuaternion(invBodyQuat).normalize(),
+      targetAltRatio: desiredAltRatio,
+      targetHeadingLocal: headingWorld.clone().applyQuaternion(invBodyQuat).normalize(),
+    };
+
+    const name = (target.data as Partial<CelestialBodyData>).name || 'Surface';
+    if (!silent) {
+      showFocusNotification(`Surface Mode: ${name} (Drag = Look · WASD = Glide · Wheel = Alt)`);
+    }
+    this.emitModeChange();
+  }
+
+  /**
+   * Smoothly aligns camera up-vector to the focused body's rotational North pole
+   * (or ecliptic North in free space), or faces North along the horizon in Surface Mode.
+   */
+  alignNorth(): void {
+    if (this.landingAnim) return;
+    const focused = getFocusedObject();
+    const northWorld = new THREE.Vector3(0, 1, 0);
+    if (focused && focused.type !== 'star' && focused.type !== 'probe') {
+      focused.mesh.updateWorldMatrix(true, false);
+      focused.mesh.getWorldQuaternion(this.tmpQuatA);
+      northWorld.set(0, 1, 0).applyQuaternion(this.tmpQuatA).normalize();
+    }
+
+    if (this.mode === 'surface') {
+      const metrics = getFocusedSurfaceMetrics(this.deps.camera, this.deps.controls);
+      if (!metrics) return;
+      const normal = metrics.surfaceNormal;
+      const curFwd = new THREE.Vector3(0, 0, -1).applyQuaternion(this.getCamQuat());
+      const curHoriz = curFwd
+        .clone()
+        .addScaledVector(normal, -curFwd.dot(normal));
+      if (curHoriz.lengthSq() < 1e-8) return;
+      curHoriz.normalize();
+
+      const targetNorth = northWorld
+        .clone()
+        .addScaledVector(normal, -northWorld.dot(normal));
+      if (targetNorth.lengthSq() < 1e-8) {
+        showFocusNotification('At Pole — Horizon leveled');
+        this.surfacePitch = 0.06;
+        return;
+      }
+      targetNorth.normalize();
+
+      this.alignAnim = {
+        startTime: performance.now(),
+        duration: 450,
+        startQuat: this.getCamQuat(),
+        endQuat: this.getCamQuat(),
+        isSurface: true,
+        startYawVec: curHoriz,
+        endYawVec: targetNorth,
+        startPitch: this.surfacePitch,
+        endPitch: 0.06,
+      };
+      showFocusNotification('Aligned North & Horizon');
+      return;
+    }
+
+    // Orbit or Free-Fly: preserve current look direction, smoothly roll up -> northWorld
+    const startQuat = this.getCamQuat();
+    const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(startQuat).normalize();
+    const endQuat = buildQuaternionFromForwardUp(forward, northWorld, new THREE.Quaternion());
+    if (startQuat.dot(endQuat) < 0) {
+      endQuat.set(-endQuat.x, -endQuat.y, -endQuat.z, -endQuat.w);
+    }
+
+    this.deps.controls.resetMomentum?.();
+    this.alignAnim = {
+      startTime: performance.now(),
+      duration: 420,
+      startQuat,
+      endQuat,
+      isSurface: false,
+    };
+    showFocusNotification(focused ? 'Aligned to North Pole' : 'Aligned to Ecliptic North');
+  }
+
+  toggleAutoOrbit(): void {
+    if (this.mode !== 'orbit') {
+      this.setMode('orbit', true);
+    }
+    this.autoOrbit = !this.autoOrbit;
+    this.syncHudState();
+    showFocusNotification(this.autoOrbit ? 'Auto-Orbit ON' : 'Auto-Orbit OFF');
+  }
+
+  toggleCinemaMode(): void {
+    this.cinemaMode = !this.cinemaMode;
+    document.body.classList.toggle('cinema-mode', this.cinemaMode);
+    if (this.cinemaMode) {
+      this.setHelpOverlayVisible(false);
+      showFocusNotification('Cinema Mode — press H to restore UI');
+    } else {
+      showFocusNotification('UI Restored');
+    }
+    this.syncHudState();
+  }
+
+  toggleHelpOverlay(): void {
+    this.setHelpOverlayVisible(!this.helpVisible);
+  }
+
+  setHelpOverlayVisible(visible: boolean): void {
+    this.helpVisible = visible;
+    if (this.helpOverlayEl) {
+      this.helpOverlayEl.classList.toggle('visible', visible);
+    }
+  }
+
+  isHudVisible(): boolean {
+    return this.hudVisible;
+  }
+
+  setHudVisible(visible: boolean): void {
+    this.hudVisible = visible;
+    this.syncHudState();
+    if (visible) {
+      this.updateTelemetryThrottled(true);
+    }
+    window.dispatchEvent(
+      new CustomEvent(FLIGHT_HUD_CHANGE_EVENT, { detail: { visible: this.hudVisible } })
+    );
+  }
+
+  toggleHudVisible(): boolean {
+    this.setHudVisible(!this.hudVisible);
+    return this.hudVisible;
+  }
+
+  private initFreeFlySpeed(): void {
+    const metrics = getFocusedSurfaceMetrics(this.deps.camera, this.deps.controls);
+    if (metrics) {
+      const refDist = Math.max(metrics.altitudeScene * 0.45, metrics.visualRadius * 0.003);
+      this.freeFlySpeed = Math.max(1e-7, refDist);
+      return;
+    }
+    const pos = this.getCamPos();
+    const dist = Math.max(1, pos.distanceTo(this.deps.controls.target));
+    this.freeFlySpeed = Math.max(0.05, dist * 0.35);
+  }
+
+  private getCamPos(): THREE.Vector3 {
+    return this.deps.controls.getVirtualPosition
+      ? this.deps.controls.getVirtualPosition()
+      : this.deps.camera.position.clone();
+  }
+
+  private getCamQuat(): THREE.Quaternion {
+    return this.deps.controls.getVirtualOrientation
+      ? this.deps.controls.getVirtualOrientation()
+      : this.deps.camera.quaternion.clone();
+  }
+
+  /**
+   * Main per-frame update — called in Simulation.update(delta) right after updateFocusMode().
+   */
+  update(delta: number): void {
+    const dt = Math.min(Math.max(delta, 0.0001), 0.1);
+
+    // If user lost focus while in surface mode (e.g. object hidden), drop cleanly back to orbit
+    if (this.mode === 'surface' && !getFocusedObject()) {
+      this.setMode('orbit', true);
+    }
+
+    // 1. Active landing glide animation
+    if (this.landingAnim) {
+      this.updateLandingAnimation();
+      this.updateTelemetryThrottled();
+      return;
+    }
+
+    // 2. Active horizon/north alignment animation
+    if (this.alignAnim) {
+      this.updateAlignAnimation();
+    }
+
+    // 3. Mode-specific movement & orientation
+    if (this.mode === 'freefly') {
+      this.updateFreeFly(dt);
+    } else if (this.mode === 'surface') {
+      this.updateSurfaceMode(dt);
+    } else {
+      this.updateOrbitEnhancements(dt);
+    }
+
+    this.updateTelemetryThrottled();
+  }
+
+  private updateLandingAnimation(): void {
+    const anim = this.landingAnim;
+    const focused = getFocusedObject();
+    if (!anim || !focused) {
+      this.landingAnim = null;
+      return;
+    }
+    const metrics = getFocusedSurfaceMetrics(this.deps.camera, this.deps.controls);
+    if (!metrics) {
+      this.landingAnim = null;
+      return;
+    }
+
+    const elapsed = performance.now() - anim.startTime;
+    const t = Math.min(1, elapsed / anim.duration);
+    // Smooth quintic ease-in-out
+    const eased = t < 0.5 ? 16 * t * t * t * t * t : 1 - Math.pow(-2 * t + 2, 5) / 2;
+
+    focused.mesh.updateWorldMatrix(true, false);
+    focused.mesh.getWorldQuaternion(this.tmpQuatA);
+
+    const targetNormal = anim.targetNormalLocal.clone().applyQuaternion(this.tmpQuatA).normalize();
+    const targetHeading = anim.targetHeadingLocal.clone().applyQuaternion(this.tmpQuatA).normalize();
+    // Keep heading strictly tangent to targetNormal
+    targetHeading.addScaledVector(targetNormal, -targetHeading.dot(targetNormal)).normalize();
+
+    const targetAltScene = Math.max(
+      (35 / Math.max(metrics.meanRadiusMeters, 1)) * metrics.visualRadius,
+      metrics.visualRadius * anim.targetAltRatio
+    );
+    const targetRadius = metrics.localSurfaceRadius + targetAltScene;
+
+    // Spherically interpolate position so we curve gracefully around the globe without clipping!
+    const startOffset = anim.startPos.clone().sub(metrics.bodyCenter);
+    const startDist = Math.max(startOffset.length(), targetRadius);
+    const startDir = startOffset.clone().divideScalar(Math.max(startDist, 1e-12));
+    const curDir = startDir.clone().lerp(targetNormal, eased).normalize();
+    // Exponential distance deceleration for dramatic landing feel
+    const curDist = startDist * Math.pow(targetRadius / startDist, eased);
+    const curPos = metrics.bodyCenter.clone().addScaledVector(curDir, curDist);
+
+    // End quaternion: looking across horizon (+3.5° pitch) with targetNormal as up
+    const lookDir = targetHeading
+      .clone()
+      .multiplyScalar(Math.cos(this.surfacePitch))
+      .addScaledVector(targetNormal, Math.sin(this.surfacePitch))
+      .normalize();
+    const endQuat = buildQuaternionFromForwardUp(lookDir, targetNormal, new THREE.Quaternion());
+    const curQuat = anim.startQuat.clone().slerp(endQuat, eased).normalize();
+
+    const lookTarget = curPos.clone().addScaledVector(
+      new THREE.Vector3(0, 0, -1).applyQuaternion(curQuat),
+      Math.max(metrics.visualRadius * 0.2, 1e-4)
+    );
+    this.deps.controls.setVirtualPose?.(curPos, curQuat, lookTarget, curDir);
+
+    if (t >= 1) {
+      this.surfaceAltScene = targetAltScene;
+      this.landingAnim = null;
+    }
+  }
+
+  private updateAlignAnimation(): void {
+    const anim = this.alignAnim;
+    if (!anim) return;
+    const t = Math.min(1, (performance.now() - anim.startTime) / anim.duration);
+    const eased = 1 - Math.pow(1 - t, 3);
+
+    if (anim.isSurface && anim.startYawVec && anim.endYawVec) {
+      const metrics = getFocusedSurfaceMetrics(this.deps.camera, this.deps.controls);
+      if (metrics) {
+        const normal = metrics.surfaceNormal;
+        const blendedHoriz = anim.startYawVec
+          .clone()
+          .lerp(anim.endYawVec, eased)
+          .addScaledVector(normal, 0);
+        blendedHoriz.addScaledVector(normal, -blendedHoriz.dot(normal));
+        if (blendedHoriz.lengthSq() > 1e-10) {
+          blendedHoriz.normalize();
+          const pitch =
+            (anim.startPitch ?? 0.06) + ((anim.endPitch ?? 0.06) - (anim.startPitch ?? 0.06)) * eased;
+          this.surfacePitch = pitch;
+          const lookDir = blendedHoriz
+            .clone()
+            .multiplyScalar(Math.cos(pitch))
+            .addScaledVector(normal, Math.sin(pitch))
+            .normalize();
+          const q = buildQuaternionFromForwardUp(lookDir, normal, this.tmpQuatB);
+          const pos = this.getCamPos();
+          const tgt = pos.clone().addScaledVector(lookDir, Math.max(metrics.visualRadius * 0.2, 1e-4));
+          this.deps.controls.setVirtualPose?.(pos, q, tgt, normal);
+        }
+      }
+    } else {
+      const curQuat = anim.startQuat.clone().slerp(anim.endQuat, eased).normalize();
+      const pos = this.getCamPos();
+      const target = this.deps.controls.getVirtualTarget
+        ? this.deps.controls.getVirtualTarget()
+        : this.deps.controls.target.clone();
+      this.deps.controls.setVirtualPose?.(pos, curQuat, target);
+    }
+
+    if (t >= 1) {
+      this.alignAnim = null;
+    }
+  }
+
+  private updateOrbitEnhancements(dt: number): void {
+    if (isFocusAnimating()) return;
+
+    const fwdInput = (this.pressedKeys.has('KeyW') ? 1 : 0) - (this.pressedKeys.has('KeyS') ? 1 : 0);
+    const yawInput = (this.pressedKeys.has('KeyA') ? 1 : 0) - (this.pressedKeys.has('KeyD') ? 1 : 0);
+    const pitchInput = (this.pressedKeys.has('KeyR') ? 1 : 0) - (this.pressedKeys.has('KeyF') ? 1 : 0);
+    const rollInput = (this.pressedKeys.has('KeyQ') ? 1 : 0) - (this.pressedKeys.has('KeyE') ? 1 : 0);
+
+    const hasKeyInput = fwdInput !== 0 || yawInput !== 0 || pitchInput !== 0 || rollInput !== 0;
+
+    // Check if user is actively dragging ArcballControls (state !== 0)
+    const arcballState = (this.deps.controls as unknown as { _state?: number })._state ?? 0;
+    const isArcballDragging = arcballState !== 0;
+
+    if (!hasKeyInput && (!this.autoOrbit || isArcballDragging)) return;
+
+    const speedMult = this.pressedKeys.has('ShiftLeft') || this.pressedKeys.has('ShiftRight')
+      ? 3.0
+      : this.pressedKeys.has('AltLeft') || this.pressedKeys.has('AltRight')
+        ? 0.25
+        : 1.0;
+
+    const camPos = this.getCamPos();
+    const camQuat = this.getCamQuat();
+    const target = this.deps.controls.getVirtualTarget
+      ? this.deps.controls.getVirtualTarget()
+      : this.deps.controls.target.clone();
+
+    const offset = this.tmpVecA.subVectors(camPos, target);
+    let dist = offset.length();
+    if (dist < 1e-12) return;
+
+    const camRight = this.tmpVecB.set(1, 0, 0).applyQuaternion(camQuat).normalize();
+    const camUp = this.tmpVecC.set(0, 1, 0).applyQuaternion(camQuat).normalize();
+
+    // Scale angular speed smoothly near surfaces (respects focusMode's altitude-scaled rotateSpeed)
+    const baseRotate = Math.max(0.002, Math.min(1.0, this.deps.controls.rotateSpeed ?? 0.5));
+    const angularSpeed = 1.1 * baseRotate * speedMult;
+
+    // Horizontal orbit (A/D or gentle Auto-Orbit)
+    let yawAngle = yawInput * angularSpeed * dt;
+    if (!hasKeyInput && this.autoOrbit && !isArcballDragging) {
+      yawAngle = 0.11 * Math.max(0.15, baseRotate) * dt; // ~6 deg/sec cinematic orbit
+    }
+
+    const totalRot = this.tmpQuatA.identity();
+    if (Math.abs(yawAngle) > 1e-8) {
+      // In Auto-Orbit around a focused body, orbit cleanly around its rotational North pole if available
+      const orbitAxis =
+        !hasKeyInput && this.autoOrbit && getFocusedObject()
+          ? new THREE.Vector3(0, 1, 0)
+              .applyQuaternion(
+                getFocusedObject()!.mesh.getWorldQuaternion(new THREE.Quaternion())
+              )
+              .normalize()
+          : camUp;
+      this.tmpQuatB.setFromAxisAngle(orbitAxis, yawAngle);
+      totalRot.premultiply(this.tmpQuatB);
+    }
+
+    if (pitchInput !== 0) {
+      this.tmpQuatB.setFromAxisAngle(camRight, -pitchInput * angularSpeed * dt);
+      totalRot.premultiply(this.tmpQuatB);
+    }
+
+    offset.applyQuaternion(totalRot);
+    camQuat.premultiply(totalRot).normalize();
+
+    // Roll camera around its forward axis (Q/E)
+    if (rollInput !== 0) {
+      const updatedFwd = new THREE.Vector3(0, 0, -1).applyQuaternion(camQuat).normalize();
+      this.tmpQuatB.setFromAxisAngle(updatedFwd, -rollInput * 1.15 * speedMult * dt);
+      camQuat.premultiply(this.tmpQuatB).normalize();
+    }
+
+    // Zoom in/out along view ray (W/S)
+    if (fwdInput !== 0) {
+      const metrics = getFocusedSurfaceMetrics(this.deps.camera, this.deps.controls);
+      const minDist = Math.max(this.deps.controls.minDistance ?? 0, 1e-10);
+      if (metrics && dist < metrics.visualRadius * 3) {
+        // Altitude-proportional zoom near planetary surface
+        const alt = Math.max(dist - minDist, metrics.visualRadius * 0.00015);
+        const step = alt * 1.35 * speedMult * dt * fwdInput;
+        dist = Math.max(minDist, dist - step);
+      } else {
+        const factor = Math.exp(-fwdInput * 1.25 * speedMult * dt);
+        dist = Math.max(minDist, dist * factor);
+      }
+      offset.normalize().multiplyScalar(dist);
+    }
+
+    // Reconstruct position & sync cleanly to ArcballControls
+    const newPos = target.clone().add(offset);
+    // Keep camera looking along camQuat (which already tracks target cleanly)
+    const newUp = new THREE.Vector3(0, 1, 0).applyQuaternion(camQuat).normalize();
+    if (hasKeyInput) {
+      this.deps.controls.resetMomentum?.();
+    }
+    this.deps.controls.setVirtualPose?.(newPos, camQuat, target, newUp);
+  }
+
+  private updateFreeFly(dt: number): void {
+    const pos = this.getCamPos();
+    const quat = this.getCamQuat();
+
+    const speedMult = this.pressedKeys.has('ShiftLeft') || this.pressedKeys.has('ShiftRight')
+      ? 4.0
+      : this.pressedKeys.has('AltLeft') || this.pressedKeys.has('AltRight')
+        ? 0.2
+        : 1.0;
+
+    // 1. Apply damped mouse yaw/pitch & Q/E roll
+    const rollInput = (this.pressedKeys.has('KeyQ') ? 1 : 0) - (this.pressedKeys.has('KeyE') ? 1 : 0);
+    const angDamp = Math.exp(-14 * dt);
+    this.freeFlyAngVel.multiplyScalar(angDamp);
+
+    if (Math.abs(this.freeFlyAngVel.x) > 1e-6 || Math.abs(this.freeFlyAngVel.y) > 1e-6 || rollInput !== 0) {
+      const camUp = new THREE.Vector3(0, 1, 0).applyQuaternion(quat).normalize();
+      const camRight = new THREE.Vector3(1, 0, 0).applyQuaternion(quat).normalize();
+      const camFwd = new THREE.Vector3(0, 0, -1).applyQuaternion(quat).normalize();
+
+      if (Math.abs(this.freeFlyAngVel.x) > 1e-6) {
+        this.tmpQuatA.setFromAxisAngle(camUp, this.freeFlyAngVel.x * dt);
+        quat.premultiply(this.tmpQuatA);
+      }
+      if (Math.abs(this.freeFlyAngVel.y) > 1e-6) {
+        this.tmpQuatA.setFromAxisAngle(camRight, this.freeFlyAngVel.y * dt);
+        quat.premultiply(this.tmpQuatA);
+      }
+      if (rollInput !== 0) {
+        this.tmpQuatA.setFromAxisAngle(camFwd, -rollInput * 1.3 * speedMult * dt);
+        quat.premultiply(this.tmpQuatA);
+      }
+      quat.normalize();
+    }
+
+    // 2. Apply damped 6-DOF linear thrust
+    const fwdIn = (this.pressedKeys.has('KeyW') ? 1 : 0) - (this.pressedKeys.has('KeyS') ? 1 : 0);
+    const rightIn = (this.pressedKeys.has('KeyD') ? 1 : 0) - (this.pressedKeys.has('KeyA') ? 1 : 0);
+    const upIn = (this.pressedKeys.has('KeyR') ? 1 : 0) - (this.pressedKeys.has('KeyF') ? 1 : 0);
+
+    const camFwd = this.tmpVecA.set(0, 0, -1).applyQuaternion(quat).normalize();
+    const camRight = this.tmpVecB.set(1, 0, 0).applyQuaternion(quat).normalize();
+    const camUp = this.tmpVecC.set(0, 1, 0).applyQuaternion(quat).normalize();
+
+    const targetVel = this.tmpVecD.set(0, 0, 0);
+    if (fwdIn !== 0 || rightIn !== 0 || upIn !== 0) {
+      targetVel
+        .addScaledVector(camFwd, fwdIn)
+        .addScaledVector(camRight, rightIn)
+        .addScaledVector(camUp, upIn);
+      if (targetVel.lengthSq() > 1) targetVel.normalize();
+      targetVel.multiplyScalar(this.freeFlySpeed * speedMult);
+    }
+
+    const linLerp = 1 - Math.exp(-10 * dt);
+    this.freeFlyVelocity.lerp(targetVel, linLerp);
+
+    if (this.freeFlyVelocity.lengthSq() > 1e-24) {
+      pos.addScaledVector(this.freeFlyVelocity, dt);
+
+      // Gentle collision clamp if focused on a solid body so you don't clip underground
+      const metrics = getFocusedSurfaceMetrics(this.deps.camera, this.deps.controls);
+      if (metrics) {
+        const minR = metrics.localSurfaceRadius + (20 / Math.max(metrics.meanRadiusMeters, 1)) * metrics.visualRadius;
+        const rel = pos.clone().sub(metrics.bodyCenter);
+        const d = rel.length();
+        if (d < minR && d > 1e-12) {
+          pos.copy(metrics.bodyCenter).addScaledVector(rel.divideScalar(d), minR);
+        }
+      }
+    }
+
+    const lookTarget = pos.clone().addScaledVector(camFwd, Math.max(1e-4, this.freeFlySpeed * 2.0));
+    this.deps.controls.setVirtualPose?.(pos, quat, lookTarget, camUp);
+  }
+
+  private updateSurfaceMode(dt: number): void {
+    const metrics = getFocusedSurfaceMetrics(this.deps.camera, this.deps.controls);
+    if (!metrics) return;
+
+    const speedMult = this.pressedKeys.has('ShiftLeft') || this.pressedKeys.has('ShiftRight')
+      ? 4.0
+      : this.pressedKeys.has('AltLeft') || this.pressedKeys.has('AltRight')
+        ? 0.2
+        : 1.0;
+
+    const camPos = this.getCamPos();
+    const camQuat = this.getCamQuat();
+    let normal = metrics.surfaceNormal.clone();
+
+    // Extract current horizontal tangent heading from the co-rotated camera orientation
+    const camFwd = new THREE.Vector3(0, 0, -1).applyQuaternion(camQuat).normalize();
+    let horizFwd = camFwd.clone().addScaledVector(normal, -camFwd.dot(normal));
+    if (horizFwd.lengthSq() < 1e-8) {
+      // Looking nearly straight up/down: derive horizontal direction from camera's right vector
+      const camRight = new THREE.Vector3(1, 0, 0).applyQuaternion(camQuat);
+      horizFwd = new THREE.Vector3().crossVectors(normal, camRight);
+    }
+    horizFwd.normalize();
+
+    // 1. Smooth mouse look-around (yaw around local normal, pitch clamped to horizon envelope)
+    const angDamp = Math.exp(-15 * dt);
+    this.surfaceYawVel *= angDamp;
+    this.surfacePitchVel *= angDamp;
+
+    if (Math.abs(this.surfaceYawVel) > 1e-6) {
+      horizFwd.applyAxisAngle(normal, this.surfaceYawVel * dt).normalize();
+    }
+    if (Math.abs(this.surfacePitchVel) > 1e-6) {
+      this.surfacePitch = Math.max(
+        -1.36, // -78° down into craters
+        Math.min(1.48, this.surfacePitch + this.surfacePitchVel * dt) // +85° up at rings/sky
+      );
+    }
+
+    // 2. Altitude control (R = climb, F = descend)
+    const altIn = (this.pressedKeys.has('KeyR') ? 1 : 0) - (this.pressedKeys.has('KeyF') ? 1 : 0);
+    const minClearanceScene = Math.max(
+      (25 / Math.max(metrics.meanRadiusMeters, 1)) * metrics.visualRadius,
+      metrics.visualRadius * 1e-5
+    );
+    const maxAltScene = metrics.visualRadius * 0.85;
+    if (altIn !== 0) {
+      this.surfaceAltScene *= Math.exp(altIn * 1.45 * speedMult * dt);
+    }
+    this.surfaceAltScene = Math.max(minClearanceScene, Math.min(maxAltScene, this.surfaceAltScene));
+
+    // 3. Tangential surface gliding (WASD) — follows spherical curvature & real S2 terrain!
+    const fwdIn = (this.pressedKeys.has('KeyW') ? 1 : 0) - (this.pressedKeys.has('KeyS') ? 1 : 0);
+    const rightIn = (this.pressedKeys.has('KeyD') ? 1 : 0) - (this.pressedKeys.has('KeyA') ? 1 : 0);
+
+    const glideSpeed = Math.max(this.surfaceAltScene * 1.15, metrics.visualRadius * 0.00025) * speedMult;
+    const targetGlideFwd = fwdIn * glideSpeed;
+    const targetGlideRight = rightIn * glideSpeed;
+    const glideLerp = 1 - Math.exp(-10 * dt);
+    this.surfaceGlideVel.x += (targetGlideFwd - this.surfaceGlideVel.x) * glideLerp;
+    this.surfaceGlideVel.y += (targetGlideRight - this.surfaceGlideVel.y) * glideLerp;
+
+    const horizRight = new THREE.Vector3().crossVectors(horizFwd, normal).normalize();
+    const newPos = camPos.clone();
+
+    if (this.surfaceGlideVel.lengthSq() > 1e-24) {
+      const tangentStep = horizFwd
+        .clone()
+        .multiplyScalar(this.surfaceGlideVel.x * dt)
+        .addScaledVector(horizRight, this.surfaceGlideVel.y * dt);
+
+      const currentRadius = metrics.localSurfaceRadius + this.surfaceAltScene;
+      const movedOffset = normal.clone().multiplyScalar(currentRadius).add(tangentStep);
+      const newNormal = movedOffset.clone().normalize();
+
+      // Parallel-transport horizFwd smoothly from old normal -> newNormal
+      const transportQuat = new THREE.Quaternion().setFromUnitVectors(normal, newNormal);
+      horizFwd.applyQuaternion(transportQuat).normalize();
+      normal = newNormal;
+    }
+
+    // Re-clamp cleanly to real local S2 terrain height + target hover altitude
+    const finalRadius = metrics.localSurfaceRadius + this.surfaceAltScene;
+    newPos.copy(metrics.bodyCenter).addScaledVector(normal, finalRadius);
+
+    // 4. Reconstruct horizon-locked camera orientation
+    const lookDir = horizFwd
+      .clone()
+      .multiplyScalar(Math.cos(this.surfacePitch))
+      .addScaledVector(normal, Math.sin(this.surfacePitch))
+      .normalize();
+
+    const newQuat = buildQuaternionFromForwardUp(lookDir, normal, this.tmpQuatB);
+    const lookTarget = newPos.clone().addScaledVector(lookDir, Math.max(metrics.visualRadius * 0.2, 1e-4));
+    this.deps.controls.setVirtualPose?.(newPos, newQuat, lookTarget, normal);
+
+    // Tighten near-plane dynamically ONLY on very close approaches (< 1e-4 scene units)
+    if (this.deps.camera instanceof THREE.PerspectiveCamera) {
+      const targetNear =
+        this.surfaceAltScene > 0 && this.surfaceAltScene < 1e-4
+          ? Math.max(1e-11, this.surfaceAltScene * 0.08)
+          : 1e-7;
+      if (Math.abs(this.deps.camera.near - targetNear) > targetNear * 0.25) {
+        this.deps.camera.near = targetNear;
+        this.deps.camera.updateProjectionMatrix();
+      }
+    }
+  }
+
+  private adjustSimSpeed(direction: 'faster' | 'slower' | 'togglePause' | 'reverse'): void {
+    const cur = config.simulationSpeed;
+    if (direction === 'togglePause') {
+      if (cur !== 0) {
+        this.lastNonZeroSimSpeed = cur;
+        config.simulationSpeed = 0;
+        showFocusNotification('Time Paused');
+      } else {
+        config.simulationSpeed = this.lastNonZeroSimSpeed || 1;
+        showFocusNotification(`Time Resumed (${this.formatSimSpeed(config.simulationSpeed)})`);
+      }
+      return;
+    }
+    if (direction === 'reverse') {
+      config.simulationSpeed = cur === 0 ? -1 : -cur;
+      showFocusNotification(`Time Reversed (${this.formatSimSpeed(config.simulationSpeed)})`);
+      return;
+    }
+    if (direction === 'faster') {
+      if (cur === 0) {
+        config.simulationSpeed = 1;
+      } else {
+        const sign = Math.sign(cur);
+        const mag = Math.log10(Math.abs(cur));
+        const nextMag = Math.min(10, Math.floor(mag + 1e-6) + 1);
+        config.simulationSpeed = sign * 10 ** nextMag;
+      }
+      showFocusNotification(`Time Speed: ${this.formatSimSpeed(config.simulationSpeed)}`);
+    } else {
+      if (cur === 0) {
+        config.simulationSpeed = -1;
+      } else {
+        const sign = Math.sign(cur);
+        const mag = Math.log10(Math.abs(cur));
+        const nextMag = Math.ceil(mag - 1e-6) - 1;
+        config.simulationSpeed = nextMag < 0 ? 0 : sign * 10 ** nextMag;
+      }
+      showFocusNotification(
+        config.simulationSpeed === 0
+          ? 'Time Paused'
+          : `Time Speed: ${this.formatSimSpeed(config.simulationSpeed)}`
+      );
+    }
+  }
+
+  private formatSimSpeed(speed: number): string {
+    if (speed === 0) return 'PAUSED';
+    const sign = speed < 0 ? '-' : '';
+    const abs = Math.abs(speed);
+    if (abs >= 1e9) return `${sign}${Math.round(abs / 1e9)}b×`;
+    if (abs >= 1e6) return `${sign}${Math.round(abs / 1e6)}m×`;
+    if (abs >= 1000) return `${sign}${Math.round(abs).toLocaleString('en-US')}×`;
+    return `${sign}${abs}×`;
+  }
+
+  private quickFocusBody(digit: number): void {
+    const name = QUICK_PLANET_NAMES[digit];
+    if (!name) return;
+
+    if (this.mode === 'surface') {
+      this.setMode('orbit', true);
+    }
+
+    if (name === 'Sun') {
+      focusOnObject(
+        { mesh: this.deps.sun, data: { name: 'Sun', radius: 4.65 } as CelestialBodyData, type: 'sun' },
+        this.deps.camera,
+        this.deps.controls
+      );
+      return;
+    }
+
+    if (name === 'Moon') {
+      const earth = this.deps.planets.find((p) => p.data.name === 'Earth');
+      const moon = earth?.moons?.find((m) => m.data.name === 'Moon');
+      if (moon) {
+        focusOnObject(
+          { mesh: moon.mesh, data: moon.data, type: 'moon' },
+          this.deps.camera,
+          this.deps.controls
+        );
+      }
+      return;
+    }
+
+    const planet = this.deps.planets.find((p) => p.data.name === name);
+    if (planet) {
+      focusOnObject(
+        { mesh: planet.mesh, data: planet.data, type: 'planet' },
+        this.deps.camera,
+        this.deps.controls
+      );
+    }
+  }
+
+  private bindEvents(): void {
+    const dom = this.deps.domElement;
+
+    // --- Pointer look / drag in Free-Fly & Surface modes ---
+    dom.addEventListener('pointerdown', (e: PointerEvent) => {
+      if (this.mode === 'orbit') {
+        // Cancel north align if user grabs camera manually
+        this.alignAnim = null;
+        return;
+      }
+      if (e.button !== 0 && e.button !== 2) return;
+      this.landingAnim = null;
+      this.alignAnim = null;
+      this.isPointerDragging = true;
+      this.lastPointerX = e.clientX;
+      this.lastPointerY = e.clientY;
+    });
+
+    window.addEventListener('pointermove', (e: PointerEvent) => {
+      if (!this.isPointerDragging || this.mode === 'orbit') return;
+      const dx = e.clientX - this.lastPointerX;
+      const dy = e.clientY - this.lastPointerY;
+      this.lastPointerX = e.clientX;
+      this.lastPointerY = e.clientY;
+
+      const sensitivity = this.mode === 'surface' ? 0.042 : 0.038;
+      if (this.mode === 'surface') {
+        // Natural look-around: drag right pans view smoothly across horizon
+        this.surfaceYawVel += dx * sensitivity;
+        this.surfacePitchVel += dy * sensitivity;
+      } else if (this.mode === 'freefly') {
+        this.freeFlyAngVel.x += dx * sensitivity;
+        this.freeFlyAngVel.y += dy * sensitivity;
+      }
+    });
+
+    window.addEventListener('pointerup', () => {
+      this.isPointerDragging = false;
+    });
+
+    dom.addEventListener('contextmenu', (e: MouseEvent) => {
+      if (this.mode !== 'orbit') {
+        e.preventDefault();
+      }
+    });
+
+    // --- Wheel in Free-Fly (cruise speed) & Surface (altitude) ---
+    dom.addEventListener(
+      'wheel',
+      (e: WheelEvent) => {
+        if (this.mode === 'orbit') return;
+        e.preventDefault();
+        e.stopPropagation();
+
+        const dir = Math.sign(e.deltaY);
+        if (dir === 0) return;
+
+        if (this.mode === 'freefly') {
+          const factor = dir < 0 ? 1.32 : 1 / 1.32;
+          this.freeFlySpeed = Math.max(1e-8, Math.min(5e11, this.freeFlySpeed * factor));
+          this.updateTelemetryThrottled(true);
+        } else if (this.mode === 'surface') {
+          this.landingAnim = null;
+          const factor = dir > 0 ? 1.24 : 1 / 1.24;
+          this.surfaceAltScene *= factor;
+          this.updateTelemetryThrottled(true);
+        }
+      },
+      { passive: false }
+    );
+
+    // --- Global Keyboard Controls ---
+    window.addEventListener('keydown', (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey) return;
+      if (isEditableTarget(e.target)) return;
+
+      const code = e.code;
+
+      // Movement hold keys
+      if (
+        code === 'KeyW' ||
+        code === 'KeyA' ||
+        code === 'KeyS' ||
+        code === 'KeyD' ||
+        code === 'KeyQ' ||
+        code === 'KeyE' ||
+        code === 'KeyR' ||
+        code === 'KeyF' ||
+        code === 'ShiftLeft' ||
+        code === 'ShiftRight' ||
+        code === 'AltLeft' ||
+        code === 'AltRight'
+      ) {
+        this.pressedKeys.add(code);
+        if (this.landingAnim && code !== 'ShiftLeft' && code !== 'ShiftRight') {
+          this.landingAnim = null;
+        }
+        if (this.autoOrbit && (code === 'KeyW' || code === 'KeyA' || code === 'KeyS' || code === 'KeyD')) {
+          this.autoOrbit = false;
+          this.syncHudState();
+        }
+        return;
+      }
+
+      if (e.repeat) return;
+
+      // Escape priority: Help Overlay -> Cinema Mode -> Surface/Free-Fly -> (let focusMode handle Focus Exit)
+      if (e.key === 'Escape') {
+        if (this.helpVisible) {
+          e.preventDefault();
+          this.setHelpOverlayVisible(false);
+          return;
+        }
+        if (this.cinemaMode) {
+          e.preventDefault();
+          this.toggleCinemaMode();
+          return;
+        }
+        if (this.mode !== 'orbit') {
+          e.preventDefault();
+          this.setMode('orbit');
+          return;
+        }
+        return;
+      }
+
+      // ? or F1 -> Help Overlay
+      if (e.key === '?' || e.key === 'F1') {
+        e.preventDefault();
+        this.toggleHelpOverlay();
+        return;
+      }
+
+      // H -> Cinema Mode
+      if (code === 'KeyH') {
+        e.preventDefault();
+        this.toggleCinemaMode();
+        return;
+      }
+
+      // N -> Align North / Level Horizon
+      if (code === 'KeyN') {
+        e.preventDefault();
+        this.alignNorth();
+        return;
+      }
+
+      // C -> Cycle Camera Mode (Orbit -> Free-Fly -> Surface -> Orbit)
+      if (code === 'KeyC') {
+        e.preventDefault();
+        const next: CameraMode =
+          this.mode === 'orbit' ? 'freefly' : this.mode === 'freefly' ? 'surface' : 'orbit';
+        this.setMode(next);
+        return;
+      }
+
+      // O -> Auto-Orbit
+      if (code === 'KeyO') {
+        e.preventDefault();
+        this.toggleAutoOrbit();
+        return;
+      }
+
+      // G -> Toggle Geostationary / Stationary Lock
+      if (code === 'KeyG') {
+        const focused = getFocusedObject();
+        if (focused && (focused.type === 'planet' || focused.type === 'moon' || focused.type === 'sun')) {
+          e.preventDefault();
+          setStationaryFocus(!isStationaryFocusActive(focused.mesh));
+        }
+        return;
+      }
+
+      // Space -> Pause / Resume simulation time
+      if (code === 'Space') {
+        e.preventDefault();
+        this.adjustSimSpeed('togglePause');
+        return;
+      }
+
+      // Time speed shortcuts: + / = / . (faster), - / , (slower), Backspace (reverse)
+      if (e.key === '+' || e.key === '=' || e.key === '.') {
+        e.preventDefault();
+        this.adjustSimSpeed('faster');
+        return;
+      }
+      if (e.key === '-' || e.key === ',') {
+        e.preventDefault();
+        this.adjustSimSpeed('slower');
+        return;
+      }
+      if (e.key === 'Backspace') {
+        e.preventDefault();
+        this.adjustSimSpeed('reverse');
+        return;
+      }
+
+      // 0-9 -> Quick focus jump (Sun, Mercury..Neptune, Moon)
+      if (/^Digit[0-9]$/.test(code)) {
+        const digit = Number(code.replace('Digit', ''));
+        e.preventDefault();
+        this.quickFocusBody(digit);
+      }
+    });
+
+    window.addEventListener('keyup', (e: KeyboardEvent) => {
+      this.pressedKeys.delete(e.code);
+    });
+
+    window.addEventListener('blur', () => {
+      this.pressedKeys.clear();
+      this.isPointerDragging = false;
+    });
+
+    window.addEventListener(FOCUS_CHANGE_EVENT, () => {
+      if (!this.isEnteringSurface && this.mode === 'surface') {
+        const focused = getFocusedObject();
+        if (!focused || focused.mesh !== this.surfaceTargetMesh) {
+          this.landingAnim = null;
+          this.surfaceTargetMesh = null;
+          this.mode = 'orbit';
+          setExternalControlsOverride(false);
+          this.emitModeChange();
+          return;
+        }
+      }
+      this.syncHudState();
+      this.updateTelemetryThrottled(true);
+    });
+
+    // If user clicks Reset Home View externally, return cleanly to Orbit Mode
+    window.addEventListener('keydown', (e: KeyboardEvent) => {
+      if (e.key === 'Home' && !isEditableTarget(e.target) && this.mode !== 'orbit') {
+        this.setMode('orbit', true);
+      }
+    });
+  }
+
+  private createHud(): void {
+    const hud = document.createElement('div');
+    hud.className = 'flight-hud';
+    hud.setAttribute('aria-label', 'Camera Navigation Controls');
+
+    const modesGroup = document.createElement('div');
+    modesGroup.className = 'flight-hud-modes';
+
+    const modes: Array<{ id: CameraMode; label: string; title: string }> = [
+      { id: 'orbit', label: 'Orbit', title: 'Orbit Camera (Arcball + WASD glide · C to cycle)' },
+      { id: 'freefly', label: 'Free-Fly', title: '6-DOF Free-Fly Spaceship Mode (WASD + Drag · Wheel = Speed)' },
+      { id: 'surface', label: 'Surface', title: 'Land & Look Around over 3D S2 Terrain (Drag = Look · WASD = Glide)' },
+    ];
+
+    for (const m of modes) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'flight-hud-mode-btn';
+      btn.textContent = m.label;
+      btn.title = m.title;
+      btn.dataset.mode = m.id;
+      btn.onclick = () => {
+        btn.blur();
+        this.setMode(m.id);
+      };
+      modesGroup.appendChild(btn);
+      this.hudModeBtns.set(m.id, btn);
+    }
+
+    const divider1 = document.createElement('span');
+    divider1.className = 'flight-hud-divider';
+
+    const telemetry = document.createElement('span');
+    telemetry.className = 'flight-hud-telemetry';
+    telemetry.textContent = 'Solar System';
+    this.hudTelemetryEl = telemetry;
+
+    const divider2 = document.createElement('span');
+    divider2.className = 'flight-hud-divider';
+
+    const actions = document.createElement('div');
+    actions.className = 'flight-hud-actions';
+
+    const makeIconBtn = (label: string, title: string, onClick: () => void): HTMLButtonElement => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'flight-hud-icon-btn';
+      b.textContent = label;
+      b.title = title;
+      b.onclick = () => {
+        b.blur();
+        onClick();
+      };
+      return b;
+    };
+
+    const northBtn = makeIconBtn('N', 'Align North / Level Horizon (N)', () => this.alignNorth());
+    const autoBtn = makeIconBtn('↻', 'Toggle Cinematic Auto-Orbit (O)', () => this.toggleAutoOrbit());
+    const cinemaBtn = makeIconBtn('🎬', 'Cinema Mode / Hide UI (H)', () => this.toggleCinemaMode());
+    const helpBtn = makeIconBtn('?', 'Keyboard & Mouse Controls (?)', () => this.toggleHelpOverlay());
+
+    this.hudAutoOrbitBtn = autoBtn;
+    actions.append(northBtn, autoBtn, cinemaBtn, helpBtn);
+
+    hud.append(modesGroup, divider1, telemetry, divider2, actions);
+    document.body.appendChild(hud);
+    this.hudEl = hud;
+
+    // Subtle floating restore pill visible only in Cinema Mode
+    const cinemaExit = document.createElement('button');
+    cinemaExit.type = 'button';
+    cinemaExit.className = 'cinema-restore-pill';
+    cinemaExit.textContent = 'Exit Cinema (H)';
+    cinemaExit.onclick = () => this.toggleCinemaMode();
+    document.body.appendChild(cinemaExit);
+    this.hudCinemaExitBtn = cinemaExit;
+  }
+
+  private createHelpOverlay(): void {
+    const overlay = document.createElement('div');
+    overlay.className = 'controls-help-overlay';
+    overlay.innerHTML = `
+      <div class="controls-help-card" role="dialog" aria-label="Navigation Controls">
+        <div class="controls-help-header">
+          <div class="controls-help-title">Navigation &amp; Controls</div>
+          <button type="button" class="controls-help-close" title="Close (Esc)">×</button>
+        </div>
+        <div class="controls-help-grid">
+          <div class="controls-help-section">
+            <div class="controls-help-section-title">Camera Modes</div>
+            <div class="controls-help-row"><kbd>C</kbd><span>Cycle Orbit / Free-Fly / Surface</span></div>
+            <div class="controls-help-row"><kbd>N</kbd><span>Align North Pole / Level Horizon</span></div>
+            <div class="controls-help-row"><kbd>O</kbd><span>Toggle Cinematic Auto-Orbit</span></div>
+            <div class="controls-help-row"><kbd>G</kbd><span>Toggle Geostationary / Stationary Lock</span></div>
+            <div class="controls-help-row"><kbd>Home</kbd><span>Reset Solar System Overview</span></div>
+            <div class="controls-help-row"><kbd>Esc</kbd><span>Exit Mode / Exit Focus</span></div>
+          </div>
+          <div class="controls-help-section">
+            <div class="controls-help-section-title">Flight &amp; Movement</div>
+            <div class="controls-help-row"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd><span>Zoom / Orbit Glide / Fly / Surface Glide</span></div>
+            <div class="controls-help-row"><kbd>R</kbd> / <kbd>F</kbd><span>Pitch / Climb / Descend</span></div>
+            <div class="controls-help-row"><kbd>Q</kbd> / <kbd>E</kbd><span>Roll Camera Left / Right</span></div>
+            <div class="controls-help-row"><kbd>Shift</kbd> / <kbd>Alt</kbd><span>Boost (3–4×) / Fine Precision</span></div>
+            <div class="controls-help-row"><kbd>Wheel</kbd><span>Zoom · Free-Fly Speed · Surface Alt</span></div>
+            <div class="controls-help-row"><kbd>2× Click</kbd><span>Focus Celestial Body</span></div>
+          </div>
+          <div class="controls-help-section">
+            <div class="controls-help-section-title">Time &amp; Interface</div>
+            <div class="controls-help-row"><kbd>Space</kbd><span>Pause / Resume Time</span></div>
+            <div class="controls-help-row"><kbd>+</kbd> / <kbd>-</kbd><span>Faster / Slower Simulation</span></div>
+            <div class="controls-help-row"><kbd>⌫</kbd><span>Reverse Time Direction</span></div>
+            <div class="controls-help-row"><kbd>H</kbd><span>Cinema Mode (Hide / Restore UI)</span></div>
+            <div class="controls-help-row"><kbd>?</kbd><span>Toggle This Controls Guide</span></div>
+          </div>
+          <div class="controls-help-section">
+            <div class="controls-help-section-title">Quick Focus Jumps</div>
+            <div class="controls-help-row"><kbd>0</kbd><span>Sun</span></div>
+            <div class="controls-help-row"><kbd>1</kbd>–<kbd>4</kbd><span>Mercury · Venus · Earth · Mars</span></div>
+            <div class="controls-help-row"><kbd>5</kbd>–<kbd>8</kbd><span>Jupiter · Saturn · Uranus · Neptune</span></div>
+            <div class="controls-help-row"><kbd>9</kbd><span>Earth's Moon</span></div>
+          </div>
+        </div>
+      </div>
+    `;
+
+    overlay.addEventListener('click', (e) => {
+      if (e.target === overlay) this.setHelpOverlayVisible(false);
+    });
+    const closeBtn = overlay.querySelector('.controls-help-close') as HTMLButtonElement | null;
+    closeBtn?.addEventListener('click', () => this.setHelpOverlayVisible(false));
+
+    document.body.appendChild(overlay);
+    this.helpOverlayEl = overlay;
+  }
+
+  private syncHudState(): void {
+    for (const [modeId, btn] of this.hudModeBtns.entries()) {
+      btn.classList.toggle('active', modeId === this.mode);
+    }
+    this.hudAutoOrbitBtn?.classList.toggle('active', this.autoOrbit);
+    if (this.hudEl) {
+      this.hudEl.dataset.mode = this.mode;
+      this.hudEl.classList.toggle('visible', this.hudVisible);
+    }
+    document.body.classList.toggle('flight-hud-open', this.hudVisible);
+    if (this.hudCinemaExitBtn) {
+      this.hudCinemaExitBtn.style.display = this.cinemaMode ? 'block' : 'none';
+    }
+  }
+
+  private updateTelemetryThrottled(force: boolean = false): void {
+    const now = performance.now();
+    if (!force && now - this.lastHudUpdateMs < 120) return;
+    this.lastHudUpdateMs = now;
+    if (!this.hudTelemetryEl) return;
+
+    const focused = getFocusedObject();
+    const focusedName = focused
+      ? (focused.data as Partial<CelestialBodyData>).name || 'Target'
+      : null;
+
+    const metrics = getFocusedSurfaceMetrics(this.deps.camera, this.deps.controls);
+
+    if (this.mode === 'freefly') {
+      const prefix = focusedName ? `${focusedName} · ` : '';
+      // When cruising close to a focused body, display speed in local body-radius-calibrated km/s
+      if (metrics && metrics.altitudeScene < metrics.visualRadius * 12) {
+        const localKmPerSec =
+          (this.freeFlySpeed / Math.max(metrics.visualRadius, 1e-12)) *
+          (metrics.meanRadiusMeters / 1000);
+        const speedText =
+          localKmPerSec < 1
+            ? `${Math.round(localKmPerSec * 1000)} m/s`
+            : localKmPerSec < 100
+              ? `${localKmPerSec.toFixed(1)} km/s`
+              : `${Math.round(localKmPerSec).toLocaleString('en-US')} km/s`;
+        this.hudTelemetryEl.textContent = `${prefix}${speedText}`;
+      } else {
+        this.hudTelemetryEl.textContent = `${prefix}${formatSpeedScenePerSec(this.freeFlySpeed)}`;
+      }
+      return;
+    }
+
+    if (focusedName && metrics) {
+      const altText = formatAltitudeMeters(metrics.altitudeMeters);
+      const lockBadge = isStationaryFocusActive() && this.mode === 'orbit' ? ' · 🛰️' : '';
+      this.hudTelemetryEl.textContent = `${focusedName} · ${altText}${lockBadge}`;
+      return;
+    }
+
+    if (focusedName) {
+      this.hudTelemetryEl.textContent = focusedName;
+      return;
+    }
+
+    // Free overview distance from Sun / Galactic scale
+    const distScene = this.getCamPos().length();
+    const distAU = distScene / AU_TO_SCENE;
+    if (distAU < 1000) {
+      this.hudTelemetryEl.textContent = `Solar System · ${distAU.toFixed(1)} AU`;
+    } else {
+      const distLy = distScene / LIGHT_YEAR_IN_SCENE;
+      this.hudTelemetryEl.textContent =
+        distLy < 1000
+          ? `Deep Space · ${distLy.toFixed(1)} ly`
+          : `Milky Way · ${(distLy / 1000).toFixed(1)} kly`;
+    }
+  }
+}

@@ -33,7 +33,9 @@ export const FOCUS_CHANGE_EVENT = 'whiterabbit:focus-changed';
 
 let focusedObject: FocusableObject | null = null;
 let stationaryLock = false;
+let externalControlsOverride = false;
 let isAnimating = false;
+let focusToastTimer: number | null = null;
 let animationStartTime = 0;
 const animationStartPosition = new THREE.Vector3();
 const animationStartTarget = new THREE.Vector3();
@@ -69,6 +71,7 @@ export function setupFocusMode(
   });
 
   window.addEventListener('mouseup', (event: MouseEvent) => {
+    if (externalControlsOverride) return;
     if (event.button === 2 && focusedObject) {
       const dist = rightClickStartPos.distanceTo(new THREE.Vector2(event.clientX, event.clientY));
       if (dist < 5) {
@@ -93,6 +96,9 @@ export function setupFocusMode(
   });
 
   window.addEventListener('dblclick', (event: MouseEvent) => {
+    if (externalControlsOverride) return;
+    const targetEl = event.target as HTMLElement | null;
+    if (targetEl && targetEl.tagName !== 'CANVAS') return;
     const clickedObject = findObjectAtPosition(
       event.clientX,
       event.clientY,
@@ -109,6 +115,7 @@ export function setupFocusMode(
   });
 
   window.addEventListener('keydown', (event: KeyboardEvent) => {
+    if (event.defaultPrevented) return;
     if (event.key === 'Escape' && focusedObject) {
       exitFocusMode(controls);
     }
@@ -236,7 +243,7 @@ export function updateFocusMode(camera: THREE.Camera, controls: OriginAwareContr
         controls.resetMomentum();
       }
 
-      controls.enabled = true;
+      controls.enabled = !externalControlsOverride;
     }
 
     // Controls update loop handles camera sync automatically.
@@ -274,7 +281,8 @@ export function updateFocusMode(camera: THREE.Camera, controls: OriginAwareContr
 
     // DYNAMIC ZOOM SENSITIVITY & SURFACE APPROACH TUNING
     // Adjust zoom speed, rotation speed, minDistance, and near-plane smoothly near planetary surfaces
-    if (focusedObject.type !== 'probe') {
+    // (Skipped when Free-Fly / Surface Mode owns camera controls so we never fight its pose or near-plane)
+    if (!externalControlsOverride && focusedObject.type !== 'probe') {
       const data = focusedObject.data as Partial<CelestialBodyData>;
       const radius = data.radius || 5;
       let currentScale = 1;
@@ -591,7 +599,7 @@ export function isStationaryFocusActive(mesh?: THREE.Object3D): boolean {
   return true;
 }
 
-export function setStationaryFocus(enabled: boolean): void {
+export function setStationaryFocus(enabled: boolean, silent: boolean = false): void {
   if (!focusedObject) {
     stationaryLock = false;
     emitFocusChange();
@@ -603,9 +611,11 @@ export function setStationaryFocus(enabled: boolean): void {
     focusedObject.mesh.getWorldQuaternion(previousObjectQuat);
     hasPreviousQuat = true;
   }
-  const name = (focusedObject.data as Partial<CelestialBodyData>).name || 'Object';
-  const modeLabel = name === 'Earth' ? 'Geostationary' : 'Stationary';
-  showFocusNotification(enabled ? `${modeLabel} Lock: ${name}` : `Free Orbit: ${name}`);
+  if (!silent) {
+    const name = (focusedObject.data as Partial<CelestialBodyData>).name || 'Object';
+    const modeLabel = name === 'Earth' ? 'Geostationary' : 'Stationary';
+    showFocusNotification(enabled ? `${modeLabel} Lock: ${name}` : `Free Orbit: ${name}`);
+  }
   emitFocusChange();
 }
 
@@ -719,7 +729,7 @@ export function exitFocusMode(
   stationaryLock = false;
   hasPreviousQuat = false;
   emitFocusChange();
-  controls.enabled = true;
+  controls.enabled = !externalControlsOverride;
   if (controls.enablePan !== undefined) controls.enablePan = true;
 
   // Restore default sensitivity
@@ -855,34 +865,144 @@ function findObjectAtPosition(
   return closestObject;
 }
 
-function showFocusNotification(message: string): void {
+export function showFocusNotification(message: string): void {
   let notification = document.getElementById('focus-notification');
   if (!notification) {
     notification = document.createElement('div');
     notification.id = 'focus-notification';
     notification.style.cssText = `
             position: fixed;
-            top: 20px;
+            top: 58px;
             left: 50%;
             transform: translateX(-50%);
-            background: rgba(0, 0, 0, 0.8);
-            color: white;
-            padding: 12px 24px;
-            border-radius: 8px;
-            font-family: Arial, sans-serif;
-            font-size: 14px;
-            z-index: 1000;
+            background: rgba(6, 10, 18, 0.84);
+            border: 1px solid rgba(130, 190, 255, 0.22);
+            color: #eaf4ff;
+            padding: 8px 18px;
+            border-radius: 999px;
+            font-family: var(--font-family, 'Inter', sans-serif);
+            font-size: 12.5px;
+            letter-spacing: 0.02em;
+            z-index: 2100;
             pointer-events: none;
             opacity: 0;
-            transition: opacity 0.3s ease;
+            transition: opacity 0.22s ease;
+            box-shadow: 0 4px 18px rgba(0, 0, 0, 0.45);
         `;
     document.body.appendChild(notification);
   }
   notification.textContent = message;
   notification.style.opacity = '1';
-  setTimeout(() => {
-    notification.style.opacity = '0';
-  }, 2000);
+  if (focusToastTimer !== null) {
+    window.clearTimeout(focusToastTimer);
+  }
+  focusToastTimer = window.setTimeout(() => {
+    if (notification) notification.style.opacity = '0';
+    focusToastTimer = null;
+  }, 2100);
+}
+
+export function setExternalControlsOverride(active: boolean): void {
+  externalControlsOverride = active;
+}
+
+export function isFocusAnimating(): boolean {
+  return isAnimating;
+}
+
+export function cancelFocusAnimation(controls: OriginAwareControls): void {
+  if (!isAnimating) return;
+  isAnimating = false;
+  if (focusedObject) {
+    if (
+      focusedObject.type === 'probe' &&
+      focusedObject.data &&
+      (focusedObject.data as MissionData).id
+    ) {
+      const state = getProbeWorldState((focusedObject.data as MissionData).id, config.date);
+      if (state) previousObjectPosition.copy(state.position);
+      else previousObjectPosition.copy(getObjectVirtualPosition(focusedObject.mesh, controls));
+    } else {
+      previousObjectPosition.copy(getObjectVirtualPosition(focusedObject.mesh, controls));
+    }
+    focusedObject.mesh.updateWorldMatrix(true, false);
+    focusedObject.mesh.getWorldQuaternion(previousObjectQuat);
+    hasPreviousQuat = true;
+  }
+  controls.resetMomentum?.();
+  controls.enabled = !externalControlsOverride;
+}
+
+export interface FocusedSurfaceMetrics {
+  bodyCenter: THREE.Vector3;
+  visualRadius: number;
+  localSurfaceRadius: number;
+  meanRadiusMeters: number;
+  altitudeScene: number;
+  altitudeMeters: number;
+  surfaceNormal: THREE.Vector3;
+  hasS2Globe: boolean;
+}
+
+/**
+ * Computes exact real-time altitude above the focused body's local S2 3D terrain (or visual sphere)
+ * and outward surface normal for Surface Mode and Flight-HUD telemetry.
+ */
+export function getFocusedSurfaceMetrics(
+  camera: THREE.Camera,
+  controls: OriginAwareControls
+): FocusedSurfaceMetrics | null {
+  if (!focusedObject || focusedObject.type === 'probe' || focusedObject.type === 'star') {
+    return null;
+  }
+  const data = focusedObject.data as Partial<CelestialBodyData>;
+  const radius = data.radius || 5;
+  let currentScale = 1;
+  if (focusedObject.type === 'sun') currentScale = config.sunScale;
+  else if (focusedObject.type === 'planet' || focusedObject.type === 'moon') {
+    currentScale = config.planetScale;
+  }
+  const visualRadius = Math.max(radius * currentScale, 1e-12);
+  const bodyCenter = getObjectVirtualPosition(focusedObject.mesh, controls);
+  const camPos = controls.getVirtualPosition
+    ? controls.getVirtualPosition()
+    : camera.position.clone();
+  const offset = camPos.clone().sub(bodyCenter);
+  const dist = offset.length();
+  const surfaceNormal = dist > 1e-12 ? offset.clone().divideScalar(dist) : new THREE.Vector3(0, 1, 0);
+
+  const s2Globe = getS2GlobeForMesh(focusedObject.mesh);
+  const hasS2Globe = !!s2Globe;
+  let meanRadiusMeters =
+    focusedObject.type === 'sun' ? 696340000 : (typeof data.radius === 'number' && data.radius > 0 ? data.radius * 6371000 : 6371000);
+  let localSurfaceRadius = visualRadius * (hasS2Globe && config.enableS2Terrain ? 1.001 : 1.01);
+
+  if (s2Globe && config.enableS2Terrain && s2Globe.isS2Active()) {
+    const sample = s2Globe.sampleSurfaceRadiusMultiplier(camera);
+    if (sample) {
+      meanRadiusMeters = sample.meanRadiusMeters;
+      localSurfaceRadius = visualRadius * sample.surfaceMult;
+    }
+  } else {
+    const realRadiusKm = (data as { realRadiusKm?: number }).realRadiusKm;
+    if (typeof realRadiusKm === 'number' && realRadiusKm > 0) {
+      meanRadiusMeters = realRadiusKm * 1000;
+    }
+  }
+
+  const altitudeScene = Math.max(0, dist - localSurfaceRadius);
+  const altitudeMeters = (altitudeScene / visualRadius) * meanRadiusMeters;
+
+  return {
+    bodyCenter,
+    visualRadius,
+    localSurfaceRadius,
+    meanRadiusMeters,
+    altitudeScene,
+    altitudeMeters,
+    surfaceNormal,
+    hasS2Globe,
+  };
 }
 
 export function isFocusModeActive(): boolean {

@@ -18,6 +18,8 @@
  * Used by Time & Speed window, Info Window, and tabbed Visual Tools window.
  * The system maintains a Map of all windows for efficient lookups and state management.
  */
+export const WINDOW_VISIBILITY_EVENT = 'whiterabbit:window-visibility-changed';
+
 export interface WindowConfig {
   x?: number;
   y?: number;
@@ -183,10 +185,9 @@ export class WindowManager {
     if (win) {
       win.element.style.display = 'flex';
       this.bringToFront(id);
-      // Re-apply snap on show in case resize happened while hidden?
-      // Or just let the resize handler handle it if it happens.
-      // If we want to be safe, we could call _updatePosition based on current bounds/snap,
-      // but usually not strictly necessary if resize is global.
+      window.dispatchEvent(
+        new CustomEvent(WINDOW_VISIBILITY_EVENT, { detail: { id, visible: true } })
+      );
     }
   }
 
@@ -195,6 +196,9 @@ export class WindowManager {
     if (win) {
       win.element.style.display = 'none';
       if (win.onClose) win.onClose();
+      window.dispatchEvent(
+        new CustomEvent(WINDOW_VISIBILITY_EVENT, { detail: { id, visible: false } })
+      );
     }
   }
 
