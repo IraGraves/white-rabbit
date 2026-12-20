@@ -59,6 +59,9 @@ import {
   getSpacecraftFleetEntries,
   getSpacecraftFleetEntryWorldPos,
   getVisibleSpacecraftPickerEntries,
+  hasSpacecraftForBody,
+  isSpacecraftVisibleForBody,
+  setSpacecraftVisibleForBody,
 } from '../../features/spacecraftFleets';
 import { getS2GlobeForMesh } from '../../systems/lod/S2BodyGlobe';
 import { calculatePlanetLiveData, calculateSunLiveData } from '../../systems/tooltips/calculations';
@@ -1245,11 +1248,12 @@ export function setupFindControlsCustom(
           id: 'earth-satellites',
           icon: '📡',
           label: 'Satellites',
-          title: 'Toggle 260 live NORAD TLE GPS, Galileo, GLONASS, GEO & LEO stations',
-          isActive: () => config.showEarthConstellations,
+          title: 'Toggle Earth artificial satellites (260 NORAD TLE constellations + ISS, Hubble, Tiangong, spaceports)',
+          isActive: () => config.showEarthConstellations || isSpacecraftVisibleForBody('Earth'),
           toggle: () => {
-            const next = !config.showEarthConstellations;
+            const next = !(config.showEarthConstellations || isSpacecraftVisibleForBody('Earth'));
             config.showEarthConstellations = next;
+            setSpacecraftVisibleForBody('Earth', next);
             window.dispatchEvent(
               new CustomEvent('whiterabbit:layer-toggle', {
                 detail: { key: 'showEarthConstellations', visible: next },
@@ -1263,9 +1267,24 @@ export function setupFindControlsCustom(
           icon: '🌠',
           label: 'Trails',
           title: 'Toggle short fading orbital trails behind spacecraft & Earth satellites',
-          isActive: () => config.showSpacecraftTrails,
+          isActive: () =>
+            config.showSpacecraftTrails &&
+            (config.showEarthConstellations || isSpacecraftVisibleForBody('Earth')),
+          isDimmed: () => !(config.showEarthConstellations || isSpacecraftVisibleForBody('Earth')),
           toggle: () => {
-            config.showSpacecraftTrails = !config.showSpacecraftTrails;
+            const satsOn = config.showEarthConstellations || isSpacecraftVisibleForBody('Earth');
+            if (!satsOn) {
+              config.showEarthConstellations = true;
+              setSpacecraftVisibleForBody('Earth', true);
+              window.dispatchEvent(
+                new CustomEvent('whiterabbit:layer-toggle', {
+                  detail: { key: 'showEarthConstellations', visible: true },
+                })
+              );
+              config.showSpacecraftTrails = true;
+            } else {
+              config.showSpacecraftTrails = !config.showSpacecraftTrails;
+            }
             emitDisplaySyncEvent();
           },
         }
@@ -1428,6 +1447,40 @@ export function setupFindControlsCustom(
             );
           },
         });
+      }
+
+      // Artificial orbiters, satellites & surface landers (Moon, Mars, Mercury, Venus, Ceres)
+      if (entry.name !== 'Earth' && hasSpacecraftForBody(entry.name)) {
+        toggles.push(
+          {
+            id: 'body-satellites',
+            icon: '📡',
+            label: 'Satellites',
+            title: `Toggle artificial orbiters & spacecraft around ${entry.name}`,
+            isActive: () => isSpacecraftVisibleForBody(entry.name),
+            toggle: () => {
+              setSpacecraftVisibleForBody(entry.name, !isSpacecraftVisibleForBody(entry.name));
+              emitDisplaySyncEvent();
+            },
+          },
+          {
+            id: 'body-sat-trails',
+            icon: '🌠',
+            label: 'Trails',
+            title: `Toggle short fading orbital trails behind ${entry.name} spacecraft`,
+            isActive: () => config.showSpacecraftTrails && isSpacecraftVisibleForBody(entry.name),
+            isDimmed: () => !isSpacecraftVisibleForBody(entry.name),
+            toggle: () => {
+              if (!isSpacecraftVisibleForBody(entry.name)) {
+                setSpacecraftVisibleForBody(entry.name, true);
+                config.showSpacecraftTrails = true;
+              } else {
+                config.showSpacecraftTrails = !config.showSpacecraftTrails;
+              }
+              emitDisplaySyncEvent();
+            },
+          }
+        );
       }
     }
 

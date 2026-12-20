@@ -83,9 +83,11 @@ export function propagateTleInEarthRadii(
   let M = tle.maRad + tle.meanMotionRadPerSec * dtSec;
   M = ((M % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI);
 
-  let E = M + tle.ecc * Math.sin(M);
-  for (let i = 0; i < 4; i++) {
-    E -= (E - tle.ecc * Math.sin(E) - M) / (1 - tle.ecc * Math.cos(E));
+  let E = tle.ecc > 0.8 ? Math.PI * 0.5 : M + tle.ecc * Math.sin(M);
+  for (let i = 0; i < 8; i++) {
+    const step = (E - tle.ecc * Math.sin(E) - M) / Math.max(1 - tle.ecc * Math.cos(E), 1e-6);
+    E -= step;
+    if (Math.abs(step) < 1e-11) break;
   }
 
   const aRe = tle.semiMajorAxisKm / EARTH_RADIUS_KM;
@@ -115,7 +117,7 @@ const GROUP_COLORS: Record<string, [number, number, number]> = {
   stations: [0.75, 0.98, 1.0], // Bright white-cyan LEO stations
 };
 
-const SAT_TRAIL_SEGMENTS = 10; // Short elegant ~22° fading comet arc per satellite in 1 draw call
+const SAT_TRAIL_SEGMENTS = 14; // Smooth ~22° fading comet arc per satellite in 1 draw call
 
 export class EarthConstellationsController {
   public readonly group: THREE.Group;

@@ -244,7 +244,23 @@ function getSoftPinpointTexture(): THREE.CanvasTexture | null {
   return sharedBeaconTex;
 }
 
-const FLEET_TRAIL_SEGMENTS = 28;
+const FLEET_TRAIL_SEGMENTS = 96;
+
+function solveKeplerEccentricAnomaly(meanAnomalyRad: number, ecc: number): number {
+  const twoPi = Math.PI * 2;
+  let M = meanAnomalyRad % twoPi;
+  if (M > Math.PI) M -= twoPi;
+  else if (M < -Math.PI) M += twoPi;
+  let E = ecc > 0.8 ? Math.sign(M || 1) * Math.PI * 0.5 : M + ecc * Math.sin(M);
+  for (let it = 0; it < 8; it++) {
+    const f = E - ecc * Math.sin(E) - M;
+    const fp = 1 - ecc * Math.cos(E);
+    const step = f / Math.max(fp, 1e-6);
+    E -= step;
+    if (Math.abs(step) < 1e-11) break;
+  }
+  return E;
+}
 
 function createFadingTrailLine(colorHex: number): THREE.Line {
   const positions = new Float32Array((FLEET_TRAIL_SEGMENTS + 1) * 3);
@@ -320,6 +336,32 @@ export function getSpacecraftFleetEntryWorldPos(
   out: THREE.Vector3 = new THREE.Vector3()
 ): THREE.Vector3 | null {
   return activeFleetController?.getEntryWorldPosition(entry, camera, out) ?? null;
+}
+
+const KNOWN_FLEET_BODIES = new Set(['earth', 'moon', 'mars', 'mercury', 'venus', 'ceres']);
+const bodyFleetVisibilityOverrides = new Map<string, boolean>();
+
+export function hasSpacecraftForBody(bodyName: string): boolean {
+  const key = bodyName.trim().toLowerCase();
+  if (KNOWN_FLEET_BODIES.has(key)) return true;
+  if (!activeFleetController) return false;
+  return activeFleetController.getEntries().some((e) => e.parentBody.toLowerCase() === key);
+}
+
+export function isSpacecraftVisibleForBody(bodyName: string): boolean {
+  const key = bodyName.trim().toLowerCase();
+  const override = bodyFleetVisibilityOverrides.get(key);
+  if (override !== undefined) return override;
+  return config.showSpacecraftFleets;
+}
+
+export function setSpacecraftVisibleForBody(bodyName: string, visible: boolean): void {
+  const key = bodyName.trim().toLowerCase();
+  bodyFleetVisibilityOverrides.set(key, visible);
+  if (activeFleetController) {
+    activeFleetController.refreshGroupVisibility();
+  }
+  window.dispatchEvent(new CustomEvent('whiterabbit:display-sync'));
 }
 
 interface ParentBodyRef {
@@ -408,8 +450,11 @@ export class SpacecraftFleetsController {
     const parent = this.bodyLookup.get(entry.parentBody);
     if (!parent) return null;
     this.ensureParentVisible(parent);
+    if (!isSpacecraftVisibleForBody(entry.parentBody)) {
+      setSpacecraftVisibleForBody(entry.parentBody, true);
+    }
     if (!this.group.visible) {
-      this.setVisible(true);
+      this.refreshGroupVisibility();
     }
     this.update(config.date, camera, entry.id);
     entry.mesh.updateWorldMatrix(true, false);
@@ -445,9 +490,16 @@ export class SpacecraftFleetsController {
     return out;
   }
 
+  public refreshGroupVisibility(): void {
+    const anyOverrideOn = Array.from(bodyFleetVisibilityOverrides.values()).some(Boolean);
+    this.group.visible = config.showSpacecraftFleets || anyOverrideOn;
+  }
+
   public setVisible(visible: boolean): void {
     config.showSpacecraftFleets = visible;
+    bodyFleetVisibilityOverrides.clear();
     this.group.visible = visible;
+    window.dispatchEvent(new CustomEvent('whiterabbit:display-sync'));
   }
 
   public async loadCatalogs(): Promise<void> {
@@ -766,8 +818,11 @@ export class SpacecraftFleetsController {
     if (!parent) return;
 
     this.ensureParentVisible(parent);
+    if (!isSpacecraftVisibleForBody(entry.parentBody)) {
+      setSpacecraftVisibleForBody(entry.parentBody, true);
+    }
     if (!this.group.visible) {
-      this.setVisible(true);
+      this.refreshGroupVisibility();
     }
 
     // 1. Surface sites without a 3D GLB model (Spaceports like Starbase Boca Chica, KSC, Baikonur,
@@ -843,6 +898,41 @@ export class SpacecraftFleetsController {
     focusOnObject(focusable, camera, controls, 0.35, viewDirection);
   }
 
+  private computeKeplerPosAtE(
+    k: NonNullable<FleetObjectEntry['kepler']>,
+    E: number,
+    parentPos: THREE.Vector3,
+    parentVisualR: number,
+    parentRealKm: number,
+    out: THREE.Vector3
+  ): void {
+    const aRatio = Math.max(1.06, k.semiMajorAxisKm / parentRealKm);
+    const xOrb = aRatio * (Math.cos(E) - k.eccentricity);
+    const yOrb = aRatio * Math.sqrt(Math.max(0, 1 - k.eccentricity * k.eccentricity)) * Math.sin(E);
+
+    const inc = k.inclinationDeg * DEG2RAD;
+    const om = k.raanDeg * DEG2RAD;
+    const w = k.argPeriDeg * DEG2RAD;
+    const cosO = Math.cos(om),
+      sinO = Math.sin(om);
+    const cosW = Math.cos(w),
+      sinW = Math.sin(w);
+    const cosI = Math.cos(inc),
+      sinI = Math.sin(inc);
+
+    const lx =
+      (cosO * cosW - sinO * sinW * cosI) * xOrb + (-cosO * sinW - sinO * cosW * cosI) * yOrb;
+    const ly =
+      (sinO * cosW + cosO * sinW * cosI) * xOrb + (-sinO * sinW + cosO * cosW * cosI) * yOrb;
+    const lz = sinW * sinI * xOrb + cosW * sinI * yOrb;
+
+    out.set(
+      parentPos.x + lx * parentVisualR,
+      parentPos.y + lz * parentVisualR,
+      parentPos.z - ly * parentVisualR
+    );
+  }
+
   private computeOrbitalPos(
     e: FleetObjectEntry,
     sampleMs: number,
@@ -896,35 +986,8 @@ export class SpacecraftFleetsController {
       const k = e.kepler;
       const n = (2 * Math.PI) / (Math.max(k.periodMinutes, 1) * 60);
       const M = sampleMs * 0.001 * n + k.phaseOffsetRad;
-      let E = M + k.eccentricity * Math.sin(M);
-      for (let it = 0; it < 3; it++) {
-        E -= (E - k.eccentricity * Math.sin(E) - M) / (1 - k.eccentricity * Math.cos(E));
-      }
-      const aRatio = Math.max(1.06, k.semiMajorAxisKm / parentRealKm);
-      const xOrb = aRatio * (Math.cos(E) - k.eccentricity);
-      const yOrb = aRatio * Math.sqrt(Math.max(0, 1 - k.eccentricity * k.eccentricity)) * Math.sin(E);
-
-      const inc = k.inclinationDeg * DEG2RAD;
-      const om = k.raanDeg * DEG2RAD;
-      const w = k.argPeriDeg * DEG2RAD;
-      const cosO = Math.cos(om),
-        sinO = Math.sin(om);
-      const cosW = Math.cos(w),
-        sinW = Math.sin(w);
-      const cosI = Math.cos(inc),
-        sinI = Math.sin(inc);
-
-      const lx =
-        (cosO * cosW - sinO * sinW * cosI) * xOrb + (-cosO * sinW - sinO * cosW * cosI) * yOrb;
-      const ly =
-        (sinO * cosW + cosO * sinW * cosI) * xOrb + (-sinO * sinW + cosO * cosW * cosI) * yOrb;
-      const lz = sinW * sinI * xOrb + cosW * sinI * yOrb;
-
-      out.set(
-        parentPos.x + lx * parentVisualR,
-        parentPos.y + lz * parentVisualR,
-        parentPos.z - ly * parentVisualR
-      );
+      const E = solveKeplerEccentricAnomaly(M, k.eccentricity);
+      this.computeKeplerPosAtE(k, E, parentPos, parentVisualR, parentRealKm, out);
       return true;
     }
 
@@ -947,7 +1010,10 @@ export class SpacecraftFleetsController {
     for (let i = 0; i < this.entries.length; i++) {
       const e = this.entries[i];
       const parent = this.bodyLookup.get(e.parentBody);
-      if (!parent || !parent.mesh.visible) {
+      const isForced = forceEntryId !== undefined && e.id === forceEntryId;
+      const isFocusedEntry = isForced || Boolean(focused && focused.mesh === e.mesh);
+      const bodyEnabled = isSpacecraftVisibleForBody(e.parentBody);
+      if (!parent || !parent.mesh.visible || (!bodyEnabled && !isFocusedEntry)) {
         e.mesh.visible = false;
         if (e.trailLine) e.trailLine.visible = false;
         continue;
@@ -961,10 +1027,9 @@ export class SpacecraftFleetsController {
       const parentWorldPos = this.tmpVec2;
       parent.mesh.getWorldPosition(parentWorldPos);
       const camToParent = camPos.distanceTo(parentWorldPos);
-      const isForced = forceEntryId !== undefined && e.id === forceEntryId;
       const isHighlightedSite =
         this.highlightedSurfaceId === e.id && Boolean(focused && focused.mesh === parent.mesh);
-      const isFocused = isForced || Boolean(focused && focused.mesh === e.mesh);
+      const isFocused = isFocusedEntry;
       const isNearParent = e.surface
         ? camToParent < parentVisualR * 4.2
         : e.lagrange
@@ -1032,14 +1097,38 @@ export class SpacecraftFleetsController {
       if (e.trailLine) {
         if (!showTrails) {
           e.trailLine.visible = false;
+        } else if (e.kepler) {
+          // Sample uniformly in Eccentric Anomaly E across 96 segments (~0.7°/step):
+          // guarantees razor-smooth curves with ZERO polygon corners even on e=0.91 CAPSTONE NRHO!
+          const k = e.kepler;
+          const n = (2 * Math.PI) / (Math.max(k.periodMinutes, 1) * 60);
+          const MNow = dateMs * 0.001 * n + k.phaseOffsetRad;
+          const ENow = solveKeplerEccentricAnomaly(MNow, k.eccentricity);
+          const dESpan = 1.12; // ~64° of smooth orbital arc behind spacecraft
+          const posAttr = e.trailLine.geometry.getAttribute('position') as THREE.BufferAttribute;
+          const arr = posAttr.array as Float32Array;
+          for (let s = 0; s <= FLEET_TRAIL_SEGMENTS; s++) {
+            const ESample = ENow - (s / FLEET_TRAIL_SEGMENTS) * dESpan;
+            this.computeKeplerPosAtE(
+              k,
+              ESample,
+              this.tmpLocalParent,
+              parentVisualR,
+              parentRealKm,
+              this.tmpTrailPt
+            );
+            arr[s * 3] = this.tmpTrailPt.x;
+            arr[s * 3 + 1] = this.tmpTrailPt.y;
+            arr[s * 3 + 2] = this.tmpTrailPt.z;
+          }
+          posAttr.needsUpdate = true;
+          e.trailLine.visible = true;
         } else {
           const periodMs = e.tle
             ? ((2 * Math.PI) / e.tle.meanMotionRadPerSec) * 1000
-            : e.kepler
-              ? Math.max(e.kepler.periodMinutes, 1) * 60_000
-              : e.lagrange
-                ? Math.max(e.lagrange.periodDays, 1) * 86_400_000
-                : 0;
+            : e.lagrange
+              ? Math.max(e.lagrange.periodDays, 1) * 86_400_000
+              : 0;
           if (periodMs > 0) {
             const trailSpanMs = periodMs * (e.lagrange ? 0.18 : 0.16);
             const posAttr = e.trailLine.geometry.getAttribute('position') as THREE.BufferAttribute;
