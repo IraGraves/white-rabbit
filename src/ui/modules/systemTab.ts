@@ -18,6 +18,7 @@ import { updateCoordinateSystem } from '../../systems/coordinates';
 import { updateRelativeOrbits } from '../../systems/relativeOrbits';
 import type { PlanetWrapper } from '../../types';
 import {
+  emitDisplaySyncEvent,
   updateMagneticFieldScales,
   updateReferencePlane,
   updateSunMagneticFieldScale,
@@ -235,6 +236,7 @@ export function setupSystemTab(
       updatePlanet(t * 1000);
     }
     isPresetChanging = false;
+    emitDisplaySyncEvent();
   };
 
   const presetCtrl = createPresetSelect();
@@ -269,6 +271,7 @@ export function setupSystemTab(
       uiState.scalePreset = 'Custom';
       presetCtrl.update();
     }
+    if (!isPresetChanging) emitDisplaySyncEvent();
   };
 
   const sunFormatter = () => {
@@ -316,6 +319,7 @@ export function setupSystemTab(
       uiState.scalePreset = 'Custom';
       presetCtrl.update();
     }
+    if (!isPresetChanging) emitDisplaySyncEvent();
   };
 
   const planetFormatter = () => {
@@ -350,6 +354,7 @@ export function setupSystemTab(
       uiState.scalePreset = presetLabel;
       presetCtrl.update();
       isPresetChanging = false;
+      emitDisplaySyncEvent();
     },
     getPreset: () => uiState.scalePreset,
   });
@@ -365,6 +370,7 @@ export function setupSystemTab(
       uiState.scalePreset = 'Custom';
       if (presetCtrl) presetCtrl.update();
     }
+    emitDisplaySyncEvent();
   });
 
   return api;

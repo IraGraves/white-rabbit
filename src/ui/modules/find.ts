@@ -12,6 +12,7 @@ import { DSO_SHELL_RADIUS } from '../../core/deepSky';
 import { getActiveStarCloseup } from '../../core/starCloseup';
 import { CONSTELLATION_NAMES } from '../../data/constellationNames';
 import { sunData } from '../../data/sun';
+import { applyScalePreset, getScalePreset } from '../../features/autoScale';
 import {
   CAMERA_MODE_CHANGE_EVENT,
   enterSurfaceModeForObject,
@@ -1031,6 +1032,9 @@ export function setupFindControlsCustom(
   window.addEventListener(CAMERA_MODE_CHANGE_EVENT, () => {
     activeToggleSync?.();
   });
+  window.addEventListener('whiterabbit:autoscale-changed', () => {
+    activeToggleSync?.();
+  });
 
   function buildBodyToggles(entry: FinderEntry): BodyToggleSpec[] {
     const toggles: BodyToggleSpec[] = [];
@@ -1337,12 +1341,27 @@ export function setupFindControlsCustom(
       .join('');
 
     const bodyToggles = buildBodyToggles(entry);
+    const isSolarSystemBody =
+      entry.kind === 'sun' || Boolean(entry.planetWrapper) || Boolean(entry.moonData);
+    const scalePresetHtml = isSolarSystemBody
+      ? `
+        <div class="finder-scale-preset" title="Global Solar System scale preset for all planets, moons & Sun">
+          <span class="finder-scale-label">Scale</span>
+          <div class="finder-scale-segmented" role="group" aria-label="Solar System Scale Preset">
+            <button type="button" class="finder-scale-btn" data-scale-preset="Artistic" title="Artistic overview scale (Planets 500×, Sun 20×)">Artistic</button>
+            <button type="button" class="finder-scale-btn" data-scale-preset="Realistic" title="True 1:1 physical scale for all planets, moons & Sun">1:1 Real</button>
+          </div>
+        </div>`
+      : '';
     const togglesSectionHtml =
-      bodyToggles.length > 0
+      bodyToggles.length > 0 || isSolarSystemBody
         ? `
       <div class="finder-toggles-section">
-        <div class="finder-section-label">Display Layers</div>
-        <div class="finder-toggles-row"></div>
+        <div class="finder-toggles-header">
+          <div class="finder-section-label">Display Layers</div>
+          ${scalePresetHtml}
+        </div>
+        ${bodyToggles.length > 0 ? '<div class="finder-toggles-row"></div>' : ''}
       </div>`
         : '';
 
@@ -1434,9 +1453,30 @@ export function setupFindControlsCustom(
     }
 
     const togglesRow = detailEl.querySelector('.finder-toggles-row') as HTMLDivElement | null;
+    const scalePresetBtns = Array.from(
+      detailEl.querySelectorAll('.finder-scale-btn')
+    ) as HTMLButtonElement[];
     const syncBodyUiParts: Array<() => void> = [];
     if (stationaryBtn) syncBodyUiParts.push(syncStationaryBtn);
     if (surfaceBtn) syncBodyUiParts.push(syncSurfaceBtn);
+    if (scalePresetBtns.length > 0) {
+      const syncScalePresetBtns = () => {
+        const current = getScalePreset();
+        for (const btn of scalePresetBtns) {
+          btn.classList.toggle('active', btn.dataset.scalePreset === current);
+        }
+      };
+      for (const btn of scalePresetBtns) {
+        btn.onclick = () => {
+          const preset = btn.dataset.scalePreset as 'Realistic' | 'Artistic' | undefined;
+          if (!preset) return;
+          applyScalePreset(preset);
+          syncScalePresetBtns();
+        };
+      }
+      syncScalePresetBtns();
+      syncBodyUiParts.push(syncScalePresetBtns);
+    }
     if (togglesRow && bodyToggles.length > 0) {
       const btnEntries: Array<{ btn: HTMLButtonElement; spec: BodyToggleSpec }> = [];
       for (const spec of bodyToggles) {

@@ -1327,6 +1327,61 @@ body:not(.lil-dragging) .lil-gui.main-gui.lil-closed > .lil-title:hover,
   font-size: 9px;
 }
 
+.finder-toggles-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.finder-scale-preset {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.finder-scale-label {
+  font-size: 9px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: rgba(180, 200, 220, 0.65);
+}
+
+.finder-scale-segmented {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.finder-scale-btn {
+  padding: 1.5px 7px;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: rgba(210, 225, 240, 0.7);
+  font-size: 9.5px;
+  font-weight: 500;
+  font-family: var(--font-family);
+  cursor: pointer;
+  line-height: 1.3;
+  transition: background 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.finder-scale-btn:hover {
+  color: #fff;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.finder-scale-btn.active {
+  background: rgba(0, 225, 255, 0.22);
+  color: #a8fcff;
+  box-shadow: 0 0 6px rgba(0, 225, 255, 0.22);
+}
+
 .finder-toggles-row {
   display: flex;
   flex-wrap: wrap;

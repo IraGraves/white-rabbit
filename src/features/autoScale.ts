@@ -49,6 +49,29 @@ export function isAutoRealScaleEnabled(): boolean {
 }
 
 /**
+ * Returns the active global Solar System scale preset ('Realistic', 'Artistic', or 'Custom').
+ */
+export function getScalePreset(): string {
+  if (bridge) {
+    return bridge.getPreset();
+  }
+  return config.planetScale <= REAL_SCALE_THRESHOLD ? 'Realistic' : 'Artistic';
+}
+
+/**
+ * Explicitly applies a global Solar System scale preset ('Realistic' | 'Artistic')
+ * for the Sun and all planets/moons, syncing the System tab and Finder UI.
+ */
+export function applyScalePreset(preset: 'Realistic' | 'Artistic'): void {
+  notifyManualScaleOverride();
+  if (!bridge) return;
+  bridge.setScalePreset(preset);
+  showFocusNotification(
+    preset === 'Realistic' ? 'Scale: Realistic (1:1)' : 'Scale: Artistic (500×)'
+  );
+}
+
+/**
  * Switches to true 1:1 physical scale if currently exaggerated, remembering the previous state.
  */
 export function ensureAutoRealScale(reason?: string): boolean {

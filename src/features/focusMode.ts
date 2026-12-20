@@ -47,6 +47,7 @@ const tempCurrQuat = new THREE.Quaternion();
 const tempInvPrevQuat = new THREE.Quaternion();
 const tempDeltaQuat = new THREE.Quaternion();
 let hasPreviousQuat = false;
+let lastFocusedScale = 0;
 const extraClickTargetProviders: Array<() => FocusableObject[]> = [];
 
 /**
@@ -246,6 +247,19 @@ export function updateFocusMode(camera: THREE.Camera, controls: OriginAwareContr
         focusedObject.mesh.updateWorldMatrix(true, false);
         focusedObject.mesh.getWorldQuaternion(previousObjectQuat);
         hasPreviousQuat = true;
+        const doneData = focusedObject.data as Partial<CelestialBodyData> & {
+          isExoplanet?: boolean;
+        };
+        if (focusedObject.type === 'sun') {
+          lastFocusedScale = config.sunScale;
+        } else if (
+          (focusedObject.type === 'planet' || focusedObject.type === 'moon') &&
+          !doneData.isExoplanet
+        ) {
+          lastFocusedScale = config.planetScale;
+        } else {
+          lastFocusedScale = 0;
+        }
       }
 
       // Reset momentum to prevent jumps
@@ -397,6 +411,77 @@ export function updateFocusMode(camera: THREE.Camera, controls: OriginAwareContr
 
     previousObjectPosition.copy(currentObjectPosition);
 
+    // Keep focused Solar System planet/moon/sun framed smoothly when global planetScale/sunScale changes
+    // (e.g. toggling Artistic <-> Realistic 1:1 in Finder or System tab)
+    if (
+      !externalControlsOverride &&
+      focusedObject.type !== 'probe' &&
+      focusedObject.type !== 'star'
+    ) {
+      const scaleData = focusedObject.data as Partial<CelestialBodyData> & {
+        isExoplanet?: boolean;
+      };
+      if (!scaleData.isExoplanet) {
+        const activeScale =
+          focusedObject.type === 'sun' ? config.sunScale : config.planetScale;
+        if (
+          lastFocusedScale > 0 &&
+          activeScale > 0 &&
+          Math.abs(activeScale - lastFocusedScale) / lastFocusedScale > 1e-4
+        ) {
+          const baseRadius = scaleData.radius || 5;
+          const oldVisualRadius = baseRadius * lastFocusedScale;
+          const newVisualRadius = baseRadius * activeScale;
+          const scaleRatio = activeScale / lastFocusedScale;
+          const hasS2 = !!getS2GlobeForMesh(focusedObject.mesh);
+          const minSafeRadius =
+            newVisualRadius * (hasS2 && config.enableS2Terrain ? 1.02 : 1.08);
+
+          const camPos = controls.getVirtualPosition
+            ? controls.getVirtualPosition()
+            : camera.position.clone();
+          const offset = camPos.clone().sub(currentObjectPosition);
+          const oldDist = offset.length();
+
+          if (oldDist > 0) {
+            let newDist = oldDist;
+            if (oldDist < oldVisualRadius * 80) {
+              // Preserve apparent angular framing when inspecting the body
+              newDist = Math.max(oldDist * scaleRatio, minSafeRadius);
+            } else if (oldDist < minSafeRadius * 1.4) {
+              // Ensure wide-view camera never ends up clipped inside a newly enlarged planet
+              newDist = minSafeRadius * 1.4;
+            }
+
+            if (Math.abs(newDist - oldDist) > 1e-12) {
+              offset.multiplyScalar(newDist / oldDist);
+              const nextCamPos = currentObjectPosition.clone().add(offset);
+              if (controls.setVirtualPosition && controls.setVirtualTarget) {
+                controls.setVirtualPosition(nextCamPos);
+                controls.setVirtualTarget(currentObjectPosition);
+              } else {
+                camera.position.copy(nextCamPos);
+                controls.target.copy(currentObjectPosition);
+              }
+              if (controls.minDistance !== undefined) {
+                controls.minDistance = minSafeRadius;
+              }
+              if (camera instanceof THREE.PerspectiveCamera) {
+                const newAlt = Math.max(0, newDist - minSafeRadius);
+                const nextNear =
+                  newAlt > 0 && newAlt < 1e-4 ? Math.max(1e-11, newAlt * 0.08) : 1e-7;
+                if (Math.abs(camera.near - nextNear) > nextNear * 0.1) {
+                  camera.near = nextNear;
+                  camera.updateProjectionMatrix();
+                }
+              }
+            }
+          }
+        }
+        lastFocusedScale = activeScale;
+      }
+    }
+
     // Co-rotate camera with the focused body's spin when Geostationary / Stationary Mode is active
     focusedObject.mesh.updateWorldMatrix(true, false);
     focusedObject.mesh.getWorldQuaternion(tempCurrQuat);
@@ -458,6 +543,7 @@ export function focusOnObject(
 
   focusedObject = targetObject;
   hasPreviousQuat = false;
+  lastFocusedScale = 0;
 
   const isExoplanet = Boolean((targetObject.data as { isExoplanet?: boolean }).isExoplanet);
   if (targetObject.type !== 'probe' && targetObject.type !== 'star' && !isExoplanet) {
@@ -739,6 +825,7 @@ export function exitFocusMode(
   }
   stationaryLock = false;
   hasPreviousQuat = false;
+  lastFocusedScale = 0;
   emitFocusChange();
   controls.enabled = !externalControlsOverride;
   if (controls.enablePan !== undefined) controls.enablePan = true;
