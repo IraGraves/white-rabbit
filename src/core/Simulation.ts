@@ -27,7 +27,7 @@ import { AliceCockpitController } from '../features/aliceCockpit';
 import { initAutoRealScaleListener } from '../features/autoScale';
 import { CameraNavigationController } from '../features/cameraNavigation';
 import { EarthConstellationsController } from '../features/earthConstellations';
-import { ExoplanetsController } from '../features/exoplanets';
+import { ExoplanetsController, resizeExoplanetOrbits } from '../features/exoplanets';
 import { ExtragalacticUniverseController } from '../features/extragalacticUniverse';
 import { getFocusedObject, setupFocusMode, updateFocusMode } from '../features/focusMode';
 import { PlanetaryNomenclatureController } from '../features/planetaryNomenclature';
@@ -199,6 +199,7 @@ export class Simulation {
     resizeMissionVisuals(window.innerWidth, window.innerHeight);
     resizeRelativeOrbits(window.innerWidth, window.innerHeight);
     resizeHeliocentricOrbits(window.innerWidth, window.innerHeight);
+    resizeExoplanetOrbits(window.innerWidth, window.innerHeight);
     resizeMoons(window.innerWidth, window.innerHeight);
     resizePlanets(window.innerWidth, window.innerHeight);
   }

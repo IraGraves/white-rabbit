@@ -47,6 +47,16 @@ const tempCurrQuat = new THREE.Quaternion();
 const tempInvPrevQuat = new THREE.Quaternion();
 const tempDeltaQuat = new THREE.Quaternion();
 let hasPreviousQuat = false;
+const extraClickTargetProviders: Array<() => FocusableObject[]> = [];
+
+/**
+ * Registers dynamic 3D click-picking targets (e.g. active exoplanet systems & orbiting exoplanets).
+ */
+export function registerExtraClickTargets(provider: () => FocusableObject[]): void {
+  if (!extraClickTargetProviders.includes(provider)) {
+    extraClickTargetProviders.push(provider);
+  }
+}
 
 function emitFocusChange(): void {
   window.dispatchEvent(new CustomEvent(FOCUS_CHANGE_EVENT));
@@ -182,7 +192,7 @@ export function updateFocusMode(camera: THREE.Camera, controls: OriginAwareContr
 
     const useLogApproach =
       finalOrbitDist > 0 &&
-      ((focusedObject?.type === 'star' && jumpDist > 500000) ||
+      (jumpDist > 500000 ||
         (focusedObject?.type === 'probe' && jumpDist > finalOrbitDist * 100));
 
     if (useLogApproach) {
@@ -283,11 +293,11 @@ export function updateFocusMode(camera: THREE.Camera, controls: OriginAwareContr
     // Adjust zoom speed, rotation speed, minDistance, and near-plane smoothly near planetary surfaces
     // (Skipped when Free-Fly / Surface Mode owns camera controls so we never fight its pose or near-plane)
     if (!externalControlsOverride && focusedObject.type !== 'probe') {
-      const data = focusedObject.data as Partial<CelestialBodyData>;
+      const data = focusedObject.data as Partial<CelestialBodyData> & { isExoplanet?: boolean };
       const radius = data.radius || 5;
       let currentScale = 1;
       if (focusedObject.type === 'sun') currentScale = config.sunScale;
-      else if (focusedObject.type === 'planet' || focusedObject.type === 'moon')
+      else if ((focusedObject.type === 'planet' || focusedObject.type === 'moon') && !data.isExoplanet)
         currentScale = config.planetScale;
 
       const visualRadius = radius * currentScale;
@@ -449,7 +459,8 @@ export function focusOnObject(
   focusedObject = targetObject;
   hasPreviousQuat = false;
 
-  if (targetObject.type !== 'probe' && targetObject.type !== 'star') {
+  const isExoplanet = Boolean((targetObject.data as { isExoplanet?: boolean }).isExoplanet);
+  if (targetObject.type !== 'probe' && targetObject.type !== 'star' && !isExoplanet) {
     enableHighRes(focusedObject);
     // Safe access to 'name' property
     const data = targetObject.data as Partial<CelestialBodyData>;
@@ -470,11 +481,11 @@ export function focusOnObject(
   }
 
   // Calculate Visual Radius
-  const data = targetObject.data as Partial<CelestialBodyData>;
+  const data = targetObject.data as Partial<CelestialBodyData> & { isExoplanet?: boolean };
   const radius = data.radius || 5;
   let currentScale = 1;
   if (targetObject.type === 'sun') currentScale = config.sunScale;
-  else if (targetObject.type === 'planet' || targetObject.type === 'moon')
+  else if ((targetObject.type === 'planet' || targetObject.type === 'moon') && !data.isExoplanet)
     currentScale = config.planetScale;
 
   const visualRadius = radius * currentScale;
@@ -824,6 +835,17 @@ function findObjectAtPosition(
     }
   });
 
+  const extraTargets: FocusableObject[] = [];
+  for (const provider of extraClickTargetProviders) {
+    for (const target of provider()) {
+      if (target.mesh?.visible) {
+        extraTargets.push(target);
+        interactableObjects.push(target.mesh);
+        objectMap.set(target.mesh.uuid, target);
+      }
+    }
+  }
+
   const intersects = raycaster.intersectObjects(interactableObjects, false);
   if (intersects.length > 0) {
     return objectMap.get(intersects[0].object.uuid) || null;
@@ -861,6 +883,9 @@ function findObjectAtPosition(
       checkObject(moon.mesh, moon.data, 'moon');
     });
   });
+  for (const target of extraTargets) {
+    checkObject(target.mesh, target.data, target.type);
+  }
 
   return closestObject;
 }
@@ -955,11 +980,11 @@ export function getFocusedSurfaceMetrics(
   if (!focusedObject || focusedObject.type === 'probe' || focusedObject.type === 'star') {
     return null;
   }
-  const data = focusedObject.data as Partial<CelestialBodyData>;
+  const data = focusedObject.data as Partial<CelestialBodyData> & { isExoplanet?: boolean };
   const radius = data.radius || 5;
   let currentScale = 1;
   if (focusedObject.type === 'sun') currentScale = config.sunScale;
-  else if (focusedObject.type === 'planet' || focusedObject.type === 'moon') {
+  else if ((focusedObject.type === 'planet' || focusedObject.type === 'moon') && !data.isExoplanet) {
     currentScale = config.planetScale;
   }
   const visualRadius = Math.max(radius * currentScale, 1e-12);

@@ -377,6 +377,12 @@ def build_body(
     color_prefix = color_s2_dir / f"{body_id}_color"
     dem_prefix = dem_s2_dir / f"{body_id}_dem"
 
+    # Remove stale overview pyramids before preprocessing so upgrading max_zoom (e.g. Z5 -> Z6)
+    # never lets GDAL append a finer overview onto an older .vrt.ovr (which upscales the coarsest level!).
+    for s2_dir in (color_s2_dir, dem_s2_dir):
+        for stale in list(s2_dir.glob("*.vrt.ovr")) + list(s2_dir.glob("*_ovr*.vrt")):
+            stale.unlink(missing_ok=True)
+
     # 2. Run C++ S2 Preprocessor for Color (PIXEL / BYTE / MITCHELL)
     run_cmd(
         [

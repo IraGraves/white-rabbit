@@ -20,6 +20,7 @@ import {
 } from '../../features/cameraNavigation';
 import {
   type ExoplanetSystem,
+  focusExoplanet,
   focusExoplanetSystem,
   loadExoplanetSystems,
 } from '../../features/exoplanets';
@@ -666,16 +667,49 @@ export function setupFindControlsCustom(
           }
         }
 
-        // 8. Confirmed Exoplanet Systems (404 hosts / 651 planets, lazily cached)
+        // 8. Confirmed Exoplanet Systems & Individual Exoplanets (404 hosts / 651 planets, lazily cached)
         if (cachedExoSystems) {
-          let exCount = 0;
+          let exSysCount = 0;
+          let exPlanetCount = 0;
           for (const sys of cachedExoSystems) {
-            if (exCount >= 8) break;
-            let sc = scoreText(sys.host);
+            const hostScore = scoreText(sys.host);
+            let bestPlanetScore = 0;
             for (const pl of sys.planets) {
-              sc = Math.max(sc, scoreText(pl.name));
+              const pSc = scoreText(pl.name);
+              if (pSc > bestPlanetScore) bestPlanetScore = pSc;
+              const effPlScore = Math.max(pSc, hostScore >= 50 ? hostScore - 6 : 0);
+              if (effPlScore >= 35 && exPlanetCount < 12) {
+                matches.push({
+                  entry: {
+                    id: `exo-planet:${sys.host}:${pl.name}`,
+                    name: pl.name,
+                    wikiName: pl.name,
+                    kind: 'planet',
+                    badge: 'Exoplanet',
+                    subtitle: `${sys.host} · ${sys.distPc.toFixed(1)} pc · ${pl.periodDays ? `${pl.periodDays.toFixed(1)} d` : `${(pl.aAu ?? 0).toFixed(3)} AU`}`,
+                    color: '#6ce8c2',
+                    fallbackSummary: `Confirmed exoplanet ${pl.name} orbiting ${sys.host} (${(sys.distPc * 3.26156).toFixed(1)} light-years away) at ${(pl.aAu ?? 0).toFixed(3)} AU.`,
+                    object: { mesh: sun, data: { name: pl.name, radius: 1 }, type: 'planet' },
+                    getFacts: () => [
+                      { label: 'Host Star', value: sys.host },
+                      { label: 'Distance', value: `${(sys.distPc * 3.26156).toFixed(1)} ly` },
+                      { label: 'Semi-Major Axis', value: pl.aAu ? `${pl.aAu.toFixed(4)} AU` : '—' },
+                      { label: 'Orbital Period', value: pl.periodDays ? `${pl.periodDays.toFixed(2)} d` : '—' },
+                      { label: 'Radius', value: pl.radiusEarth ? `${pl.radiusEarth.toFixed(2)} R⊕` : '—' },
+                      { label: 'Eq. Temp', value: pl.eqTempK ? `${Math.round(pl.eqTempK)} K` : '—' },
+                    ],
+                    customGoTo: () => {
+                      if (camera && controls) focusExoplanet(sys, pl.name, camera, controls);
+                    },
+                  },
+                  rank: effPlScore + (pSc > hostScore ? 22 : 12),
+                });
+                exPlanetCount++;
+              }
             }
-            if (sc >= 35) {
+
+            const sysScore = Math.max(hostScore, bestPlanetScore);
+            if (sysScore >= 35 && exSysCount < 8) {
               matches.push({
                 entry: {
                   id: `exo:${sys.host}`,
@@ -683,7 +717,7 @@ export function setupFindControlsCustom(
                   wikiName: sys.host,
                   kind: 'star',
                   badge: 'Exoplanet System',
-                  subtitle: `${sys.distPc.toFixed(1)} pc · ${sys.planets.map((p) => p.name).slice(0, 2).join(', ')}`,
+                  subtitle: `${sys.distPc.toFixed(1)} pc · ${sys.planets.map((p) => p.name).slice(0, 3).join(', ')}`,
                   color: '#4de0a8',
                   fallbackSummary: `Confirmed NASA exoplanet system ${sys.host} at ${(sys.distPc * 3.26156).toFixed(1)} light-years hosting ${sys.planets.length} known planet(s).`,
                   object: { mesh: sun, data: { name: sys.host, radius: 5 }, type: 'star' },
@@ -697,9 +731,9 @@ export function setupFindControlsCustom(
                     if (camera && controls) focusExoplanetSystem(sys, camera, controls);
                   },
                 },
-                rank: sc + 16,
+                rank: sysScore + 16,
               });
-              exCount++;
+              exSysCount++;
             }
           }
         } else if (!exoLoadStarted) {

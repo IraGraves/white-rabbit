@@ -31,6 +31,23 @@ def _core_power_of_two(width):
     return 1 << (int(width).bit_length() - 1)
 
 
+def _has_monotonic_overviews(ds):
+    """Returns False if a GDAL dataset's overview pyramid is out-of-order (e.g. stale Z5 .vrt.ovr appended with Z6 ovr1)."""
+    if not ds or ds.RasterCount < 1:
+        return True
+    band = ds.GetRasterBand(1)
+    n = band.GetOverviewCount()
+    if n <= 1:
+        return True
+    prev_w = band.GetOverview(0).XSize
+    for i in range(1, n):
+        w = band.GetOverview(i).XSize
+        if w > prev_w:
+            return False
+        prev_w = w
+    return True
+
+
 def _select_best_overview(base_faces, overviews_dict, core_w, target_face_px):
     """Selects the coarsest overview whose resolution is still >= target_face_px."""
     if not overviews_dict or core_w <= 0 or target_face_px <= 0:
@@ -75,18 +92,22 @@ def init_worker(dem_path, texture_defs, shm_info=None, dem_prefix=None, max_zoom
 
     # --- DEM Overviews ---
     proc_ds_dem_overviews = {}
-    for ovr in range(1, max_ovr_scan + 1):
-        cand = []
-        found_any = False
-        for f in range(6):
-            d_ovr_path = f"{dem_prefix}_face{f}_ovr{ovr}.vrt"
-            if os.path.exists(d_ovr_path):
-                cand.append(gdal.Open(d_ovr_path, gdal.GA_ReadOnly))
-                found_any = True
-            else:
-                cand.append(None)
-        if found_any:
-            proc_ds_dem_overviews[ovr] = cand
+    dem_ovrs_valid = all(_has_monotonic_overviews(ds) for ds in proc_ds_dem_faces)
+    if not dem_ovrs_valid:
+        print(f"[WARN] Non-monotonic DEM overviews detected for {dem_prefix}; falling back to full-res base DEM!")
+    else:
+        for ovr in range(1, max_ovr_scan + 1):
+            cand = []
+            found_any = False
+            for f in range(6):
+                d_ovr_path = f"{dem_prefix}_face{f}_ovr{ovr}.vrt"
+                if os.path.exists(d_ovr_path):
+                    cand.append(gdal.Open(d_ovr_path, gdal.GA_ReadOnly))
+                    found_any = True
+                else:
+                    cand.append(None)
+            if found_any:
+                proc_ds_dem_overviews[ovr] = cand
 
     # --- Textures Initialization ---
     for tex_def in texture_defs:
@@ -113,18 +134,22 @@ def init_worker(dem_path, texture_defs, shm_info=None, dem_prefix=None, max_zoom
             t_data["core_w"] = _core_power_of_two(t_data["faces"][0].RasterXSize)
 
         # Overviews
-        for ovr in range(1, max_ovr_scan + 1):
-            cand = []
-            found_any = False
-            for f in range(6):
-                c_ovr_path = f"{tex_prefix}_face{f}_ovr{ovr}.vrt"
-                if os.path.exists(c_ovr_path):
-                    cand.append(gdal.Open(c_ovr_path, gdal.GA_ReadOnly))
-                    found_any = True
-                else:
-                    cand.append(None)
-            if found_any:
-                t_data["overviews"][ovr] = cand
+        tex_ovrs_valid = all(_has_monotonic_overviews(ds) for ds in t_data["faces"])
+        if not tex_ovrs_valid:
+            print(f"[WARN] Non-monotonic overviews detected for texture '{tex_def['name']}' ({tex_prefix}); falling back to full-res base!")
+        else:
+            for ovr in range(1, max_ovr_scan + 1):
+                cand = []
+                found_any = False
+                for f in range(6):
+                    c_ovr_path = f"{tex_prefix}_face{f}_ovr{ovr}.vrt"
+                    if os.path.exists(c_ovr_path):
+                        cand.append(gdal.Open(c_ovr_path, gdal.GA_ReadOnly))
+                        found_any = True
+                    else:
+                        cand.append(None)
+                if found_any:
+                    t_data["overviews"][ovr] = cand
 
         proc_textures_data.append(t_data)
 
