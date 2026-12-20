@@ -165,9 +165,51 @@ export function t(input: string): string {
     if (tmpl) return `${lead}${tmpl.replace('{body}', parent)}${trail}`;
   }
 
-  // 4. "<Body> · <Altitude>" (Flight HUD telemetry)
+  // 3b. "All (16)" / "All (12)" filter pills
+  const allCount = trimmed.match(/^All \((\d+)\)$/);
+  if (allCount && currentDict['All']) {
+    return `${lead}${currentDict['All']} (${allCount[1]})${trail}`;
+  }
+
+  // 3c. "5 chapters" in Planetarium Tours cards
+  const chaptersCount = trimmed.match(/^(\d+) chapters$/);
+  if (chaptersCount && currentDict['chapters']) {
+    return `${lead}${chaptersCount[1]} ${currentDict['chapters']}${trail}`;
+  }
+
+  // 3d. "<Region> · 2m 18s" in Solar Eclipse Events list
+  const eclipseRow = trimmed.match(/^(.+?)\s*·\s*(\d+m\s*\d+s)$/);
+  if (eclipseRow) {
+    const trRegion = currentDict[eclipseRow[1]];
+    if (trRegion) return `${lead}${trRegion} · ${eclipseRow[2]}${trail}`;
+  }
+
+  // 3e. "<Agency> · Launched 1977" / "Launched 1977" in Missions details
+  const missionMeta = trimmed.match(/^(.+?)\s*·\s*Launched (\d{4})$/);
+  if (missionMeta && currentDict['Launched']) {
+    return `${lead}${missionMeta[1]} · ${currentDict['Launched']} ${missionMeta[2]}${trail}`;
+  }
+  const launchedOnly = trimmed.match(/^Launched (\d{4})$/);
+  if (launchedOnly && currentDict['Launched']) {
+    return `${lead}${currentDict['Launched']} ${launchedOnly[1]}${trail}`;
+  }
+
+  // 4. "<Body> · <Altitude>" (Flight HUD telemetry) or " · "-joined mission milestones
   const hudTele = trimmed.match(/^([A-Za-z][A-Za-z0-9\s'-]+?)\s*·\s*(.+)$/);
   if (hudTele) {
+    if (trimmed.includes(' · ')) {
+      const parts = trimmed.split(' · ');
+      let anyTranslated = false;
+      const mapped = parts.map((p) => {
+        const tr = currentDict[p];
+        if (tr) {
+          anyTranslated = true;
+          return tr;
+        }
+        return p;
+      });
+      if (anyTranslated) return `${lead}${mapped.join(' · ')}${trail}`;
+    }
     const trBody = currentDict[hudTele[1]];
     if (trBody) return `${lead}${trBody} · ${hudTele[2]}${trail}`;
   }

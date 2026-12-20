@@ -1,3 +1,5 @@
+import deContent from './content/de';
+
 const de: Record<string, string> = {
   // Dock & Windows
   'Object Info': 'Objektinfo',
@@ -338,6 +340,21 @@ const de: Record<string, string> = {
   'Gamma': 'Gamma',
   'HD Surface Tiles (S2)': 'HD-Oberflächenkacheln (S2)',
   'FPS Counter': 'FPS-Anzeige',
+  // Missions / Tours / Radar micro-strings
+  Visible: 'Sichtbar',
+  chapters: 'Kapitel',
+  Launched: 'Start',
+  'Search missions, Voyager, Saturn, NASA…': 'Missionen suchen (Voyager, Saturn, NASA…)',
+  'No missions match current filter': 'Keine Missionen für diesen Filter',
+  'Tour ended': 'Tour beendet',
+  'Stop current tour': 'Aktuelle Tour stoppen',
+  'Previous Chapter': 'Vorheriges Kapitel',
+  'Pause / Resume': 'Pause / Fortsetzen',
+  'Next Chapter': 'Nächstes Kapitel',
+  'Toggle Voice Narration': 'Sprachausgabe umschalten',
+  'Exit Tour': 'Tour beenden',
+  'Resize Radar (drag corner)': 'Radar-Größe ändern (Ecke ziehen)',
+  ...deContent,
 };
 
 export default de;

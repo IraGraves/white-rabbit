@@ -1,3 +1,5 @@
+import esContent from './content/es';
+
 const es: Record<string, string> = {
   // Dock & Windows
   'Object Info': 'Info del objeto',
@@ -337,6 +339,20 @@ const es: Record<string, string> = {
   'Gamma': 'Gamma',
   'HD Surface Tiles (S2)': 'Teselas HD (S2)',
   'FPS Counter': 'Contador FPS',
+  Visible: 'Visibles',
+  chapters: 'capítulos',
+  Launched: 'Lanzada en',
+  'Search missions, Voyager, Saturn, NASA…': 'Buscar misiones (Voyager, Saturno, NASA…)',
+  'No missions match current filter': 'Ninguna misión coincide con el filtro',
+  'Tour ended': 'Recorrido finalizado',
+  'Stop current tour': 'Detener recorrido actual',
+  'Previous Chapter': 'Capítulo anterior',
+  'Pause / Resume': 'Pausar / Reanudar',
+  'Next Chapter': 'Capítulo siguiente',
+  'Toggle Voice Narration': 'Activar/desactivar narración',
+  'Exit Tour': 'Salir del recorrido',
+  'Resize Radar (drag corner)': 'Redimensionar radar (arrastrar esquina)',
+  ...esContent,
 };
 
 export default es;

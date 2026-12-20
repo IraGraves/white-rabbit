@@ -1,3 +1,5 @@
+import frContent from './content/fr';
+
 const fr: Record<string, string> = {
   // Dock & Windows
   'Object Info': "Infos d'objet",
@@ -337,6 +339,20 @@ const fr: Record<string, string> = {
   'Gamma': 'Gamma',
   'HD Surface Tiles (S2)': 'Tuiles de surface HD (S2)',
   'FPS Counter': 'Compteur FPS',
+  Visible: 'Visibles',
+  chapters: 'chapitres',
+  Launched: 'Lancée en',
+  'Search missions, Voyager, Saturn, NASA…': 'Rechercher une mission (Voyager, Saturne, NASA…)',
+  'No missions match current filter': 'Aucune mission ne correspond au filtre',
+  'Tour ended': 'Visite terminée',
+  'Stop current tour': 'Arrêter la visite en cours',
+  'Previous Chapter': 'Chapitre précédent',
+  'Pause / Resume': 'Pause / Reprendre',
+  'Next Chapter': 'Chapitre suivant',
+  'Toggle Voice Narration': 'Activer/désactiver la voix',
+  'Exit Tour': 'Quitter la visite',
+  'Resize Radar (drag corner)': 'Redimensionner le radar (glisser le coin)',
+  ...frContent,
 };
 
 export default fr;

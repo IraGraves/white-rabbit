@@ -283,10 +283,28 @@ export function setupGUI(
     setupToursTab(container)
   );
 
-  // --- STANDALONE RADAR / MINI-ORRERY WINDOW ---
+  // --- STANDALONE RADAR / MINI-ORRERY WINDOW (smoothly resizable via top-left handle) ---
+  const RADAR_SIZE_KEY = 'whiterabbit_radar_size';
+  const RADAR_MIN_SIZE = 200;
+  const RADAR_DEFAULT_SIZE = 320;
+  const getRadarMaxSize = () =>
+    Math.max(RADAR_MIN_SIZE, Math.min(540, window.innerHeight - 140, window.innerWidth - 60));
+  const clampRadarSize = (size: number) =>
+    Math.round(Math.max(RADAR_MIN_SIZE, Math.min(getRadarMaxSize(), size)));
+
+  let currentRadarSize = RADAR_DEFAULT_SIZE;
+  try {
+    const saved = Number(window.localStorage.getItem(RADAR_SIZE_KEY));
+    if (Number.isFinite(saved) && saved >= RADAR_MIN_SIZE) {
+      currentRadarSize = clampRadarSize(saved);
+    }
+  } catch {
+    // ignore storage errors
+  }
+
   const radarWindow = windowManager.createWindow('radar-window', 'Radar', {
-    width: '360px',
-    height: '360px',
+    width: `${currentRadarSize}px`,
+    height: `${currentRadarSize}px`,
     snap: { x: 'right', y: 'bottom' },
   });
   // Seamless edge-to-edge transparent hologram directly on the unified .ui-window dark glass
@@ -299,7 +317,133 @@ export function setupGUI(
   radarWindow.content.appendChild(radarContainer);
   const { update: updateRadar } = setupMiniOrreryTab(radarContainer, planets, controls);
   uiState.updateMiniOrrery = updateRadar;
+
+  // Smart right-side layout: keep Visual Tools below top-right controls (y >= 54px) and
+  // dynamically cap its maxHeight above Radar whenever both are visible so they never overlap.
+  const syncRightSideWindows = () => {
+    const visualWin = windowManager.getWindow('visual-tools');
+    if (!visualWin) return;
+    if (!visualWin.userMoved && visualWin.snapState.x === 'right' && visualWin.snapState.y === 'top') {
+      if (visualWin.y !== 54) {
+        visualWin.y = 54;
+        visualWin.element.style.transform = `translate3d(${visualWin.x}px, ${visualWin.y}px, 0)`;
+      }
+    }
+    const radarOpen = radarWindow.element.style.display !== 'none';
+    const visualWidth = visualWin.element.offsetWidth || 320;
+    const radarWidth = radarWindow.element.offsetWidth || currentRadarSize;
+    const horizOverlap =
+      radarWindow.x < visualWin.x + visualWidth + 12 &&
+      radarWindow.x + radarWidth > visualWin.x - 12;
+
+    let maxH: number;
+    if (radarOpen && horizOverlap && radarWindow.y > visualWin.y + 80) {
+      maxH = Math.max(160, Math.floor(radarWindow.y - visualWin.y - 14));
+    } else {
+      maxH = Math.max(220, Math.floor(window.innerHeight - visualWin.y - 84));
+    }
+    visualWin.element.style.maxHeight = `${maxH}px`;
+  };
+
+  // Top-left resize corner handle on Radar (keeps bottom-right corner anchored while scaling)
+  const radarResizeHandle = document.createElement('div');
+  radarResizeHandle.className = 'radar-resize-handle window-resize-handle';
+  radarResizeHandle.title = 'Resize Radar (drag corner)';
+  radarWindow.element.appendChild(radarResizeHandle);
+
+  const radarResizeBadge = document.createElement('div');
+  radarResizeBadge.className = 'radar-resize-badge';
+  radarResizeBadge.textContent = `${currentRadarSize} × ${currentRadarSize}`;
+  radarWindow.element.appendChild(radarResizeBadge);
+
+  const applyRadarSize = (nextSize: number, anchorWinX?: number, anchorWinY?: number, anchorSize?: number) => {
+    const clamped = clampRadarSize(nextSize);
+    currentRadarSize = clamped;
+    radarWindow.element.style.width = `${clamped}px`;
+    radarWindow.element.style.height = `${clamped}px`;
+    radarResizeBadge.textContent = `${clamped} × ${clamped}`;
+
+    const SNAP_PADDING = 20;
+    if (radarWindow.snapState.x === 'right') {
+      radarWindow.x = window.innerWidth - clamped - SNAP_PADDING;
+    } else if (anchorWinX !== undefined && anchorSize !== undefined) {
+      radarWindow.x = Math.max(8, anchorWinX + (anchorSize - clamped));
+    }
+    if (radarWindow.snapState.y === 'bottom') {
+      radarWindow.y = window.innerHeight - clamped - SNAP_PADDING;
+    } else if (anchorWinY !== undefined && anchorSize !== undefined) {
+      radarWindow.y = Math.max(8, anchorWinY + (anchorSize - clamped));
+    }
+    radarWindow.element.style.transform = `translate3d(${radarWindow.x}px, ${radarWindow.y}px, 0)`;
+    syncRightSideWindows();
+  };
+
+  radarResizeHandle.addEventListener('mousedown', (e: MouseEvent) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+    windowManager.bringToFront('radar-window');
+
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const startSize = radarWindow.element.offsetWidth || currentRadarSize;
+    const startWinX = radarWindow.x;
+    const startWinY = radarWindow.y;
+
+    radarWindow.element.classList.add('is-resizing');
+    document.body.style.cursor = 'nwse-resize';
+
+    const onMove = (ev: MouseEvent) => {
+      if (!(ev.buttons & 1)) {
+        onUp();
+        return;
+      }
+      const dx = ev.clientX - startX;
+      const dy = ev.clientY - startY;
+      // Moving up-left (negative dx/dy) grows the Radar; moving down-right shrinks it
+      const delta = Math.round((-dx - dy) * 0.5);
+      applyRadarSize(startSize + delta, startWinX, startWinY, startSize);
+    };
+
+    const onUp = () => {
+      document.removeEventListener('mousemove', onMove);
+      document.removeEventListener('mouseup', onUp);
+      window.removeEventListener('blur', onUp);
+      radarWindow.element.classList.remove('is-resizing');
+      document.body.style.cursor = 'default';
+      try {
+        window.localStorage.setItem(RADAR_SIZE_KEY, String(currentRadarSize));
+      } catch {
+        // ignore storage errors
+      }
+    };
+
+    document.addEventListener('mousemove', onMove);
+    document.addEventListener('mouseup', onUp);
+    window.addEventListener('blur', onUp);
+  });
+
+  radarResizeHandle.addEventListener('dblclick', (e: MouseEvent) => {
+    e.stopPropagation();
+    applyRadarSize(RADAR_DEFAULT_SIZE);
+    try {
+      window.localStorage.setItem(RADAR_SIZE_KEY, String(currentRadarSize));
+    } catch {
+      // ignore storage errors
+    }
+  });
+
+  window.addEventListener('resize', () => {
+    const clamped = clampRadarSize(currentRadarSize);
+    if (clamped !== currentRadarSize) {
+      applyRadarSize(clamped);
+    } else {
+      syncRightSideWindows();
+    }
+  });
+
   windowManager.hideWindow('radar-window');
+  syncRightSideWindows();
 
   menuDock.addItem('explorer', '🔍', 'Explorer & Finder', () => {
     explorerWindow.toggle();
@@ -409,6 +553,9 @@ export function setupGUI(
     if (detail?.id && windowToDockId[detail.id]) {
       menuDock.setActive(windowToDockId[detail.id], Boolean(detail.visible));
     }
+    if (detail?.id === 'radar-window' || detail?.id === 'visual-tools') {
+      requestAnimationFrame(() => syncRightSideWindows());
+    }
   });
 
   // Restore exact open floating windows when loading a shared #s=<id> link
@@ -424,6 +571,7 @@ export function setupGUI(
       }
     }
     syncWindowDockStates();
+    requestAnimationFrame(() => syncRightSideWindows());
   });
 
   document.addEventListener('fullscreenchange', () => {

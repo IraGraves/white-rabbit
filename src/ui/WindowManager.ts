@@ -86,6 +86,7 @@ export class WindowManager {
     let snapX = 'none';
     let snapY = 'none';
     const SNAP_PADDING = 20;
+    const TOP_RIGHT_CLEARANCE = 54; // Clears top-right language switcher & settings button
 
     if (options.snap) {
       if (options.snap.x === 'right') {
@@ -114,7 +115,7 @@ export class WindowManager {
         y = window.innerHeight - heightVal - SNAP_PADDING;
         snapY = 'bottom';
       } else if (options.snap.y === 'top') {
-        y = SNAP_PADDING;
+        y = snapX === 'right' ? TOP_RIGHT_CLEARANCE : SNAP_PADDING;
         snapY = 'top';
       }
     }
@@ -255,6 +256,7 @@ export class WindowManager {
       '.track-item',
       '.playlist-item',
       '.model-preview',
+      '.window-resize-handle',
     ].join(', ');
 
     const onMouseDown = (e: MouseEvent) => {
@@ -305,6 +307,7 @@ export class WindowManager {
         // Snapping Logic
         const SNAP_THRESHOLD = 20;
         const SNAP_PADDING = 20;
+        const TOP_RIGHT_CLEARANCE = 54;
         const winWidth = winObj.element.offsetWidth;
         const winHeight = winObj.element.offsetHeight;
         const screenWidth = window.innerWidth;
@@ -324,9 +327,10 @@ export class WindowManager {
           snapX = 'right';
         }
 
-        // Snap Top
-        if (Math.abs(newY - SNAP_PADDING) < SNAP_THRESHOLD) {
-          newY = SNAP_PADDING;
+        // Snap Top (preserve clearance under top-right language/settings pills)
+        const topTarget = snapX === 'right' ? TOP_RIGHT_CLEARANCE : SNAP_PADDING;
+        if (Math.abs(newY - topTarget) < SNAP_THRESHOLD) {
+          newY = topTarget;
           snapY = 'top';
         }
         // Snap Bottom
@@ -397,6 +401,9 @@ export class WindowManager {
         if (winObj.snapState.y === 'bottom') {
           winObj.y = screenHeight - winHeight - SNAP_PADDING;
           needsUpdate = true;
+        } else if (winObj.snapState.y === 'top' && winObj.snapState.x === 'right') {
+          winObj.y = 54;
+          needsUpdate = true;
         }
 
         if (needsUpdate) {
@@ -433,6 +440,9 @@ export class WindowManager {
       // Handle Vertical Snap
       if (winObj.snapState.y === 'bottom') {
         winObj.y = screenHeight - winHeight - SNAP_PADDING;
+        needsUpdate = true;
+      } else if (winObj.snapState.y === 'top' && winObj.snapState.x === 'right') {
+        winObj.y = 54;
         needsUpdate = true;
       }
 

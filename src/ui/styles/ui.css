@@ -442,6 +442,98 @@
   display: none !important;
 }
 
+/* Let Visual Tools hug its active tab height, sit below top-right controls, and scroll cleanly above Radar */
+#visual-tools {
+  max-height: calc(100vh - 110px);
+}
+
+#visual-tools .window-content {
+  padding: 12px 12px 10px 12px;
+  min-height: 0;
+}
+
+#visual-tools .tab-content-area {
+  padding-top: 10px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  min-height: 0;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.22) transparent;
+}
+
+#visual-tools .tab-content-area::-webkit-scrollbar {
+  width: 5px;
+}
+
+#visual-tools .tab-content-area::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.18);
+  border-radius: 999px;
+}
+
+#visual-tools .tab-content:not(.active-content) {
+  display: none !important;
+}
+
+/* Radar / Mini-Orrery sleek top-left corner resize handle (anchored bottom-right) */
+.radar-resize-handle {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 22px;
+  height: 22px;
+  cursor: nwse-resize;
+  z-index: 65;
+  pointer-events: auto;
+  opacity: 0;
+  transition: opacity 0.18s ease;
+}
+
+.radar-resize-handle::before {
+  content: '';
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  width: 8px;
+  height: 8px;
+  border-top: 2px solid rgba(255, 255, 255, 0.42);
+  border-left: 2px solid rgba(255, 255, 255, 0.42);
+  border-top-left-radius: 2px;
+  transition: border-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+#radar-window:hover .radar-resize-handle,
+#radar-window.is-resizing .radar-resize-handle {
+  opacity: 1;
+}
+
+.radar-resize-handle:hover::before,
+#radar-window.is-resizing .radar-resize-handle::before {
+  border-color: rgba(0, 255, 255, 0.9);
+  filter: drop-shadow(0 0 4px rgba(0, 255, 255, 0.6));
+}
+
+.radar-resize-badge {
+  position: absolute;
+  bottom: 10px;
+  left: 10px;
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: rgba(4, 10, 18, 0.78);
+  border: 1px solid rgba(0, 255, 255, 0.35);
+  color: rgba(140, 240, 255, 0.95);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.03em;
+  pointer-events: none;
+  z-index: 66;
+  opacity: 0;
+  transition: opacity 0.15s ease;
+}
+
+#radar-window.is-resizing .radar-resize-badge {
+  opacity: 1;
+}
+
 /* Embedded lil-gui in tabs */
 .gui-tab-container {
   width: 100%;

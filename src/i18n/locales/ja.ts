@@ -1,3 +1,5 @@
+import jaContent from './content/ja';
+
 const ja: Record<string, string> = {
   // Dock & Windows
   'Object Info': '天体情報',
@@ -337,6 +339,20 @@ const ja: Record<string, string> = {
   'Gamma': 'ガンマ',
   'HD Surface Tiles (S2)': '高精細地表タイル (S2)',
   'FPS Counter': 'FPS カウンター',
+  Visible: '表示中',
+  chapters: '章',
+  Launched: '打上げ',
+  'Search missions, Voyager, Saturn, NASA…': 'ミッションを検索（ボイジャー、土星、NASA…）',
+  'No missions match current filter': '一致するミッションがありません',
+  'Tour ended': 'ツアーを終了しました',
+  'Stop current tour': '現在のツアーを停止',
+  'Previous Chapter': '前の章',
+  'Pause / Resume': '一時停止 / 再開',
+  'Next Chapter': '次の章',
+  'Toggle Voice Narration': '音声ナレーション切替',
+  'Exit Tour': 'ツアーを終了',
+  'Resize Radar (drag corner)': 'レーダーのサイズ変更（角をドラッグ）',
+  ...jaContent,
 };
 
 export default ja;

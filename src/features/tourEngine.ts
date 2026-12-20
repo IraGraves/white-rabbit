@@ -12,6 +12,7 @@
  */
 import * as THREE from 'three';
 import { config } from '../config';
+import { getLocale, t } from '../i18n';
 import { updateCoordinateSystem } from '../systems/coordinates';
 import { updateRelativeOrbits } from '../systems/relativeOrbits';
 import type { CelestialBodyData, OriginAwareControls, PlanetWrapper } from '../types';
@@ -160,7 +161,7 @@ export const BUILTIN_TOURS: readonly TourDefinition[] = [
   },
   {
     id: 'worldviews',
-    title: 'Weltbilder im Wandel',
+    title: 'Changing Worldviews',
     subtitle: 'Copernicus vs. Ptolemy vs. Tycho Brahe — watch Mars trace retrograde loops live.',
     icon: '🧭',
     steps: [
@@ -426,7 +427,8 @@ export class TourEngine {
     if (!this.voiceEnabled || !('speechSynthesis' in window) || !text) return;
     try {
       window.speechSynthesis.cancel();
-      const u = new SpeechSynthesisUtterance(text);
+      const u = new SpeechSynthesisUtterance(t(text));
+      u.lang = getLocale();
       u.rate = 0.98;
       window.speechSynthesis.speak(u);
     } catch {

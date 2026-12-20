@@ -1,3 +1,5 @@
+import ruContent from './content/ru';
+
 const ru: Record<string, string> = {
   // Dock & Windows
   'Object Info': 'Об объекте',
@@ -337,6 +339,20 @@ const ru: Record<string, string> = {
   'Gamma': 'Гамма',
   'HD Surface Tiles (S2)': 'HD-поверхность (S2)',
   'FPS Counter': 'Счётчик FPS',
+  Visible: 'Видимые',
+  chapters: 'гл.',
+  Launched: 'Запуск',
+  'Search missions, Voyager, Saturn, NASA…': 'Поиск миссий (Voyager, Сатурн, NASA…)',
+  'No missions match current filter': 'Нет миссий по текущему фильтру',
+  'Tour ended': 'Тур завершён',
+  'Stop current tour': 'Остановить текущий тур',
+  'Previous Chapter': 'Предыдущая глава',
+  'Pause / Resume': 'Пауза / Продолжить',
+  'Next Chapter': 'Следующая глава',
+  'Toggle Voice Narration': 'Голосовое сопровождение',
+  'Exit Tour': 'Выйти из тура',
+  'Resize Radar (drag corner)': 'Изменить размер радара (потяните угол)',
+  ...ruContent,
 };
 
 export default ru;

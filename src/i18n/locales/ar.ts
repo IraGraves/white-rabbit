@@ -1,3 +1,5 @@
+import arContent from './content/ar';
+
 const ar: Record<string, string> = {
   // Dock & Windows
   'Object Info': 'معلومات الجرم',
@@ -337,6 +339,20 @@ const ar: Record<string, string> = {
   'Gamma': 'غاما',
   'HD Surface Tiles (S2)': 'تضاريس عالية الدقة (S2)',
   'FPS Counter': 'عداد الإطارات FPS',
+  Visible: 'مرئية',
+  chapters: 'فصول',
+  Launched: 'الإطلاق',
+  'Search missions, Voyager, Saturn, NASA…': 'ابحث في المهمات (فوياجر، زحل، ناسا…)',
+  'No missions match current filter': 'لا توجد مهمات مطابقة للفلتر',
+  'Tour ended': 'انتهت الجولة',
+  'Stop current tour': 'إيقاف الجولة الحالية',
+  'Previous Chapter': 'الفصل السابق',
+  'Pause / Resume': 'إيقاف مؤقت / استئناف',
+  'Next Chapter': 'الفصل التالي',
+  'Toggle Voice Narration': 'تبديل السرد الصوتي',
+  'Exit Tour': 'إنهاء الجولة',
+  'Resize Radar (drag corner)': 'تغيير حجم الرادار (اسحب الزاوية)',
+  ...arContent,
 };
 
 export default ar;

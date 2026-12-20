@@ -1,3 +1,5 @@
+import nlContent from './content/nl';
+
 const nl: Record<string, string> = {
   // Dock & Windows
   'Object Info': 'Objectinfo',
@@ -337,6 +339,20 @@ const nl: Record<string, string> = {
   'Gamma': 'Gamma',
   'HD Surface Tiles (S2)': 'HD-oppervlaktetegels (S2)',
   'FPS Counter': 'FPS-teller',
+  Visible: 'Zichtbaar',
+  chapters: 'hoofdstukken',
+  Launched: 'Gelanceerd',
+  'Search missions, Voyager, Saturn, NASA…': 'Zoek missies (Voyager, Saturnus, NASA…)',
+  'No missions match current filter': 'Geen missies gevonden voor dit filter',
+  'Tour ended': 'Rondleiding beëindigd',
+  'Stop current tour': 'Huidige rondleiding stoppen',
+  'Previous Chapter': 'Vorig hoofdstuk',
+  'Pause / Resume': 'Pauzeren / Hervatten',
+  'Next Chapter': 'Volgend hoofdstuk',
+  'Toggle Voice Narration': 'Spraakvertelling aan/uit',
+  'Exit Tour': 'Rondleiding sluiten',
+  'Resize Radar (drag corner)': 'Radar schalen (hoek slepen)',
+  ...nlContent,
 };
 
 export default nl;

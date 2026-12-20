@@ -62,7 +62,7 @@ export function setupMiniOrreryTab(
   container.style.flexDirection = 'column';
   container.style.alignItems = 'center';
   container.style.height = '100%';
-  container.style.minHeight = '300px';
+  container.style.minHeight = '0';
   container.style.background = 'transparent'; // Let unified .ui-window dark glass shine through seamlessly
   container.style.overflow = 'hidden';
 
@@ -74,7 +74,7 @@ export function setupMiniOrreryTab(
   const hud = document.createElement('div');
   hud.style.position = 'absolute';
   hud.style.top = '10px';
-  hud.style.left = '10px';
+  hud.style.left = '22px';
   hud.style.display = 'flex';
   hud.style.flexDirection = 'column';
   hud.style.gap = '5px';

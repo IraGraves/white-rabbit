@@ -8,6 +8,7 @@
 
 import type * as THREE from 'three';
 import { config } from '../../config';
+import { getLocale, LOCALE_CHANGE_EVENT } from '../../i18n';
 import { DISPLAY_SYNC_EVENT, emitDisplaySyncEvent } from './visual';
 import {
   events,
@@ -28,7 +29,8 @@ function escapeHtml(str: string): string {
 }
 
 function formatUtcDate(date: Date): string {
-  return date.toLocaleDateString('en-US', {
+  const loc = getLocale();
+  return date.toLocaleDateString(loc === 'en' ? 'en-US' : loc, {
     year: 'numeric',
     month: 'short',
     day: 'numeric',
@@ -318,6 +320,16 @@ export function setupEventsControlsCustom(
   if (sortedEvents[0]) {
     root.dataset.firstEvent = formatEventName(sortedEvents[0]);
   }
+
+  // Re-render localized UTC dates whenever the active UI language changes
+  window.addEventListener(LOCALE_CHANGE_EVENT, () => {
+    if (!document.body.contains(root)) return;
+    if (selectedEvent) {
+      selectEvent(selectedEvent);
+    } else {
+      renderList();
+    }
+  });
 
   renderList();
 }

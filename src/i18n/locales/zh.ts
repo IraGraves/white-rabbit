@@ -1,3 +1,5 @@
+import zhContent from './content/zh';
+
 const zh: Record<string, string> = {
   // Dock & Windows
   'Object Info': '天体信息',
@@ -337,6 +339,20 @@ const zh: Record<string, string> = {
   'Gamma': '伽马值',
   'HD Surface Tiles (S2)': '高清地表瓦片 (S2)',
   'FPS Counter': 'FPS 帧率显示',
+  Visible: '已显示',
+  chapters: '章',
+  Launched: '发射年份',
+  'Search missions, Voyager, Saturn, NASA…': '搜索任务（旅行者、土星、NASA…）',
+  'No missions match current filter': '没有符合当前筛选条件的任务',
+  'Tour ended': '导览已结束',
+  'Stop current tour': '停止当前导览',
+  'Previous Chapter': '上一章',
+  'Pause / Resume': '暂停 / 继续',
+  'Next Chapter': '下一章',
+  'Toggle Voice Narration': '切换语音解说',
+  'Exit Tour': '退出导览',
+  'Resize Radar (drag corner)': '调整雷达大小（拖动边角）',
+  ...zhContent,
 };
 
 export default zh;

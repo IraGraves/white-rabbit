@@ -261,9 +261,11 @@ export class MiniOrrery {
         if (entry.target === container) {
           const w = entry.contentRect.width;
           const h = entry.contentRect.height;
-          this.renderer.setSize(w, h);
-          this.camera.aspect = w / h;
-          this.camera.updateProjectionMatrix();
+          if (w > 0 && h > 0) {
+            this.renderer.setSize(w, h);
+            this.camera.aspect = w / h;
+            this.camera.updateProjectionMatrix();
+          }
         }
       }
     });
