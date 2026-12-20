@@ -14,8 +14,8 @@ import { config } from '../config';
 import type { OriginAwareControls, PlanetWrapper } from '../types';
 import { flyToSurfaceLatLon, latLonToPlanetLocalUnit } from './planetaryNomenclature';
 
-const BORDER_BIN_MAGIC = 0x57524231; // 'WRB1'
-const BORDER_DEG_INV_SCALE = 1.0 / 150.0;
+const BORDER_BIN_MAGIC_V1 = 0x57524231; // 'WRB1' (150, 150)
+const BORDER_BIN_MAGIC_V2 = 0x57524232; // 'WRB2' (lat*360 ~308m, lon*180 ~395m in Europe)
 
 interface GeoCountry {
   n: string;
@@ -117,7 +117,9 @@ function buildLineSegmentsFromInt16(
   i16: Int16Array,
   vertOffset: number,
   vertCount: number,
-  radius: number
+  radius: number,
+  invLatScale: number,
+  invLonScale: number
 ): THREE.BufferGeometry {
   const positions = new Float32Array(vertCount * 3);
   const v = new THREE.Vector3();
@@ -125,8 +127,8 @@ function buildLineSegmentsFromInt16(
   let ptr = 0;
 
   for (let i = 0; i < vertCount; i++) {
-    const lat = i16[base + i * 2] * BORDER_DEG_INV_SCALE;
-    const lon = i16[base + i * 2 + 1] * BORDER_DEG_INV_SCALE;
+    const lat = i16[base + i * 2] * invLatScale;
+    const lon = i16[base + i * 2 + 1] * invLonScale;
     latLonToPlanetLocalUnit(lat, lon, v).multiplyScalar(radius);
     positions[ptr++] = v.x;
     positions[ptr++] = v.y;
@@ -202,7 +204,10 @@ export class EarthGeoLayersController {
       if (bordersRes.ok && this.earthMesh) {
         const buf = await bordersRes.arrayBuffer();
         const header = new Uint32Array(buf, 0, 4);
-        if (header[0] === BORDER_BIN_MAGIC) {
+        const magic = header[0];
+        if (magic === BORDER_BIN_MAGIC_V2 || magic === BORDER_BIN_MAGIC_V1) {
+          const invLat = magic === BORDER_BIN_MAGIC_V2 ? 1.0 / 360.0 : 1.0 / 150.0;
+          const invLon = magic === BORDER_BIN_MAGIC_V2 ? 1.0 / 180.0 : 1.0 / 150.0;
           const landVerts = header[1];
           const coastVerts = header[2];
           const stateVerts = header[3];
@@ -213,7 +218,9 @@ export class EarthGeoLayersController {
             i16,
             0,
             landVerts,
-            this.earthRadius * 1.0018
+            this.earthRadius * 1.0018,
+            invLat,
+            invLon
           );
           this.landLinesMat = createBorderLineMaterial(0x88f4ff, 0.78);
           const landLines = new THREE.LineSegments(landGeo, this.landLinesMat);
@@ -224,7 +231,9 @@ export class EarthGeoLayersController {
             i16,
             landVerts,
             coastVerts,
-            this.earthRadius * 1.0016
+            this.earthRadius * 1.0016,
+            invLat,
+            invLon
           );
           this.coastLinesMat = createBorderLineMaterial(0x4cc8e6, 0.36);
           const coastLines = new THREE.LineSegments(coastGeo, this.coastLinesMat);
@@ -235,7 +244,9 @@ export class EarthGeoLayersController {
             i16,
             landVerts + coastVerts,
             stateVerts,
-            this.earthRadius * 1.0017
+            this.earthRadius * 1.0017,
+            invLat,
+            invLon
           );
           // Distinct softer warm-amber hue for sub-national borders (Bundesländer, US States, Cantons...)
           this.stateLinesMat = createBorderLineMaterial(0xe6b97a, 0.0);
