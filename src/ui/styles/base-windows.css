@@ -1,0 +1,918 @@
+/* UI Styles */
+
+/* --- Menu Dock --- */
+.menu-dock {
+  position: fixed;
+  bottom: 20px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  gap: 10px;
+  padding: 8px 16px;
+  background: rgba(5, 7, 12, 0.22);
+  backdrop-filter: none;
+  border-radius: 18px;
+  border: 1px solid rgba(255, 255, 255, 0.055);
+  z-index: 2000;
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.32);
+  transition: background 0.22s ease, border-color 0.22s ease, opacity 0.22s ease;
+}
+
+.menu-dock:hover {
+  background: rgba(8, 11, 18, 0.44);
+  border-color: rgba(255, 255, 255, 0.12);
+}
+
+.dock-item {
+  position: relative;
+  width: 38px;
+  height: 38px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 10px;
+  cursor: pointer;
+  transition: all 0.2s ease;
+  color: rgba(255, 255, 255, 0.75);
+  opacity: 0.62;
+  font-size: 19px;
+  user-select: none;
+}
+
+.dock-item::after {
+  content: '';
+  position: absolute;
+  bottom: 2px;
+  left: 50%;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: rgba(120, 215, 255, 0.9);
+  box-shadow: 0 0 5px rgba(100, 205, 255, 0.65);
+  transform: translateX(-50%) scale(0);
+  opacity: 0;
+  transition: opacity 0.18s ease, transform 0.18s ease;
+}
+
+.menu-dock:hover .dock-item {
+  opacity: 0.92;
+}
+
+.dock-item:hover {
+  background: rgba(255, 255, 255, 0.09);
+  transform: translateY(-2px);
+  color: #fff;
+  opacity: 1 !important;
+}
+
+.dock-item.active {
+  background: rgba(255, 255, 255, 0.075);
+  color: #e6f4ff;
+  opacity: 0.95;
+}
+
+.dock-item.active::after {
+  transform: translateX(-50%) scale(1);
+  opacity: 1;
+}
+
+/* --- Windows --- */
+/* --- Windows --- */
+.ui-window {
+  position: fixed;
+  top: 0;
+  left: 0;
+  background: rgba(5, 7, 12, 0.28); /* Subtle deep obsidian glass */
+  backdrop-filter: none;
+  border: 1px solid rgba(255, 255, 255, 0.055);
+  border-radius: 12px;
+  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.35);
+  display: flex;
+  flex-direction: column;
+  min-width: 200px;
+  /* transform is set via JS for positioning */
+  transition: background 0.2s, border-color 0.2s;
+  font-family: var(--font-family);
+  user-select: none; /* Prevent accidental text selection */
+}
+
+.ui-window:hover {
+  background: rgba(8, 11, 18, 0.42); /* Gentle lift on hover without washing out deep space */
+  border-color: rgba(255, 255, 255, 0.12);
+}
+
+#radar-window {
+  background: rgba(2, 4, 8, 0.2);
+}
+
+#radar-window:hover {
+  background: rgba(5, 8, 14, 0.34);
+}
+
+/* Window Header — Minimalist Hover-Chrome consistent across all floating windows */
+.window-header {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  z-index: 60;
+  pointer-events: none; /* Let clicks pass through empty space */
+}
+
+.window-title {
+  display: none;
+}
+
+.window-drag-handle {
+  pointer-events: auto;
+  width: 56px;
+  height: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: grab;
+  opacity: 0;
+  transition: opacity 0.18s ease;
+}
+
+.window-drag-handle::after {
+  content: '';
+  width: 34px;
+  height: 3.5px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.28);
+  transition: background 0.18s ease, width 0.18s ease, box-shadow 0.18s ease;
+}
+
+.ui-window:hover .window-drag-handle,
+.ui-window.is-dragging .window-drag-handle {
+  opacity: 1;
+}
+
+.window-drag-handle:hover::after,
+.ui-window.is-dragging .window-drag-handle::after {
+  width: 42px;
+  background: rgba(0, 255, 255, 0.72);
+  box-shadow: 0 0 8px rgba(0, 255, 255, 0.35);
+}
+
+.ui-window.is-dragging .window-drag-handle {
+  cursor: grabbing;
+}
+
+.window-close {
+  position: absolute;
+  top: 5px;
+  right: 6px;
+  pointer-events: auto; /* Re-enable clicks on the button */
+  cursor: pointer;
+  font-size: 16px;
+  line-height: 1;
+  color: rgba(255, 255, 255, 0.55);
+  opacity: 0;
+  transition: opacity 0.18s ease, color 0.18s ease, background 0.18s ease;
+  width: 22px;
+  height: 22px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.28);
+  border-radius: 50%;
+}
+
+.ui-window:hover .window-close,
+.ui-window.is-dragging .window-close {
+  opacity: 1;
+}
+
+.ui-window input {
+  user-select: auto; /* Allow text selection in inputs */
+  cursor: text;
+}
+
+.window-close:hover {
+  color: #ff6666;
+  background: rgba(255, 60, 60, 0.16);
+}
+
+.window-content {
+  padding: 16px; /* Uniform padding */
+  color: #eee;
+  font-size: 13px;
+  flex: 1; /* Take remaining height */
+  overflow: hidden; /* Or auto if scrolling needed, but usually handled by children */
+  display: flex;
+  flex-direction: column;
+}
+
+/* --- Specific Window Styles --- */
+
+/* Time & Speed Window */
+.time-window-content {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  align-items: center;
+}
+
+.time-display {
+  font-family: var(--font-mono);
+  font-size: 14px;
+  color: #aaccff;
+  text-align: center;
+  width: 100%;
+  padding: 5px;
+  background: rgba(0, 0, 0, 0.3);
+  border-radius: 4px;
+}
+
+/* Reuse existing speedometer styles but scope them if needed */
+/* The existing styles in index.css or injected by JS might need adjustment */
+/* Speedometer Styles */
+.ui-window .speedometer-container {
+  position: relative;
+  width: 200px;
+  height: 100px; /* Half circle */
+  margin: 10px 0;
+  overflow: hidden;
+  display: block; /* Ensure it's not flex centering from gui.css if that causes issues */
+}
+
+.ui-window .gauge-arc {
+  position: absolute;
+  top: 0; /* Changed from bottom: 0 to show top half */
+  left: 0;
+  width: 100%;
+  height: 200%; /* Double height for semi-circle */
+  border: 10px solid rgba(255, 255, 255, 0.1);
+  border-bottom: none;
+  border-radius: 50%; /* Full circle, clipped by container */
+  transform-origin: center center; /* Center of the circle */
+  box-sizing: border-box;
+  background: transparent;
+  box-shadow: none;
+}
+
+.ui-window .gauge-needle {
+  position: absolute;
+  bottom: 0;
+  left: 50%;
+  width: 4px;
+  height: 90px;
+  background: var(--accent-color);
+  transform-origin: center bottom;
+  transform: rotate(0deg); /* Updated by JS */
+  transition: transform 0.1s ease-out;
+  border-radius: 2px;
+  z-index: 2;
+  box-shadow: 0 0 5px var(--accent-color);
+}
+
+.ui-window .digital-speed {
+  position: absolute;
+  bottom: 20px;
+  left: 0;
+  width: 100%;
+  text-align: center;
+  font-family: var(--font-mono);
+  font-size: 18px;
+  color: #aaccff;
+  z-index: 3;
+  pointer-events: none;
+  text-shadow: none; /* Reset gui.css */
+}
+
+.ui-window .speedometer-interaction {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  cursor: pointer;
+  z-index: 10;
+}
+
+.control-buttons {
+  display: flex;
+  gap: 8px;
+  margin-top: 5px;
+}
+
+.control-btn {
+  background: rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  color: #eee;
+  padding: 4px 10px;
+  border-radius: 4px;
+  cursor: pointer;
+  font-size: 12px;
+  user-select: none;
+  transition: all 0.2s;
+}
+
+.control-btn:hover {
+  background: rgba(255, 255, 255, 0.2);
+}
+
+.control-btn.active {
+  background: rgba(68, 170, 255, 0.3);
+  border-color: #44aaff;
+  color: #fff;
+}
+
+/* Object Info Window */
+
+.ui-window .tooltip-container {
+  /* Reset some tooltip styles that might interfere when inside a window */
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  padding: 0;
+  backdrop-filter: none;
+}
+
+.ui-window .tooltip-header {
+  color: #aaccff;
+  font-size: 16px;
+  font-weight: 600;
+  margin-bottom: 8px;
+  text-align: left;
+}
+
+/* Tabbed Window Styles */
+.tab-header {
+  display: flex;
+  gap: 2px;
+  align-items: center; /* Center arrows vertically */
+  margin-bottom: 0;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+  padding-bottom: 0;
+  position: relative;
+}
+
+.tab-list {
+  display: flex;
+  gap: 2px;
+  flex: 1; /* Take available space */
+}
+
+.tab-item {
+  padding: 6px 8px 6px 5px; /* Increased right padding as requested */
+  background: rgba(255, 255, 255, 0.05);
+  border-radius: 8px 8px 0 0;
+  cursor: pointer;
+  color: #aaa;
+  font-size: 11px; /* Smaller font to fit System, Bodies, Asterisms, Orbits, Magnetic, Guides */
+  user-select: none;
+  transition: all 0.2s;
+  position: relative;
+  white-space: nowrap;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 4px; /* Reduced gap */
+  border-bottom: 2px solid transparent;
+}
+
+.tab-item:hover {
+  background: rgba(255, 255, 255, 0.1);
+  color: #fff;
+}
+
+.tab-item.active {
+  background: rgba(255, 255, 255, 0.15);
+  color: #44aaff;
+  font-weight: 600;
+  border-bottom-color: #44aaff;
+}
+
+.tab-item.active::after {
+  display: none; /* Remove the old underline pseudo-element since we use border-bottom now */
+}
+
+.tab-icon {
+  font-size: 1.2em;
+}
+
+.tab-title {
+  display: none;
+}
+
+.tab-item.active .tab-title {
+  display: block;
+}
+
+.tab-content-area {
+  padding: 16px 0 0 0;
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-areas: "stack";
+}
+
+.tab-content {
+  grid-area: stack;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  visibility: hidden; /* Hide generally... */
+  opacity: 0;
+  transition: opacity 0.2s;
+  pointer-events: none;
+}
+
+.tab-content.active-content {
+  visibility: visible;
+  opacity: 1;
+  pointer-events: auto;
+  z-index: 1;
+}
+
+/* Let Explorer hug its active tab height (Find detail card stays compact so Time fits cleanly below) */
+#explorer-window .tab-content-area {
+  padding-top: 10px;
+}
+
+#explorer-window .tab-content:not(.active-content) {
+  display: none !important;
+}
+
+/* Let Visual Tools hug its active tab height, sit below top-right controls, and scroll cleanly above Radar */
+#visual-tools {
+  max-height: calc(100vh - 110px);
+}
+
+#visual-tools .window-content {
+  padding: 12px 12px 10px 12px;
+  min-height: 0;
+}
+
+#visual-tools .tab-content-area {
+  padding-top: 10px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  min-height: 0;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.22) transparent;
+}
+
+#visual-tools .tab-content-area::-webkit-scrollbar {
+  width: 5px;
+}
+
+#visual-tools .tab-content-area::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.18);
+  border-radius: 999px;
+}
+
+#visual-tools .tab-content:not(.active-content) {
+  display: none !important;
+}
+
+/* Radar / Mini-Orrery sleek top-left corner resize handle (anchored bottom-right) */
+.radar-resize-handle {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 22px;
+  height: 22px;
+  cursor: nwse-resize;
+  z-index: 65;
+  pointer-events: auto;
+  opacity: 0;
+  transition: opacity 0.18s ease;
+}
+
+.radar-resize-handle::before {
+  content: '';
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  width: 8px;
+  height: 8px;
+  border-top: 2px solid rgba(255, 255, 255, 0.42);
+  border-left: 2px solid rgba(255, 255, 255, 0.42);
+  border-top-left-radius: 2px;
+  transition: border-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+#radar-window:hover .radar-resize-handle,
+#radar-window.is-resizing .radar-resize-handle {
+  opacity: 1;
+}
+
+.radar-resize-handle:hover::before,
+#radar-window.is-resizing .radar-resize-handle::before {
+  border-color: rgba(0, 255, 255, 0.9);
+  filter: drop-shadow(0 0 4px rgba(0, 255, 255, 0.6));
+}
+
+.radar-resize-badge {
+  position: absolute;
+  bottom: 10px;
+  left: 10px;
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: rgba(4, 10, 18, 0.78);
+  border: 1px solid rgba(0, 255, 255, 0.35);
+  color: rgba(140, 240, 255, 0.95);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.03em;
+  pointer-events: none;
+  z-index: 66;
+  opacity: 0;
+  transition: opacity 0.15s ease;
+}
+
+#radar-window.is-resizing .radar-resize-badge {
+  opacity: 1;
+}
+
+/* Embedded lil-gui in tabs */
+.gui-tab-container {
+  width: 100%;
+}
+
+.gui-tab-container .lil-gui {
+  --width: 100%;
+  box-shadow: none; /* Remove shadows inside window */
+}
+
+/* Ensure controls fit */
+.gui-tab-container .lil-gui .title {
+  display: none; /* Double check hiding main title */
+}
+
+/* Custom Object Menu Styles */
+.object-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px; /* Compact gap */
+  padding: 8px 12px;
+}
+
+.object-item {
+  display: flex;
+  align-items: center;
+  padding: 4px 8px; /* Compact padding */
+  background: rgba(255, 255, 255, 0.05);
+  border-radius: 4px;
+  cursor: pointer;
+  transition: all 0.2s ease;
+  user-select: none;
+  border: 1px solid transparent;
+}
+
+.object-item:hover {
+  background: rgba(255, 255, 255, 0.1);
+  transform: translateX(2px);
+}
+
+.object-item.active {
+  background: rgba(68, 170, 255, 0.15);
+  border-color: rgba(68, 170, 255, 0.3);
+  color: #fff;
+}
+
+.object-icon {
+  font-size: 18px;
+  margin-right: 12px;
+  width: 24px;
+  text-align: center;
+}
+
+.object-label {
+  font-size: 13px;
+  color: #ccc;
+  flex: 1;
+}
+
+.object-item.active .object-label {
+  color: #fff;
+  font-weight: 500;
+}
+
+/* Toggle Switch for child items */
+.object-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.8em;
+  color: #bbb; /* Lighter grey for text */
+  background: rgba(80, 80, 80, 0.4); /* Visible greyish background for off state */
+  padding: 2px 8px;
+  border-radius: 10px; /* More rounded/pill shape */
+  cursor: pointer;
+  margin-left: 8px;
+  transition: all 0.2s;
+  border: 1px solid rgba(255, 255, 255, 0.2); /* More visible border */
+}
+
+.object-toggle:hover {
+  background: rgba(120, 120, 120, 0.6);
+  color: #fff;
+}
+
+.object-toggle.active {
+  background: rgba(50, 200, 100, 0.4); /* Green tint for active */
+  border-color: rgba(100, 255, 100, 0.6);
+  color: #fff; /* Bright white text */
+  font-weight: bold;
+}
+
+/* Find Window Styles */
+.find-container {
+  display: flex;
+  flex-direction: column;
+  gap: 15px;
+  padding: 10px;
+}
+
+.find-input-wrapper {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.find-input-wrapper label {
+  font-size: 12px;
+  color: #aaa;
+}
+
+.find-input-wrapper input {
+  background: rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  color: #fff;
+  padding: 8px;
+  border-radius: 4px;
+  outline: none;
+  font-family: inherit;
+  width: 100%;
+}
+
+.find-input-wrapper input:focus {
+  border-color: #44aaff;
+  background: rgba(255, 255, 255, 0.15);
+}
+
+.find-actions {
+  display: flex;
+  gap: 10px;
+  justify-content: center; /* Center the buttons */
+  padding-right: 60px; /* Shift visually left to match input layout */
+}
+
+.find-actions button {
+  flex: 0 0 auto; /* Don't stretch */
+  min-width: 100px; /* Decent size */
+  background: rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  color: #eee;
+  padding: 8px;
+  border-radius: 4px;
+  cursor: pointer;
+  transition: all 0.2s;
+  text-align: center;
+}
+
+.find-actions button:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.2);
+  border-color: #fff;
+}
+
+.find-actions button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+/* Valid Selection Highlight */
+.find-input-wrapper input.valid-selection {
+  border-color: #50c864;
+  box-shadow: 0 0 8px rgba(80, 200, 100, 0.2);
+  color: #fff;
+}
+
+/* Find Results Dropdown */
+.find-results {
+  position: absolute; /* Set via JS but good backup */
+  background: rgba(15, 15, 20, 0.95);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 0 0 6px 6px;
+  max-height: 200px;
+  overflow-y: auto;
+  z-index: 10000; /* High z-index to sit on top of everything */
+  display: none;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.5);
+  backdrop-filter: blur(10px);
+}
+
+.find-result-item {
+  padding: 8px 12px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+  cursor: pointer;
+  color: #eee;
+  font-size: 13px;
+  transition: background 0.1s;
+}
+
+.find-result-item:last-child {
+  border-bottom: none;
+}
+
+.find-result-item:hover {
+  background: rgba(68, 170, 255, 0.2);
+  color: #fff;
+}
+
+/* System Tab Styles */
+.system-list {
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px; /* Reduced gap */
+}
+
+.system-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.system-section-title {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  color: #6688aa;
+  margin-left: 2px;
+  font-weight: 600;
+}
+
+.system-row {
+  display: flex;
+  flex-direction: row; /* Horizontal */
+  align-items: center;
+  gap: 10px;
+  /* Removed background, padding, border-radius as requested */
+  padding: 2px 0;
+}
+
+.system-label {
+  color: #ccc;
+  font-size: 12px;
+  width: 90px; /* Fixed width for alignment */
+  flex-shrink: 0;
+}
+
+/* Value Display on the right */
+.system-value {
+  color: #44aaff;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  width: 35px; /* Fixed width for values */
+  text-align: right;
+  flex-shrink: 0;
+}
+
+/* Styled Select */
+.system-select {
+  flex: 1; /* Take remaining space */
+  width: auto; /* Override 100% */
+  background: rgba(0, 0, 0, 0.2);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  color: #eee;
+  padding: 6px 8px;
+  border-radius: 4px;
+  font-size: 13px;
+  cursor: pointer;
+  outline: none;
+  font-family: inherit;
+  appearance: none;
+  -webkit-appearance: none; /* Remove default arrow */
+  background-image: url("data:image/svg+xml;charset=UTF-8,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='rgba(255,255,255,0.5)' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3e%3cpolyline points='6 9 12 15 18 9'%3e%3c/polyline%3e%3c/svg%3e");
+  background-repeat: no-repeat;
+  background-position: right 8px center;
+  background-size: 14px;
+}
+
+.system-select:hover {
+  background-color: rgba(255, 255, 255, 0.05);
+  border-color: rgba(255, 255, 255, 0.3);
+}
+
+.system-select:focus {
+  border-color: #44aaff;
+}
+
+.system-select option {
+  background: #1a1a20;
+  color: #eee;
+}
+
+/* Styled Slider */
+.system-slider-container {
+  display: flex;
+  align-items: center;
+  flex: 1; /* Take remaining space */
+  height: 20px;
+}
+
+.system-slider {
+  -webkit-appearance: none;
+  width: 100%;
+  height: 4px;
+  background: rgba(255, 255, 255, 0.1);
+  border-radius: 2px;
+  outline: none;
+  border: none;
+}
+
+.system-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #ccc;
+  cursor: pointer;
+  transition: all 0.1s;
+  margin-top: -5px; /* thumb height/2 - track height/2 */
+  border: 1px solid rgba(0, 0, 0, 0.5);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
+}
+
+/* Chrome/Safari Thumb Hover/Active */
+.system-slider:hover::-webkit-slider-thumb {
+  background: #fff;
+  transform: scale(1.1);
+}
+
+.system-slider:active::-webkit-slider-thumb {
+  background: #44aaff;
+  border-color: #44aaff;
+  transform: scale(1.1);
+}
+
+/* Firefox Thumb */
+.system-slider::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  border: 1px solid rgba(0, 0, 0, 0.5);
+  border-radius: 50%;
+  background: #ccc;
+  cursor: pointer;
+  transition: background 0.1s;
+}
+
+.system-slider:hover::-moz-range-thumb {
+  background: #fff;
+}
+
+.system-slider:active::-moz-range-thumb {
+  background: #44aaff;
+}
+
+/* --- Main Settings Gear (lil-gui v0.21 .lil-title / .lil-closed) --- */
+.lil-gui.main-gui {
+  --background-color: transparent;
+  --title-background-color: transparent;
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  backdrop-filter: none;
+}
+
+.lil-gui.main-gui > .lil-title {
+  background: transparent !important;
+  border-bottom: none;
+  text-align: right;
+  padding-right: 4px;
+  opacity: 1;
+  transition: opacity 0.2s ease;
+}
+
+.lil-gui.main-gui > .lil-title::before {
+  display: none;
+}
+
+.lil-gui.main-gui.lil-closed > .lil-title {
+  opacity: 0.34;
+}
+
+body:not(.lil-dragging) .lil-gui.main-gui.lil-closed > .lil-title:hover,
+.lil-gui.main-gui:not(.lil-closed) > .lil-title {
+  opacity: 1 !important;
+  background: transparent !important;
+}
+
+.lil-gui.main-gui > .lil-children {
+  background: rgba(6, 9, 14, 0.82);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 10px;
+  margin-top: 4px;
+}
+

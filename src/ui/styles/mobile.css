@@ -1,0 +1,404 @@
+/* ============================================================================
+ * MOBILE-NATIVE COMPACT TABBED BOTTOM-SHEET SHELL (active on viewports <= 768px)
+ * Desktop floating windows (> 768px) remain 100% untouched.
+ * ============================================================================ */
+
+canvas {
+  touch-action: none;
+}
+
+.mobile-nav-bar,
+.mobile-sheet,
+.mobile-cinema-exit {
+  display: none;
+}
+
+body.is-mobile .menu-dock,
+body.is-mobile #flight-hud,
+body.is-mobile .flight-hud {
+  display: none !important;
+}
+
+body.is-mobile .mobile-nav-bar {
+  position: fixed;
+  left: 8px;
+  right: 8px;
+  bottom: max(8px, env(safe-area-inset-bottom));
+  height: 54px;
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 2px;
+  padding: 4px;
+  background: rgba(6, 10, 18, 0.84);
+  border: 1px solid rgba(130, 195, 255, 0.18);
+  border-radius: 16px;
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.55);
+  z-index: 3200;
+}
+
+body.is-mobile.cinema-mode .mobile-nav-bar,
+body.is-mobile.cinema-mode .mobile-sheet,
+body.is-mobile.mobile-tour-active .mobile-nav-bar,
+body.is-mobile.mobile-tour-active .mobile-sheet,
+body.is-mobile.mobile-tour-active #lang-switcher,
+body.is-mobile.mobile-tour-active #settings-popover-root {
+  display: none !important;
+}
+
+body.is-mobile.mobile-tour-active .tour-player-bar {
+  bottom: max(12px, env(safe-area-inset-bottom)) !important;
+}
+
+.mnav-btn {
+  appearance: none;
+  border: 1px solid transparent;
+  background: transparent;
+  color: rgba(215, 232, 248, 0.72);
+  border-radius: 12px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  padding: 2px 2px;
+  cursor: pointer;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  transition: background 0.16s ease, color 0.16s ease, border-color 0.16s ease;
+}
+
+.mnav-btn.active {
+  background: rgba(0, 210, 255, 0.15);
+  border-color: rgba(0, 220, 255, 0.36);
+  color: #ffffff;
+}
+
+.mnav-ico {
+  font-size: 18px;
+  line-height: 1;
+}
+
+.mnav-lbl {
+  font-size: 9.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+  letter-spacing: 0.01em;
+}
+
+body.is-mobile .mobile-sheet {
+  position: fixed;
+  left: 8px;
+  right: 8px;
+  bottom: calc(max(8px, env(safe-area-inset-bottom)) + 62px);
+  height: 46dvh;
+  max-height: calc(100dvh - 128px);
+  display: flex;
+  flex-direction: column;
+  background: rgba(6, 10, 18, 0.88);
+  border: 1px solid rgba(130, 195, 255, 0.22);
+  border-radius: 16px;
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  box-shadow: 0 12px 38px rgba(0, 0, 0, 0.65);
+  z-index: 3150;
+  overflow: hidden;
+  transform: translateY(calc(100% + 90px));
+  opacity: 0;
+  pointer-events: none;
+  transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1), height 0.22s ease, opacity 0.2s ease;
+}
+
+body.is-mobile .mobile-sheet.open {
+  transform: translateY(0);
+  opacity: 1;
+  pointer-events: auto;
+}
+
+body.is-mobile .mobile-sheet.expanded {
+  height: 76dvh;
+}
+
+.msheet-header {
+  flex: 0 0 auto;
+  padding: 6px 12px 6px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.09);
+  background: rgba(12, 18, 30, 0.45);
+  user-select: none;
+}
+
+.msheet-grab {
+  display: flex;
+  justify-content: center;
+  padding: 2px 0 6px;
+  cursor: pointer;
+}
+
+.msheet-grab span {
+  width: 38px;
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.28);
+}
+
+.msheet-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.msheet-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: #e8f4ff;
+  letter-spacing: 0.02em;
+}
+
+.msheet-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.msheet-act-btn {
+  appearance: none;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.06);
+  color: #d8ebff;
+  font-size: 15px;
+  line-height: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.msheet-act-btn:active {
+  background: rgba(0, 210, 255, 0.22);
+}
+
+.msheet-more-subtabs {
+  display: flex;
+  gap: 6px;
+  margin-top: 8px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.msheet-more-subtabs::-webkit-scrollbar {
+  display: none;
+}
+
+.msheet-subtab {
+  appearance: none;
+  flex: 1 0 auto;
+  padding: 6px 10px;
+  border-radius: 9px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.05);
+  color: rgba(215, 232, 248, 0.78);
+  font-size: 12px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.msheet-subtab.active {
+  background: rgba(0, 210, 255, 0.18);
+  border-color: rgba(0, 220, 255, 0.45);
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.msheet-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  -webkit-overflow-scrolling: touch;
+  display: flex;
+  flex-direction: column;
+}
+
+/* Seamlessly dock any existing floating window inside the mobile bottom sheet */
+.msheet-body > .ui-window.mobile-docked-window {
+  position: static !important;
+  transform: none !important;
+  width: 100% !important;
+  min-width: 0 !important;
+  max-width: 100% !important;
+  height: auto !important;
+  min-height: 100% !important;
+  max-height: none !important;
+  background: transparent !important;
+  border: none !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  flex: 1 1 auto;
+}
+
+.msheet-body > .ui-window.mobile-docked-window > .window-header,
+.msheet-body > .ui-window.mobile-docked-window > .radar-resize-handle,
+.msheet-body > .ui-window.mobile-docked-window > .radar-resize-badge {
+  display: none !important;
+}
+
+.msheet-body > .ui-window.mobile-docked-window > .window-content {
+  padding: 10px 12px 14px !important;
+  overflow: visible !important;
+}
+
+/* Keep Radar filling the sheet cleanly as a crisp square/landscape hologram */
+.msheet-body > #radar-window.mobile-docked-window {
+  height: 100% !important;
+}
+.msheet-body > #radar-window.mobile-docked-window > .window-content {
+  padding: 0 !important;
+  height: 100% !important;
+  min-height: 260px;
+}
+
+/* Mobile-friendly scrollable tab strips inside Explorer & Visual Tools */
+body.is-mobile .tab-header {
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+}
+body.is-mobile .tab-header::-webkit-scrollbar {
+  display: none;
+}
+body.is-mobile .tab-item {
+  padding: 8px 10px;
+  font-size: 12px;
+}
+body.is-mobile .tab-title {
+  display: inline;
+}
+body.is-mobile .finder-list {
+  max-height: none !important;
+}
+body.is-mobile .mission-details-grid {
+  flex-direction: column !important;
+}
+body.is-mobile .timeline-col {
+  max-height: none !important;
+}
+body.is-mobile .object-item {
+  min-height: 36px;
+  padding: 6px 10px;
+}
+body.is-mobile .finder-pill,
+body.is-mobile .finder-btn {
+  min-height: 34px;
+}
+body.is-mobile .tour-player-bar {
+  bottom: calc(max(8px, env(safe-area-inset-bottom)) + 66px) !important;
+  width: calc(100vw - 20px) !important;
+  max-width: none !important;
+}
+body.is-mobile #settings-popover-panel {
+  width: min(300px, calc(100vw - 24px));
+}
+
+/* Compact Mobile Navigation Grid inside More -> Navigation */
+.mobile-nav-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+}
+
+.mnav-section-label {
+  font-size: 10.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: rgba(165, 205, 238, 0.68);
+  margin-top: 2px;
+}
+
+.mnav-grid-3 {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+
+.mnav-grid-2 {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 8px;
+}
+
+.mnav-chip {
+  appearance: none;
+  min-height: 40px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid rgba(135, 195, 255, 0.18);
+  background: rgba(255, 255, 255, 0.055);
+  color: #e4f2ff;
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+.mnav-chip.active {
+  background: rgba(0, 210, 255, 0.2);
+  border-color: rgba(0, 225, 255, 0.55);
+  color: #ffffff;
+}
+
+.mnav-chip:disabled {
+  opacity: 0.36;
+  cursor: not-allowed;
+}
+
+/* Landscape smartphone layout: dock sheet cleanly on the left so the 3D planet stays visible on the right */
+@media (orientation: landscape) and (max-height: 540px) {
+  body.is-mobile .mobile-sheet {
+    right: auto;
+    width: min(410px, 56vw);
+    height: calc(100dvh - 82px);
+    max-height: calc(100dvh - 82px);
+  }
+  body.is-mobile .mobile-sheet.expanded {
+    width: min(520px, 76vw);
+    height: calc(100dvh - 82px);
+  }
+  body.is-mobile .mobile-nav-bar {
+    width: min(410px, 56vw);
+    right: auto;
+    height: 46px;
+  }
+}
+
+/* Floating Cinema Exit button on mobile */
+body.is-mobile .mobile-cinema-exit.visible {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  position: fixed;
+  right: 12px;
+  bottom: max(12px, env(safe-area-inset-bottom));
+  padding: 8px 14px;
+  border-radius: 999px;
+  border: 1px solid rgba(140, 200, 255, 0.32);
+  background: rgba(6, 10, 18, 0.72);
+  color: #e8f4ff;
+  font-size: 12px;
+  font-weight: 600;
+  backdrop-filter: blur(12px);
+  z-index: 3300;
+  cursor: pointer;
+}
+

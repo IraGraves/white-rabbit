@@ -21,6 +21,7 @@
  */
 import * as THREE from 'three';
 import { config } from '../config';
+import { html, rawHtml } from '../utils/safeHtml';
 import type { OriginAwareControls, PlanetWrapper } from '../types';
 import { applyScalePreset } from './autoScale';
 import {
@@ -2251,7 +2252,7 @@ export class StellariumSkyController {
     }
 
     this.infoCardEl.style.display = 'block';
-    this.infoCardEl.innerHTML = `
+    this.infoCardEl.innerHTML = html`
       <div class="st-info-head">
         <div>
           <div class="st-info-title">${t.icon} ${t.name}</div>
@@ -2261,10 +2262,10 @@ export class StellariumSkyController {
       </div>
       <div class="st-info-rows">
         <div><span>Az / Alt</span><b>${azDeg.toFixed(2)}° / ${appAlt >= 0 ? '+' : ''}${appAlt.toFixed(2)}°</b></div>
-        ${Math.abs(appAlt - geomAlt) > 0.01 ? `<div><span>Alt (geom.)</span><b>${geomAlt >= 0 ? '+' : ''}${geomAlt.toFixed(2)}°</b></div>` : ''}
+        ${rawHtml(Math.abs(appAlt - geomAlt) > 0.01 ? html`<div><span>Alt (geom.)</span><b>${geomAlt >= 0 ? '+' : ''}${geomAlt.toFixed(2)}°</b></div>` : '')}
         <div><span>RA / Dec (J2000)</span><b>${formatRaHms(raDeg)} · ${formatDecDms(decDeg)}</b></div>
         <div><span>Distance</span><b>${distText}</b></div>
-        ${sizeText ? `<div><span>Apparent Ø</span><b>${sizeText}</b></div>` : ''}
+        ${rawHtml(sizeText ? html`<div><span>Apparent Ø</span><b>${sizeText}</b></div>` : '')}
       </div>
       <div class="st-info-actions">
         <button type="button" class="st-pill" id="st-info-center">🎯 Center</button>
@@ -2342,8 +2343,8 @@ export class StellariumSkyController {
       report.rows
         .map(
           (r) =>
-            `<div>${r.name}${r.extra ? ` <span style="opacity:.7">(${r.extra})</span>` : ''}</div>` +
-            `<div>${r.riseUtc}</div><div>${r.transitUtc}</div><div>${r.maxAltDeg.toFixed(0)}°</div><div>${r.setUtc}</div>`
+            html`<div>${r.name}${rawHtml(r.extra ? html` <span style="opacity:.7">(${r.extra})</span>` : '')}</div>` +
+            html`<div>${r.riseUtc}</div><div>${r.transitUtc}</div><div>${r.maxAltDeg.toFixed(0)}°</div><div>${r.setUtc}</div>`
         )
         .join('');
 
@@ -2351,7 +2352,7 @@ export class StellariumSkyController {
     for (const ev of report.events) {
       const row = document.createElement('div');
       row.className = 'st-calc-ev';
-      row.innerHTML = `
+      row.innerHTML = html`
         <div class="st-calc-ev-info">
           <span>${ev.icon} ${ev.title}</span>
           <span class="st-calc-ev-date">${ev.dateLabel}</span>

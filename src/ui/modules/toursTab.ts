@@ -4,6 +4,7 @@
  * guided journeys powered by `TourEngine`.
  */
 import { BUILTIN_TOURS, startBuiltinTour, stopActiveTour } from '../../features/tourEngine';
+import { html } from '../../utils/safeHtml';
 
 export function setupToursTab(container: HTMLElement): void {
   container.innerHTML = '';
@@ -25,7 +26,7 @@ export function setupToursTab(container: HTMLElement): void {
   for (const tour of BUILTIN_TOURS) {
     const card = document.createElement('div');
     card.className = 'tour-card';
-    card.innerHTML = `
+    card.innerHTML = html`
       <div class="tour-card-icon">${tour.icon}</div>
       <div class="tour-card-body">
         <div class="tour-card-title">${tour.title}</div>

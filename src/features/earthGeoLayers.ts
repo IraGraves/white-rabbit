@@ -12,6 +12,7 @@
 import * as THREE from 'three';
 import { EARTH_SHELL_RADIUS, RENDER_ORDER } from '../core/renderLayers';
 import { config } from '../config';
+import { escapeHtml } from '../utils/safeHtml';
 import type { OriginAwareControls, PlanetWrapper } from '../types';
 import { flyToSurfaceLatLon, latLonToPlanetLocalUnit } from './planetaryNomenclature';
 
@@ -602,13 +603,13 @@ export class EarthGeoLayersController {
           if (item.tier === 'capital') {
             const flagHtml = this.buildFlagBadgeHtml(item.cc);
             const dotHtml = flagHtml ? '' : '<span class="earth-geo-cap-dot"></span>';
-            el.innerHTML = `${flagHtml}${dotHtml}<span class="earth-geo-name">${item.name}</span>`;
+            el.innerHTML = `${flagHtml}${dotHtml}<span class="earth-geo-name">${escapeHtml(item.name)}</span>`;
           } else if (item.tier === 'country' || item.tier === 'state' || item.tier === 'district') {
-            el.innerHTML = `<span class="earth-geo-name">${item.name}</span>`;
+            el.innerHTML = `<span class="earth-geo-name">${escapeHtml(item.name)}</span>`;
           } else if (item.tier === 'town') {
-            el.innerHTML = `<span class="earth-geo-town-dot"></span><span class="earth-geo-name">${item.name}</span>`;
+            el.innerHTML = `<span class="earth-geo-town-dot"></span><span class="earth-geo-name">${escapeHtml(item.name)}</span>`;
           } else {
-            el.innerHTML = `<span class="earth-geo-city-dot"></span><span class="earth-geo-name">${item.name}</span>`;
+            el.innerHTML = `<span class="earth-geo-city-dot"></span><span class="earth-geo-name">${escapeHtml(item.name)}</span>`;
           }
           el.onclick = (ev) => {
             ev.stopPropagation();

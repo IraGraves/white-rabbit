@@ -1,0 +1,366 @@
+/* --- Compact Flight-HUD (Top-Center Camera Mode & Telemetry Bar, toggled from Dock) --- */
+.flight-hud {
+  position: fixed;
+  top: 12px;
+  left: 50%;
+  transform: translate(-50%, -10px);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 10px;
+  background: rgba(5, 7, 12, 0.28);
+  border: 1px solid rgba(255, 255, 255, 0.075);
+  border-radius: 999px;
+  z-index: 2000;
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.32);
+  font-family: var(--font-family, 'Inter', sans-serif);
+  color: rgba(235, 244, 255, 0.86);
+  user-select: none;
+  opacity: 0;
+  pointer-events: none;
+  transition: background 0.22s ease, border-color 0.22s ease, opacity 0.2s ease, transform 0.2s ease;
+}
+
+.flight-hud.visible {
+  opacity: 1;
+  pointer-events: auto;
+  transform: translate(-50%, 0);
+}
+
+#focus-notification {
+  top: 20px !important;
+  transition: opacity 0.22s ease, top 0.2s ease !important;
+}
+
+body.flight-hud-open #focus-notification {
+  top: 58px !important;
+}
+
+.flight-hud:hover {
+  background: rgba(8, 12, 20, 0.56);
+  border-color: rgba(255, 255, 255, 0.16);
+}
+
+.flight-hud-modes {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  background: rgba(255, 255, 255, 0.04);
+  border-radius: 999px;
+  padding: 2px;
+}
+
+.flight-hud-mode-btn {
+  appearance: none;
+  border: 1px solid transparent;
+  background: transparent;
+  color: rgba(215, 230, 250, 0.72);
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 500;
+  padding: 3px 9px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: all 0.16s ease;
+  white-space: nowrap;
+}
+
+.flight-hud-mode-btn:focus:not(:focus-visible),
+.flight-hud-icon-btn:focus:not(:focus-visible) {
+  outline: none;
+}
+
+.flight-hud-mode-btn:hover {
+  color: #fff;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.flight-hud-mode-btn.active {
+  background: rgba(0, 210, 255, 0.2);
+  border-color: rgba(0, 215, 255, 0.52);
+  color: #aaf6ff;
+  box-shadow: 0 0 10px rgba(0, 210, 255, 0.22);
+}
+
+.flight-hud-mode-btn[data-mode='surface'].active {
+  background: rgba(74, 222, 128, 0.2);
+  border-color: rgba(74, 222, 128, 0.58);
+  color: #c2fbd4;
+  box-shadow: 0 0 10px rgba(74, 222, 128, 0.22);
+}
+
+.flight-hud-mode-btn[data-mode='freefly'].active {
+  background: rgba(255, 184, 77, 0.22);
+  border-color: rgba(255, 194, 96, 0.62);
+  color: #ffe6b8;
+  box-shadow: 0 0 10px rgba(255, 184, 77, 0.22);
+}
+
+.flight-hud-divider {
+  width: 1px;
+  height: 15px;
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.flight-hud-telemetry {
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  color: rgba(226, 238, 255, 0.86);
+  white-space: nowrap;
+  padding: 0 4px;
+  font-variant-numeric: tabular-nums;
+}
+
+.flight-hud-actions {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.flight-hud-icon-btn {
+  appearance: none;
+  border: 1px solid transparent;
+  background: transparent;
+  color: rgba(220, 234, 252, 0.78);
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: all 0.16s ease;
+  padding: 0;
+}
+
+.flight-hud-icon-btn:hover {
+  background: rgba(255, 255, 255, 0.12);
+  color: #fff;
+}
+
+.flight-hud-icon-btn.active {
+  background: rgba(0, 210, 255, 0.22);
+  border-color: rgba(0, 215, 255, 0.52);
+  color: #9ff6ff;
+}
+
+/* --- Cinema Mode (Hide UI cleanly with H) --- */
+body.cinema-mode .ui-window,
+body.cinema-mode .menu-dock,
+body.cinema-mode .lil-gui,
+body.cinema-mode .flight-hud,
+body.cinema-mode .mini-orrery-container,
+body.cinema-mode .planet-tooltip {
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+
+.cinema-restore-pill {
+  display: none;
+  position: fixed;
+  bottom: 14px;
+  right: 16px;
+  z-index: 2500;
+  appearance: none;
+  background: rgba(6, 10, 18, 0.55);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  color: rgba(230, 240, 255, 0.85);
+  font-family: var(--font-family, 'Inter', sans-serif);
+  font-size: 11px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  cursor: pointer;
+  opacity: 0.22;
+  transition: opacity 0.2s ease, background 0.2s ease;
+}
+
+.cinema-restore-pill:hover {
+  opacity: 0.95;
+  background: rgba(12, 18, 30, 0.85);
+}
+
+/* --- Keyboard & Mouse Controls Help Overlay (?) --- */
+.controls-help-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(2, 4, 10, 0.62);
+  backdrop-filter: blur(5px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 3000;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.2s ease;
+}
+
+.controls-help-overlay.visible {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.controls-help-card {
+  width: min(680px, calc(100vw - 32px));
+  max-height: calc(100vh - 48px);
+  overflow-y: auto;
+  background: rgba(8, 12, 22, 0.92);
+  border: 1px solid rgba(130, 195, 255, 0.22);
+  border-radius: 16px;
+  padding: 18px 22px 20px;
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.65);
+  color: #e8f2ff;
+  font-family: var(--font-family, 'Inter', sans-serif);
+}
+
+.controls-help-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 14px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.09);
+}
+
+.controls-help-title {
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: #a8e4ff;
+}
+
+.controls-help-close {
+  appearance: none;
+  border: none;
+  background: rgba(255, 255, 255, 0.07);
+  color: #d6e4f8;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.controls-help-close:hover {
+  background: rgba(255, 255, 255, 0.16);
+  color: #fff;
+}
+
+.controls-help-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px 22px;
+}
+
+@media (max-width: 620px) {
+  .controls-help-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.controls-help-section {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.controls-help-section-title {
+  font-size: 10.5px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: rgba(135, 200, 255, 0.78);
+  margin-bottom: 2px;
+}
+
+.controls-help-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: rgba(226, 236, 250, 0.88);
+}
+
+.controls-help-row span {
+  margin-left: auto;
+  text-align: right;
+  color: rgba(205, 220, 240, 0.84);
+}
+
+.controls-help-row kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  color: #eef6ff;
+  font-family: ui-monospace, 'Cascadia Code', Consolas, monospace;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+/* --- Planetary Nomenclature 3D Surface Labels --- */
+.nomenclature-overlay {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 900;
+  overflow: hidden;
+}
+
+.nomenclature-label {
+  position: absolute;
+  top: 0;
+  left: 0;
+  align-items: center;
+  gap: 5px;
+  margin-left: -4px;
+  margin-top: -10px;
+  pointer-events: auto;
+  cursor: pointer;
+  user-select: none;
+  font-family: var(--font-family, 'Inter', sans-serif);
+  will-change: transform, opacity;
+}
+
+.nomenclature-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: rgba(155, 232, 255, 0.92);
+  box-shadow: 0 0 6px rgba(80, 200, 255, 0.85);
+  flex-shrink: 0;
+}
+
+.nomenclature-text {
+  font-size: 10.5px;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  color: rgba(235, 245, 255, 0.92);
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.95), 0 0 8px rgba(0, 0, 0, 0.8);
+  white-space: nowrap;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(4, 8, 16, 0.36);
+  border: 1px solid rgba(160, 215, 255, 0.16);
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.nomenclature-label:hover .nomenclature-text {
+  background: rgba(12, 22, 38, 0.78);
+  border-color: rgba(110, 220, 255, 0.55);
+  color: #fff;
+}
+
+.nomenclature-type {
+  font-size: 9.5px;
+  color: rgba(165, 205, 240, 0.72);
+}
+

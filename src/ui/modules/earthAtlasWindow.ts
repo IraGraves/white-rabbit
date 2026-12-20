@@ -5,6 +5,7 @@
  * dynamic Street/Hybrid/NASA GIBS map overlays, and political border controls.
  */
 import { config } from '../../config';
+import { html, rawHtml } from '../../utils/safeHtml';
 import {
   EARTH_ATLAS_CHANGE_EVENT,
   earthAtlasState,
@@ -416,12 +417,12 @@ export function setupEarthAtlasWindow(planets: PlanetWrapper[]): void {
         .filter((c) => c.id !== sel.id)
         .map(
           (c) =>
-            `<option value="${c.id}"${c.id === compareCountryId ? ' selected' : ''}>${iso2ToFlagEmoji(c.iso2)} ${c.name}</option>`
+            html`<option value="${c.id}"${rawHtml(c.id === compareCountryId ? ' selected' : '')}>${iso2ToFlagEmoji(c.iso2)} ${c.name}</option>`
         )
         .join('');
 
     inspectorBox.style.display = 'flex';
-    inspectorBox.innerHTML = `
+    inspectorBox.innerHTML = html`
       <div class="ea-row-between">
         <div class="ea-insp-title">${iso2ToFlagEmoji(sel.iso2)} <strong>${sel.name}</strong> <span class="ea-insp-sub">${sel.capital || sel.region}</span></div>
         <div class="ea-insp-actions">
@@ -429,9 +430,9 @@ export function setupEarthAtlasWindow(planets: PlanetWrapper[]): void {
           <button type="button" class="ea-mini-btn" id="ea-insp-close" title="Close">×</button>
         </div>
       </div>
-      ${sparkHtml}
-      ${bodyHtml}
-      <select id="ea-cmp-select" class="ea-select ea-cmp-select">${optsHtml}</select>
+      ${rawHtml(sparkHtml)}
+      ${rawHtml(bodyHtml)}
+      <select id="ea-cmp-select" class="ea-select ea-cmp-select">${rawHtml(optsHtml)}</select>
     `;
 
     inspectorBox.querySelector('#ea-insp-fly')?.addEventListener('click', () => flyToPcGlobeCountry(sel));
@@ -747,7 +748,7 @@ export function setupEarthAtlasWindow(planets: PlanetWrapper[]): void {
     const legend = getPcGlobeLegend();
     if (legend && earthAtlasState.pcGlobeMetric !== 'none') {
       legendBox.style.display = 'flex';
-      legendBox.innerHTML = `
+      legendBox.innerHTML = html`
         <div class="ea-legend-title">${legend.metricLabel}</div>
         <div class="ea-legend-bar" style="background:${legend.gradientCss};"></div>
         <div class="ea-legend-ticks">
@@ -763,7 +764,7 @@ export function setupEarthAtlasWindow(planets: PlanetWrapper[]): void {
           const itemBtn = document.createElement('button');
           itemBtn.type = 'button';
           itemBtn.className = 'ea-rank-row';
-          itemBtn.innerHTML = `<span>#${row.rank} ${iso2ToFlagEmoji(row.country.iso2)} ${row.country.name}</span><strong>${row.formatted}</strong>`;
+          itemBtn.innerHTML = html`<span>#${row.rank} ${iso2ToFlagEmoji(row.country.iso2)} ${row.country.name}</span><strong>${row.formatted}</strong>`;
           itemBtn.addEventListener('click', () => {
             selectPcGlobeCountry(row.country);
             flyToPcGlobeCountry(row.country);
@@ -828,7 +829,7 @@ export function setupEarthAtlasWindow(planets: PlanetWrapper[]): void {
           : au.status === 'loading'
             ? '🌌 Loading NOAA SWPC OVATION feed…'
             : '🌌 Geomagnetic Aurora Oval (Offline Model)';
-      auroraBox.innerHTML = `
+      auroraBox.innerHTML = html`
         <div class="ea-legend-title">${label}</div>
         <div class="ea-pill-row">
           <button type="button" class="ea-pill" id="ea-fly-borealis">🧭 Aurora Borealis (North)</button>
@@ -860,7 +861,7 @@ export function setupEarthAtlasWindow(planets: PlanetWrapper[]): void {
           const btn = document.createElement('button');
           btn.type = 'button';
           btn.className = 'ea-rank-row';
-          btn.innerHTML = `<span>M${q.mag.toFixed(1)} · ${q.place}</span><strong>${Math.round(q.depthKm)} km</strong>`;
+          btn.innerHTML = html`<span>M${q.mag.toFixed(1)} · ${q.place}</span><strong>${Math.round(q.depthKm)} km</strong>`;
           btn.addEventListener('click', () =>
             flyToEarthScienceLatLon(q.lat, q.lon, `M${q.mag.toFixed(1)} ${q.place}`)
           );

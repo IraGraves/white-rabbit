@@ -10,6 +10,7 @@
 import * as THREE from 'three';
 import { EARTH_SHELL_RADIUS, RENDER_ORDER } from '../core/renderLayers';
 import { config } from '../config';
+import { html } from '../utils/safeHtml';
 import type { OriginAwareControls, PlanetWrapper } from '../types';
 import {
   EARTH_ATLAS_CHANGE_EVENT,
@@ -671,7 +672,7 @@ export class EarthPcGlobeController {
     const val = getCountryMetricValue(c, metricId, year);
     const meta = this.dataset?.metrics.find((m) => m.id === metricId);
 
-    this.hoverCard.innerHTML = `
+    this.hoverCard.innerHTML = html`
       <div class="pcglobe-hc-head">
         <strong>${iso2ToFlagEmoji(c.iso2)} ${c.name}</strong>
         <span class="pcglobe-hc-code">${c.iso3}</span>

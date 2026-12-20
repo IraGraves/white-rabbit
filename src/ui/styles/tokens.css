@@ -1,0 +1,23 @@
+/* ============================================================================
+ * White Rabbit UI Design Tokens & Z-Index Layering Tiers
+ * Single Source of Truth for glassmorphism surfaces and stacking order.
+ * ============================================================================ */
+
+:root {
+  /* Stacking tiers */
+  --z-labels: 20;
+  --z-hud: 900;
+  --z-window: 1000;
+  --z-dock: 1100;
+  --z-popover: 1200;
+  --z-overlay: 1500;
+  --z-modal: 9000;
+  --z-banner: 100000;
+
+  /* Glassmorphism palette */
+  --wr-glass-bg: rgba(10, 14, 24, 0.78);
+  --wr-glass-border: rgba(120, 185, 255, 0.22);
+  --wr-accent: #68b8ff;
+  --wr-text: #eaf3ff;
+  --wr-text-muted: rgba(210, 228, 250, 0.72);
+}
