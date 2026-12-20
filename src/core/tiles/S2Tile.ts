@@ -658,6 +658,7 @@ export class S2Tile {
         uEclipseOccluder: { value: this.tileset.eclipseOccluder.clone() },
         uEclipseSunDirLocal: { value: this.tileset.eclipseSunDirLocal.clone() },
         uEclipseParams: { value: this.tileset.eclipseParams.clone() },
+        uCutawayEnabled: { value: this.tileset.cutawayEnabled ? 1.0 : 0.0 },
         uSourceUvRect: { value: new THREE.Vector4(subOffX, subOffY, invSub, src.zoom) },
         uProceduralStrength: {
           value: this.tileset.virtualLanding.enabled
@@ -952,6 +953,7 @@ export class S2Tile {
         uEclipseOccluder: { value: this.tileset.eclipseOccluder.clone() },
         uEclipseSunDirLocal: { value: this.tileset.eclipseSunDirLocal.clone() },
         uEclipseParams: { value: this.tileset.eclipseParams.clone() },
+        uCutawayEnabled: { value: this.tileset.cutawayEnabled ? 1.0 : 0.0 },
         uSourceUvRect: { value: new THREE.Vector4(0.0, 0.0, 1.0, this.zoom) },
         uProceduralStrength: {
           value: this.tileset.virtualLanding.enabled
@@ -1299,6 +1301,7 @@ export class S2Tile {
           uEclipseOccluder: { value: this.tileset.eclipseOccluder.clone() },
           uEclipseSunDirLocal: { value: this.tileset.eclipseSunDirLocal.clone() },
           uEclipseParams: { value: this.tileset.eclipseParams.clone() },
+        uCutawayEnabled: { value: this.tileset.cutawayEnabled ? 1.0 : 0.0 },
           // Swizzle Radii for GLTF Y-up scene (X=Eq, Y=Polar, Z=Eq in GLTF space? NO.)
           // ECEF(X, Y, Z) -> GLTF(X, Z, -Y).
           // Radius X (Eq) matches GLTF X.
@@ -1693,6 +1696,9 @@ export class S2Tile {
           mat.uniforms.uSeasonMonth.value = this.tileset.seasonsEnabled
             ? this.tileset.seasonMonth
             : 6.0;
+        }
+        if (mat.uniforms.uCutawayEnabled) {
+          mat.uniforms.uCutawayEnabled.value = this.tileset.cutawayEnabled ? 1.0 : 0.0;
         }
         if (mat.uniforms.uEclipseOccluder) {
           mat.uniforms.uEclipseOccluder.value.copy(this.tileset.eclipseOccluder);

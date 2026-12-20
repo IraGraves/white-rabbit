@@ -322,6 +322,7 @@ export interface S2HeightmapMaterialUniforms {
   uEclipseOccluder: { value: THREE.Vector4 }; // (posLocalX, posLocalY, posLocalZ, radiusMeters); w<=0 disables
   uEclipseSunDirLocal: { value: THREE.Vector3 }; // Unit Sun direction in planet-local meter frame
   uEclipseParams: { value: THREE.Vector3 }; // x = sunAngularRadiusRad, y = bloodMoonStrength, z = highlightMode (0..1)
+  uCutawayEnabled: { value: number }; // 1.0 removes (+X, +Y, +Z) octant for Earth interior cutaway
 }
 
 export interface S2HeightmapMaterialOptions {
@@ -399,6 +400,7 @@ export class S2HeightmapMaterial extends THREE.ShaderMaterial {
         value: params.uEclipseSunDirLocal?.value ?? new THREE.Vector3(1, 0, 0),
       },
       uEclipseParams: { value: params.uEclipseParams?.value ?? new THREE.Vector3(0.00465, 0.0, 0.0) },
+      uCutawayEnabled: { value: params.uCutawayEnabled?.value ?? 0.0 },
     };
 
     const landingDetail = options.landingDetail ?? true;
@@ -719,6 +721,7 @@ export class S2HeightmapMaterial extends THREE.ShaderMaterial {
         uniform sampler2D uSeasonsMap;
         uniform bool uHasSeasonsMap;
         uniform float uSeasonMonth;
+        uniform float uCutawayEnabled;
         #endif
 
         varying vec3 vViewSunDir;
@@ -832,6 +835,11 @@ export class S2HeightmapMaterial extends THREE.ShaderMaterial {
 
         void main() {
           #include <logdepthbuf_fragment>
+          #ifdef USE_EARTH_OCEAN
+          if (uCutawayEnabled > 0.5 && vSpherePos.x > 0.0 && vSpherePos.y > 0.0 && vSpherePos.z > 0.0) {
+            discard;
+          }
+          #endif
 
           // Map tile-local vUv into real source tile UV space (identity for real tiles)
           vec2 srcUv = uSourceUvRect.xy + vUv * uSourceUvRect.z;

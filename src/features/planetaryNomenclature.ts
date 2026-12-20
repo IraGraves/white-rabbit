@@ -27,6 +27,7 @@ interface NomenclatureDataset {
 
 const MAX_POOL_LABELS = 28;
 const BODY_KEY_ALIASES: Record<string, string> = {
+  earth: 'earth',
   moon: 'moon',
   mars: 'mars',
   mercury: 'mercury',
@@ -258,6 +259,17 @@ export class PlanetaryNomenclatureController {
 
     for (let i = 0; i < features.length && used < maxVisible; i++) {
       const f = features[i];
+
+      // Skip Earth surface landmarks floating inside the removed 1/8 interior cutaway octant
+      if (
+        target.key === 'earth' &&
+        config.earthCutaway &&
+        f.localUnit.x > 0 &&
+        f.localUnit.y > 0 &&
+        f.localUnit.z > 0
+      ) {
+        continue;
+      }
 
       // World-space outward normal & surface point (slightly above surface to avoid clipping)
       this.tmpWorldNormal.copy(f.localUnit).applyQuaternion(this.tmpQuat).normalize();

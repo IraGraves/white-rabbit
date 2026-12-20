@@ -140,6 +140,7 @@ export class S2Tileset {
   public earthSeasonsMap: THREE.Texture | null = null;
   public seasonMonth: number = 6.0; // Continuous month [0..12): 0.0=Jan 15, 6.0=Jul 15 (matches world.200407 base)
   public seasonsEnabled: boolean = true;
+  public cutawayEnabled: boolean = false;
   public eclipseOccluder: THREE.Vector4 = new THREE.Vector4(0, 0, 0, 0);
   public eclipseSunDirLocal: THREE.Vector3 = new THREE.Vector3(1, 0, 0);
   public eclipseParams: THREE.Vector3 = new THREE.Vector3(0.00465, 0.0, 0.0);
@@ -798,7 +799,7 @@ export class S2Tileset {
       `${this.earthCloudMap ? 1 : 0}|${this.useLiveClouds && this.earthLiveCloudMap ? 1 : 0}|${this.cloudShadowStrength.toFixed(3)}|${this.earthSeasonsMap ? 1 : 0}|${this.seasonsEnabled ? this.seasonMonth.toFixed(3) : '6.000'}|` +
       `${this.eclipseSunDirLocal.x.toFixed(4)},${this.eclipseSunDirLocal.y.toFixed(4)},${this.eclipseSunDirLocal.z.toFixed(4)}|` +
       `${this.eclipseOccluder.w > 0 ? `${this.eclipseOccluder.x.toFixed(0)},${this.eclipseOccluder.y.toFixed(0)},${this.eclipseOccluder.z.toFixed(0)},${this.eclipseOccluder.w.toFixed(0)}|${this.eclipseParams.x.toFixed(5)},${this.eclipseParams.y.toFixed(2)},${this.eclipseParams.z.toFixed(2)}` : '0'}|` +
-      `${this.virtualLanding.enabled ? this.virtualLanding.displacementStrength : 0}`;
+      `${this.virtualLanding.enabled ? this.virtualLanding.displacementStrength : 0}|${this.cutawayEnabled ? 1 : 0}`;
     if (uSig !== this.lastUniformSig) {
       this.lastUniformSig = uSig;
       this.uniformVersion++;

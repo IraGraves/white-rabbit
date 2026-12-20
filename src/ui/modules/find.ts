@@ -41,12 +41,14 @@ import {
   exitFocusMode,
   FOCUS_CHANGE_EVENT,
   focusOnObject,
+  getFocusedObject,
   isFocusModeActive,
   isStationaryFocusActive,
   showFocusNotification,
   toggleStationaryFocus,
 } from '../../features/focusMode';
 import {
+  flyToSurfaceLatLon,
   focusAndFlyToFeature,
   hasSurfaceLabelsForBody,
   isSurfaceLabelsVisibleForBody,
@@ -1242,6 +1244,61 @@ export function setupFindControlsCustom(
             config.earthAtmosphere = !config.earthAtmosphere;
             updateEarthDisplay(planets);
             emitDisplaySyncEvent();
+          },
+        },
+        {
+          id: 'earth-borders',
+          icon: '🗺️',
+          label: 'Borders & Cities',
+          title: 'Toggle 3D country & state borders (Bundesländer, US States) + Country, Capital & City labels',
+          isActive: () => config.earthBorders,
+          toggle: () => {
+            config.earthBorders = !config.earthBorders;
+            emitDisplaySyncEvent();
+          },
+        },
+        {
+          id: 'earth-capital-flags',
+          icon: '🚩',
+          label: 'Flags',
+          title: 'Toggle full-color national flags next to world capitals',
+          isActive: () => config.earthCapitalFlags,
+          isDimmed: () => !config.earthBorders && !config.earthCapitalFlags,
+          toggle: () => {
+            const next = !config.earthCapitalFlags;
+            config.earthCapitalFlags = next;
+            if (next && !config.earthBorders) {
+              config.earthBorders = true;
+            }
+            emitDisplaySyncEvent();
+          },
+        },
+        {
+          id: 'earth-cutaway',
+          icon: '🌋',
+          label: 'Cutaway',
+          title: 'Toggle 1/8 Earth interior cutaway showing Crust, Mantle, Outer Core & Solid Inner Core (time-synced flow)',
+          isActive: () => config.earthCutaway,
+          toggle: () => {
+            const next = !config.earthCutaway;
+            config.earthCutaway = next;
+            updateEarthDisplay(planets);
+            emitDisplaySyncEvent();
+            // If focused on Earth and currently viewing the far side, swing cleanly to face the open 1/8 cutaway!
+            if (next && camera && controls && mesh && getFocusedObject()?.mesh === mesh) {
+              mesh.updateWorldMatrix(true, false);
+              const earthPos = new THREE.Vector3();
+              const earthQ = new THREE.Quaternion();
+              mesh.getWorldPosition(earthPos);
+              mesh.getWorldQuaternion(earthQ);
+              const invQ = earthQ.clone().invert();
+              const camLocal = camera.position.clone().sub(earthPos).applyQuaternion(invQ).normalize();
+              const facingCutaway = (camLocal.x + camLocal.y + camLocal.z) * 0.57735;
+              if (facingCutaway < 0.25) {
+                const baseRadius = entry.planetWrapper?.data.radius || 1;
+                flyToSurfaceLatLon(mesh, baseRadius, 28, -45, 'Earth Interior Cutaway', camera, controls, 2.55);
+              }
+            }
           },
         },
         {

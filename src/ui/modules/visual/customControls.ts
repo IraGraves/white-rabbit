@@ -647,6 +647,28 @@ export function setupEarthControlsCustom(container: HTMLElement, planets: Planet
       icon: '🔵',
       updateFn: () => updateEarthDisplay(planets),
     },
+    {
+      configKey: 'earthBorders',
+      label: 'Borders & Cities',
+      icon: '🗺️',
+      updateFn: () => {},
+    },
+    {
+      configKey: 'earthCapitalFlags',
+      label: 'Capital Flags',
+      icon: '🚩',
+      updateFn: () => {
+        if (config.earthCapitalFlags && !config.earthBorders) {
+          config.earthBorders = true;
+        }
+      },
+    },
+    {
+      configKey: 'earthCutaway',
+      label: 'Interior Cutaway (1/8)',
+      icon: '🌋',
+      updateFn: () => updateEarthDisplay(planets),
+    },
   ];
 
   const list = document.createElement('div');

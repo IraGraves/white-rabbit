@@ -333,6 +333,9 @@ export interface Config {
   earthSeasons: boolean;
   earthNightLights: boolean;
   earthAtmosphere: boolean;
+  earthBorders: boolean;
+  earthCapitalFlags: boolean;
+  earthCutaway: boolean;
   eclipseShadowMode: 'realistic' | 'highlight' | 'off';
   showNomenclature: boolean;
   showSmallBodies: boolean;

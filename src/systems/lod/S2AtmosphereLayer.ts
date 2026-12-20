@@ -74,6 +74,7 @@ export class S2AtmosphereLayer {
   public cloudDriftSpeed: number = 0.00022;
   public atmosphereEnabled: boolean = true;
   public atmosphereIntensity: number;
+  public cutawayEnabled: boolean = false;
 
   private cloudMesh: THREE.Mesh | null = null;
   private cloudMat: THREE.ShaderMaterial | null = null;
@@ -122,6 +123,7 @@ export class S2AtmosphereLayer {
           uEclipseOccluder: { value: new THREE.Vector4(0, 0, 0, 0) },
           uEclipseSunAngRad: { value: 0.00465 },
           uEclipseHighlight: { value: 0.0 },
+          uCutawayEnabled: { value: 0.0 },
         },
         vertexShader: `
           #include <common>
@@ -157,6 +159,7 @@ export class S2AtmosphereLayer {
           uniform vec4 uEclipseOccluder;
           uniform float uEclipseSunAngRad;
           uniform float uEclipseHighlight;
+          uniform float uCutawayEnabled;
 
           varying vec2 vUv;
           varying vec3 vNormalLocal;
@@ -238,6 +241,7 @@ export class S2AtmosphereLayer {
           void main() {
             #include <logdepthbuf_fragment>
             vec3 sp = normalize(vPosLocal);
+            if (uCutawayEnabled > 0.5 && sp.x > 0.0 && sp.y > 0.0 && sp.z > 0.0) discard;
             // KTX2 textures use flipY=false (+90N at v=0); WebP fallback uses flipY=true (+90N at v=1)
             float vCoord = mix(vUv.y, 1.0 - vUv.y, uCloudIsKtx2);
             // Continuous unwrapped U (hardware RepeatWrapping wraps seamlessly with zero meridian seam!)
@@ -384,6 +388,7 @@ export class S2AtmosphereLayer {
         uIntensity: { value: preset.intensity },
         uSunIntensity: { value: 2.0 },
         uNightAirglow: { value: planetId === 'earth' ? 1.0 : 0.0 },
+        uCutawayEnabled: { value: 0.0 },
       },
       vertexShader: `
         #include <common>
@@ -410,6 +415,7 @@ export class S2AtmosphereLayer {
         uniform vec3 uSunsetColor;
         uniform float uIntensity;
         uniform float uSunIntensity;
+        uniform float uCutawayEnabled;
 
         varying vec3 vNormalView;
         varying vec3 vViewDir;
@@ -417,6 +423,7 @@ export class S2AtmosphereLayer {
 
         void main() {
           #include <logdepthbuf_fragment>
+          if (uCutawayEnabled > 0.5 && vNormalLocal.x > 0.0 && vNormalLocal.y > 0.0 && vNormalLocal.z > 0.0) discard;
           vec3 nV = normalize(vNormalView);
           vec3 vD = normalize(vViewDir);
           float rim = pow(1.0 - max(dot(nV, vD), 0.0), 4.8);
@@ -453,6 +460,7 @@ export class S2AtmosphereLayer {
         uIntensity: { value: preset.intensity },
         uSunIntensity: { value: 2.0 },
         uNightAirglow: { value: planetId === 'earth' ? 1.0 : 0.0 },
+        uCutawayEnabled: { value: 0.0 },
       },
       vertexShader: `
         #include <common>
@@ -480,6 +488,7 @@ export class S2AtmosphereLayer {
         uniform float uIntensity;
         uniform float uSunIntensity;
         uniform float uNightAirglow;
+        uniform float uCutawayEnabled;
 
         varying vec3 vNormalView;
         varying vec3 vViewDir;
@@ -487,6 +496,7 @@ export class S2AtmosphereLayer {
 
         void main() {
           #include <logdepthbuf_fragment>
+          if (uCutawayEnabled > 0.5 && vNormalLocal.x > 0.0 && vNormalLocal.y > 0.0 && vNormalLocal.z > 0.0) discard;
           // BackSide shell: normal faces outward, so -dot(nV, vD) peaks near the inner planet edge and fades smoothly to 0 at outer rim
           float edge = clamp(-dot(normalize(vNormalView), normalize(vViewDir)), 0.0, 1.0);
           float halo = pow(edge, 6.8) * smoothstep(0.0, 0.28, edge);
@@ -610,6 +620,7 @@ export class S2AtmosphereLayer {
             : elapsedSeconds * this.cloudDriftSpeed;
         this.cloudMat.uniforms.uDrift.value = ((rawDrift % 1.0) + 1.0) % 1.0;
         this.cloudMat.uniforms.uCloseFade.value = closeFade;
+        this.cloudMat.uniforms.uCutawayEnabled.value = this.cutawayEnabled ? 1.0 : 0.0;
       }
     }
 
@@ -623,10 +634,12 @@ export class S2AtmosphereLayer {
       this.limbMat.uniforms.uSunDirLocal.value.copy(this.localSunDir);
       this.limbMat.uniforms.uIntensity.value = effIntensity;
       this.limbMat.uniforms.uSunIntensity.value = sunIntensity;
+      this.limbMat.uniforms.uCutawayEnabled.value = this.cutawayEnabled ? 1.0 : 0.0;
 
       this.haloMat.uniforms.uSunDirLocal.value.copy(this.localSunDir);
       this.haloMat.uniforms.uIntensity.value = effIntensity;
       this.haloMat.uniforms.uSunIntensity.value = sunIntensity;
+      this.haloMat.uniforms.uCutawayEnabled.value = this.cutawayEnabled ? 1.0 : 0.0;
     }
   }
 

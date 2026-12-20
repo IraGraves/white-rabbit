@@ -487,10 +487,12 @@ export class S2BodyGlobe {
       ts.cloudDriftCycles = ((simCloudDriftCycles % 1.0) + 1.0) % 1.0;
       ts.useLiveClouds = config.earthLiveClouds;
       ts.seasonsEnabled = config.earthSeasons;
+      ts.cutawayEnabled = config.earthCutaway;
       ts.nightLightsIntensity = config.earthNightLights ? 1.0 : 0.0;
       if (this.atmosphereLayer) {
         this.atmosphereLayer.cloudsEnabled = config.earthClouds;
         this.atmosphereLayer.atmosphereEnabled = config.earthAtmosphere;
+        this.atmosphereLayer.cutawayEnabled = config.earthCutaway;
       }
       ts.cloudShadowStrength =
         this.atmosphereLayer && config.earthClouds && config.earthCloudShadows

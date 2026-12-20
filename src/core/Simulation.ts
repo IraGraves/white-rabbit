@@ -27,6 +27,8 @@ import { AliceCockpitController } from '../features/aliceCockpit';
 import { initAutoRealScaleListener } from '../features/autoScale';
 import { CameraNavigationController } from '../features/cameraNavigation';
 import { EarthConstellationsController } from '../features/earthConstellations';
+import { EarthGeoLayersController } from '../features/earthGeoLayers';
+import { EarthInteriorCutawayController } from '../features/earthInteriorCutaway';
 import { ExoplanetsController, resizeExoplanetOrbits } from '../features/exoplanets';
 import { ExtragalacticUniverseController } from '../features/extragalacticUniverse';
 import { GalacticDeepSky3DController } from '../features/galacticDeepSky3D';
@@ -108,6 +110,8 @@ export class Simulation {
   nomenclature: PlanetaryNomenclatureController | null;
   smallBodies: SmallBodiesController | null;
   earthConstellations: EarthConstellationsController | null;
+  earthGeoLayers: EarthGeoLayersController | null;
+  earthInteriorCutaway: EarthInteriorCutawayController | null;
   spacecraftFleets: SpacecraftFleetsController | null;
   exoplanets: ExoplanetsController | null;
   extragalactic: ExtragalacticUniverseController | null;
@@ -163,6 +167,8 @@ export class Simulation {
     this.nomenclature = null;
     this.smallBodies = null;
     this.earthConstellations = null;
+    this.earthGeoLayers = null;
+    this.earthInteriorCutaway = null;
     this.spacecraftFleets = null;
     this.exoplanets = null;
     this.extragalactic = null;
@@ -378,6 +384,8 @@ export class Simulation {
             );
           }
           this.spacecraftFleets = new SpacecraftFleetsController(this.universeGroup, planets, sun);
+          this.earthGeoLayers = new EarthGeoLayersController(planets, this.controls);
+          this.earthInteriorCutaway = new EarthInteriorCutawayController(planets);
         }
         if (this.deepSpace3DGroup) {
           this.exoplanets = new ExoplanetsController(this.deepSpace3DGroup, this.scene ?? undefined);
@@ -773,6 +781,8 @@ export class Simulation {
     if (this.sun && this.camera) {
       updateAllS2Globes(this.camera, this.sun, this.ambientLight);
       this.nomenclature?.update(this.camera);
+      this.earthGeoLayers?.update(this.camera);
+      this.earthInteriorCutaway?.update(this.camera, this.sun, this.config.date);
       this.smallBodies?.update(this.config.date);
       this.earthConstellations?.update(this.config.date);
       this.spacecraftFleets?.update(this.config.date, this.camera);
