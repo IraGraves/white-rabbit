@@ -13,6 +13,7 @@
 import * as THREE from 'three';
 import { config } from '../config';
 import type { PlanetWrapper } from '../types';
+import { isSurfaceLabelsVisibleForBody } from './planetaryNomenclature';
 
 const NOISE_GLSL = /* glsl */ `
   float hash31(vec3 p) {
@@ -381,6 +382,7 @@ export class EarthInteriorCutawayController {
     const octantFacing = (this.tmpCamLocal.x + this.tmpCamLocal.y + this.tmpCamLocal.z) * 0.57735;
 
     if (
+      !isSurfaceLabelsVisibleForBody('Earth') ||
       distInRadii > 5.5 ||
       distInRadii < 1.15 ||
       octantFacing < 0.08 ||
