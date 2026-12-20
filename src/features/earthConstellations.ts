@@ -112,8 +112,10 @@ const GROUP_COLORS: Record<string, [number, number, number]> = {
   galileo: [0.35, 0.72, 1.0], // Azure
   glonass: [1.0, 0.62, 0.3], // Amber
   geo: [1.0, 0.86, 0.36], // Gold GEO belt (35,786 km)
-  stations: [1.0, 1.0, 1.0], // Bright white-cyan LEO stations
+  stations: [0.75, 0.98, 1.0], // Bright white-cyan LEO stations
 };
+
+const SAT_TRAIL_SEGMENTS = 10; // Short elegant ~22° fading comet arc per satellite in 1 draw call
 
 export class EarthConstellationsController {
   public readonly group: THREE.Group;
@@ -123,8 +125,10 @@ export class EarthConstellationsController {
   private loading = false;
   private sats: ParsedTle[] = [];
   private points: THREE.Points | null = null;
+  private trailSegments: THREE.LineSegments | null = null;
   private geoRing: THREE.LineLoop | null = null;
   private readonly tmpPos = new THREE.Vector3();
+  private readonly tmpPrev = new THREE.Vector3();
 
   constructor(universeGroup: THREE.Group, earthMesh: THREE.Mesh, earthBaseRadius: number) {
     this.earthMesh = earthMesh;
@@ -174,24 +178,55 @@ export class EarthConstellationsController {
     const n = this.sats.length;
     const positions = new Float32Array(n * 3);
     const colors = new Float32Array(n * 3);
+    const sizes = new Float32Array(n);
 
     for (let i = 0; i < n; i++) {
-      const col = GROUP_COLORS[this.sats[i].group] ?? [0.8, 0.9, 1.0];
+      const grp = this.sats[i].group;
+      const col = GROUP_COLORS[grp] ?? [0.8, 0.9, 1.0];
       colors[i * 3] = col[0];
       colors[i * 3 + 1] = col[1];
       colors[i * 3 + 2] = col[2];
+      sizes[i] = grp === 'stations' ? 7.5 : grp === 'geo' ? 5.2 : 6.0;
     }
 
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
     geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    geo.setAttribute('aSize', new THREE.BufferAttribute(sizes, 1));
 
-    const mat = new THREE.PointsMaterial({
-      size: 3.4,
-      sizeAttenuation: false,
-      vertexColors: true,
+    // Crisp anti-aliased circular sunlit pinpoint shader (eliminates harsh WebGL square points!)
+    const mat = new THREE.ShaderMaterial({
+      vertexShader: /* glsl */ `
+        #include <common>
+        #include <logdepthbuf_pars_vertex>
+        attribute vec3 color;
+        attribute float aSize;
+        varying vec3 vColor;
+        void main() {
+          vColor = color;
+          vec4 mv = modelViewMatrix * vec4(position, 1.0);
+          gl_Position = projectionMatrix * mv;
+          gl_PointSize = aSize;
+          #include <logdepthbuf_vertex>
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        #include <common>
+        #include <logdepthbuf_pars_fragment>
+        varying vec3 vColor;
+        void main() {
+          #include <logdepthbuf_fragment>
+          vec2 p = gl_PointCoord - vec2(0.5);
+          float r = length(p) * 2.0;
+          if (r > 1.0) discard;
+          float core = exp(-r * r * 10.0);
+          float halo = exp(-r * 3.0) * 0.45;
+          vec3 col = mix(vColor, vec3(1.0), core * 0.75);
+          float alpha = clamp(core + halo, 0.0, 1.0);
+          gl_FragColor = vec4(col, alpha * 0.92);
+        }
+      `,
       transparent: true,
-      opacity: 0.92,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
     });
@@ -199,6 +234,72 @@ export class EarthConstellationsController {
     this.points = new THREE.Points(geo, mat);
     this.points.frustumCulled = false;
     this.group.add(this.points);
+
+    // Single-draw-call short fading comet trails behind all 260 satellites (toggled by config.showSpacecraftTrails)
+    const vertsPerSat = SAT_TRAIL_SEGMENTS * 2;
+    const trailPos = new Float32Array(n * vertsPerSat * 3);
+    const trailCol = new Float32Array(n * vertsPerSat * 3);
+    const trailAlpha = new Float32Array(n * vertsPerSat);
+
+    for (let i = 0; i < n; i++) {
+      const col = GROUP_COLORS[this.sats[i].group] ?? [0.8, 0.9, 1.0];
+      const baseV = i * vertsPerSat;
+      for (let s = 0; s < SAT_TRAIL_SEGMENTS; s++) {
+        const a0 = Math.pow(1.0 - s / SAT_TRAIL_SEGMENTS, 1.7);
+        const a1 = Math.pow(1.0 - (s + 1) / SAT_TRAIL_SEGMENTS, 1.7);
+        const v0 = baseV + s * 2;
+        const v1 = v0 + 1;
+        trailAlpha[v0] = a0;
+        trailAlpha[v1] = a1;
+        trailCol[v0 * 3] = col[0];
+        trailCol[v0 * 3 + 1] = col[1];
+        trailCol[v0 * 3 + 2] = col[2];
+        trailCol[v1 * 3] = col[0];
+        trailCol[v1 * 3 + 1] = col[1];
+        trailCol[v1 * 3 + 2] = col[2];
+      }
+    }
+
+    const trailGeo = new THREE.BufferGeometry();
+    trailGeo.setAttribute('position', new THREE.BufferAttribute(trailPos, 3));
+    trailGeo.setAttribute('color', new THREE.BufferAttribute(trailCol, 3));
+    trailGeo.setAttribute('aAlpha', new THREE.BufferAttribute(trailAlpha, 1));
+
+    const trailMat = new THREE.ShaderMaterial({
+      vertexShader: /* glsl */ `
+        #include <common>
+        #include <logdepthbuf_pars_vertex>
+        attribute vec3 color;
+        attribute float aAlpha;
+        varying vec3 vColor;
+        varying float vAlpha;
+        void main() {
+          vColor = color;
+          vAlpha = aAlpha;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          #include <logdepthbuf_vertex>
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        #include <common>
+        #include <logdepthbuf_pars_fragment>
+        varying vec3 vColor;
+        varying float vAlpha;
+        void main() {
+          #include <logdepthbuf_fragment>
+          vec3 col = mix(vColor, vec3(1.0), pow(vAlpha, 3.5) * 0.55);
+          gl_FragColor = vec4(col, vAlpha * 0.56);
+        }
+      `,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+
+    this.trailSegments = new THREE.LineSegments(trailGeo, trailMat);
+    this.trailSegments.frustumCulled = false;
+    this.trailSegments.visible = config.showSpacecraftTrails;
+    this.group.add(this.trailSegments);
 
     // Subtle Clarke Geostationary Belt ring (6.61 Earth radii)
     const ringPts: THREE.Vector3[] = [];
@@ -211,7 +312,7 @@ export class EarthConstellationsController {
     const ringMat = new THREE.LineBasicMaterial({
       color: 0xffd260,
       transparent: true,
-      opacity: 0.22,
+      opacity: 0.16,
       depthWrite: false,
     });
     this.geoRing = new THREE.LineLoop(ringGeo, ringMat);
@@ -237,20 +338,63 @@ export class EarthConstellationsController {
     const arr = posAttr.array as Float32Array;
     const dateMs = date.getTime();
 
+    const showTrails = config.showSpacecraftTrails && !!this.trailSegments;
+    let trailArr: Float32Array | null = null;
+    if (this.trailSegments) {
+      this.trailSegments.visible = showTrails;
+      if (showTrails) {
+        trailArr = (this.trailSegments.geometry.getAttribute('position') as THREE.BufferAttribute)
+          .array as Float32Array;
+      }
+    }
+
     // Rotate equatorial satellite coordinates into Earth's 23.44° tilted frame
     const obliq = -23.439 * DEG2RAD;
     const cosO = Math.cos(obliq);
     const sinO = Math.sin(obliq);
+    const vertsPerSat = SAT_TRAIL_SEGMENTS * 2;
 
     for (let i = 0; i < this.sats.length; i++) {
-      propagateTleInEarthRadii(this.sats[i], dateMs, this.tmpPos);
+      const sat = this.sats[i];
+      propagateTleInEarthRadii(sat, dateMs, this.tmpPos);
       const x = this.tmpPos.x * cosO - this.tmpPos.y * sinO;
       const y = this.tmpPos.x * sinO + this.tmpPos.y * cosO;
       const z = this.tmpPos.z;
       arr[i * 3] = x;
       arr[i * 3 + 1] = y;
       arr[i * 3 + 2] = z;
+
+      if (trailArr) {
+        const periodMs = ((2 * Math.PI) / sat.meanMotionRadPerSec) * 1000;
+        // Short elegant arc: ~22° for LEO/MEO, ~12° for dense GEO ring so it stays crisp and readable
+        const trailFrac = sat.group === 'geo' ? 0.032 : sat.group === 'stations' ? 0.11 : 0.062;
+        const spanMs = periodMs * trailFrac;
+        this.tmpPrev.set(x, y, z);
+        const baseV = i * vertsPerSat;
+
+        for (let s = 1; s <= SAT_TRAIL_SEGMENTS; s++) {
+          const tSample = dateMs - (s / SAT_TRAIL_SEGMENTS) * spanMs;
+          propagateTleInEarthRadii(sat, tSample, this.tmpPos);
+          const nx = this.tmpPos.x * cosO - this.tmpPos.y * sinO;
+          const ny = this.tmpPos.x * sinO + this.tmpPos.y * cosO;
+          const nz = this.tmpPos.z;
+
+          const segOff = (baseV + (s - 1) * 2) * 3;
+          trailArr[segOff] = this.tmpPrev.x;
+          trailArr[segOff + 1] = this.tmpPrev.y;
+          trailArr[segOff + 2] = this.tmpPrev.z;
+          trailArr[segOff + 3] = nx;
+          trailArr[segOff + 4] = ny;
+          trailArr[segOff + 5] = nz;
+
+          this.tmpPrev.set(nx, ny, nz);
+        }
+      }
     }
     posAttr.needsUpdate = true;
+    if (showTrails && this.trailSegments) {
+      (this.trailSegments.geometry.getAttribute('position') as THREE.BufferAttribute).needsUpdate =
+        true;
+    }
   }
 }

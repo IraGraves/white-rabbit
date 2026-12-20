@@ -339,6 +339,7 @@ export interface Config {
   showEarthConstellations: boolean;
   showExoplanets: boolean;
   showSpacecraftFleets: boolean;
+  showSpacecraftTrails: boolean;
   showExtragalactic: boolean;
   showExtragalacticLabels: boolean;
   showFPS: boolean;

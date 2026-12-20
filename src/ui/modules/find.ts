@@ -49,6 +49,7 @@ import {
 import {
   focusSpacecraftFleetEntry,
   getSpacecraftFleetEntries,
+  getVisibleSpacecraftPickerEntries,
 } from '../../features/spacecraftFleets';
 import { getS2GlobeForMesh } from '../../systems/lod/S2BodyGlobe';
 import { calculatePlanetLiveData, calculateSunLiveData } from '../../systems/tooltips/calculations';
@@ -1120,6 +1121,34 @@ export function setupFindControlsCustom(
             updateEarthDisplay(planets);
             emitDisplaySyncEvent();
           },
+        },
+        {
+          id: 'earth-satellites',
+          icon: '📡',
+          label: 'Satellites',
+          title: 'Toggle 260 live NORAD TLE GPS, Galileo, GLONASS, GEO & LEO stations',
+          isActive: () => config.showEarthConstellations,
+          toggle: () => {
+            const next = !config.showEarthConstellations;
+            config.showEarthConstellations = next;
+            window.dispatchEvent(
+              new CustomEvent('whiterabbit:layer-toggle', {
+                detail: { key: 'showEarthConstellations', visible: next },
+              })
+            );
+            emitDisplaySyncEvent();
+          },
+        },
+        {
+          id: 'earth-sat-trails',
+          icon: '🌠',
+          label: 'Trails',
+          title: 'Toggle short fading orbital trails behind spacecraft & Earth satellites',
+          isActive: () => config.showSpacecraftTrails,
+          toggle: () => {
+            config.showSpacecraftTrails = !config.showSpacecraftTrails;
+            emitDisplaySyncEvent();
+          },
         }
       );
     } else if (mesh && (entry.kind === 'planet' || entry.kind === 'dwarf' || entry.kind === 'moon')) {
@@ -1618,6 +1647,49 @@ export function setupFindControlsCustom(
       }
       checkExoMesh(exoState.hostMesh, () => buildExoSystemEntry(exoState.system));
       if (pickedExoEntry) return pickedExoEntry;
+    }
+
+    // 0b. Active Orbital Spacecraft & Surface Fleet Objects (ISS, Hubble, Tiangong, etc.)
+    const fleetEntries = getVisibleSpacecraftPickerEntries();
+    if (fleetEntries.length > 0) {
+      let minFleetDist = 18;
+      let pickedFleet: (typeof fleetEntries)[number] | null = null;
+      for (const fe of fleetEntries) {
+        fe.mesh.updateWorldMatrix(true, false);
+        fe.mesh.getWorldPosition(pickStarPos);
+        pickStarPos.project(camera);
+        if (pickStarPos.z > 1 || pickStarPos.z < -1) continue;
+        const sx = (pickStarPos.x * 0.5 + 0.5) * window.innerWidth;
+        const sy = (-pickStarPos.y * 0.5 + 0.5) * window.innerHeight;
+        const d = Math.hypot(clientX - sx, clientY - sy);
+        if (d < minFleetDist) {
+          minFleetDist = d;
+          pickedFleet = fe;
+        }
+      }
+      if (pickedFleet) {
+        const fe = pickedFleet;
+        return {
+          id: `fleet:${fe.id}`,
+          name: fe.name,
+          wikiName: fe.name.replace(/\s*\(.*?\)\s*/g, '').trim(),
+          kind: 'planet',
+          badge: fe.category.toUpperCase(),
+          subtitle: `${fe.parentBody}${fe.agency ? ` · ${fe.agency}` : ''}`,
+          color: '#7ef5ff',
+          fallbackSummary: fe.summary,
+          object: { mesh: fe.mesh, data: { name: fe.name, radius: 1 }, type: 'planet' },
+          getFacts: () => [
+            { label: 'Parent Body', value: fe.parentBody },
+            { label: 'Category', value: fe.category.toUpperCase() },
+            { label: 'Size', value: `${fe.realSizeMeters} m` },
+            ...(fe.agency ? [{ label: 'Agency', value: fe.agency }] : []),
+          ],
+          customGoTo: () => {
+            if (camera && controls) focusSpacecraftFleetEntry(fe, camera, controls);
+          },
+        };
+      }
     }
 
     // 1. 3D non-recursive raycast on visible Sun, Planets, and Moons

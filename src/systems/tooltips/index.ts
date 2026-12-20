@@ -6,6 +6,7 @@ import * as THREE from 'three';
 import { config, PARSEC_TO_SCENE } from '../../config';
 import { DSO_SHELL_RADIUS } from '../../core/deepSky';
 import { getActiveExoplanetPickerState } from '../../features/exoplanets';
+import { getVisibleSpacecraftPickerEntries } from '../../features/spacecraftFleets';
 import type {
   CelestialBodyData,
   DeepSkyObjectData,
@@ -147,6 +148,37 @@ export function setupTooltipSystem(
           if (d < minExoDist) {
             minExoDist = d;
             closestObject = resolveExoHit(m);
+          }
+        }
+      }
+    }
+
+    // 0b. Active Orbital Spacecraft & Surface Fleet Objects (ISS, Hubble, Tiangong, LRO, MRO, DSN, Launchpads)
+    if (!closestObject) {
+      const fleetEntries = getVisibleSpacecraftPickerEntries();
+      if (fleetEntries.length > 0) {
+        let minFleetDist = 18;
+        const proj = new THREE.Vector3();
+        for (const fe of fleetEntries) {
+          fe.mesh.updateWorldMatrix(true, false);
+          fe.mesh.getWorldPosition(proj);
+          proj.project(camera);
+          if (proj.z > 1 || proj.z < -1) continue;
+          const sx = (proj.x * 0.5 + 0.5) * window.innerWidth;
+          const sy = (-(proj.y * 0.5) + 0.5) * window.innerHeight;
+          const d = Math.hypot(mouseX - sx, mouseY - sy);
+          if (d < minFleetDist) {
+            minFleetDist = d;
+            closestObject = {
+              type: 'planet',
+              data: {
+                name: fe.name,
+                type: fe.category.toUpperCase(),
+                details: {
+                  temp: fe.parentBody ? `Orbiting ${fe.parentBody}` : undefined,
+                },
+              } as CelestialBodyData,
+            };
           }
         }
       }

@@ -515,6 +515,12 @@ export function setupGuidesControlsCustom(
       updateFn: (val: boolean) => emitLayerToggle('showEarthConstellations', val),
     },
     {
+      configKey: 'showSpacecraftTrails',
+      label: 'Satellite Trails',
+      icon: '🌠',
+      updateFn: () => {},
+    },
+    {
       configKey: 'showSmallBodies',
       label: 'Asteroids & Comets',
       icon: '☄️',

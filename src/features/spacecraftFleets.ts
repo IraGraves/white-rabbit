@@ -16,7 +16,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { AU_TO_SCENE, config } from '../config';
 import type { CelestialBodyData, FocusableObject, OriginAwareControls, PlanetWrapper } from '../types';
 import { parseTle, propagateTleInEarthRadii, type ParsedTle } from './earthConstellations';
-import { focusOnObject, getFocusedObject } from './focusMode';
+import { focusOnObject, getFocusedObject, registerExtraClickTargets } from './focusMode';
 import { latLonToPlanetLocalUnit } from './planetaryNomenclature';
 
 const KM_TO_SCENE = AU_TO_SCENE / 149597870.7;
@@ -43,6 +43,10 @@ export interface FleetObjectEntry {
   modelFile?: string;
   realSizeMeters: number;
   mesh: THREE.Mesh; // Root anchor (focusable!)
+  beaconSprite?: THREE.Sprite;
+  surfaceRing?: THREE.Mesh;
+  trailLine?: THREE.Line;
+  trailColor: number;
   modelLoaded: boolean;
   modelLoading: boolean;
   requiresRealScale: boolean;
@@ -213,9 +217,91 @@ const KNOWN_MODELS: Record<string, { file: string; name: string; summary: string
 };
 
 let activeFleetController: SpacecraftFleetsController | null = null;
+let sharedBeaconTex: THREE.CanvasTexture | null = null;
+
+function getSoftPinpointTexture(): THREE.CanvasTexture | null {
+  if (sharedBeaconTex) return sharedBeaconTex;
+  if (typeof document === 'undefined') return null;
+  const size = 64;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+  const c = size / 2;
+  const grad = ctx.createRadialGradient(c, c, 0, c, c, c);
+  grad.addColorStop(0.0, 'rgba(255, 255, 255, 1.0)');
+  grad.addColorStop(0.16, 'rgba(255, 255, 255, 0.92)');
+  grad.addColorStop(0.36, 'rgba(210, 240, 255, 0.42)');
+  grad.addColorStop(0.68, 'rgba(150, 215, 255, 0.10)');
+  grad.addColorStop(1.0, 'rgba(120, 200, 255, 0.0)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, size, size);
+  sharedBeaconTex = new THREE.CanvasTexture(canvas);
+  sharedBeaconTex.needsUpdate = true;
+  return sharedBeaconTex;
+}
+
+const FLEET_TRAIL_SEGMENTS = 28;
+
+function createFadingTrailLine(colorHex: number): THREE.Line {
+  const positions = new Float32Array((FLEET_TRAIL_SEGMENTS + 1) * 3);
+  const alphas = new Float32Array(FLEET_TRAIL_SEGMENTS + 1);
+  for (let i = 0; i <= FLEET_TRAIL_SEGMENTS; i++) {
+    // i=0 is the spacecraft head (alpha=1.0), i=N is the fading tail (alpha=0.0)
+    const frac = 1.0 - i / FLEET_TRAIL_SEGMENTS;
+    alphas[i] = Math.pow(frac, 1.75);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geo.setAttribute('aAlpha', new THREE.BufferAttribute(alphas, 1));
+
+  const mat = new THREE.ShaderMaterial({
+    uniforms: {
+      uColor: { value: new THREE.Color(colorHex) },
+      uOpacity: { value: 0.78 },
+    },
+    vertexShader: /* glsl */ `
+      #include <common>
+      #include <logdepthbuf_pars_vertex>
+      attribute float aAlpha;
+      varying float vAlpha;
+      void main() {
+        vAlpha = aAlpha;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        #include <logdepthbuf_vertex>
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      #include <common>
+      #include <logdepthbuf_pars_fragment>
+      uniform vec3 uColor;
+      uniform float uOpacity;
+      varying float vAlpha;
+      void main() {
+        #include <logdepthbuf_fragment>
+        // Bright sunlit head boost matching Solar System OrbitLineMaterial
+        vec3 col = mix(uColor, vec3(1.0), pow(vAlpha, 4.0) * 0.65);
+        gl_FragColor = vec4(col, vAlpha * uOpacity);
+      }
+    `,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+  });
+
+  const line = new THREE.Line(geo, mat);
+  line.frustumCulled = false;
+  line.visible = false;
+  return line;
+}
 
 export function getSpacecraftFleetEntries(): FleetObjectEntry[] {
   return activeFleetController?.getEntries() ?? [];
+}
+
+export function getVisibleSpacecraftPickerEntries(): FleetObjectEntry[] {
+  return activeFleetController?.getVisibleEntries() ?? [];
 }
 
 export function focusSpacecraftFleetEntry(
@@ -238,11 +324,13 @@ export class SpacecraftFleetsController {
   private readonly tmpVec = new THREE.Vector3();
   private readonly tmpVec2 = new THREE.Vector3();
   private readonly tmpQuat = new THREE.Quaternion();
+  private readonly tmpTrailPt = new THREE.Vector3();
 
   constructor(universeGroup: THREE.Group, planets: PlanetWrapper[], sun: THREE.Mesh) {
     this.planets = planets;
     this.sun = sun;
     activeFleetController = this;
+    registerExtraClickTargets(() => this.getClickTargets());
 
     this.group = new THREE.Group();
     this.group.name = 'SpacecraftFleetsGroup';
@@ -272,6 +360,30 @@ export class SpacecraftFleetsController {
     return this.entries;
   }
 
+  public getVisibleEntries(): FleetObjectEntry[] {
+    if (!this.group.visible || !this.loaded) return [];
+    return this.entries.filter((e) => e.mesh.visible);
+  }
+
+  public getClickTargets(): FocusableObject[] {
+    if (!this.group.visible || !this.loaded) return [];
+    const out: FocusableObject[] = [];
+    for (const e of this.entries) {
+      if (!e.mesh.visible) continue;
+      out.push({
+        mesh: e.mesh,
+        data: {
+          name: e.name,
+          radius: Math.max(e.mesh.scale.x * 1.4, 2e-7) / Math.max(config.planetScale, 1e-6),
+          requiresRealScale: e.requiresRealScale,
+          isExoplanet: true, // Prevent TextureManager from trying to fetch planet textures
+        } as unknown as CelestialBodyData,
+        type: 'planet',
+      });
+    }
+    return out;
+  }
+
   public setVisible(visible: boolean): void {
     config.showSpacecraftFleets = visible;
     this.group.visible = visible;
@@ -289,33 +401,85 @@ export class SpacecraftFleetsController {
       const fleets = fleetRes.ok ? ((await fleetRes.json()) as OrbitalFleetsJson) : {};
 
       const seenIds = new Set<string>();
-      const beaconGeo = new THREE.OctahedronGeometry(1, 0);
+      const anchorGeo = new THREE.SphereGeometry(0.5, 10, 10);
+      const anchorMat = new THREE.MeshBasicMaterial({ visible: false });
+      const surfaceRingGeo = new THREE.RingGeometry(0.62, 1.0, 28);
+      surfaceRingGeo.rotateX(-Math.PI / 2);
+      const beaconTex = getSoftPinpointTexture();
 
-      const addEntry = (spec: Omit<FleetObjectEntry, 'mesh' | 'modelLoaded' | 'modelLoading'>) => {
+      const addEntry = (
+        spec: Omit<
+          FleetObjectEntry,
+          'mesh' | 'beaconSprite' | 'surfaceRing' | 'trailLine' | 'trailColor' | 'modelLoaded' | 'modelLoading'
+        >
+      ) => {
         if (seenIds.has(spec.id)) return;
         seenIds.add(spec.id);
 
         const col =
           spec.category === 'station'
-            ? 0x66f2ff
+            ? 0x7ef5ff
             : spec.category === 'telescope'
-              ? 0xffd666
+              ? 0xffdf80
               : spec.category === 'lander'
-                ? 0xff8a5c
+                ? 0xff9a6e
                 : spec.category === 'dsn'
-                  ? 0x6ef29e
+                  ? 0x6ef2a8
                   : spec.category === 'launchpad'
-                    ? 0xc49bff
-                    : 0x9bd2ff;
+                    ? 0xbba0ff
+                    : 0x9cd4ff;
 
-        const mesh = new THREE.Mesh(
-          beaconGeo,
-          new THREE.MeshBasicMaterial({ color: col })
-        );
+        // Invisible spherical anchor for clean raycasting & 3D GLB attachment (zero blocky shapes!)
+        const mesh = new THREE.Mesh(anchorGeo, anchorMat);
         mesh.name = `Fleet_${spec.id}`;
+
+        let beaconSprite: THREE.Sprite | undefined;
+        let surfaceRing: THREE.Mesh | undefined;
+        let trailLine: THREE.Line | undefined;
+
+        if (spec.surface) {
+          // Subtle flat circular radar ring hugging the planetary surface (never a giant floating diamond)
+          surfaceRing = new THREE.Mesh(
+            surfaceRingGeo,
+            new THREE.MeshBasicMaterial({
+              color: col,
+              transparent: true,
+              opacity: 0.72,
+              side: THREE.DoubleSide,
+              depthWrite: false,
+              blending: THREE.AdditiveBlending,
+            })
+          );
+          mesh.add(surfaceRing);
+        } else {
+          // Sleek star-like circular sunlit spacecraft pinpoint sprite (zero square edges)
+          if (beaconTex) {
+            const sprMat = new THREE.SpriteMaterial({
+              map: beaconTex,
+              color: col,
+              transparent: true,
+              opacity: 0.92,
+              depthWrite: false,
+              blending: THREE.AdditiveBlending,
+              sizeAttenuation: true,
+            });
+            beaconSprite = new THREE.Sprite(sprMat);
+            beaconSprite.scale.setScalar(2.4);
+            mesh.add(beaconSprite);
+          }
+
+          // Elegant short fading orbital trail behind every orbital spacecraft
+          trailLine = createFadingTrailLine(col);
+          this.group.add(trailLine);
+        }
+
         const entry: FleetObjectEntry = {
           ...spec,
           mesh,
+          beaconSprite,
+          surfaceRing,
+          trailLine,
+          trailColor: col,
           modelLoaded: false,
           modelLoading: false,
         };
@@ -506,8 +670,7 @@ export class SpacecraftFleetsController {
         model.position.copy(center).multiplyScalar(-normScale);
         model.scale.setScalar(normScale);
 
-        // Hide placeholder beacon material and attach crisp 3D GLB model
-        (entry.mesh.material as THREE.Material).visible = false;
+        // Attach crisp 3D GLB model cleanly to anchor
         entry.mesh.add(model);
         entry.modelLoaded = true;
         entry.modelLoading = false;
@@ -544,86 +707,133 @@ export class SpacecraftFleetsController {
     focusOnObject(focusable, camera, controls);
   }
 
+  private computeOrbitalPos(
+    e: FleetObjectEntry,
+    sampleMs: number,
+    parentPos: THREE.Vector3,
+    parentVisualR: number,
+    parentRealKm: number,
+    out: THREE.Vector3
+  ): boolean {
+    if (e.tle) {
+      propagateTleInEarthRadii(e.tle, sampleMs, this.tmpVec);
+      const obliq = -23.439 * DEG2RAD;
+      const c = Math.cos(obliq);
+      const s = Math.sin(obliq);
+      const rx = this.tmpVec.x * c - this.tmpVec.y * s;
+      const ry = this.tmpVec.x * s + this.tmpVec.y * c;
+      out.set(
+        parentPos.x + rx * parentVisualR,
+        parentPos.y + ry * parentVisualR,
+        parentPos.z + this.tmpVec.z * parentVisualR
+      );
+      return true;
+    }
+
+    if (e.lagrange) {
+      this.tmpVec.subVectors(parentPos, this.sun.position);
+      const rSE = this.tmpVec.length();
+      if (rSE <= 1e-6) return false;
+      this.tmpVec.divideScalar(rSE);
+      const lDistScene = 1_500_000 * KM_TO_SCENE;
+      const sign = e.lagrange.point === 'L2' ? 1 : -1;
+      const phase = ((sampleMs / 86400000) / Math.max(e.lagrange.periodDays, 1)) * Math.PI * 2;
+      const sideX = -this.tmpVec.z;
+      const sideZ = this.tmpVec.x;
+      const sideLen = Math.hypot(sideX, sideZ) || 1;
+      const [ax, ay, az] = e.lagrange.haloSemiAxesKm;
+      out.set(
+        parentPos.x +
+          this.tmpVec.x * (sign * lDistScene + Math.cos(phase) * ax * KM_TO_SCENE) +
+          (sideX / sideLen) * Math.sin(phase) * ay * KM_TO_SCENE,
+        parentPos.y +
+          this.tmpVec.y * (sign * lDistScene + Math.cos(phase) * ax * KM_TO_SCENE) +
+          Math.sin(phase) * az * KM_TO_SCENE,
+        parentPos.z +
+          this.tmpVec.z * (sign * lDistScene + Math.cos(phase) * ax * KM_TO_SCENE) +
+          (sideZ / sideLen) * Math.sin(phase) * ay * KM_TO_SCENE
+      );
+      return true;
+    }
+
+    if (e.kepler) {
+      const k = e.kepler;
+      const n = (2 * Math.PI) / (Math.max(k.periodMinutes, 1) * 60);
+      const M = sampleMs * 0.001 * n + k.phaseOffsetRad;
+      let E = M + k.eccentricity * Math.sin(M);
+      for (let it = 0; it < 3; it++) {
+        E -= (E - k.eccentricity * Math.sin(E) - M) / (1 - k.eccentricity * Math.cos(E));
+      }
+      const aRatio = Math.max(1.06, k.semiMajorAxisKm / parentRealKm);
+      const xOrb = aRatio * (Math.cos(E) - k.eccentricity);
+      const yOrb = aRatio * Math.sqrt(Math.max(0, 1 - k.eccentricity * k.eccentricity)) * Math.sin(E);
+
+      const inc = k.inclinationDeg * DEG2RAD;
+      const om = k.raanDeg * DEG2RAD;
+      const w = k.argPeriDeg * DEG2RAD;
+      const cosO = Math.cos(om),
+        sinO = Math.sin(om);
+      const cosW = Math.cos(w),
+        sinW = Math.sin(w);
+      const cosI = Math.cos(inc),
+        sinI = Math.sin(inc);
+
+      const lx =
+        (cosO * cosW - sinO * sinW * cosI) * xOrb + (-cosO * sinW - sinO * cosW * cosI) * yOrb;
+      const ly =
+        (sinO * cosW + cosO * sinW * cosI) * xOrb + (-sinO * sinW + cosO * cosW * cosI) * yOrb;
+      const lz = sinW * sinI * xOrb + cosW * sinI * yOrb;
+
+      out.set(
+        parentPos.x + lx * parentVisualR,
+        parentPos.y + lz * parentVisualR,
+        parentPos.z - ly * parentVisualR
+      );
+      return true;
+    }
+
+    return false;
+  }
+
   public update(date: Date, camera: THREE.Camera): void {
     if (!this.group.visible || !this.loaded) return;
 
     const dateMs = date.getTime();
     const focused = getFocusedObject();
     const camPos = camera.position;
+    const showTrails = config.showSpacecraftTrails;
 
     for (let i = 0; i < this.entries.length; i++) {
       const e = this.entries[i];
       const parent = this.bodyLookup.get(e.parentBody);
       if (!parent || !parent.mesh.visible) {
         e.mesh.visible = false;
+        if (e.trailLine) e.trailLine.visible = false;
         continue;
       }
 
       const parentVisualR = parent.radius * config.planetScale;
       const parentRealKm = BODY_MEAN_RADIUS_KM[e.parentBody] ?? 6371.0;
 
-      // Compute position in universeGroup frame
-      if (e.tle) {
-        propagateTleInEarthRadii(e.tle, dateMs, this.tmpVec);
-        // Align with Earth's 23.44° obliquity
-        const obliq = -23.439 * DEG2RAD;
-        const c = Math.cos(obliq);
-        const s = Math.sin(obliq);
-        const rx = this.tmpVec.x * c - this.tmpVec.y * s;
-        const ry = this.tmpVec.x * s + this.tmpVec.y * c;
-        e.mesh.position.set(
-          parent.mesh.position.x + rx * parentVisualR,
-          parent.mesh.position.y + ry * parentVisualR,
-          parent.mesh.position.z + this.tmpVec.z * parentVisualR
-        );
-      } else if (e.lagrange) {
-        // Sun -> Earth unit vector in universeGroup
-        this.tmpVec.subVectors(parent.mesh.position, this.sun.position);
-        const rSE = this.tmpVec.length();
-        if (rSE > 1e-6) {
-          this.tmpVec.divideScalar(rSE);
-          const lDistScene = 1_500_000 * KM_TO_SCENE;
-          const sign = e.lagrange.point === 'L2' ? 1 : -1;
-          const phase = ((dateMs / 86400000) / Math.max(e.lagrange.periodDays, 1)) * Math.PI * 2;
-          const side = this.tmpVec2.set(-this.tmpVec.z, 0, this.tmpVec.x).normalize();
-          const up = new THREE.Vector3(0, 1, 0);
-          const [ax, ay, az] = e.lagrange.haloSemiAxesKm;
-          e.mesh.position
-            .copy(parent.mesh.position)
-            .addScaledVector(this.tmpVec, sign * lDistScene + Math.cos(phase) * ax * KM_TO_SCENE)
-            .addScaledVector(side, Math.sin(phase) * ay * KM_TO_SCENE)
-            .addScaledVector(up, Math.sin(phase * 1.0) * az * KM_TO_SCENE);
-          if (e.lagrange.sunShieldFacesSun) {
-            e.mesh.lookAt(this.sun.position);
-          }
-        }
-      } else if (e.kepler) {
-        const k = e.kepler;
-        const n = (2 * Math.PI) / (Math.max(k.periodMinutes, 1) * 60);
-        const M = (dateMs * 0.001) * n + k.phaseOffsetRad;
-        let E = M + k.eccentricity * Math.sin(M);
-        E -= (E - k.eccentricity * Math.sin(E) - M) / (1 - k.eccentricity * Math.cos(E));
-        const aRatio = Math.max(1.06, k.semiMajorAxisKm / parentRealKm);
-        const xOrb = aRatio * (Math.cos(E) - k.eccentricity);
-        const yOrb = aRatio * Math.sqrt(Math.max(0, 1 - k.eccentricity * k.eccentricity)) * Math.sin(E);
+      // On-demand visibility check first to skip trail math for far-away bodies
+      const parentWorldPos = this.tmpVec2;
+      parent.mesh.getWorldPosition(parentWorldPos);
+      const camToParent = camPos.distanceTo(parentWorldPos);
+      const isFocused = Boolean(focused && focused.mesh === e.mesh);
+      const isNearParent = e.surface
+        ? camToParent < parentVisualR * 4.2
+        : e.lagrange
+          ? camToParent < AU_TO_SCENE * 0.45
+          : camToParent < parentVisualR * 18;
 
-        const inc = k.inclinationDeg * DEG2RAD;
-        const om = k.raanDeg * DEG2RAD;
-        const w = k.argPeriDeg * DEG2RAD;
-        const cosO = Math.cos(om), sinO = Math.sin(om);
-        const cosW = Math.cos(w), sinW = Math.sin(w);
-        const cosI = Math.cos(inc), sinI = Math.sin(inc);
+      e.mesh.visible = isFocused || isNearParent;
+      if (!e.mesh.visible) {
+        if (e.trailLine) e.trailLine.visible = false;
+        continue;
+      }
 
-        const lx = (cosO * cosW - sinO * sinW * cosI) * xOrb + (-cosO * sinW - sinO * cosW * cosI) * yOrb;
-        const ly = (sinO * cosW + cosO * sinW * cosI) * xOrb + (-sinO * sinW + cosO * cosW * cosI) * yOrb;
-        const lz = sinW * sinI * xOrb + cosW * sinI * yOrb;
-
-        e.mesh.position.set(
-          parent.mesh.position.x + lx * parentVisualR,
-          parent.mesh.position.y + lz * parentVisualR,
-          parent.mesh.position.z - ly * parentVisualR
-        );
-      } else if (e.surface) {
+      // Compute live position in universeGroup frame
+      if (e.surface) {
         parent.mesh.updateWorldMatrix(true, false);
         parent.mesh.getWorldQuaternion(this.tmpQuat);
         latLonToPlanetLocalUnit(e.surface.latDeg, e.surface.lonDeg, this.tmpVec);
@@ -632,25 +842,67 @@ export class SpacecraftFleetsController {
           .copy(parent.mesh.position)
           .addScaledVector(this.tmpVec, parentVisualR * 1.003);
         e.mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), this.tmpVec);
+      } else {
+        this.computeOrbitalPos(e, dateMs, parent.mesh.position, parentVisualR, parentRealKm, e.mesh.position);
+        if (e.lagrange?.sunShieldFacesSun) {
+          e.mesh.lookAt(this.sun.position);
+        }
       }
 
-      // On-demand visibility & GLB hydration: only draw markers when near parent planet or focused
-      const parentWorldPos = this.tmpVec2;
-      parent.mesh.getWorldPosition(parentWorldPos);
-      const camToParent = camPos.distanceTo(parentWorldPos);
-      const isFocused = Boolean(focused && focused.mesh === e.mesh);
-      const isNearParent = e.lagrange ? camToParent < AU_TO_SCENE * 0.45 : camToParent < parentVisualR * 22;
-
-      e.mesh.visible = isFocused || isNearParent;
-      if (!e.mesh.visible) continue;
-
-      // Scale spacecraft cleanly: real physical meters at 1:1 scale, or crisp beacon size from afar
+      // Scale spacecraft cleanly: real physical meters up close, or crisp delicate pinpoint from orbit
       const physScaleScene = Math.max(
-        (e.realSizeMeters * 0.001 / parentRealKm) * parentVisualR,
-        parentVisualR * 0.004
+        ((e.realSizeMeters * 0.001) / parentRealKm) * parentVisualR,
+        parentVisualR * 0.0025
       );
-      const markerScale = isFocused ? Math.max(physScaleScene, 1e-6) : Math.max(physScaleScene, parentVisualR * 0.012);
+      const markerScale = isFocused
+        ? Math.max(physScaleScene, 1e-6)
+        : e.surface
+          ? Math.max(physScaleScene, parentVisualR * 0.0055)
+          : Math.max(physScaleScene, parentVisualR * 0.0068);
       e.mesh.scale.setScalar(markerScale);
+
+      // Hide glowing beacon sprite once the real 3D GLB model is focused up close
+      if (e.beaconSprite) {
+        e.beaconSprite.visible = !(e.modelLoaded && isFocused);
+      }
+
+      // Update short fading orbital trail behind orbital spacecraft (when enabled)
+      if (e.trailLine) {
+        if (!showTrails) {
+          e.trailLine.visible = false;
+        } else {
+          const periodMs = e.tle
+            ? ((2 * Math.PI) / e.tle.meanMotionRadPerSec) * 1000
+            : e.kepler
+              ? Math.max(e.kepler.periodMinutes, 1) * 60_000
+              : e.lagrange
+                ? Math.max(e.lagrange.periodDays, 1) * 86_400_000
+                : 0;
+          if (periodMs > 0) {
+            const trailSpanMs = periodMs * (e.lagrange ? 0.18 : 0.16);
+            const posAttr = e.trailLine.geometry.getAttribute('position') as THREE.BufferAttribute;
+            const arr = posAttr.array as Float32Array;
+            for (let s = 0; s <= FLEET_TRAIL_SEGMENTS; s++) {
+              const tSample = dateMs - (s / FLEET_TRAIL_SEGMENTS) * trailSpanMs;
+              this.computeOrbitalPos(
+                e,
+                tSample,
+                parent.mesh.position,
+                parentVisualR,
+                parentRealKm,
+                this.tmpTrailPt
+              );
+              arr[s * 3] = this.tmpTrailPt.x;
+              arr[s * 3 + 1] = this.tmpTrailPt.y;
+              arr[s * 3 + 2] = this.tmpTrailPt.z;
+            }
+            posAttr.needsUpdate = true;
+            e.trailLine.visible = true;
+          } else {
+            e.trailLine.visible = false;
+          }
+        }
+      }
 
       // Lazily fetch 3D Draco-GLB model only when focused or very close
       if (e.modelFile && !e.modelLoaded && !e.modelLoading) {
