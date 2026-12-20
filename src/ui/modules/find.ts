@@ -30,6 +30,7 @@ import {
 import {
   EXTRAGALACTIC_LANDMARKS,
   flyToExtragalacticLandmark,
+  raDecDistMlyToEqMpc,
 } from '../../features/extragalacticUniverse';
 import {
   exitFocusMode,
@@ -37,6 +38,7 @@ import {
   focusOnObject,
   isFocusModeActive,
   isStationaryFocusActive,
+  showFocusNotification,
   toggleStationaryFocus,
 } from '../../features/focusMode';
 import {
@@ -50,6 +52,7 @@ import {
 import {
   focusSpacecraftFleetEntry,
   getSpacecraftFleetEntries,
+  getSpacecraftFleetEntryWorldPos,
   getVisibleSpacecraftPickerEntries,
 } from '../../features/spacecraftFleets';
 import { getS2GlobeForMesh } from '../../systems/lod/S2BodyGlobe';
@@ -104,6 +107,7 @@ interface FinderEntry {
   planetWrapper?: PlanetWrapper;
   moonData?: MoonData;
   customGoTo?: () => void;
+  customLookAt?: () => void;
 }
 
 interface BodyToggleSpec {
@@ -456,6 +460,23 @@ export function setupFindControlsCustom(
     };
   }
 
+  const DSO_TO_EXTRAGALACTIC_ID: Record<string, string> = {
+    M31: 'm31',
+    M33: 'm33',
+    M13: 'm13',
+    M51: 'm51',
+    M81: 'm81',
+    M82: 'm82',
+    M87: 'm87',
+    M101: 'm101',
+    M104: 'm104',
+    LMC: 'lmc',
+    SMC: 'smc',
+    'NGC 5128': 'cen_a',
+    'NGC 5139': 'omega_cen',
+    'NGC 253': 'ngc253',
+  };
+
   function buildDsoEntry(d: DeepSkyObjectData, dsoGroup: THREE.Group | undefined): FinderEntry {
     const dummyMesh = new THREE.Mesh();
     dummyMesh.position.set(
@@ -468,7 +489,8 @@ export function setupFindControlsCustom(
       d.distLy >= 1_000_000
         ? `${(d.distLy / 1_000_000).toFixed(1)} Mly`
         : `${d.distLy.toLocaleString('en-US')} ly`;
-    return {
+    const extragalId = DSO_TO_EXTRAGALACTIC_ID[d.id.toUpperCase()];
+    const entry: FinderEntry = {
       id: `dso:${d.id}`,
       name: displayName,
       wikiName: d.name && d.name !== d.id ? d.name : d.id,
@@ -491,7 +513,19 @@ export function setupFindControlsCustom(
       },
       getFacts: () => formatDsoFacts(d),
       dsoType: d.type,
+      customGoTo: () => {
+        if (!controls) return;
+        if (extragalId && flyToExtragalacticLandmark(extragalId, controls)) {
+          return;
+        }
+        // Sky-chart DSO reticle on background celestial sphere: ensure DSO layer visible & center view on it
+        if (dsoGroup) dsoGroup.visible = true;
+        config.showDeepSky = true;
+        performLookAt(entry);
+        showFocusNotification(`Centered on ${displayName} (Sky Chart)`);
+      },
     };
+    return entry;
   }
 
   function buildStarEntry(s: StarData): FinderEntry {
@@ -681,6 +715,20 @@ export function setupFindControlsCustom(
                 customGoTo: () => {
                   if (camera && controls) focusSpacecraftFleetEntry(item, camera, controls);
                 },
+                customLookAt: () => {
+                  if (!camera || !controls) return;
+                  const scenePos = getSpacecraftFleetEntryWorldPos(item, camera);
+                  if (!scenePos) return;
+                  if (isFocusModeActive()) exitFocusMode(controls);
+                  const virtualPos = controls.localToWorld?.(scenePos) ?? scenePos;
+                  if (controls.setVirtualTarget) {
+                    controls.setVirtualTarget(virtualPos);
+                  } else {
+                    controls.target.copy(virtualPos);
+                    camera.lookAt(virtualPos);
+                  }
+                  controls.update();
+                },
               },
               rank: sc + 18,
             });
@@ -714,6 +762,22 @@ export function setupFindControlsCustom(
                 ],
                 customGoTo: () => {
                   if (controls) flyToExtragalacticLandmark(lm.id, controls);
+                },
+                customLookAt: () => {
+                  if (!camera || !controls) return;
+                  if (isFocusModeActive()) exitFocusMode(controls);
+                  const [mx, my, mz] = raDecDistMlyToEqMpc(lm.raDeg, lm.decDeg, lm.distMly);
+                  const dir = new THREE.Vector3(mx, my, mz).normalize().multiplyScalar(DSO_SHELL_RADIUS);
+                  if (config.referencePlane === 'Ecliptic') {
+                    dir.applyEuler(new THREE.Euler(THREE.MathUtils.degToRad(-23.44), 0, 0));
+                  }
+                  if (controls.setVirtualTarget) {
+                    controls.setVirtualTarget(dir);
+                  } else {
+                    controls.target.copy(dir);
+                    camera.lookAt(dir);
+                  }
+                  controls.update();
                 },
               },
               rank: sc + 10,
@@ -1526,7 +1590,10 @@ export function setupFindControlsCustom(
       renderResultsList();
       searchInput.focus();
     };
-    lookBtn.onclick = () => performLookAt(entry);
+    lookBtn.onclick = () => {
+      if (entry.customLookAt) entry.customLookAt();
+      else performLookAt(entry);
+    };
     goBtn.onclick = () => {
       if (entry.customGoTo) entry.customGoTo();
       else performGoTo(entry);

@@ -707,6 +707,19 @@ export function setStationaryFocus(enabled: boolean, silent: boolean = false): v
     focusedObject.mesh.updateWorldMatrix(true, false);
     focusedObject.mesh.getWorldQuaternion(previousObjectQuat);
     hasPreviousQuat = true;
+    const cancelData = focusedObject.data as Partial<CelestialBodyData> & {
+      isExoplanet?: boolean;
+    };
+    if (focusedObject.type === 'sun') {
+      lastFocusedScale = config.sunScale;
+    } else if (
+      (focusedObject.type === 'planet' || focusedObject.type === 'moon') &&
+      !cancelData.isExoplanet
+    ) {
+      lastFocusedScale = config.planetScale;
+    } else {
+      lastFocusedScale = 0;
+    }
   }
   if (!silent) {
     const name = (focusedObject.data as Partial<CelestialBodyData>).name || 'Object';
@@ -1041,6 +1054,19 @@ export function cancelFocusAnimation(controls: OriginAwareControls): void {
     focusedObject.mesh.updateWorldMatrix(true, false);
     focusedObject.mesh.getWorldQuaternion(previousObjectQuat);
     hasPreviousQuat = true;
+    const cancelData = focusedObject.data as Partial<CelestialBodyData> & {
+      isExoplanet?: boolean;
+    };
+    if (focusedObject.type === 'sun') {
+      lastFocusedScale = config.sunScale;
+    } else if (
+      (focusedObject.type === 'planet' || focusedObject.type === 'moon') &&
+      !cancelData.isExoplanet
+    ) {
+      lastFocusedScale = config.planetScale;
+    } else {
+      lastFocusedScale = 0;
+    }
   }
   controls.resetMomentum?.();
   controls.enabled = !externalControlsOverride;

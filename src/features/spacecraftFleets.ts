@@ -14,10 +14,11 @@ import * as THREE from 'three';
 import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { AU_TO_SCENE, config } from '../config';
-import type { CelestialBodyData, FocusableObject, OriginAwareControls, PlanetWrapper } from '../types';
+import type { CelestialBodyData, FocusableObject, MoonData, OriginAwareControls, PlanetWrapper } from '../types';
+import { ensureAutoRealScale } from './autoScale';
 import { parseTle, propagateTleInEarthRadii, type ParsedTle } from './earthConstellations';
 import { focusOnObject, getFocusedObject, registerExtraClickTargets } from './focusMode';
-import { latLonToPlanetLocalUnit } from './planetaryNomenclature';
+import { flyToSurfaceLatLon, latLonToPlanetLocalUnit } from './planetaryNomenclature';
 
 const KM_TO_SCENE = AU_TO_SCENE / 149597870.7;
 const DEG2RAD = Math.PI / 180;
@@ -29,6 +30,7 @@ const BODY_MEAN_RADIUS_KM: Record<string, number> = {
   Mercury: 2439.7,
   Venus: 6051.8,
   Jupiter: 69911.0,
+  Ceres: 469.7,
 };
 
 export type FleetCategory = 'telescope' | 'station' | 'orbiter' | 'lander' | 'launchpad' | 'dsn';
@@ -312,18 +314,36 @@ export function focusSpacecraftFleetEntry(
   activeFleetController?.focusEntry(entry, camera, controls);
 }
 
+export function getSpacecraftFleetEntryWorldPos(
+  entry: FleetObjectEntry,
+  camera: THREE.Camera,
+  out: THREE.Vector3 = new THREE.Vector3()
+): THREE.Vector3 | null {
+  return activeFleetController?.getEntryWorldPosition(entry, camera, out) ?? null;
+}
+
+interface ParentBodyRef {
+  mesh: THREE.Mesh;
+  radius: number;
+  data: CelestialBodyData | MoonData;
+  type: 'planet' | 'moon';
+}
+
 export class SpacecraftFleetsController {
   public readonly group: THREE.Group;
   private planets: PlanetWrapper[];
   private sun: THREE.Mesh;
   private entries: FleetObjectEntry[] = [];
-  private bodyLookup = new Map<string, { mesh: THREE.Mesh; radius: number }>();
+  private bodyLookup = new Map<string, ParentBodyRef>();
   private gltfLoader: GLTFLoader;
   private loaded = false;
   private loading = false;
+  private highlightedSurfaceId: string | null = null;
   private readonly tmpVec = new THREE.Vector3();
   private readonly tmpVec2 = new THREE.Vector3();
+  private readonly tmpLocalParent = new THREE.Vector3();
   private readonly tmpQuat = new THREE.Quaternion();
+  private readonly tmpInvGroupQuat = new THREE.Quaternion();
   private readonly tmpTrailPt = new THREE.Vector3();
 
   constructor(universeGroup: THREE.Group, planets: PlanetWrapper[], sun: THREE.Mesh) {
@@ -349,11 +369,52 @@ export class SpacecraftFleetsController {
   private rebuildBodyLookup(): void {
     this.bodyLookup.clear();
     for (const p of this.planets) {
-      this.bodyLookup.set(p.data.name, { mesh: p.mesh, radius: p.data.radius || 1 });
+      this.bodyLookup.set(p.data.name, {
+        mesh: p.mesh,
+        radius: p.data.radius || 1,
+        data: p.data,
+        type: 'planet',
+      });
       for (const m of p.moons ?? []) {
-        this.bodyLookup.set(m.data.name, { mesh: m.mesh, radius: m.data.radius || 0.27 });
+        this.bodyLookup.set(m.data.name, {
+          mesh: m.mesh,
+          radius: m.data.radius || 0.27,
+          data: m.data,
+          type: 'moon',
+        });
       }
     }
+  }
+
+  private ensureParentVisible(parent: ParentBodyRef): void {
+    if (parent.type === 'moon') {
+      parent.mesh.visible = true;
+      if (parent.mesh.parent) parent.mesh.parent.visible = true;
+      const cat = (parent.data as MoonData).category;
+      if (cat === 'major') config.showMajorMoons = true;
+      else if (cat === 'small') config.showSmallMoons = true;
+      else config.showLargestMoons = true;
+    } else if ((parent.data as CelestialBodyData).type === 'dwarf') {
+      parent.mesh.visible = true;
+      config.showDwarfPlanets = true;
+    }
+  }
+
+  public getEntryWorldPosition(
+    entry: FleetObjectEntry,
+    camera: THREE.Camera,
+    out: THREE.Vector3 = new THREE.Vector3()
+  ): THREE.Vector3 | null {
+    const parent = this.bodyLookup.get(entry.parentBody);
+    if (!parent) return null;
+    this.ensureParentVisible(parent);
+    if (!this.group.visible) {
+      this.setVisible(true);
+    }
+    this.update(config.date, camera, entry.id);
+    entry.mesh.updateWorldMatrix(true, false);
+    entry.mesh.getWorldPosition(out);
+    return out;
   }
 
   public getEntries(): FleetObjectEntry[] {
@@ -438,19 +499,33 @@ export class SpacecraftFleetsController {
         let trailLine: THREE.Line | undefined;
 
         if (spec.surface) {
-          // Subtle flat circular radar ring hugging the planetary surface (never a giant floating diamond)
+          // Subtle flat circular radar ring hugging the planetary surface + crisp center pinpoint
           surfaceRing = new THREE.Mesh(
             surfaceRingGeo,
             new THREE.MeshBasicMaterial({
               color: col,
               transparent: true,
-              opacity: 0.72,
+              opacity: 0.85,
               side: THREE.DoubleSide,
               depthWrite: false,
               blending: THREE.AdditiveBlending,
             })
           );
           mesh.add(surfaceRing);
+          if (beaconTex) {
+            const sprMat = new THREE.SpriteMaterial({
+              map: beaconTex,
+              color: col,
+              transparent: true,
+              opacity: 0.92,
+              depthWrite: false,
+              blending: THREE.AdditiveBlending,
+              sizeAttenuation: true,
+            });
+            beaconSprite = new THREE.Sprite(sprMat);
+            beaconSprite.scale.setScalar(1.35);
+            mesh.add(beaconSprite);
+          }
         } else {
           // Sleek star-like circular sunlit spacecraft pinpoint sprite (zero square edges)
           if (beaconTex) {
@@ -687,12 +762,72 @@ export class SpacecraftFleetsController {
     camera: THREE.Camera,
     controls: OriginAwareControls
   ): void {
+    const parent = this.bodyLookup.get(entry.parentBody);
+    if (!parent) return;
+
+    this.ensureParentVisible(parent);
     if (!this.group.visible) {
       this.setVisible(true);
     }
+
+    // 1. Surface sites without a 3D GLB model (Spaceports like Starbase Boca Chica, KSC, Baikonur,
+    //    and NASA DSN antenna complexes): focus the parent planet and fly cleanly above (lat, lon)
+    //    so the user gets a crisp orbital view of the exact site + glowing beacon ring (never underground!)
+    if (entry.surface && !entry.modelFile) {
+      this.highlightedSurfaceId = entry.id;
+      this.update(config.date, camera, entry.id);
+      focusOnObject(
+        { mesh: parent.mesh, data: parent.data, type: parent.type },
+        camera,
+        controls
+      );
+      flyToSurfaceLatLon(
+        parent.mesh,
+        parent.radius,
+        entry.surface.latDeg,
+        entry.surface.lonDeg,
+        entry.name,
+        camera,
+        controls,
+        1.22
+      );
+      this.update(config.date, camera, entry.id);
+      return;
+    }
+
+    this.highlightedSurfaceId = null;
+
+    // 2. Orbital spacecraft needing 1:1 Realistic Scale: engage 1:1 scale BEFORE computing
+    //    position & camera target distance so we never fly to a stale 500x offset!
+    if (entry.requiresRealScale) {
+      ensureAutoRealScale(entry.name);
+    }
+
     this.ensureModelLoaded(entry);
-    // Ensure position is freshly propagated before focusing
-    this.update(config.date, camera);
+    // Force-compute fresh position, orientation, scale & visibility even when currently far away
+    this.update(config.date, camera, entry.id);
+    entry.mesh.updateWorldMatrix(true, false);
+
+    // 3. For 3D surface landers/rovers (Apollo 11, Perseverance, Ingenuity, Viking 1), compute an
+    //    explicit outward oblique viewDirection (above the local horizon) so camera never goes underground!
+    let viewDirection: THREE.Vector3 | undefined;
+    if (entry.surface) {
+      parent.mesh.updateWorldMatrix(true, false);
+      parent.mesh.getWorldQuaternion(this.tmpQuat);
+      const zenith = latLonToPlanetLocalUnit(
+        entry.surface.latDeg,
+        entry.surface.lonDeg,
+        new THREE.Vector3()
+      )
+        .applyQuaternion(this.tmpQuat)
+        .normalize();
+      const north = new THREE.Vector3(0, 1, 0).applyQuaternion(this.tmpQuat).normalize();
+      const tangent = new THREE.Vector3().crossVectors(north, zenith);
+      if (tangent.lengthSq() < 1e-6) tangent.set(1, 0, 0);
+      tangent.normalize();
+      // 35° off zenith toward local horizon for dramatic 3D lander silhouette against terrain
+      viewDirection = zenith.multiplyScalar(0.82).addScaledVector(tangent, 0.57).normalize();
+    }
 
     const visualRadius = Math.max(entry.mesh.scale.x * 1.4, 2e-7);
     const focusable: FocusableObject = {
@@ -701,10 +836,11 @@ export class SpacecraftFleetsController {
         name: entry.name,
         radius: visualRadius / Math.max(config.planetScale, 1e-6),
         requiresRealScale: entry.requiresRealScale,
+        isExoplanet: true, // Prevents TextureManager from fetching planet textures for spacecraft
       } as unknown as CelestialBodyData,
       type: 'planet',
     };
-    focusOnObject(focusable, camera, controls);
+    focusOnObject(focusable, camera, controls, 0.35, viewDirection);
   }
 
   private computeOrbitalPos(
@@ -795,13 +931,18 @@ export class SpacecraftFleetsController {
     return false;
   }
 
-  public update(date: Date, camera: THREE.Camera): void {
+  public update(date: Date, camera: THREE.Camera, forceEntryId?: string): void {
     if (!this.group.visible || !this.loaded) return;
 
     const dateMs = date.getTime();
     const focused = getFocusedObject();
     const camPos = camera.position;
     const showTrails = config.showSpacecraftTrails;
+
+    // Ensure group world matrix is current so Moon / planet world positions & quaternions
+    // convert cleanly into this.group local space (zero double-rotation from Ecliptic tilt!)
+    this.group.updateWorldMatrix(true, false);
+    this.group.getWorldQuaternion(this.tmpInvGroupQuat).invert();
 
     for (let i = 0; i < this.entries.length; i++) {
       const e = this.entries[i];
@@ -816,34 +957,53 @@ export class SpacecraftFleetsController {
       const parentRealKm = BODY_MEAN_RADIUS_KM[e.parentBody] ?? 6371.0;
 
       // On-demand visibility check first to skip trail math for far-away bodies
+      parent.mesh.updateWorldMatrix(true, false);
       const parentWorldPos = this.tmpVec2;
       parent.mesh.getWorldPosition(parentWorldPos);
       const camToParent = camPos.distanceTo(parentWorldPos);
-      const isFocused = Boolean(focused && focused.mesh === e.mesh);
+      const isForced = forceEntryId !== undefined && e.id === forceEntryId;
+      const isHighlightedSite =
+        this.highlightedSurfaceId === e.id && Boolean(focused && focused.mesh === parent.mesh);
+      const isFocused = isForced || Boolean(focused && focused.mesh === e.mesh);
       const isNearParent = e.surface
         ? camToParent < parentVisualR * 4.2
         : e.lagrange
           ? camToParent < AU_TO_SCENE * 0.45
           : camToParent < parentVisualR * 18;
 
-      e.mesh.visible = isFocused || isNearParent;
+      e.mesh.visible = isFocused || isHighlightedSite || isNearParent;
       if (!e.mesh.visible) {
         if (e.trailLine) e.trailLine.visible = false;
         continue;
       }
 
+      // Convert parent world position into this.group local frame (handles BOTH planets and moons!)
+      this.tmpLocalParent.copy(parentWorldPos);
+      this.group.worldToLocal(this.tmpLocalParent);
+
       // Compute live position in universeGroup frame
       if (e.surface) {
-        parent.mesh.updateWorldMatrix(true, false);
         parent.mesh.getWorldQuaternion(this.tmpQuat);
+        // Convert parent world quaternion to this.group local orientation (no double Ecliptic tilt!)
+        this.tmpQuat.premultiply(this.tmpInvGroupQuat);
         latLonToPlanetLocalUnit(e.surface.latDeg, e.surface.lonDeg, this.tmpVec);
         this.tmpVec.applyQuaternion(this.tmpQuat).normalize();
+        // Float Earth surface beacons slightly above the 3D cloud deck (1.0085R) so they stay crisp
+        const surfaceAltitudeMult =
+          e.parentBody === 'Earth' && !e.modelFile ? 1.0085 : 1.003;
         e.mesh.position
-          .copy(parent.mesh.position)
-          .addScaledVector(this.tmpVec, parentVisualR * 1.003);
+          .copy(this.tmpLocalParent)
+          .addScaledVector(this.tmpVec, parentVisualR * surfaceAltitudeMult);
         e.mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), this.tmpVec);
       } else {
-        this.computeOrbitalPos(e, dateMs, parent.mesh.position, parentVisualR, parentRealKm, e.mesh.position);
+        this.computeOrbitalPos(
+          e,
+          dateMs,
+          this.tmpLocalParent,
+          parentVisualR,
+          parentRealKm,
+          e.mesh.position
+        );
         if (e.lagrange?.sunShieldFacesSun) {
           e.mesh.lookAt(this.sun.position);
         }
@@ -856,9 +1016,11 @@ export class SpacecraftFleetsController {
       );
       const markerScale = isFocused
         ? Math.max(physScaleScene, 1e-6)
-        : e.surface
-          ? Math.max(physScaleScene, parentVisualR * 0.0055)
-          : Math.max(physScaleScene, parentVisualR * 0.0068);
+        : isHighlightedSite
+          ? Math.max(physScaleScene, parentVisualR * 0.014)
+          : e.surface
+            ? Math.max(physScaleScene, parentVisualR * 0.0065)
+            : Math.max(physScaleScene, parentVisualR * 0.0068);
       e.mesh.scale.setScalar(markerScale);
 
       // Hide glowing beacon sprite once the real 3D GLB model is focused up close
@@ -887,7 +1049,7 @@ export class SpacecraftFleetsController {
               this.computeOrbitalPos(
                 e,
                 tSample,
-                parent.mesh.position,
+                this.tmpLocalParent,
                 parentVisualR,
                 parentRealKm,
                 this.tmpTrailPt

@@ -385,18 +385,24 @@ export function focusAndFlyToFeature(
   const low = bodyName.toLowerCase();
   for (const p of planets) {
     if (p.data.name.toLowerCase() === low) {
+      if (p.data.type === 'dwarf') {
+        p.mesh.visible = true;
+        config.showDwarfPlanets = true;
+      }
       focusOnObject({ mesh: p.mesh, data: p.data, type: 'planet' }, camera, controls);
-      window.setTimeout(() => {
-        flyToSurfaceLatLon(p.mesh, p.data.radius || 1, feature.lat, feature.lon, feature.n, camera, controls);
-      }, 60);
+      flyToSurfaceLatLon(p.mesh, p.data.radius || 1, feature.lat, feature.lon, feature.n, camera, controls);
       return;
     }
     for (const m of p.moons ?? []) {
       if (m.data.name.toLowerCase() === low) {
+        m.mesh.visible = true;
+        if (m.mesh.parent) m.mesh.parent.visible = true;
+        const cat = (m.data as { category?: string })?.category;
+        if (cat === 'major') config.showMajorMoons = true;
+        else if (cat === 'small') config.showSmallMoons = true;
+        else config.showLargestMoons = true;
         focusOnObject({ mesh: m.mesh, data: m.data, type: 'moon' }, camera, controls);
-        window.setTimeout(() => {
-          flyToSurfaceLatLon(m.mesh, m.data.radius || 0.27, feature.lat, feature.lon, feature.n, camera, controls);
-        }, 60);
+        flyToSurfaceLatLon(m.mesh, m.data.radius || 0.27, feature.lat, feature.lon, feature.n, camera, controls);
         return;
       }
     }

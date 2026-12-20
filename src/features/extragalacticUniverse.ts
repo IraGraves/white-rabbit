@@ -243,6 +243,9 @@ export class ExtragalacticUniverseController {
     const found = this.landmarkPositionsMpc.find((x) => x.lm.id === landmarkId);
     if (!found) return false;
 
+    if (!config.showExtragalactic) {
+      config.showExtragalactic = true;
+    }
     if (isFocusModeActive()) {
       exitFocusMode(controls, true);
     }
@@ -252,6 +255,10 @@ export class ExtragalacticUniverseController {
       mpc[1] * SCENE_PER_MPC,
       mpc[2] * SCENE_PER_MPC
     );
+    // Match universeGroup's Ecliptic tilt (-23.44° around X) used in update()
+    if (config.referencePlane === 'Ecliptic') {
+      targetScene.applyEuler(new THREE.Euler(THREE.MathUtils.degToRad(-23.44), 0, 0));
+    }
     const viewOffsetDist = Math.max(0.05, lm.diameterMly * 2.2) * 1_000_000 * SCENE_PER_LY;
     const offsetDir = new THREE.Vector3(0.45, 0.38, 0.81).normalize();
     const camPos = targetScene.clone().addScaledVector(offsetDir, viewOffsetDist);
