@@ -72,7 +72,7 @@ import { createRabbit } from '../systems/rabbit';
 import { resizeRelativeOrbits, updateRelativeOrbits } from '../systems/relativeOrbits';
 import { setupTooltipSystem } from '../systems/tooltips';
 import { alignZodiacSigns, createZodiacSigns } from '../systems/zodiacSigns';
-import type { CustomWindow, GUIControls, PlanetWrapper, RabbitSystem } from '../types';
+import type { GUIControls, PlanetWrapper, RabbitSystem } from '../types';
 import { initI18n } from '../i18n';
 import { setupGUI, updateUI } from '../ui/gui';
 import {
@@ -104,6 +104,9 @@ import { createStarCloseup, type StarCloseupController } from './starCloseup';
 import { createPlanets, resizePlanets, updatePlanets } from './planets';
 import { createScene } from './scene';
 import { createAsterisms, createConstellations, createStarfield } from './stars';
+import { appEvents } from './eventBus';
+import { simStore } from './simulationStore';
+import { type FrameUpdateContext, SubsystemRegistry } from './subsystem';
 import { CompositionManager } from '../managers/CompositionManager'; // Import CompositionManager
 
 export class Simulation {
@@ -169,6 +172,10 @@ export class Simulation {
   private fgSunLightCache: THREE.Object3D | null;
   private sunFieldCache: THREE.Object3D | null;
   private sunFieldBasicCache: THREE.Object3D | null;
+  readonly subsystems: SubsystemRegistry;
+  readonly store: typeof simStore;
+  private readonly cleanups: Array<() => void>;
+  private frameCtx: FrameUpdateContext | null;
   private tempSunWorldPos: THREE.Vector3;
   private galacticCenterLocal: THREE.Vector3;
   private tempGalacticPivot: THREE.Vector3;
@@ -236,6 +243,10 @@ export class Simulation {
     this.fgSunLightCache = null;
     this.sunFieldCache = null;
     this.sunFieldBasicCache = null;
+    this.subsystems = new SubsystemRegistry();
+    this.store = simStore;
+    this.cleanups = [];
+    this.frameCtx = null;
     this.tempSunWorldPos = new THREE.Vector3();
     this.galacticCenterLocal = getGalacticCenterLocalPos();
     this.tempGalacticPivot = new THREE.Vector3();
@@ -302,7 +313,7 @@ export class Simulation {
       fgSunLight.name = 'ForegroundSunLight';
       this.composition.foregroundScene.add(fgSunLight);
 
-      (window as unknown as CustomWindow).scene = scene; // Expose for debugging
+      window.scene = scene; // Expose for debugging
 
       // Create Universe Group (Root for all celestial objects)
       this.universeGroup = new THREE.Group();
@@ -354,7 +365,7 @@ export class Simulation {
           this.controls.setGizmosVisible(false);
         }
       }
-      if (this.controls) (window as unknown as CustomWindow).controls = this.controls; // Expose for debugging
+      if (this.controls) window.controls = this.controls; // Expose for debugging
 
       const asterismsGroup = new THREE.Group();
       this.deepSpace3DGroup.add(asterismsGroup);
@@ -499,6 +510,10 @@ export class Simulation {
           onShareStateRestored: syncFullSceneFromConfig,
         });
         this.nomenclature = new PlanetaryNomenclatureController(planets, this.controls);
+        this.subsystems.register({
+          name: 'nomenclature',
+          update: (ctx) => this.nomenclature?.update(ctx.camera),
+        });
         if (this.universeGroup) {
           this.smallBodies = new SmallBodiesController(this.universeGroup);
           const earthWrapper = planets.find((p) => p.data.name === 'Earth');
@@ -518,9 +533,55 @@ export class Simulation {
           this.earthMapOverlay = new EarthMapOverlayController(planets);
           setupEarthAtlasWindow(planets);
           this.planetaryCutaways = new PlanetaryCutawaysController(planets, sun, 4.65);
+
+          this.subsystems
+            .register({
+              name: 'earthGeoLayers',
+              update: (ctx) => this.earthGeoLayers?.update(ctx.camera),
+            })
+            .register({
+              name: 'earthPcGlobe',
+              update: (ctx) => this.earthPcGlobe?.update(ctx.camera, ctx.delta),
+            })
+            .register({
+              name: 'earthScienceLayers',
+              update: (ctx) => this.earthScienceLayers?.update(ctx.camera, ctx.delta),
+            })
+            .register({
+              name: 'earthAtmosphereFlow',
+              update: (ctx) => this.earthAtmosphereFlow?.update(ctx.delta),
+            })
+            .register({
+              name: 'earthMapOverlay',
+              update: (ctx) => this.earthMapOverlay?.update(ctx.camera, ctx.sun, ctx.ambientLight),
+            })
+            .register({
+              name: 'planetaryCutaways',
+              update: (ctx) => this.planetaryCutaways?.update(ctx.camera, ctx.sun, ctx.date),
+            })
+            .register({
+              name: 'smallBodies',
+              update: (ctx) => this.smallBodies?.update(ctx.date),
+            })
+            .register({
+              name: 'solarBoundaries',
+              update: (ctx) => this.solarBoundaries?.update(ctx.delta),
+            })
+            .register({
+              name: 'earthConstellations',
+              update: (ctx) => this.earthConstellations?.update(ctx.date),
+            })
+            .register({
+              name: 'spacecraftFleets',
+              update: (ctx) => this.spacecraftFleets?.update(ctx.date, ctx.camera),
+            });
         }
         if (this.deepSpace3DGroup) {
           this.exoplanets = new ExoplanetsController(this.deepSpace3DGroup, this.scene ?? undefined);
+          this.subsystems.register({
+            name: 'exoplanets',
+            update: (ctx) => this.exoplanets?.update(ctx.date, ctx.virtualCamPos ?? undefined),
+          });
         }
         if (this.scene) {
           this.extragalactic = new ExtragalacticUniverseController(this.scene);
@@ -544,6 +605,35 @@ export class Simulation {
             ],
             onSceneSync: syncFullSceneFromConfig,
           });
+          this.subsystems
+            .register({
+              name: 'extragalactic',
+              update: (ctx) => {
+                if (ctx.virtualCamPos && ctx.universeRotation) {
+                  this.extragalactic?.update(ctx.camera, ctx.virtualCamPos, ctx.universeRotation);
+                }
+              },
+            })
+            .register({
+              name: 'galacticDeepSky3D',
+              update: (ctx) => {
+                if (ctx.virtualCamPos && ctx.universeRotation) {
+                  this.galacticDeepSky3D?.update(ctx.virtualCamPos, ctx.universeRotation, ctx.delta);
+                }
+              },
+            })
+            .register({
+              name: 'aliceCockpit',
+              update: () => this.aliceCockpit?.update(),
+            })
+            .register({
+              name: 'farahEasterEgg',
+              update: (ctx) => this.farahEasterEgg?.update(ctx.delta),
+            })
+            .register({
+              name: 'stellariumSky',
+              update: (ctx) => this.stellariumSky?.update(ctx.delta),
+            });
         }
         if (this.universeGroup && this.orbitGroup && this.relativeOrbitGroup) {
           this.tourEngine = new TourEngine({
@@ -557,25 +647,30 @@ export class Simulation {
             ambientLight: this.ambientLight,
             onSceneSync: syncFullSceneFromConfig,
           });
+          this.subsystems.register({
+            name: 'tourEngine',
+            update: (ctx) => this.tourEngine?.update(ctx.camera, ctx.delta),
+          });
         }
 
-        // Sync runtime visibility toggles dispatched from Visual Tools -> Guides
-        window.addEventListener('whiterabbit:layer-toggle', (ev: Event) => {
-          const detail = (ev as CustomEvent<{ key: string; visible: boolean }>).detail;
-          if (!detail) return;
-          if (detail.key === 'showSmallBodies') this.smallBodies?.setVisible(detail.visible);
-          else if (detail.key === 'showEarthConstellations')
-            this.earthConstellations?.setVisible(detail.visible);
-          else if (detail.key === 'showEarthDebris')
-            this.earthConstellations?.setDebrisVisible(detail.visible);
-          else if (detail.key === 'showHeliosphere')
-            this.solarBoundaries?.setHeliosphereVisible(detail.visible);
-          else if (detail.key === 'showOortCloud')
-            this.solarBoundaries?.setOortCloudVisible(detail.visible);
-          else if (detail.key === 'showSpacecraftFleets')
-            this.spacecraftFleets?.setVisible(detail.visible);
-          else if (detail.key === 'showExoplanets') this.exoplanets?.setVisible(detail.visible);
-        });
+        // Sync runtime visibility toggles via strongly-typed EventBus (bridged with window CustomEvents)
+        this.cleanups.push(
+          appEvents.on('whiterabbit:layer-toggle', (detail) => {
+            if (!detail) return;
+            if (detail.key === 'showSmallBodies') this.smallBodies?.setVisible(detail.visible);
+            else if (detail.key === 'showEarthConstellations')
+              this.earthConstellations?.setVisible(detail.visible);
+            else if (detail.key === 'showEarthDebris')
+              this.earthConstellations?.setDebrisVisible(detail.visible);
+            else if (detail.key === 'showHeliosphere')
+              this.solarBoundaries?.setHeliosphereVisible(detail.visible);
+            else if (detail.key === 'showOortCloud')
+              this.solarBoundaries?.setOortCloudVisible(detail.visible);
+            else if (detail.key === 'showSpacecraftFleets')
+              this.spacecraftFleets?.setVisible(detail.visible);
+            else if (detail.key === 'showExoplanets') this.exoplanets?.setVisible(detail.visible);
+          })
+        );
       }
 
       // Create dedicated group for missions
@@ -600,34 +695,35 @@ export class Simulation {
         );
       }
 
-      (window as unknown as CustomWindow).updateMissions = () => {
+      window.updateMissions = () => {
         updateMissions();
         syncMissionProbes();
       };
 
-      // Listen for mission visibility changes to toggle linked celestial bodies (e.g. Tesla Roadster)
-      window.addEventListener('mission-visibility-changed', (e: Event) => {
-        const detail = (e as CustomEvent).detail;
-        if (detail && detail.missionId === 'teslaRoadster') {
-          const roadster = this.planets.find((p) => p.data.name === 'Tesla Roadster');
-          if (roadster) {
-            const isVisible = config.showMissions.teslaRoadster;
-            if (roadster.group) {
-              roadster.group.visible = isVisible;
-            }
-            if (roadster.orbitLine) {
-              roadster.orbitLine.visible = isVisible;
+      // Listen for mission visibility changes via EventBus to toggle linked celestial bodies (e.g. Tesla Roadster)
+      this.cleanups.push(
+        appEvents.on('mission-visibility-changed', (detail) => {
+          if (detail && detail.missionId === 'teslaRoadster') {
+            const roadster = this.planets.find((p) => p.data.name === 'Tesla Roadster');
+            if (roadster) {
+              const isVisible = config.showMissions.teslaRoadster;
+              if (roadster.group) {
+                roadster.group.visible = isVisible;
+              }
+              if (roadster.orbitLine) {
+                roadster.orbitLine.visible = isVisible;
+              }
             }
           }
-        }
-      });
+        })
+      );
 
       // Initialize relative orbits
       updateRelativeOrbits(orbitGroup, this.relativeOrbitGroup, planets, sun);
 
       // 3.1 Setup Simulation Control API
       if (this.controls && this.magneticFieldsGroup && this.universeGroup) {
-        (window as unknown as CustomWindow).SimulationControl = new SimulationControl(
+        window.SimulationControl = new SimulationControl(
           planets,
           sun,
           orbitGroup,
@@ -646,6 +742,7 @@ export class Simulation {
 
       // Force initial resolution update & bind unified window resize handler (composition + all Line2 systems)
       window.addEventListener('resize', this.boundOnWindowResize);
+      this.cleanups.push(() => window.removeEventListener('resize', this.boundOnWindowResize));
       this.onWindowResize();
 
       // Apply configured initial reference plane (e.g. 'Ecliptic' -23.44° tilt) so scene matches UI state
@@ -700,9 +797,11 @@ export class Simulation {
           planets,
           sun: this.sun,
         });
-        window.addEventListener('toggle-vr-mode', () => {
+        const onToggleVr = () => {
           void this.vrMode?.toggleVR();
-        });
+        };
+        window.addEventListener('toggle-vr-mode', onToggleVr);
+        this.cleanups.push(() => window.removeEventListener('toggle-vr-mode', onToggleVr));
       }
 
       // 4. Remove Loading Screen (Immediate)
@@ -952,37 +1051,31 @@ export class Simulation {
       );
     }
 
-    // Update S2 3D Tiles Globes (Moon & Mars) AFTER controls & focus update so world transforms and Sun vector are final
+    // Update S2 3D Tiles Globes & all registered 3D subsystems AFTER controls & focus update
     if (this.sun && this.camera) {
       updateAllS2Globes(this.camera, this.sun, this.ambientLight);
-      this.nomenclature?.update(this.camera);
-      this.earthGeoLayers?.update(this.camera);
-      this.earthPcGlobe?.update(this.camera, delta);
-      this.earthScienceLayers?.update(this.camera, delta);
-      this.earthAtmosphereFlow?.update(delta);
-      this.earthMapOverlay?.update(this.camera, this.sun, this.ambientLight);
-      this.planetaryCutaways?.update(this.camera, this.sun, this.config.date);
-      this.smallBodies?.update(this.config.date);
-      this.solarBoundaries?.update(delta);
-      this.earthConstellations?.update(this.config.date);
-      this.spacecraftFleets?.update(this.config.date, this.camera);
-      this.exoplanets?.update(this.config.date, this.controls?.getVirtualPosition());
-      if (this.controls && this.universeGroup) {
-        this.extragalactic?.update(
-          this.camera,
-          this.controls.getVirtualPosition(),
-          this.universeGroup.rotation
-        );
-        this.galacticDeepSky3D?.update(
-          this.controls.getVirtualPosition(),
-          this.universeGroup.rotation,
-          delta
-        );
+      const virtualCamPos = this.controls?.getVirtualPosition() ?? null;
+      const universeRotation = this.universeGroup?.rotation ?? null;
+      if (!this.frameCtx) {
+        this.frameCtx = {
+          delta,
+          date: this.config.date,
+          camera: this.camera,
+          sun: this.sun,
+          ambientLight: this.ambientLight,
+          virtualCamPos,
+          universeRotation,
+        };
+      } else {
+        this.frameCtx.delta = delta;
+        this.frameCtx.date = this.config.date;
+        this.frameCtx.camera = this.camera;
+        this.frameCtx.sun = this.sun;
+        this.frameCtx.ambientLight = this.ambientLight;
+        this.frameCtx.virtualCamPos = virtualCamPos;
+        this.frameCtx.universeRotation = universeRotation;
       }
-      this.aliceCockpit?.update();
-      this.farahEasterEgg?.update(delta);
-      this.stellariumSky?.update(delta);
-      this.tourEngine?.update(this.camera, delta);
+      this.subsystems.updateAll(this.frameCtx);
 
       // Sync camera-aligned Planetarium Headlamp DirectionalLights for non-S2 worlds & spacecraft
       if (this.worldHeadlampLight && this.fgHeadlampLight) {
@@ -1136,5 +1229,19 @@ export class Simulation {
         }
       }
     }
+  }
+
+  /** Cleanly tears down the animation loop, subsystems, event subscriptions, and WebGL renderer. */
+  dispose(): void {
+    this.renderer?.setAnimationLoop(null);
+    this.subsystems.disposeAll();
+    this.cleanupMissionInteraction?.();
+    this.cleanupMissionInteraction = null;
+    for (let i = this.cleanups.length - 1; i >= 0; i--) {
+      this.cleanups[i]();
+    }
+    this.cleanups.length = 0;
+    this.renderer?.dispose();
+    this.stats?.dom.remove();
   }
 }

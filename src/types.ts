@@ -507,3 +507,12 @@ export interface CustomWindow extends Window {
   SimulationControl?: import('./api/SimulationControl').SimulationControl;
   [key: string]: unknown;
 }
+
+declare global {
+  interface Window {
+    scene?: THREE.Scene;
+    controls?: OriginAwareControls;
+    updateMissions?: () => void;
+    SimulationControl?: import('./api/SimulationControl').SimulationControl;
+  }
+}

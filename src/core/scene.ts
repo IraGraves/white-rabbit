@@ -20,6 +20,7 @@
  */
 import * as THREE from 'three';
 import { textureManager } from '../managers/TextureManager';
+import { appEvents } from './eventBus';
 // Note: ArcballControls import moved to VirtualCameraControls.js
 // import { ArcballControls } from 'three/addons/controls/ArcballControls';
 
@@ -103,7 +104,7 @@ export function createScene(): {
         contextLostBanner.textContent = 'WebGL context paused — restoring 3D graphics…';
         document.body.appendChild(contextLostBanner);
       }
-      window.dispatchEvent(new CustomEvent('whiterabbit:webgl-context-lost'));
+      appEvents.emit('whiterabbit:webgl-context-lost');
     },
     false
   );
@@ -113,7 +114,7 @@ export function createScene(): {
       contextLostBanner?.remove();
       contextLostBanner = null;
       renderer.setSize(window.innerWidth, window.innerHeight);
-      window.dispatchEvent(new CustomEvent('whiterabbit:webgl-context-restored'));
+      appEvents.emit('whiterabbit:webgl-context-restored');
     },
     false
   );
