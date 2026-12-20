@@ -1967,6 +1967,134 @@ export class MiniOrrery {
     }
   }
 
+  // Reusable vectors for exact 3D ship positioning & Jacobian heading in log-radar space
+  private readonly tmpCamVec = new THREE.Vector3();
+  private readonly tmpTargetVec = new THREE.Vector3();
+  private readonly tmpShipForward = new THREE.Vector3();
+  private readonly tmpShipNext = new THREE.Vector3();
+  private readonly tmpShipHeading = new THREE.Vector3();
+  private readonly tmpInvTiltAxis = new THREE.Vector3(1, 0, 0);
+  private readonly tmpForwardZ = new THREE.Vector3(0, 0, 1);
+
+  /**
+   * Maps a 3D virtual world scene position into the active MiniOrrery stage's radar space.
+   * Used both for exact ship placement and for computing the local Jacobian heading vector
+   * so the ship cone ALWAYS points dead-straight along its actual 3D zoom trajectory!
+   */
+  private mapWorldPosToRadar(
+    pos: { x: number; y: number; z: number },
+    scale: MiniOrreryScale,
+    clampToSphere: boolean
+  ): THREE.Vector3 {
+    if (
+      scale === 'localGroup' ||
+      scale === 'virgoSupercluster' ||
+      scale === 'laniakea'
+    ) {
+      const invTiltX =
+        config.referencePlane === 'Ecliptic' ? THREE.MathUtils.degToRad(23.44) : 0;
+      const sceneToMly = 3.261563777 / (PARSEC_TO_SCENE * 1_000_000);
+      const eq = new THREE.Vector3(pos.x, pos.y, pos.z).applyAxisAngle(
+        this.tmpInvTiltAxis,
+        invTiltX
+      );
+      const [rx, ry, rz] = this.extragalacticMlyToRadar(
+        eq.x * sceneToMly,
+        eq.y * sceneToMly,
+        eq.z * sceneToMly,
+        scale
+      );
+      return new THREE.Vector3(rx, ry, rz);
+    }
+
+    if (scale === 'milkyWay') {
+      const eclipticTiltX =
+        config.referencePlane === 'Ecliptic' ? THREE.MathUtils.degToRad(-23.44) : 0;
+      const gal = worldScenePosToGalacticCenterLy(pos, eclipticTiltX);
+      let [rx, ry, rz] = this.gcLyToRadar(gal.gx, gal.gy, gal.gz);
+      if (clampToSphere) {
+        const r3 = Math.hypot(rx, ry, rz);
+        if (r3 > 32.5) {
+          const s = 32.5 / r3;
+          rx *= s;
+          ry *= s;
+          rz *= s;
+        }
+      }
+      return new THREE.Vector3(rx, ry, rz);
+    }
+
+    if (scale === 'neighborhood' || scale === 'orionArm') {
+      // Undo Ecliptic reference-plane tilt so ship aligns 100% with J2000 equatorial stars & nebulae (M42, Betelgeuse, Sirius...)
+      const invTiltX =
+        config.referencePlane === 'Ecliptic' ? THREE.MathUtils.degToRad(23.44) : 0;
+      const eq = new THREE.Vector3(pos.x, pos.y, pos.z).applyAxisAngle(
+        this.tmpInvTiltAxis,
+        invTiltX
+      );
+      const zoom = scale === 'neighborhood' ? 100000 : 5000000;
+      const dist3 = eq.length();
+      if (dist3 > 1e-6) {
+        const distAU3 = dist3 / AU_TO_SCENE;
+        const rawVisR = Math.log10((distAU3 / zoom) * this.LOG_K + 1) * this.LOG_S;
+        const visR = clampToSphere ? Math.min(rawVisR, 32.5) : rawVisR;
+        return new THREE.Vector3(
+          (eq.x / dist3) * visR,
+          (eq.y / dist3) * visR,
+          (eq.z / dist3) * visR
+        );
+      }
+      return new THREE.Vector3(0, 0, 0);
+    }
+
+    // Planar Solar System stages (terrestrial, planetary, solar, interstellar)
+    const zoom =
+      scale === 'terrestrial'
+        ? 0.02
+        : scale === 'planetary'
+          ? 1.0
+          : scale === 'solar'
+            ? 50
+            : 2500;
+    const viewPos = this.getLogPosition(pos.x, pos.z, zoom);
+    return new THREE.Vector3(viewPos.x, 0, viewPos.z);
+  }
+
+  /**
+   * Computes the exact local tangent heading of the ship in the active logarithmic radar space
+   * by differentiating `mapWorldPosToRadar` along the camera's forward look vector.
+   * Ensures the ship nose ALWAYS aligns with its true 3D zoom motion (zero sideways crabbing!).
+   */
+  private updateShipOrientation(
+    camPos: { x: number; y: number; z: number },
+    targetPos: { x: number; y: number; z: number },
+    scale: MiniOrreryScale
+  ): void {
+    if (!this.shipMesh) return;
+    this.tmpCamVec.set(camPos.x, camPos.y, camPos.z);
+    this.tmpTargetVec.set(targetPos.x, targetPos.y, targetPos.z);
+    this.tmpShipForward.subVectors(this.tmpTargetVec, this.tmpCamVec);
+    const lookLen = this.tmpShipForward.length();
+    if (lookLen < 1e-12) return;
+    this.tmpShipForward.divideScalar(lookLen);
+
+    const eps = Math.max(lookLen * 0.01, this.tmpCamVec.length() * 1e-4, 1e-6);
+    this.tmpShipNext.copy(this.tmpCamVec).addScaledVector(this.tmpShipForward, eps);
+
+    const r0 = this.mapWorldPosToRadar(this.tmpCamVec, scale, false);
+    const r1 = this.mapWorldPosToRadar(this.tmpShipNext, scale, false);
+    this.tmpShipHeading.subVectors(r1, r0);
+
+    // Fallback for purely vertical look in planar stages (where XZ projection is tiny)
+    if (this.tmpShipHeading.lengthSq() < 1e-14) {
+      this.tmpShipHeading.set(this.tmpShipForward.x, 0, this.tmpShipForward.z);
+      if (this.tmpShipHeading.lengthSq() < 1e-14) return;
+    }
+
+    this.tmpShipHeading.normalize();
+    this.shipMesh.quaternion.setFromUnitVectors(this.tmpForwardZ, this.tmpShipHeading);
+  }
+
   // Interface for virtual position provider
   public update(
     planets: PlanetWrapper[],
@@ -2026,20 +2154,6 @@ export class MiniOrrery {
       // Update ship position from virtual camera position
       const camPos = controls.getVirtualPosition();
       const targetPos = controls.getVirtualTarget();
-      const viewPos = this.getLogPosition(camPos.x, camPos.z);
-      this.shipMesh.position.set(viewPos.x, 0, viewPos.z);
-
-      // Compute horizontal look direction (from camera to target, ignore Y)
-      const lookDirX = targetPos.x - camPos.x;
-      const lookDirZ = targetPos.z - camPos.z;
-      const angle = Math.atan2(lookDirX, lookDirZ); // Angle in XZ plane
-      this.shipMesh.rotation.y = angle;
-
-      // Update stalk visibility (hidden when sitting flat on the midplane)
-      if (this.shipStalk) {
-        this.shipStalk.position.set(viewPos.x, 0, viewPos.z);
-        this.shipStalk.visible = false;
-      }
 
       // Check for scale switch based on full 3D ship distance from origin (10-stage cosmic ladder)
       const shipDistFromSun = Math.hypot(camPos.x, camPos.y, camPos.z);
@@ -2148,98 +2262,19 @@ export class MiniOrrery {
         if (this.onScaleChange) this.onScaleChange(targetScale);
       }
 
-      // Update ship and auxiliary objects based on current scale
-      if (this.currentScale !== 'planetary') {
-        let viewX: number;
-        let viewY: number;
-        let viewZ: number;
-
-        if (
-          this.currentScale === 'localGroup' ||
-          this.currentScale === 'virgoSupercluster' ||
-          this.currentScale === 'laniakea'
-        ) {
-          // Stages 8-10: undo Ecliptic reference plane tilt so ship matches J2000 equatorial galaxy coordinates
-          const invTiltX =
-            config.referencePlane === 'Ecliptic' ? THREE.MathUtils.degToRad(23.44) : 0;
-          const sceneToMly = 3.261563777 / (PARSEC_TO_SCENE * 1_000_000);
-          const camEq = new THREE.Vector3(camPos.x, camPos.y, camPos.z).applyAxisAngle(
-            new THREE.Vector3(1, 0, 0),
-            invTiltX
-          );
-          const tgtEq = new THREE.Vector3(targetPos.x, targetPos.y, targetPos.z).applyAxisAngle(
-            new THREE.Vector3(1, 0, 0),
-            invTiltX
-          );
-          const [rx, ry, rz] = this.extragalacticMlyToRadar(
-            camEq.x * sceneToMly,
-            camEq.y * sceneToMly,
-            camEq.z * sceneToMly,
-            this.currentScale
-          );
-          viewX = rx;
-          viewY = ry;
-          viewZ = rz;
-          this.shipMesh.rotation.y = Math.atan2(tgtEq.x - camEq.x, tgtEq.z - camEq.z);
-        } else if (this.currentScale === 'milkyWay') {
-          // Stage 7 is centered on Sagittarius A* in Galactic coordinates inside the 3D sphere!
-          const eclipticTiltX =
-            config.referencePlane === 'Ecliptic' ? THREE.MathUtils.degToRad(-23.44) : 0;
-          const camGal = worldScenePosToGalacticCenterLy(camPos, eclipticTiltX);
-          const tgtGal = worldScenePosToGalacticCenterLy(targetPos, eclipticTiltX);
-          const [rx, ry, rz] = this.gcLyToRadar(camGal.gx, camGal.gy, camGal.gz);
-          viewX = rx;
-          viewY = ry;
-          viewZ = rz;
-
-          // Keep ship cone neatly inside the 35u 3D navigation sphere even on extragalactic zoom
-          const r3 = Math.hypot(viewX, viewY, viewZ);
-          if (r3 > 32.5) {
-            const s = 32.5 / r3;
-            viewX *= s;
-            viewY *= s;
-            viewZ *= s;
-          }
-
-          // Orient ship cone in Galactic radar XZ plane (x = gx, z = -gy)
-          const lookGx = tgtGal.gx - camGal.gx;
-          const lookGz = -(tgtGal.gy - camGal.gy);
-          this.shipMesh.rotation.y = Math.atan2(lookGx, lookGz);
-        } else if (this.currentScale === 'neighborhood' || this.currentScale === 'orionArm') {
-          // True 3D spherical logarithmic position matching all nearby stars & Orion Arm landmarks
-          const zoom = this.currentScale === 'neighborhood' ? 100000 : 5000000;
-          const dist3 = Math.hypot(camPos.x, camPos.y, camPos.z);
-          if (dist3 > 1e-6) {
-            const distAU3 = dist3 / AU_TO_SCENE;
-            const visR = Math.min(Math.log10((distAU3 / zoom) * this.LOG_K + 1) * this.LOG_S, 32.5);
-            viewX = (camPos.x / dist3) * visR;
-            viewY = (camPos.y / dist3) * visR;
-            viewZ = (camPos.z / dist3) * visR;
-          } else {
-            viewX = 0;
-            viewY = 0;
-            viewZ = 0;
-          }
-        } else {
-          const zoom =
-            this.currentScale === 'terrestrial'
-              ? 0.02
-              : this.currentScale === 'solar'
-                ? 50
-                : 2500;
-          const viewPos = this.getLogPosition(camPos.x, camPos.z, zoom);
-          viewX = viewPos.x;
-          viewZ = viewPos.z;
-          viewY = 0;
-        }
+      // Update ship position, parent group, elevation stalk, and exact 3D log-Jacobian heading
+      if (this.shipMesh) {
+        const radarPos = this.mapWorldPosToRadar(camPos, this.currentScale, true);
 
         let targetParent: THREE.Object3D = this.scene;
-        if (this.currentScale === 'terrestrial' && this.terrestrialGroup)
+        if (this.currentScale === 'planetary' && this.systemGroup)
+          targetParent = this.systemGroup;
+        else if (this.currentScale === 'terrestrial' && this.terrestrialGroup)
           targetParent = this.terrestrialGroup;
         else if (this.currentScale === 'solar' && this.heliosphereGroup)
           targetParent = this.heliosphereGroup;
 
-        if (this.shipMesh && this.shipMesh.parent !== targetParent) {
+        if (this.shipMesh.parent !== targetParent) {
           if (this.shipMesh.parent) this.shipMesh.parent.remove(this.shipMesh);
           targetParent.add(this.shipMesh);
           if (this.shipStalk) {
@@ -2248,29 +2283,16 @@ export class MiniOrrery {
           }
         }
 
-        this.shipMesh.position.set(viewX, viewY, viewZ);
+        this.shipMesh.position.copy(radarPos);
+        this.updateShipOrientation(camPos, targetPos, this.currentScale);
+
         if (this.shipStalk) {
-          this.shipStalk.position.set(viewX, viewY, viewZ);
-          const showStalk = Math.abs(viewY) > 0.35;
+          this.shipStalk.position.copy(radarPos);
+          const showStalk = Math.abs(radarPos.y) > 0.35;
           this.shipStalk.visible = showStalk;
           if (showStalk) {
             // Segment is (0,0,0) -> (0,-1,0), so scale.y = viewY connects (viewX, viewY, viewZ) -> (viewX, 0, viewZ)
-            this.shipStalk.scale.y = viewY;
-          }
-        }
-      } else if (this.currentScale === 'planetary' && this.systemGroup && this.shipMesh) {
-        if (this.shipStalk) {
-          this.shipStalk.visible = false;
-        }
-        // Move ship back to systemGroup when in planetary scale
-        if (this.shipMesh.parent !== this.systemGroup) {
-          if (this.heliosphereGroup) this.heliosphereGroup.remove(this.shipMesh);
-          if (this.terrestrialGroup) this.terrestrialGroup.remove(this.shipMesh);
-          this.systemGroup.add(this.shipMesh);
-          if (this.shipStalk) {
-            if (this.heliosphereGroup) this.heliosphereGroup.remove(this.shipStalk);
-            if (this.terrestrialGroup) this.terrestrialGroup.remove(this.shipStalk);
-            this.systemGroup.add(this.shipStalk);
+            this.shipStalk.scale.y = radarPos.y;
           }
         }
       }
