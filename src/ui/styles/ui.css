@@ -3185,6 +3185,25 @@ body.is-mobile #settings-popover-panel {
   cursor: not-allowed;
 }
 
+/* Landscape smartphone layout: dock sheet cleanly on the left so the 3D planet stays visible on the right */
+@media (orientation: landscape) and (max-height: 540px) {
+  body.is-mobile .mobile-sheet {
+    right: auto;
+    width: min(410px, 56vw);
+    height: calc(100dvh - 82px);
+    max-height: calc(100dvh - 82px);
+  }
+  body.is-mobile .mobile-sheet.expanded {
+    width: min(520px, 76vw);
+    height: calc(100dvh - 82px);
+  }
+  body.is-mobile .mobile-nav-bar {
+    width: min(410px, 56vw);
+    right: auto;
+    height: 46px;
+  }
+}
+
 /* Floating Cinema Exit button on mobile */
 body.is-mobile .mobile-cinema-exit.visible {
   display: flex;
