@@ -1,7 +1,7 @@
 # White Rabbit — Zentrale Ideen- & Aufgaben-Roadmap
 
 > Zentrales Backlog aller offenen Features, Ausbaustufen, Qualitätsverbesserungen und Aufräumpunkte.  
-> **Stand:** 19.12.2026 · **Projekt-Root:** `E:\WhiteRabbit\` (`repo/` + `data/`)
+> **Stand:** 20.12.2026 · **Projekt-Root:** `E:\WhiteRabbit\` (`repo/` + `data/`)
 
 ---
 
@@ -53,10 +53,19 @@ Alle zugehörigen 3D-Modelle und wissenschaftlichen Kataloge sind bereits herunt
 - [x] **Dynamischer 8K-Wolken-Layer (3D-Relief + Wolkenschatten) & 12-Monats-Jahreszeitenzyklus für die Erde**
   - **8K-Wolken:** `public/assets/textures/highres/earth_clouds_8k.ktx2` (`8192×4096`, 3-Kanal: Opazität, weicher Boden-Wolkenschatten, 3D-Höhenrelief), C2-Bikubik-Sampling im LEO, gerichtete 3D-Wolkenturm-Selbstschattierung in `S2AtmosphereLayer.ts` sowie parallax-versetzte Wolkenschatten auf Kontinenten, Ozeanen & Sun-Glint in `S2HeightmapMaterial.ts` (zeitgekoppelt an `config.date`).
   - **Jahreszeitenzyklus:** `public/assets/textures/highres/earth_seasons_12m.ktx2` (`4096×2048`, `1,35 MB`, alle 12 NASA Blue Marble Next Generation Monatskarten Jan–Dez), kontinuierliche Interpolation über `config.date` auf die 500-m-Juli-Basis (`earth_z6`) mit Erhalt aller 500-m-Küstenlinien, Winter-Schneedecke & Vegetationswechsel.
-- [ ] **Sichtabnahme & Feinschliff der überarbeiteten S2-Körper**
-  - Finale Kontrolle in S2-Viewer & Hauptsimulation (insb. Erde Küsten/Ozean/Atmosphäre, Merkur `z6`, Venus entstreift, Pluto/Charon Graticule auf unkartierter Südhalbkugel).
+- [x] **Sichtabnahme & Feinschliff der überarbeiteten S2-Körper**
+  - Alle 20 S2-Körper inkl. Mond, Europa, Ganymed, Callisto, Ceres, Mimas, Tethys, Dione, Rhea, Erde (Küsten, 500-m-Nachtlichter, 8K-Wolken, 12-Monats-Jahreszeiten, gespiegeltes Live-Satellitenwetter + 3-Stunden-Cloudflare-Cron-Worker) abgenommen und live auf `https://whiterabbit.vision/`.
 - [x] **Cloudflare R2 Upload & Custom Domain (`https://tiles.whiterabbit.vision`)**
-  - Alle 20 aktiven S2-Tilesets (`203.020` Dateien / `10,79 GiB`, inkl. `earth_z6` mit 500-m-Nachtlichtern) erfolgreich auf `r2://white-rabbit-tiles` hochgeladen; CORS & `.env.production` (`VITE_TILESET_BASE_URL=https://tiles.whiterabbit.vision`) aktiv.
+  - Alle 20 aktiven S2-Tilesets (`203.020` Dateien / `10,79 GiB`, inkl. `earth_z6` mit 500-m-Nachtlichtern) sowie `live/earth_clouds_live.jpg` erfolgreich auf `r2://white-rabbit-tiles` hochgeladen; CORS, Cron-Worker (`whiterabbit-live-clouds-mirror`) & `.env.production` aktiv.
+- [x] **Deep Gaia DR3 3D-Sternkatalog (4,51 Mio. echte 3D-Sterne über Cloudflare R2)**
+  - **Basis (Chunks 0–4, lokal):** `867.283` AT-HYG v4.0 + HYG v4.4 + IAU-Sterne bis Mag `11,0` (+ nahe Zwerge bis Mag `21`).
+  - **Deep Gaia DR3 Extension (Chunks 5–8, R2 `stars/stars_data_5..8.bin`, `58,3 MB`):** `3.644.721` deduplizierte echte 3D-Gaia-DR3-Sterne (`Mag 11,0 – 12,8`, davon `1,45 Mio.` jenseits von 1.000 pc), on-demand per Slider (`Mag 2,0 – All`) + Presets (`Eye 6`, `Binoc 8`, `AT-HYG 11`, `Gaia Max`) nachladbar.
+- [ ] **Kamera- & Navigations-Ausbau (Feinschliff)**
+  - [x] **3 Kamera-Modi (Orbit / Free-Fly 6-DOF / Surface-Landemodus)**, dock-togglebares **Flight-HUD**, Tastatur-Flug (`WASD`/`R-F`/`Q-E`), **Horizont-Ausrichtung (`N`)**, **Auto-Orbit (`O`)**, **Geostationary Lock (`G`)**, **Cinema Mode (`H`)**, **Shortcut-Hilfe (`?`)** & einheitliche Dock-Active-States.
+  - [ ] **Kamera-Bookmarks & Shareable Camera Links:** Aktuelle Perspektive, Fokus-Ziel, Kamera-Modus, Layer-Toggles & Simulationszeitpunkt als URL-Hash oder gespeichertes Lesezeichen teilen und direkt anspringen.
+  - [ ] **Nord-fixierter Orbit-Modus (Turntable):** Optionale ruhige Orbit-Variante ohne ungewolltes Rollen/Wegkippen an Planeten.
+  - [ ] **Sonnen- / Terminator-Lock:** Kamera bleibt relativ zur Linie Planet–Sonne fixiert (ideal für Mondphasen, Finsternisse und Zeitraffer an der Tag-Nacht-Grenze).
+  - [ ] **Mausrad-Zoom Richtung Cursor:** Optionales Zoomen gezielt auf die Cursor-Position statt starr zur Bildmitte.
 
 ---
 
@@ -121,8 +130,8 @@ Einheitliches deklaratives Tour-Format (`.tour.json`), das sowohl eigenständig 
 
 ## 6. Wartung, Git & Speicherplatz-Aufräumen
 
-- [ ] **Git Commit & Push (`dev`)**
-  - Alle neuen Features, Shader-Fixes, 28 GLBs, Datensätze, `paths.py` und aktualisierte Pipeline-Skripte sauber committen (ohne temporäre Debug-Dateien wie `git_log_recent.txt`, `shader_log.txt`, `debug_scanline.py`).
+- [x] **Git Commit & Push (`dev` / `main`) & Live-Deployment (`whiterabbit.vision`)**
+  - S2-Pipeline, Erde (8K-Wolken, Jahreszeiten, Live-Wetter, Cron-Worker), Navigation & UI sauber committet, gepusht und live ausgerollt.
 - [ ] **Aktiven Workspace in der IDE umstellen**
   - Auf `E:\WhiteRabbit\repo` wechseln; anschließend kann die alte Backup-Kopie `C:\Users\Bernhard\.gemini\antigravity\scratch\white-rabbit` (~5,9 GB) gelöscht werden.
 - [ ] **Prüfen: `E:\Mars_Tianwen` (~81 GB)**

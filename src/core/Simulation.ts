@@ -472,6 +472,7 @@ export class Simulation {
             stars.userData.milkyWay3D = this.milkyWay3D;
             stars.userData.deepSkyGroup = deepSkyGroup;
             this.starsRef.value = stars;
+            window.dispatchEvent(new CustomEvent('whiterabbit:stars-changed'));
             manager.setEpoch(config.date);
             if (this.camera) manager.setFov(this.camera.fov);
             createAsterisms(zodiacGroup, asterismsGroup, rawData, manager);

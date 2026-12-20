@@ -8,10 +8,11 @@
   "sources": [
     "AT-HYG v4.0 (Gaia DR3)",
     "HYG v4.4 (Johnson V/B-V)",
-    "IAU WGSN Proper Names"
+    "IAU WGSN Proper Names",
+    "ESA Gaia DR3 Deep Extension (Mag 11.0 - 12.8 via Cloudflare R2)"
   ],
   "generatedAt": "2026-12-18T20:18:01.145Z",
-  "totalStars": 867283,
+  "totalStars": 4512004,
   "namedStars": 637,
   "gaiaDistances": 865500,
   "starsBeyond1000Pc": 124223,
@@ -70,6 +71,48 @@
       "namedEntries": 1,
       "hipCount": 3397,
       "hdCount": 37676
+    },
+    {
+      "id": 5,
+      "file": "stars_data_5.bin",
+      "remote": true,
+      "minMagTrigger": 11.0,
+      "count": 640890,
+      "minMag": 11.0,
+      "maxMag": 11.6,
+      "binBytes": 10254256
+    },
+    {
+      "id": 6,
+      "file": "stars_data_6.bin",
+      "remote": true,
+      "minMagTrigger": 11.6,
+      "count": 902772,
+      "minMag": 11.6,
+      "maxMag": 12.1,
+      "binBytes": 14444368
+    },
+    {
+      "id": 7,
+      "file": "stars_data_7.bin",
+      "remote": true,
+      "minMagTrigger": 12.1,
+      "count": 1058850,
+      "minMag": 12.1,
+      "maxMag": 12.5,
+      "binBytes": 16941616
+    },
+    {
+      "id": 8,
+      "file": "stars_data_8.bin",
+      "remote": true,
+      "minMagTrigger": 12.5,
+      "count": 1042209,
+      "minMag": 12.5,
+      "maxMag": 12.8,
+      "binBytes": 16675360
     }
-  ]
+  ],
+  "baseStars": 867283,
+  "deepGaiaStars": 3644721
 }

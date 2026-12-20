@@ -8,6 +8,7 @@
  */
 import type * as THREE from 'three';
 import { config } from '../../config';
+import { STARS_CHANGED_EVENT } from '../../core/stars';
 
 export function setupStarsTab(
   container: HTMLElement,
@@ -169,32 +170,112 @@ export function setupStarsTab(
     saturationFormatter
   );
 
-  // 3. Magnitude Limit (2.0 - 11.0, matching complete AT-HYG v4.0 Gaia DR3 depth)
+  // 3. Magnitude Limit (2.0 - 12.8 + "All" at max -> unlocks all 5M+ AT-HYG + Deep Gaia DR3 R2 stars)
   const minMag = 2.0;
-  const maxMag = 11.0;
+  const maxSliderMag = 13.0; // >= 12.95 maps to 22.0 ("All", including Mag 11-21 nearby dwarfs)
 
   const getMagVal = () => {
-    const clamped = Math.max(minMag, Math.min(maxMag, config.magnitudeLimit));
-    return ((clamped - minMag) / (maxMag - minMag)) * 1000;
+    const effective = config.magnitudeLimit >= 13.0 ? maxSliderMag : config.magnitudeLimit;
+    const clamped = Math.max(minMag, Math.min(maxSliderMag, effective));
+    return ((clamped - minMag) / (maxSliderMag - minMag)) * 1000;
   };
 
-  const onMagChange = (sliderVal: number) => {
-    // 0-1000
-    const t = sliderVal / 1000;
-    const val = minMag + t * (maxMag - minMag);
+  const applyMagLimit = (val: number) => {
     config.magnitudeLimit = val;
-
     const stars = starsRef.value;
     if (stars?.userData.manager) {
       stars.userData.manager.setMagnitudeLimit(val);
     }
   };
 
+  const onMagChange = (sliderVal: number) => {
+    const t = sliderVal / 1000;
+    const rawMag = minMag + t * (maxSliderMag - minMag);
+    const val = rawMag >= 12.95 ? 22.0 : rawMag;
+    applyMagLimit(val);
+  };
+
   const magFormatter = () => {
+    if (config.magnitudeLimit >= 13.0) return 'All';
     return config.magnitudeLimit.toFixed(1);
   };
 
-  createSliderControl(settingsSec, 'Limit (Mag)', getMagVal, onMagChange, magFormatter);
+  const magSlider = createSliderControl(
+    settingsSec,
+    'Limit (Mag)',
+    getMagVal,
+    onMagChange,
+    magFormatter
+  );
+
+  // Quick Depth Presets (Eye 6 · Binoc 8 · AT-HYG 11 · Gaia All)
+  const presetRow = document.createElement('div');
+  presetRow.className = 'system-row';
+  presetRow.style.gap = '4px';
+  presetRow.style.justifyContent = 'flex-end';
+
+  const presets: Array<{ label: string; mag: number; title: string }> = [
+    { label: 'Eye 6', mag: 6.0, title: 'Naked eye under dark sky (~5k stars)' },
+    { label: 'Binoc 8', mag: 8.0, title: 'Binocular depth (~42k stars)' },
+    { label: 'AT-HYG 11', mag: 11.0, title: 'Full AT-HYG v4.0 base (~860k stars)' },
+    { label: 'Gaia Max', mag: 22.0, title: 'All AT-HYG + Deep Gaia DR3 R2 stars (up to Mag 12.8 + dwarfs)' },
+  ];
+
+  const presetBtns: Array<{ btn: HTMLButtonElement; mag: number }> = [];
+  for (const p of presets) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'finder-toggle-pill';
+    btn.style.fontSize = '10px';
+    btn.style.padding = '3px 7px';
+    btn.textContent = p.label;
+    btn.title = p.title;
+    btn.onclick = () => {
+      applyMagLimit(p.mag);
+      magSlider.update();
+      syncStarStatus();
+    };
+    presetRow.appendChild(btn);
+    presetBtns.push({ btn, mag: p.mag });
+  }
+  settingsSec.appendChild(presetRow);
+
+  // Live Visible Star Count & Gaia R2 Streaming Readout
+  const statusRow = document.createElement('div');
+  statusRow.className = 'system-row';
+  const statusLabel = document.createElement('div');
+  statusLabel.className = 'system-label';
+  statusLabel.textContent = 'Visible Stars';
+  const statusVal = document.createElement('span');
+  statusVal.className = 'system-value';
+  statusVal.style.width = 'auto';
+  statusVal.style.fontSize = '11px';
+  statusVal.style.color = '#9ed8ff';
+  statusRow.append(statusLabel, statusVal);
+  settingsSec.appendChild(statusRow);
+
+  const syncStarStatus = () => {
+    const mgr = starsRef.value?.userData?.manager as
+      | { getCounts: () => { total: number; visible: number; loading?: number } }
+      | undefined;
+    if (mgr) {
+      const counts = mgr.getCounts();
+      const visStr = counts.visible.toLocaleString('en-US');
+      statusVal.textContent =
+        counts.loading && counts.loading > 0 ? `${visStr} (Loading Gaia…)` : visStr;
+    } else {
+      statusVal.textContent = '—';
+    }
+    for (const { btn, mag } of presetBtns) {
+      const isMatch =
+        mag >= 13.0
+          ? config.magnitudeLimit >= 13.0
+          : Math.abs(config.magnitudeLimit - mag) < 0.08;
+      btn.classList.toggle('active', isMatch);
+    }
+  };
+  syncStarStatus();
+  window.addEventListener(STARS_CHANGED_EVENT, syncStarStatus);
 
   // --- SKY & DEEP SPACE (Paket B + C) ---
   const createToggleRow = (

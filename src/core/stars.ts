@@ -18,6 +18,7 @@
  */
 import * as THREE from 'three';
 import { config, PARSEC_TO_SCENE } from '../config';
+import { getDeepStarChunkUrl } from '../config/tilesetUrls';
 import { ZODIAC_IDS } from '../data/zodiac';
 import { Logger } from '../utils/logger';
 import { Octree } from '../utils/Octree';
@@ -150,13 +151,29 @@ const ASTERISM_LINE_FRAGMENT_SHADER = /* glsl */ `
   }
 `;
 
+export const STARS_CHANGED_EVENT = 'whiterabbit:stars-changed';
+
+interface StarChunkConfig {
+  id: number;
+  file: string;
+  meta?: string;
+  minMagTrigger: number;
+  pickable: boolean;
+  remote?: boolean;
+}
+
 // Chunk config matching scripts/generate_star_data.js (AT-HYG v4.0 + HYG v4.4 + IAU WGSN)
-const CHUNKS = [
+// plus scripts/build_deep_gaia_stars.py (Deep Gaia DR3 Mag 11.0-12.8 streamed on demand from Cloudflare R2)
+const CHUNKS: StarChunkConfig[] = [
   { id: 0, file: 'stars_data_0.bin', meta: 'stars_meta_0.json', minMagTrigger: -Infinity, pickable: true },
   { id: 1, file: 'stars_data_1.bin', meta: 'stars_meta_1.json', minMagTrigger: 6.5, pickable: true },
   { id: 2, file: 'stars_data_2.bin', meta: 'stars_meta_2.json', minMagTrigger: 8.0, pickable: true },
   { id: 3, file: 'stars_data_3.bin', meta: 'stars_meta_3.json', minMagTrigger: 9.5, pickable: false },
   { id: 4, file: 'stars_data_4.bin', meta: 'stars_meta_4.json', minMagTrigger: 10.5, pickable: false },
+  { id: 5, file: 'stars_data_5.bin', minMagTrigger: 11.0, pickable: false, remote: true },
+  { id: 6, file: 'stars_data_6.bin', minMagTrigger: 11.6, pickable: false, remote: true },
+  { id: 7, file: 'stars_data_7.bin', minMagTrigger: 12.1, pickable: false, remote: true },
+  { id: 8, file: 'stars_data_8.bin', minMagTrigger: 12.5, pickable: false, remote: true },
 ];
 
 import type { StarData } from '../types';
@@ -427,6 +444,9 @@ class StarManager {
     if (this.loadingChunks.has(chunkId)) return; // Already loading
 
     this.loadingChunks.add(chunkId);
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent(STARS_CHANGED_EVENT));
+    }
 
     const chunkConfig = CHUNKS[chunkId];
     if (!chunkConfig) {
@@ -435,17 +455,23 @@ class StarManager {
     }
 
     try {
-      Logger.log(`Loading star chunk ${chunkId}...`);
+      Logger.log(`Loading star chunk ${chunkId}${chunkConfig.remote ? ' (Cloudflare R2 Gaia DR3)' : ''}...`);
       // Eagerly fetch metadata only for Chunk 0 (bright naked-eye + asterisms + IAU named, ~390 KB);
       // pickable deep chunks (1 & 2) render immediately from binary data and hydrate metadata lazily;
-      // ultra-deep chunks (3 & 4, mag 9.5-11.0) stream pure GPU buffers with zero JS heap bloat!
-      const eagerMeta = chunkId === 0;
-      const binPromise = fetch(`${import.meta.env.BASE_URL}assets/${chunkConfig.file}`);
+      // ultra-deep chunks (3-4 local, 5-8 R2 Gaia DR3) stream pure GPU buffers with zero JS heap bloat!
+      const eagerMeta = chunkId === 0 && Boolean(chunkConfig.meta);
+      const binUrl = chunkConfig.remote
+        ? getDeepStarChunkUrl(chunkConfig.file)
+        : `${import.meta.env.BASE_URL}assets/${chunkConfig.file}`;
+      const binPromise = fetch(binUrl);
       const metaPromise = eagerMeta
         ? fetch(`${import.meta.env.BASE_URL}assets/${chunkConfig.meta}`).then((r) => r.json())
         : Promise.resolve(null);
 
       const [metaData, binRes] = await Promise.all([metaPromise, binPromise]);
+      if (!binRes.ok) {
+        throw new Error(`HTTP ${binRes.status} loading ${binUrl}`);
+      }
       const arrayBuffer = await binRes.arrayBuffer();
       const decoded = decodeStarBinary(arrayBuffer);
       const starCount = decoded.count;
@@ -473,12 +499,19 @@ class StarManager {
         let size = 1.0;
         let intensity = 1.0;
         if (mag > 2.0) {
-          intensity = Math.max(0.08, 1.0 - (mag - 2.0) * 0.095);
+          if (mag <= 11.0) {
+            intensity = Math.max(0.085, 1.0 - (mag - 2.0) * 0.095);
+          } else {
+            // Smooth photographic roll-off for Deep Gaia DR3 (Mag 11.0 -> 13.0+):
+            // preserves delicate Milky Way star clouds without additive white saturation
+            intensity = Math.max(0.024, 0.085 * Math.pow(0.66, mag - 11.0));
+          }
         }
 
         if (logFlux < -6.0) {
           size = 1.15 + (logFlux + 6.0) * 0.08;
-          if (size < 0.7) size = 0.7;
+          const minSize = mag > 11.0 ? 0.58 : 0.7;
+          if (size < minSize) size = minSize;
         } else {
           const t = logFlux + 6.0;
           size = 1.15 + t ** 1.48 * 0.42;
@@ -623,14 +656,15 @@ class StarManager {
         }
       }
 
-      // Apply current magnitude limit to the new chunk
-      if (config.magnitudeLimit !== undefined) {
-        this.setMagnitudeLimit(config.magnitudeLimit);
-      }
+      // Apply current magnitude limit to the newly loaded chunk
+      this.setMagnitudeLimit(this.currentLimit);
     } catch (err) {
       Logger.error(`Failed to load chunk ${chunkId}`, err);
     } finally {
       this.loadingChunks.delete(chunkId);
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent(STARS_CHANGED_EVENT));
+      }
     }
   }
 
@@ -761,9 +795,12 @@ class StarManager {
     });
 
     this.visibleCount = totalVisible;
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent(STARS_CHANGED_EVENT));
+    }
   }
 
-  getCounts(): { total: number; visible: number } {
+  getCounts(): { total: number; visible: number; loading: number } {
     let total = 0;
     this.chunks.forEach((c) => {
       total += c.starCount;
@@ -771,6 +808,7 @@ class StarManager {
     return {
       total,
       visible: this.visibleCount,
+      loading: this.loadingChunks.size,
     };
   }
 

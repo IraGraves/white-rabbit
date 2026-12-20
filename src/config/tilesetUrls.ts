@@ -113,6 +113,8 @@ export function resolveS2PlanetId(bodyName: string): S2PlanetId | null {
   return BODY_NAME_TO_S2_ID[bodyName] ?? null;
 }
 
+const DEFAULT_R2_BASE_URL = 'https://tiles.whiterabbit.vision';
+
 export function getS2TilesetUrl(planet: S2PlanetId): string {
   const folder = TILESET_FOLDERS[planet];
   const envBase = (import.meta.env.VITE_TILESET_BASE_URL as string | undefined)?.trim();
@@ -120,4 +122,14 @@ export function getS2TilesetUrl(planet: S2PlanetId): string {
     return `${envBase.replace(/\/+$/, '')}/${folder}`;
   }
   return `/scripts/texture-pipeline/output/${folder}`;
+}
+
+/**
+ * Resolves remote Deep Gaia DR3 binary star chunks hosted on Cloudflare R2 (`tiles.whiterabbit.vision/stars/`).
+ * Works identically in local dev and production without bloating the GitHub Pages bundle.
+ */
+export function getDeepStarChunkUrl(filename: string): string {
+  const envBase = (import.meta.env.VITE_TILESET_BASE_URL as string | undefined)?.trim();
+  const base = (envBase || DEFAULT_R2_BASE_URL).replace(/\/+$/, '');
+  return `${base}/stars/${filename}`;
 }

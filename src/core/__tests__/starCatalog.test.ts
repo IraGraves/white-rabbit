@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { getDeepStarChunkUrl } from '../../config/tilesetUrls';
 import { raDecToSceneDir } from '../deepSky';
 import {
   bolometricCorrection,
@@ -183,5 +184,26 @@ describe('Star Catalog v2 (AT-HYG v4.0 + HYG v4.4 + IAU WGSN)', () => {
     expect(galX).toBeGreaterThan(0.999);
     expect(Math.abs(galY)).toBeLessThan(0.01);
     expect(Math.abs(galZ)).toBeLessThan(0.01);
+  });
+
+  it('registers Deep Gaia DR3 R2 chunks (5..8) exceeding 4.5M total 3D stars', async () => {
+    const manifest = await readAssetJson<{
+      totalStars: number;
+      baseStars: number;
+      deepGaiaStars: number;
+      chunks: Array<{ id: number; count: number; remote?: boolean }>;
+    }>('stars_manifest.json');
+
+    expect(manifest.baseStars).toBeGreaterThan(850_000);
+    expect(manifest.deepGaiaStars).toBeGreaterThan(3_500_000);
+    expect(manifest.totalStars).toBeGreaterThan(4_500_000);
+
+    const remoteChunks = manifest.chunks.filter((c) => c.remote);
+    expect(remoteChunks.map((c) => c.id)).toEqual([5, 6, 7, 8]);
+    for (const c of remoteChunks) {
+      expect(c.count).toBeGreaterThan(500_000);
+    }
+
+    expect(getDeepStarChunkUrl('stars_data_5.bin')).toMatch(/\/stars\/stars_data_5\.bin$/);
   });
 });

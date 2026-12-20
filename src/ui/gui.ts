@@ -398,7 +398,7 @@ export function setupGUI(
     'music-window': 'music',
     'explorer-window': 'explorer',
     'radar-window': 'radar',
-    'visual-window': 'visuals',
+    'visual-tools': 'visuals',
   };
 
   const syncWindowDockStates = () => {
