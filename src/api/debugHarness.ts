@@ -1,7 +1,33 @@
 import * as THREE from 'three';
 import { AU_TO_SCENE, config, PARSEC_TO_SCENE } from '../config';
-import { focusOnObject, getFocusedObject } from '../features/focusMode';
+import {
+  getCameraMode,
+  setCameraMode,
+  toggleCinemaMode,
+  type CameraMode,
+} from '../features/cameraNavigation';
+import {
+  focusOnObject,
+  getFocusedObject,
+  setStationaryFocus,
+} from '../features/focusMode';
 import { updateMissionTrajectories } from '../features/missions';
+import { setCutawayActiveForBody } from '../features/planetaryCutaways';
+import {
+  flyToSurfaceLatLon,
+  setSurfaceLabelsVisibleForBody,
+} from '../features/planetaryNomenclature';
+import {
+  BUILTIN_TOURS,
+  getActiveTourState,
+  startBuiltinTour,
+  startCustomTour,
+  stepActiveTour,
+  stopActiveTour,
+  togglePauseActiveTour,
+  type TourDefinition,
+} from '../features/tourEngine';
+import { getLocale, setLocale, type LocaleCode } from '../i18n';
 import { getRegisteredS2Globes } from '../systems/lod/S2BodyGlobe';
 import { musicSystem } from '../systems/music';
 import { updateRelativeOrbits } from '../systems/relativeOrbits';
@@ -11,7 +37,12 @@ import type {
   OriginAwareControls,
   PlanetWrapper,
 } from '../types';
-import { updateOrbitColors, updateReferencePlane } from '../ui/modules/visual/sceneUpdates';
+import {
+  updateEarthDisplay,
+  updateOrbitColors,
+  updateReferencePlane,
+} from '../ui/modules/visual/sceneUpdates';
+import { windowManager } from '../ui/WindowManager';
 import { attachMcpClientBridge } from './mcpClientBridge';
 
 export interface SimDebugContext {
@@ -289,7 +320,7 @@ export function attachSimDebugHarness(ctx: SimDebugContext): SimDebugApi {
       }
       return { ok, telemetry: getTelemetry() };
     },
-    sim_set_state: (args) => {
+    sim_set_state: async (args) => {
       const simCtrl = (window as unknown as CustomWindow).SimulationControl;
       if (typeof args.date === 'string' && simCtrl) {
         simCtrl.jumpToDate(args.date, Boolean(args.paused ?? config.stop));
@@ -322,7 +353,152 @@ export function attachSimDebugHarness(ctx: SimDebugContext): SimDebugApi {
         config.showPlanetColors = args.showPlanetColors;
         updateOrbitColors(ctx.orbitGroup, ctx.relativeOrbitGroup, ctx.planets);
       }
-      return getTelemetry();
+      if (typeof args.locale === 'string') {
+        await setLocale(args.locale as LocaleCode, false);
+      }
+      if (args.cameraMode === 'orbit' || args.cameraMode === 'freefly' || args.cameraMode === 'surface') {
+        setCameraMode(args.cameraMode as CameraMode);
+      }
+      if (typeof args.cinemaMode === 'boolean') {
+        const curCinema = document.body.classList.contains('cinema-mode');
+        if (curCinema !== args.cinemaMode) toggleCinemaMode();
+      }
+      if (typeof args.stationaryLock === 'boolean') {
+        setStationaryFocus(args.stationaryLock, true);
+      }
+      if (args.cutaway && typeof args.cutaway === 'object') {
+        const cut = args.cutaway as { body?: string; enabled?: boolean };
+        if (typeof cut.body === 'string' && typeof cut.enabled === 'boolean') {
+          setCutawayActiveForBody(cut.body, cut.enabled);
+        }
+      }
+      if (args.earthLayers && typeof args.earthLayers === 'object') {
+        const el = args.earthLayers as Record<string, unknown>;
+        if (typeof el.clouds === 'boolean') config.earthClouds = el.clouds;
+        if (typeof el.liveClouds === 'boolean') config.earthLiveClouds = el.liveClouds;
+        if (typeof el.cloudShadows === 'boolean') config.earthCloudShadows = el.cloudShadows;
+        if (typeof el.seasons === 'boolean') config.earthSeasons = el.seasons;
+        if (typeof el.nightLights === 'boolean') config.earthNightLights = el.nightLights;
+        if (typeof el.atmosphere === 'boolean') config.earthAtmosphere = el.atmosphere;
+        if (typeof el.borders === 'boolean') config.earthBorders = el.borders;
+        if (typeof el.states === 'boolean') config.earthSubNations = el.states;
+        if (typeof el.districts === 'boolean') config.earthDistricts = el.districts;
+        if (typeof el.flags === 'boolean') config.earthCapitalFlags = el.flags;
+        if (typeof el.labels === 'boolean') setSurfaceLabelsVisibleForBody('Earth', el.labels);
+        updateEarthDisplay(ctx.planets);
+      }
+      if (args.windows && typeof args.windows === 'object') {
+        for (const [winId, visible] of Object.entries(args.windows as Record<string, unknown>)) {
+          if (visible === true) windowManager.showWindow(winId);
+          else if (visible === false) windowManager.hideWindow(winId);
+        }
+      }
+      return {
+        ...getTelemetry(),
+        locale: getLocale(),
+        cameraMode: getCameraMode(),
+      };
+    },
+    sim_fly_latlon: async (args) => {
+      const bodyName = String(args.body || 'Earth');
+      const latDeg = Number(args.latDeg ?? 0);
+      const lonDeg = Number(args.lonDeg ?? 0);
+      const found = findBodyByName(ctx.planets, bodyName);
+      if (!found) {
+        return { ok: false, error: `Unknown body "${bodyName}"` };
+      }
+      config.enableS2Terrain = true;
+      focusOnObject(found.target, ctx.camera, ctx.controls);
+      await nextFrames(3);
+
+      // Convert altKm -> altMult (in body radii from center) if provided
+      let altMult = typeof args.distMul === 'number' && args.distMul > 1.0 ? args.distMul : 1.35;
+      if (typeof args.altKm === 'number' && args.altKm >= 0) {
+        const globe = getRegisteredS2Globes().find(
+          (g) => g.planetId === bodyName.toLowerCase()
+        );
+        const radiusKm =
+          globe ? (globe.getDetailedStats(ctx.camera).meanRadiusMeters as number) / 1000 : 6371;
+        altMult = 1.0 + args.altKm / Math.max(radiusKm, 1);
+      }
+
+      flyToSurfaceLatLon(
+        found.target.mesh,
+        found.radius,
+        latDeg,
+        lonDeg,
+        `${bodyName} (${latDeg.toFixed(2)}°, ${lonDeg.toFixed(2)}°)`,
+        ctx.camera,
+        ctx.controls,
+        altMult
+      );
+
+      const waitMs = Math.min(8000, Math.max(0, Number(args.waitMs ?? 1200)));
+      if (waitMs > 0) {
+        await new Promise((r) => setTimeout(r, waitMs));
+      }
+      const globe = getRegisteredS2Globes().find(
+        (g) => g.planetId === bodyName.toLowerCase()
+      );
+      return {
+        ok: true,
+        body: bodyName,
+        latDeg,
+        lonDeg,
+        altMult: Number(altMult.toFixed(5)),
+        s2Stats: globe ? globe.getDetailedStats(ctx.camera) : null,
+      };
+    },
+    sim_s2_stats: (args) => {
+      const filterBody = typeof args.body === 'string' ? args.body.toLowerCase() : null;
+      const globes: Record<string, unknown> = {};
+      for (const globe of getRegisteredS2Globes()) {
+        if (filterBody && globe.planetId !== filterBody) continue;
+        if (!filterBody && !globe.isS2Active()) continue;
+        globes[globe.planetId] = globe.getDetailedStats(ctx.camera);
+      }
+      return {
+        cameraNear: ctx.camera.near,
+        rotateSpeed: ctx.controls.rotateSpeed ?? null,
+        scaleFactor: ctx.controls.scaleFactor ?? null,
+        minDistance: ctx.controls.minDistance ?? null,
+        planetScale: config.planetScale,
+        globes,
+      };
+    },
+    sim_tour_control: (args) => {
+      const act = String(args.action || 'list');
+      if (act === 'list') {
+        return {
+          state: getActiveTourState(),
+          tours: BUILTIN_TOURS.map((t) => ({
+            id: t.id,
+            title: t.title,
+            steps: t.steps.length,
+          })),
+        };
+      }
+      if (act === 'start') {
+        if (args.customTour && typeof args.customTour === 'object') {
+          const ok = startCustomTour(args.customTour as TourDefinition);
+          return { ok, state: getActiveTourState() };
+        }
+        const ok = startBuiltinTour(String(args.tourId || ''));
+        return { ok, state: getActiveTourState() };
+      }
+      if (act === 'step') {
+        const ok = stepActiveTour(Number(args.stepIndex ?? 0));
+        return { ok, state: getActiveTourState() };
+      }
+      if (act === 'pause') {
+        const ok = togglePauseActiveTour();
+        return { ok, state: getActiveTourState() };
+      }
+      if (act === 'stop') {
+        stopActiveTour();
+        return { ok: true, state: getActiveTourState() };
+      }
+      return { ok: false, error: `Unknown tour action "${act}"` };
     },
     sim_selftest: () => runSelfTest(),
     capture_canvas: () => {

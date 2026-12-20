@@ -624,6 +624,71 @@ export class S2BodyGlobe {
     };
   }
 
+  /**
+   * Deep per-zoom S2 tile breakdown + surface altitude telemetry for main-sim MCP diagnostics.
+   */
+  public getDetailedStats(camera: THREE.Camera): Record<string, unknown> {
+    const ts = this.tileset;
+    const base = this.getStatus();
+    if (!ts) {
+      return { ...base, tilesetLoaded: false };
+    }
+
+    const visibleByZoom: Record<string, number> = {};
+    let virtualVisible = 0;
+    let realVisible = 0;
+    let loading = 0;
+    let failed = 0;
+    let minVisibleZoom = 99;
+    let maxVisibleZoom = -1;
+
+    const walk = (tile: (typeof ts.rootTiles)[number]) => {
+      if (tile.state === 1) loading++;
+      else if (tile.state === 3) failed++;
+      if (tile.sceneObject?.visible) {
+        const key = String(tile.zoom);
+        visibleByZoom[key] = (visibleByZoom[key] || 0) + 1;
+        if (tile.isVirtual) virtualVisible++;
+        else realVisible++;
+        if (tile.zoom < minVisibleZoom) minVisibleZoom = tile.zoom;
+        if (tile.zoom > maxVisibleZoom) maxVisibleZoom = tile.zoom;
+      }
+      for (const c of tile.children) walk(c);
+    };
+    for (const root of ts.rootTiles) walk(root);
+
+    const sample = this.isActive ? this.sampleSurfaceRadiusMultiplier(camera) : null;
+    this.parentMesh.updateWorldMatrix(true, false);
+    const bodyPos = new THREE.Vector3().setFromMatrixPosition(this.parentMesh.matrixWorld);
+    const bodyScale = new THREE.Vector3().setFromMatrixScale(this.parentMesh.matrixWorld);
+    const camPos = new THREE.Vector3();
+    camera.getWorldPosition(camPos);
+    const visualR = Math.max(this.bodyRadius * bodyScale.x, 1e-12);
+    const distInRadii = camPos.distanceTo(bodyPos) / visualR;
+    const meanR = sample?.meanRadiusMeters ?? ts.meanRadius;
+    const surfaceMult = sample?.surfaceMult ?? 1.0;
+    const altitudeMeters = Math.max(0, (distInRadii - surfaceMult) * meanR);
+
+    return {
+      ...base,
+      tilesetUrl: ts.baseUrl,
+      faceMaxZoom: [...ts.faceMaxZoom],
+      faceSubtreeLevels: [...ts.faceSubtreeLevels],
+      virtualLanding: { ...ts.virtualLanding },
+      visibleByZoom,
+      minVisibleZoom: minVisibleZoom === 99 ? null : minVisibleZoom,
+      maxVisibleZoom: maxVisibleZoom === -1 ? null : maxVisibleZoom,
+      realVisible,
+      virtualVisible,
+      loading,
+      failed,
+      meanRadiusMeters: Math.round(meanR),
+      surfaceHeightMeters: sample ? Math.round((sample.surfaceMult - 1.0) * meanR) : null,
+      altitudeMeters: Math.round(altitudeMeters),
+      distInRadii: Number(distInRadii.toFixed(5)),
+    };
+  }
+
   public dispose(): void {
     this.deactivate();
     this.atmosphereLayer?.dispose();

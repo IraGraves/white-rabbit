@@ -313,6 +313,46 @@ export function startBuiltinTour(tourId: string): boolean {
   return true;
 }
 
+export function startCustomTour(tour: TourDefinition): boolean {
+  if (!activeTourEngine || !tour || !Array.isArray(tour.steps) || tour.steps.length === 0) {
+    return false;
+  }
+  activeTourEngine.start(tour);
+  return true;
+}
+
+export function stepActiveTour(stepIndex: number): boolean {
+  if (!activeTourEngine || !activeTourEngine.getState().active) return false;
+  activeTourEngine.goToStep(stepIndex);
+  return true;
+}
+
+export function togglePauseActiveTour(): boolean {
+  if (!activeTourEngine || !activeTourEngine.getState().active) return false;
+  activeTourEngine.togglePause();
+  return true;
+}
+
+export function getActiveTourState(): {
+  active: boolean;
+  tourId: string | null;
+  title: string | null;
+  stepIndex: number;
+  totalSteps: number;
+  paused: boolean;
+} {
+  return (
+    activeTourEngine?.getState() ?? {
+      active: false,
+      tourId: null,
+      title: null,
+      stepIndex: 0,
+      totalSteps: 0,
+      paused: false,
+    }
+  );
+}
+
 export function stopActiveTour(): void {
   activeTourEngine?.stop();
 }
@@ -371,6 +411,24 @@ export class TourEngine {
       else if (this.activeTour) this.speak(this.activeTour.steps[this.stepIdx]?.narration ?? '');
     });
     this.barEl.querySelector('[data-act="stop"]')?.addEventListener('click', () => this.stop());
+  }
+
+  public getState(): {
+    active: boolean;
+    tourId: string | null;
+    title: string | null;
+    stepIndex: number;
+    totalSteps: number;
+    paused: boolean;
+  } {
+    return {
+      active: this.activeTour !== null,
+      tourId: this.activeTour?.id ?? null,
+      title: this.activeTour?.title ?? null,
+      stepIndex: this.stepIdx,
+      totalSteps: this.activeTour?.steps.length ?? 0,
+      paused: this.paused,
+    };
   }
 
   public start(tour: TourDefinition): void {

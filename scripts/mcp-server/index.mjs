@@ -101,12 +101,12 @@ server.registerTool(
   }
 );
 
-// 4. Main Simulation: Set State
+// 4. Main Simulation: Set State (extended with locale, cameraMode, cinemaMode, cutaways, Earth layers & windows)
 server.registerTool(
   'sim_set_state',
   {
     description:
-      'Update live state of the White Rabbit main simulation (date, pause, speed, planetScale, coordinateSystem, referencePlane, enableS2Terrain, showPlanetColors) without reloading.',
+      'Update live state of the White Rabbit main simulation (date, pause, speed, planetScale, coordinateSystem, referencePlane, enableS2Terrain, showPlanetColors, locale, cameraMode, cinemaMode, stationaryLock, cutaway, earthLayers, windows) without reloading.',
     inputSchema: {
       date: z.string().optional().describe('ISO date string, e.g. "1969-07-20T20:17:00Z"'),
       paused: z.boolean().optional(),
@@ -118,6 +118,40 @@ server.registerTool(
       referencePlane: z.enum(['Ecliptic', 'Equatorial']).optional(),
       enableS2Terrain: z.boolean().optional(),
       showPlanetColors: z.boolean().optional(),
+      locale: z
+        .enum(['en', 'de', 'nl', 'fr', 'es', 'pt', 'ru', 'ar', 'zh', 'ja'])
+        .optional()
+        .describe('Switch live UI language'),
+      cameraMode: z.enum(['orbit', 'freefly', 'surface']).optional(),
+      cinemaMode: z.boolean().optional(),
+      stationaryLock: z.boolean().optional(),
+      cutaway: z
+        .object({
+          body: z.string(),
+          enabled: z.boolean(),
+        })
+        .optional()
+        .describe('Toggle 1/8 interior cutaway on any supported body (e.g. Sun, Earth, Mars, Jupiter)'),
+      earthLayers: z
+        .object({
+          clouds: z.boolean().optional(),
+          liveClouds: z.boolean().optional(),
+          cloudShadows: z.boolean().optional(),
+          seasons: z.boolean().optional(),
+          nightLights: z.boolean().optional(),
+          atmosphere: z.boolean().optional(),
+          borders: z.boolean().optional(),
+          states: z.boolean().optional(),
+          districts: z.boolean().optional(),
+          flags: z.boolean().optional(),
+          labels: z.boolean().optional(),
+        })
+        .optional()
+        .describe('Toggle any of Earth visual/cartographic layers live'),
+      windows: z
+        .record(z.string(), z.boolean())
+        .optional()
+        .describe('Show/hide floating windows by id (explorer-window, visual-tools, radar-window, time-window, object-info, music-window)'),
       clientId: z.string().optional(),
     },
   },
@@ -126,6 +160,100 @@ server.registerTool(
       kind: 'main-sim',
       clientId: args.clientId,
       action: 'sim_set_state',
+      args,
+    });
+    return jsonToolResult(res.result);
+  }
+);
+
+// 4b. Main Simulation: Fly to Exact Geographic Lat/Lon on any Planet/Moon
+server.registerTool(
+  'sim_fly_latlon',
+  {
+    description:
+      'Focus a planet or moon in the main simulation and fly the camera directly over exact geographic coordinates (latDeg, lonDeg) at altKm above the surface (or distMul body radii). Ideal for inspecting Mars Z7 craters, Earth borders, or Moon landing sites.',
+    inputSchema: {
+      body: z.string().describe('Body name, e.g. "Earth", "Mars", "Moon", "Mercury"'),
+      latDeg: z.number().min(-90).max(90),
+      lonDeg: z.number().min(-180).max(180),
+      altKm: z
+        .number()
+        .min(0)
+        .optional()
+        .describe('Target altitude above mean surface in kilometers (e.g. 50, 200, 1200)'),
+      distMul: z
+        .number()
+        .positive()
+        .optional()
+        .describe('Alternative distance from body center in radii (e.g. 1.05, 1.35)'),
+      waitMs: z
+        .number()
+        .min(0)
+        .max(8000)
+        .optional()
+        .describe('Time to let tiles stream & settle before returning stats (default 1200ms)'),
+      clientId: z.string().optional(),
+    },
+  },
+  async (args) => {
+    const res = await bridgeCommand({
+      kind: 'main-sim',
+      clientId: args.clientId,
+      action: 'sim_fly_latlon',
+      args,
+      timeoutMs: (args.waitMs || 1200) + 6000,
+    });
+    return jsonToolResult(res.result);
+  }
+);
+
+// 4c. Main Simulation: Deep S2 Tile & Virtual Landing Telemetry
+server.registerTool(
+  'sim_s2_stats',
+  {
+    description:
+      'Inspect deep live S2 tile metrics directly inside the main simulation (faceMaxZoom, visibleByZoom, realVisible vs virtualVisible, loading/failed counts, exact altitudeMeters, terrainHeightMeters, cameraNear, rotateSpeed, scaleFactor).',
+    inputSchema: {
+      body: z
+        .string()
+        .optional()
+        .describe('Optional specific S2 planet id (e.g. "mars", "earth", "moon"); defaults to all active S2 globes'),
+      clientId: z.string().optional(),
+    },
+  },
+  async (args) => {
+    const res = await bridgeCommand({
+      kind: 'main-sim',
+      clientId: args.clientId,
+      action: 'sim_s2_stats',
+      args,
+    });
+    return jsonToolResult(res.result);
+  }
+);
+
+// 4d. Main Simulation: Planetarium Tour Director
+server.registerTool(
+  'sim_tour_control',
+  {
+    description:
+      'Control guided Planetarium Tours live in the main simulation: list built-in tours, start a built-in tour by tourId or play a custom declarative TourDefinition JSON, jump to a stepIndex, pause/resume, or stop.',
+    inputSchema: {
+      action: z.enum(['list', 'start', 'step', 'pause', 'stop']),
+      tourId: z.string().optional().describe('Built-in tour id for action="start"'),
+      stepIndex: z.number().int().min(0).optional().describe('Chapter index for action="step"'),
+      customTour: z
+        .record(z.string(), z.unknown())
+        .optional()
+        .describe('Custom declarative TourDefinition JSON for action="start"'),
+      clientId: z.string().optional(),
+    },
+  },
+  async (args) => {
+    const res = await bridgeCommand({
+      kind: 'main-sim',
+      clientId: args.clientId,
+      action: 'sim_tour_control',
       args,
     });
     return jsonToolResult(res.result);
