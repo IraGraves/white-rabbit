@@ -235,14 +235,38 @@ const CHOROPLETH_FRAG = /* glsl */ `
   }
 `;
 
+export const PCGLOBE_SELECT_EVENT = 'whiterabbit:pcglobe-country-selected';
+
 let activePcGlobeController: EarthPcGlobeController | null = null;
 
 export function getPcGlobeLegend(): PcGlobeLegendInfo | null {
   return activePcGlobeController?.getLegendInfo() ?? null;
 }
 
+export function getPcGlobeCountries(): PcGlobeCountry[] {
+  return activePcGlobeController?.getCountries() ?? [];
+}
+
+export function getSelectedPcGlobeCountry(): PcGlobeCountry | null {
+  return activePcGlobeController?.getSelectedCountry() ?? null;
+}
+
+export function selectPcGlobeCountry(country: PcGlobeCountry | null): void {
+  activePcGlobeController?.setSelectedCountry(country);
+}
+
 export function flyToPcGlobeCountry(country: PcGlobeCountry): void {
   activePcGlobeController?.flyToCountry(country);
+}
+
+/** Converts ISO-2 country code (e.g. "DE", "JP") to crisp regional-indicator flag emoji. */
+export function iso2ToFlagEmoji(iso2?: string): string {
+  if (!iso2 || iso2.length !== 2) return '🏳️';
+  const up = iso2.toUpperCase();
+  const a = up.charCodeAt(0);
+  const b = up.charCodeAt(1);
+  if (a < 65 || a > 90 || b < 65 || b > 90) return '🏳️';
+  return String.fromCodePoint(0x1f1e6 + (a - 65), 0x1f1e6 + (b - 65));
 }
 
 export class EarthPcGlobeController {
@@ -272,6 +296,9 @@ export class EarthPcGlobeController {
   private elapsed = 0;
   private lastLegend: PcGlobeLegendInfo | null = null;
   private hoverId = 0;
+  private selectedCountry: PcGlobeCountry | null = null;
+  private downX = 0;
+  private downY = 0;
 
   // Hover floating PC Globe inspection card
   private hoverCard: HTMLDivElement;
@@ -281,6 +308,8 @@ export class EarthPcGlobeController {
 
   private boundOnStateChange: () => void;
   private boundOnPointerMove: (e: PointerEvent) => void;
+  private boundOnPointerDown: (e: PointerEvent) => void;
+  private boundOnPointerUp: (e: PointerEvent) => void;
 
   constructor(planets: PlanetWrapper[], controls: OriginAwareControls) {
     this.controls = controls;
@@ -309,13 +338,33 @@ export class EarthPcGlobeController {
 
     this.boundOnStateChange = () => this.syncFromState();
     this.boundOnPointerMove = (e: PointerEvent) => this.onPointerMove(e);
+    this.boundOnPointerDown = (e: PointerEvent) => {
+      this.downX = e.clientX;
+      this.downY = e.clientY;
+    };
+    this.boundOnPointerUp = (e: PointerEvent) => this.onPointerUp(e);
 
     window.addEventListener(EARTH_ATLAS_CHANGE_EVENT, this.boundOnStateChange);
     window.addEventListener('pointermove', this.boundOnPointerMove, { passive: true });
+    window.addEventListener('pointerdown', this.boundOnPointerDown, { passive: true });
+    window.addEventListener('pointerup', this.boundOnPointerUp, { passive: true });
   }
 
   public getLegendInfo(): PcGlobeLegendInfo | null {
     return this.lastLegend;
+  }
+
+  public getCountries(): PcGlobeCountry[] {
+    return this.dataset?.countries ?? [];
+  }
+
+  public getSelectedCountry(): PcGlobeCountry | null {
+    return this.selectedCountry;
+  }
+
+  public setSelectedCountry(country: PcGlobeCountry | null): void {
+    this.selectedCountry = country;
+    window.dispatchEvent(new CustomEvent(PCGLOBE_SELECT_EVENT, { detail: { country } }));
   }
 
   public flyToCountry(country: PcGlobeCountry): void {
@@ -542,6 +591,47 @@ export class EarthPcGlobeController {
     };
   }
 
+  private pickCountryAtClientPos(clientX: number, clientY: number): PcGlobeCountry | null {
+    if (!this.mesh || !this.mesh.visible || !this.camera || !this.countryIdPixels) return null;
+    this.pointerNdc.x = (clientX / window.innerWidth) * 2 - 1;
+    this.pointerNdc.y = -(clientY / window.innerHeight) * 2 + 1;
+    this.raycaster.setFromCamera(this.pointerNdc, this.camera);
+    const hits = this.raycaster.intersectObject(this.mesh, false);
+    if (hits.length === 0) return null;
+
+    const localPt = this.mesh.worldToLocal(hits[0].point.clone()).normalize();
+    if (config.earthCutaway && localPt.x > 0 && localPt.y > 0 && localPt.z > 0) return null;
+
+    const lon = Math.atan2(-localPt.z, localPt.x);
+    const lat = Math.asin(Math.max(-1, Math.min(1, localPt.y)));
+    const u = (lon + Math.PI) / (2 * Math.PI);
+    const v = (Math.PI * 0.5 - lat) / Math.PI;
+    const px = Math.max(0, Math.min(this.countryIdW - 1, Math.floor(u * this.countryIdW)));
+    const py = Math.max(0, Math.min(this.countryIdH - 1, Math.floor(v * this.countryIdH)));
+    const cid = this.countryIdPixels[(py * this.countryIdW + px) * 4];
+    if (!cid) return null;
+    return this.countryById.get(cid) ?? null;
+  }
+
+  private onPointerUp(e: PointerEvent): void {
+    if (
+      !this.mesh ||
+      !this.mesh.visible ||
+      earthAtlasState.pcGlobeMetric === 'none' ||
+      earthAtlasState.pcGlobeMetric === 'timezones'
+    ) {
+      return;
+    }
+    const target = e.target as HTMLElement | null;
+    if (target && target.tagName !== 'CANVAS') return;
+    if (Math.hypot(e.clientX - this.downX, e.clientY - this.downY) > 6) return;
+
+    const picked = this.pickCountryAtClientPos(e.clientX, e.clientY);
+    if (picked) {
+      this.setSelectedCountry(picked);
+    }
+  }
+
   private onPointerMove(e: PointerEvent): void {
     if (
       !this.mesh ||
@@ -565,39 +655,14 @@ export class EarthPcGlobeController {
     if (now - this.lastPointerMove < 45) return;
     this.lastPointerMove = now;
 
-    this.pointerNdc.x = (e.clientX / window.innerWidth) * 2 - 1;
-    this.pointerNdc.y = -(e.clientY / window.innerHeight) * 2 + 1;
-    this.raycaster.setFromCamera(this.pointerNdc, this.camera);
-    const hits = this.raycaster.intersectObject(this.mesh, false);
-    if (hits.length === 0) {
+    const c = this.pickCountryAtClientPos(e.clientX, e.clientY);
+    if (!c) {
       this.hoverCard.style.display = 'none';
       this.hoverId = 0;
       return;
     }
 
-    const localPt = this.mesh.worldToLocal(hits[0].point.clone()).normalize();
-    if (config.earthCutaway && localPt.x > 0 && localPt.y > 0 && localPt.z > 0) {
-      this.hoverCard.style.display = 'none';
-      this.hoverId = 0;
-      return;
-    }
-
-    const lon = Math.atan2(-localPt.z, localPt.x);
-    const lat = Math.asin(Math.max(-1, Math.min(1, localPt.y)));
-    const u = (lon + Math.PI) / (2 * Math.PI);
-    const v = (Math.PI * 0.5 - lat) / Math.PI;
-    const px = Math.max(0, Math.min(this.countryIdW - 1, Math.floor(u * this.countryIdW)));
-    const py = Math.max(0, Math.min(this.countryIdH - 1, Math.floor(v * this.countryIdH)));
-    const cid = this.countryIdPixels[(py * this.countryIdW + px) * 4];
-
-    if (!cid || !this.countryById.has(cid)) {
-      this.hoverCard.style.display = 'none';
-      this.hoverId = 0;
-      return;
-    }
-
-    this.hoverId = cid;
-    const c = this.countryById.get(cid)!;
+    this.hoverId = c.id;
     const metricId = earthAtlasState.pcGlobeMetric;
     const year = earthAtlasState.pcGlobeYear;
     const val = getCountryMetricValue(c, metricId, year);
@@ -605,7 +670,7 @@ export class EarthPcGlobeController {
 
     this.hoverCard.innerHTML = `
       <div class="pcglobe-hc-head">
-        <strong>${c.name}</strong>
+        <strong>${iso2ToFlagEmoji(c.iso2)} ${c.name}</strong>
         <span class="pcglobe-hc-code">${c.iso3}</span>
       </div>
       <div class="pcglobe-hc-sub">${c.capital ? `${c.capital} · ` : ''}${c.region || c.continent}</div>
@@ -630,7 +695,7 @@ export class EarthPcGlobeController {
     }
     this.material.uniforms.uMix.value = this.mixProgress;
     this.material.uniforms.uOpacity.value = earthAtlasState.pcGlobeOpacity;
-    this.material.uniforms.uHoverId.value = this.hoverId;
+    this.material.uniforms.uHoverId.value = this.hoverId || this.selectedCountry?.id || 0;
     this.material.uniforms.uCutawayEnabled.value = config.earthCutaway ? 1.0 : 0.0;
     this.material.uniforms.uTime.value = this.elapsed;
   }
@@ -638,6 +703,8 @@ export class EarthPcGlobeController {
   public dispose(): void {
     window.removeEventListener(EARTH_ATLAS_CHANGE_EVENT, this.boundOnStateChange);
     window.removeEventListener('pointermove', this.boundOnPointerMove);
+    window.removeEventListener('pointerdown', this.boundOnPointerDown);
+    window.removeEventListener('pointerup', this.boundOnPointerUp);
     this.hoverCard.remove();
     if (this.mesh && this.earthMesh) this.earthMesh.remove(this.mesh);
     this.mesh?.geometry.dispose();

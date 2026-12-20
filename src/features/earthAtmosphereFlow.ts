@@ -1,0 +1,628 @@
+/**
+ * @file earthAtmosphereFlow.ts
+ * @description Earth Atlas Level 2 — Live & GPU-Animated Atmospheric & Ocean Phenomena:
+ *  1) Live NOAA SWPC OVATION 3D Aurora Curtains (real-time 360x181 global aurora forecast
+ *     rendered as 7 volumetric altitude curtain shells with Oxygen-557nm emerald green ->
+ *     Nitrogen/Oxygen-630nm violet-magenta emission & animated geomagnetic folds).
+ *  2) Animated GPU Global Wind & Jetstream Streamlines (Hadley/Ferrel/Polar circulation +
+ *     Rossby-wave Jetstreams rendered as flowing speed-colored light trails à la nullschool).
+ *  3) Animated GPU Global Ocean Currents (18 real warm & cold major currents — Gulf Stream,
+ *     Kuroshio, Agulhas, Humboldt, Antarctic Circumpolar, California, Labrador, etc.).
+ *
+ * Zero startup cost: loads & builds lazily only when toggled ON; cutaway & logdepthbuf aware.
+ */
+import * as THREE from 'three';
+import { config } from '../config';
+import type { PlanetWrapper } from '../types';
+import { EARTH_ATLAS_CHANGE_EVENT, earthAtlasState } from './earthAtlasState';
+import { latLonToPlanetLocalUnit } from './planetaryNomenclature';
+
+const NOAA_AURORA_URL = 'https://services.swpc.noaa.gov/json/ovation_aurora_latest.json';
+
+export interface LiveAuroraSummary {
+  status: 'idle' | 'loading' | 'ready' | 'fallback';
+  forecastTime: string;
+  maxProb: number;
+  activeCells: number;
+  updatedAt: number;
+}
+
+const AURORA_VERT = /* glsl */ `
+  #include <common>
+  #include <logdepthbuf_pars_vertex>
+  varying vec3 vUnitPos;
+  void main() {
+    vUnitPos = normalize(position);
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    #include <logdepthbuf_vertex>
+  }
+`;
+
+const AURORA_FRAG = /* glsl */ `
+  #include <logdepthbuf_pars_fragment>
+  uniform sampler2D uAuroraTex;
+  uniform float uHeightFrac; // 0.0 (lower ~100 km) -> 1.0 (upper ~300 km)
+  uniform float uTime;
+  uniform float uCutawayEnabled;
+  uniform float uGain;
+
+  varying vec3 vUnitPos;
+
+  void main() {
+    #include <logdepthbuf_fragment>
+    vec3 dir = normalize(vUnitPos);
+    if (uCutawayEnabled > 0.5 && dir.x > 0.0 && dir.y > 0.0 && dir.z > 0.0) {
+      discard;
+    }
+
+    float lon = atan(-dir.z, dir.x); // -pi .. +pi
+    float lat = asin(clamp(dir.y, -1.0, 1.0)); // -pi/2 .. +pi/2
+    float lonDeg = mod(lon * 57.2957795 + 360.0, 360.0); // 0..360 matching NOAA OVATION
+    float u = lonDeg / 360.0;
+    float v = (lat * 57.2957795 + 90.0) / 180.0; // 0 = -90 S, 1 = +90 N
+
+    float rawProb = texture2D(uAuroraTex, vec2(u, v)).r;
+    float strength = smoothstep(0.035, 0.55, rawProb * uGain);
+    if (strength < 0.01) discard;
+
+    // Animated vertical geomagnetic curtain folds & rippling rays
+    float fold1 = 0.55 + 0.45 * sin(lon * 22.0 + uTime * 0.95 + sin(lat * 14.0) * 2.2);
+    float fold2 = 0.60 + 0.40 * sin(lon * 47.0 - uTime * 1.45 + uHeightFrac * 2.4);
+    float rays = mix(0.65, 1.25, fold1 * fold2);
+
+    // Physical altitude emission spectrum:
+    // Lower edge (~105 km): intense Oxygen 557.7 nm emerald green
+    // Mid curtain (~180 km): cyan-emerald shimmer
+    // Upper tips (~260-310 km): Nitrogen/Oxygen 630 nm violet-magenta glow
+    vec3 colGreen = vec3(0.08, 1.0, 0.52);
+    vec3 colCyan  = vec3(0.14, 0.92, 0.96);
+    vec3 colViolet = vec3(0.72, 0.24, 1.0);
+    vec3 colCrimson = vec3(1.0, 0.22, 0.62);
+
+    vec3 col = mix(colGreen, colCyan, smoothstep(0.20, 0.58, uHeightFrac));
+    col = mix(col, colViolet, smoothstep(0.45, 0.85, uHeightFrac));
+    col = mix(col, colCrimson, smoothstep(0.75, 1.0, uHeightFrac) * smoothstep(0.45, 0.95, strength));
+
+    // Vertical bell profile: bright crisp lower edge, softly tapering upper curtain
+    float altEnvelope = smoothstep(0.0, 0.14, uHeightFrac + 0.06) * (1.0 - smoothstep(0.28, 1.02, uHeightFrac));
+    float alpha = strength * rays * altEnvelope * 0.42;
+    if (alpha < 0.008) discard;
+
+    gl_FragColor = vec4(col * (1.0 + strength * 0.45), clamp(alpha, 0.0, 0.82));
+  }
+`;
+
+const FLOW_VERT = /* glsl */ `
+  #include <common>
+  #include <logdepthbuf_pars_vertex>
+  attribute vec3 aColor;
+  attribute float aFlowT;    // 0..1 progress along streamline
+  attribute float aSeed;     // per-streamline random phase offset
+  attribute float aSpeed;    // normalized flow speed multiplier
+  varying vec3 vColor;
+  varying float vFlowT;
+  varying float vSeed;
+  varying float vSpeed;
+  varying vec3 vUnitPos;
+  void main() {
+    vColor = aColor;
+    vFlowT = aFlowT;
+    vSeed = aSeed;
+    vSpeed = aSpeed;
+    vUnitPos = normalize(position);
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    #include <logdepthbuf_vertex>
+  }
+`;
+
+const FLOW_FRAG = /* glsl */ `
+  #include <logdepthbuf_pars_fragment>
+  uniform float uTime;
+  uniform float uOpacity;
+  uniform float uPulseFreq;
+  uniform float uCutawayEnabled;
+  varying vec3 vColor;
+  varying float vFlowT;
+  varying float vSeed;
+  varying float vSpeed;
+  varying vec3 vUnitPos;
+  void main() {
+    #include <logdepthbuf_fragment>
+    if (uCutawayEnabled > 0.5 && vUnitPos.x > 0.0 && vUnitPos.y > 0.0 && vUnitPos.z > 0.0) {
+      discard;
+    }
+    // Directional flowing luminous comet pulses moving forward along the streamline
+    float phase = fract(vFlowT * uPulseFreq - uTime * (0.28 + vSpeed * 0.42) + vSeed);
+    // Sharp glowing head near phase=1, long fading tail toward phase=0
+    float comet = pow(phase, 3.2);
+    float baseLine = 0.14;
+    float edgeFade = smoothstep(0.0, 0.08, vFlowT) * smoothstep(1.0, 0.92, vFlowT);
+    float intensity = (baseLine + comet * 0.92) * edgeFade;
+    vec3 col = mix(vColor, vec3(1.0, 0.98, 0.95), comet * 0.42);
+    gl_FragColor = vec4(col, intensity * uOpacity);
+  }
+`;
+
+/** Realistic analytical 3-cell atmospheric wind field (deg/step in lon, lat) + Rossby Jetstream waves. */
+function sampleGlobalWind(latDeg: number, lonDeg: number): { dLon: number; dLat: number; speed: number } {
+  const latRad = (latDeg * Math.PI) / 180;
+  const lonRad = (lonDeg * Math.PI) / 180;
+  const absLat = Math.abs(latDeg);
+  const hemi = latDeg >= 0 ? 1 : -1;
+
+  // Zonal (East-West) circulation:
+  //  0..28 deg: Trade winds (westward, u < 0)
+  //  28..65 deg: Mid-latitude Westerlies + strong Jetstream peaks at ~38..52 deg (eastward, u > 0)
+  //  65..88 deg: Polar Easterlies (westward, u < 0)
+  const trades = -0.95 * Math.exp(-Math.pow((absLat - 13) / 13, 2));
+  const jetNorth = 2.45 * Math.exp(-Math.pow((latDeg - 42 - 6 * Math.sin(lonRad * 4 + 0.6)) / 10.5, 2));
+  const jetSouth = 2.65 * Math.exp(-Math.pow((latDeg + 47 + 5 * Math.sin(lonRad * 5 - 0.8)) / 11.0, 2));
+  const polar = -0.65 * Math.exp(-Math.pow((absLat - 74) / 9, 2));
+  const u = trades + jetNorth + jetSouth + polar;
+
+  // Meridional (North-South) circulation: ITCZ convergence + Rossby waves in mid-latitudes
+  const itcz = -hemi * 0.28 * Math.exp(-Math.pow((absLat - 12) / 12, 2));
+  const rossby =
+    0.58 *
+    Math.cos(lonRad * 4 + (hemi > 0 ? 0.6 : -0.8)) *
+    Math.exp(-Math.pow((absLat - 44) / 16, 2));
+  const v = itcz + rossby;
+
+  const cosLat = Math.max(0.22, Math.cos(latRad));
+  const speed = Math.hypot(u, v);
+  return { dLon: u / cosLat, dLat: v, speed };
+}
+
+function windColorForSpeed(speed: number, out: THREE.Color): THREE.Color {
+  const t = Math.max(0, Math.min(1, (speed - 0.3) / 2.2));
+  if (t < 0.35) {
+    out.setRGB(0.18 + t * 0.4, 0.78 + t * 0.35, 0.98);
+  } else if (t < 0.70) {
+    const f = (t - 0.35) / 0.35;
+    out.setRGB(0.32 + f * 0.68, 0.90 + f * 0.02, 0.98 - f * 0.68);
+  } else {
+    const f = (t - 0.70) / 0.30;
+    out.setRGB(1.0, 0.92 - f * 0.52, 0.30 + f * 0.55);
+  }
+  return out;
+}
+
+interface OceanCurrentDef {
+  name: string;
+  warm: boolean;
+  pts: Array<[number, number]>; // [lat, lon]
+}
+
+const MAJOR_OCEAN_CURRENTS: OceanCurrentDef[] = [
+  // Warm Currents
+  { name: 'Gulf Stream', warm: true, pts: [[24, -81], [29, -79], [35, -74], [39, -65], [43, -48], [50, -32], [58, -14], [66, 4]] },
+  { name: 'North Equatorial (Atlantic)', warm: true, pts: [[14, -22], [15, -38], [16, -54], [19, -68], [23, -80]] },
+  { name: 'Brazil Current', warm: true, pts: [[-8, -32], [-16, -37], [-24, -42], [-34, -50], [-42, -55]] },
+  { name: 'Kuroshio Current', warm: true, pts: [[16, 125], [23, 124], [30, 131], [35, 141], [39, 155], [42, 174]] },
+  { name: 'North Pacific Drift', warm: true, pts: [[42, -178], [44, -162], [45, -144], [43, -129]] },
+  { name: 'North Equatorial (Pacific)', warm: true, pts: [[13, -110], [13, -135], [13, -165], [14, 170], [15, 145], [16, 126]] },
+  { name: 'East Australian Current', warm: true, pts: [[-14, 150], [-22, 154], [-30, 154], [-38, 151], [-43, 149]] },
+  { name: 'Agulhas Current', warm: true, pts: [[-14, 43], [-22, 37], [-30, 32], [-36, 23], [-39, 18]] },
+  { name: 'South Equatorial (Indian)', warm: true, pts: [[-13, 108], [-13, 88], [-14, 66], [-15, 48]] },
+  // Cold Currents
+  { name: 'Labrador Current', warm: false, pts: [[66, -60], [58, -58], [50, -52], [44, -50], [41, -60]] },
+  { name: 'Canary Current', warm: false, pts: [[43, -12], [35, -14], [26, -17], [17, -20]] },
+  { name: 'Benguela Current', warm: false, pts: [[-35, 16], [-26, 12], [-16, 9], [-7, 4]] },
+  { name: 'California Current', warm: false, pts: [[45, -127], [37, -125], [29, -119], [20, -111]] },
+  { name: 'Humboldt (Peru) Current', warm: false, pts: [[-48, -79], [-36, -76], [-24, -74], [-13, -79], [-4, -84]] },
+  { name: 'Oyashio Current', warm: false, pts: [[56, 165], [48, 155], [42, 147], [37, 143]] },
+  { name: 'West Australian Current', warm: false, pts: [[-40, 108], [-32, 111], [-22, 110], [-14, 112]] },
+  {
+    name: 'Antarctic Circumpolar (West)',
+    warm: false,
+    pts: [[-54, -175], [-56, -135], [-58, -90], [-56, -50], [-52, -10]],
+  },
+  {
+    name: 'Antarctic Circumpolar (East)',
+    warm: false,
+    pts: [[-52, -8], [-50, 35], [-52, 85], [-54, 135], [-54, 175]],
+  },
+];
+
+let activeFlowController: EarthAtmosphereFlowController | null = null;
+
+export function getLiveAuroraSummary(): LiveAuroraSummary {
+  return (
+    activeFlowController?.getAuroraSummary() ?? {
+      status: 'idle',
+      forecastTime: '',
+      maxProb: 0,
+      activeCells: 0,
+      updatedAt: 0,
+    }
+  );
+}
+
+export class EarthAtmosphereFlowController {
+  private earthMesh: THREE.Object3D | null = null;
+  private earthRadius = 1;
+  private rootGroup: THREE.Group;
+
+  // 1) Live 3D Aurora Curtains
+  private auroraGroup: THREE.Group | null = null;
+  private auroraTex: THREE.DataTexture | null = null;
+  private auroraData = new Uint8Array(360 * 181 * 4);
+  private auroraMaterials: THREE.ShaderMaterial[] = [];
+  private auroraSummary: LiveAuroraSummary = {
+    status: 'idle',
+    forecastTime: '',
+    maxProb: 0,
+    activeCells: 0,
+    updatedAt: 0,
+  };
+
+  // 2) Global Winds & Jetstream
+  private windsObj: { mesh: THREE.LineSegments; material: THREE.ShaderMaterial } | null = null;
+
+  // 3) Ocean Currents
+  private currentsObj: { mesh: THREE.LineSegments; material: THREE.ShaderMaterial } | null = null;
+
+  private elapsed = 0;
+  private boundOnStateChange: () => void;
+
+  constructor(planets: PlanetWrapper[]) {
+    activeFlowController = this;
+    this.rootGroup = new THREE.Group();
+    this.rootGroup.name = 'EarthAtmosphereFlow';
+
+    const earth = planets.find((p) => p.data.name === 'Earth');
+    if (earth) {
+      this.earthMesh = earth.mesh;
+      this.earthRadius = earth.data.radius || 1;
+      this.earthMesh.add(this.rootGroup);
+    }
+
+    this.boundOnStateChange = () => this.syncFromState();
+    window.addEventListener(EARTH_ATLAS_CHANGE_EVENT, this.boundOnStateChange);
+  }
+
+  public getAuroraSummary(): LiveAuroraSummary {
+    return this.auroraSummary;
+  }
+
+  /** Populate realistic geomagnetic oval fallback around magnetic poles if offline. */
+  private fillFallbackAurora(): void {
+    const mNorth = latLonToPlanetLocalUnit(80.65, -72.68);
+    const mSouth = latLonToPlanetLocalUnit(-80.65, 107.32);
+    const v = new THREE.Vector3();
+    for (let latIdx = 0; latIdx < 181; latIdx++) {
+      const lat = latIdx - 90;
+      for (let lon = 0; lon < 360; lon++) {
+        latLonToPlanetLocalUnit(lat, lon, v);
+        const angN = Math.acos(Math.max(-1, Math.min(1, v.dot(mNorth)))) * (180 / Math.PI);
+        const angS = Math.acos(Math.max(-1, Math.min(1, v.dot(mSouth)))) * (180 / Math.PI);
+        const ovalN = Math.exp(-Math.pow((angN - 22.0) / 4.2, 2));
+        const ovalS = Math.exp(-Math.pow((angS - 21.5) / 4.2, 2));
+        const val = Math.round(Math.max(ovalN, ovalS) * 185);
+        const off = (latIdx * 360 + lon) * 4;
+        this.auroraData[off] = val;
+        this.auroraData[off + 1] = val;
+        this.auroraData[off + 2] = val;
+        this.auroraData[off + 3] = 255;
+      }
+    }
+    if (this.auroraTex) this.auroraTex.needsUpdate = true;
+  }
+
+  private ensureAuroraGroup(): void {
+    if (this.auroraGroup) return;
+    this.auroraTex = new THREE.DataTexture(this.auroraData, 360, 181, THREE.RGBAFormat);
+    this.auroraTex.minFilter = THREE.LinearFilter;
+    this.auroraTex.magFilter = THREE.LinearFilter;
+    this.auroraTex.wrapS = THREE.RepeatWrapping;
+    this.auroraTex.wrapT = THREE.ClampToEdgeWrapping;
+    this.auroraTex.needsUpdate = true;
+    this.fillFallbackAurora();
+
+    const grp = new THREE.Group();
+    grp.name = 'EarthAuroraCurtains';
+    const SHELLS = 7;
+    for (let i = 0; i < SHELLS; i++) {
+      const hFrac = i / (SHELLS - 1);
+      const r = this.earthRadius * (1.014 + hFrac * 0.036);
+      const geo = new THREE.SphereGeometry(r, 96, 48);
+      const mat = new THREE.ShaderMaterial({
+        vertexShader: AURORA_VERT,
+        fragmentShader: AURORA_FRAG,
+        uniforms: {
+          uAuroraTex: { value: this.auroraTex },
+          uHeightFrac: { value: hFrac },
+          uTime: { value: 0 },
+          uCutawayEnabled: { value: 0 },
+          uGain: { value: 1.45 },
+        },
+        transparent: true,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
+      });
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.renderOrder = 14 + i;
+      grp.add(mesh);
+      this.auroraMaterials.push(mat);
+    }
+    grp.visible = false;
+    this.rootGroup.add(grp);
+    this.auroraGroup = grp;
+  }
+
+  private async ensureAuroraLoaded(): Promise<void> {
+    this.ensureAuroraGroup();
+    const now = Date.now();
+    if (
+      this.auroraSummary.status === 'loading' ||
+      (this.auroraSummary.status === 'ready' && now - this.auroraSummary.updatedAt < 10 * 60 * 1000)
+    ) {
+      return;
+    }
+    this.auroraSummary = { ...this.auroraSummary, status: 'loading' };
+    try {
+      const res = await fetch(NOAA_AURORA_URL);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const json = (await res.json()) as {
+        'Forecast Time'?: string;
+        coordinates?: Array<[number, number, number]>;
+      };
+      const coords = json.coordinates ?? [];
+      if (coords.length < 1000) throw new Error('Incomplete NOAA grid');
+
+      this.auroraData.fill(0);
+      let maxProb = 0;
+      let activeCells = 0;
+      for (const [, , prob] of coords) {
+        if (prob > maxProb) maxProb = prob;
+        if (prob >= 5) activeCells++;
+      }
+      // Normalize dynamically so both quiet Kp2 (max ~15%) and storm Kp7 (max ~95%) render clearly
+      const normScale = maxProb > 0 ? 255 / Math.max(22, Math.min(75, maxProb * 1.15)) : 3;
+      for (const [lonRaw, latRaw, prob] of coords) {
+        const lonIdx = ((Math.round(lonRaw) % 360) + 360) % 360;
+        const latIdx = Math.max(0, Math.min(180, Math.round(latRaw + 90)));
+        const val = Math.max(0, Math.min(255, Math.round(prob * normScale)));
+        const off = (latIdx * 360 + lonIdx) * 4;
+        this.auroraData[off] = val;
+        this.auroraData[off + 1] = val;
+        this.auroraData[off + 2] = val;
+        this.auroraData[off + 3] = 255;
+      }
+      if (this.auroraTex) this.auroraTex.needsUpdate = true;
+
+      this.auroraSummary = {
+        status: 'ready',
+        forecastTime: String(json['Forecast Time'] ?? ''),
+        maxProb,
+        activeCells,
+        updatedAt: now,
+      };
+      window.dispatchEvent(new CustomEvent(EARTH_ATLAS_CHANGE_EVENT, { detail: earthAtlasState }));
+    } catch {
+      this.fillFallbackAurora();
+      this.auroraSummary = {
+        status: 'fallback',
+        forecastTime: 'Geomagnetic Model',
+        maxProb: 35,
+        activeCells: 2400,
+        updatedAt: now,
+      };
+      window.dispatchEvent(new CustomEvent(EARTH_ATLAS_CHANGE_EVENT, { detail: earthAtlasState }));
+    }
+  }
+
+  private ensureWindsBuilt(): void {
+    if (this.windsObj) return;
+    const STREAMLINES = 440;
+    const STEPS = 26;
+    const pos: number[] = [];
+    const col: number[] = [];
+    const flowT: number[] = [];
+    const seeds: number[] = [];
+    const speeds: number[] = [];
+
+    let rng = 987654321;
+    const rand = () => {
+      rng = (rng * 1664525 + 1013904223) >>> 0;
+      return rng / 4294967296;
+    };
+
+    const rWind = this.earthRadius * 1.0125;
+    const v0 = new THREE.Vector3();
+    const v1 = new THREE.Vector3();
+    const cTmp = new THREE.Color();
+
+    for (let s = 0; s < STREAMLINES; s++) {
+      // Uniform area-weighted latitude seeding across -82..+82 deg
+      let lat = (Math.asin(2 * rand() - 1) * 180) / Math.PI;
+      lat = Math.max(-80, Math.min(80, lat));
+      let lon = rand() * 360 - 180;
+      const seed = rand();
+
+      for (let i = 0; i < STEPS; i++) {
+        const w = sampleGlobalWind(lat, lon);
+        const dt = 2.4;
+        const nextLat = Math.max(-84, Math.min(84, lat + w.dLat * dt));
+        let nextLon = lon + w.dLon * dt;
+        if (nextLon > 180) nextLon -= 360;
+        if (nextLon < -180) nextLon += 360;
+
+        // Avoid huge wrap lines
+        if (Math.abs(nextLon - lon) < 60) {
+          latLonToPlanetLocalUnit(lat, lon, v0).multiplyScalar(rWind);
+          latLonToPlanetLocalUnit(nextLat, nextLon, v1).multiplyScalar(rWind);
+          windColorForSpeed(w.speed, cTmp);
+          const t0 = i / STEPS;
+          const t1 = (i + 1) / STEPS;
+          const spd = Math.min(1.8, w.speed * 0.65);
+
+          pos.push(v0.x, v0.y, v0.z, v1.x, v1.y, v1.z);
+          col.push(cTmp.r, cTmp.g, cTmp.b, cTmp.r, cTmp.g, cTmp.b);
+          flowT.push(t0, t1);
+          seeds.push(seed, seed);
+          speeds.push(spd, spd);
+        }
+        lat = nextLat;
+        lon = nextLon;
+      }
+    }
+
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.setAttribute('aColor', new THREE.Float32BufferAttribute(col, 3));
+    geo.setAttribute('aFlowT', new THREE.Float32BufferAttribute(flowT, 1));
+    geo.setAttribute('aSeed', new THREE.Float32BufferAttribute(seeds, 1));
+    geo.setAttribute('aSpeed', new THREE.Float32BufferAttribute(speeds, 1));
+
+    const material = new THREE.ShaderMaterial({
+      vertexShader: FLOW_VERT,
+      fragmentShader: FLOW_FRAG,
+      uniforms: {
+        uTime: { value: 0 },
+        uOpacity: { value: 0.85 },
+        uPulseFreq: { value: 2.0 },
+        uCutawayEnabled: { value: 0 },
+      },
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    const mesh = new THREE.LineSegments(geo, material);
+    mesh.frustumCulled = false;
+    mesh.renderOrder = 13;
+    mesh.visible = false;
+    this.rootGroup.add(mesh);
+    this.windsObj = { mesh, material };
+  }
+
+  private ensureCurrentsBuilt(): void {
+    if (this.currentsObj) return;
+    const pos: number[] = [];
+    const col: number[] = [];
+    const flowT: number[] = [];
+    const seeds: number[] = [];
+    const speeds: number[] = [];
+
+    const rOcean = this.earthRadius * 1.0102;
+    const warmCol = new THREE.Color('#ff6e36');
+    const warmGold = new THREE.Color('#ffd166');
+    const coldCol = new THREE.Color('#00d8ff');
+    const coldDeep = new THREE.Color('#5a98ff');
+    const cTmp = new THREE.Color();
+
+    MAJOR_OCEAN_CURRENTS.forEach((cur, idx) => {
+      // Build 3 parallel braided ribbons per current so each stream reads richly on the globe
+      for (const ribbonOffset of [-0.9, 0.0, 0.9]) {
+        const ctrlPts = cur.pts.map(([lat, lon]) =>
+          latLonToPlanetLocalUnit(lat + ribbonOffset, lon + ribbonOffset * 0.6).multiplyScalar(rOcean)
+        );
+        const curve = new THREE.CatmullRomCurve3(ctrlPts);
+        const sampled = curve.getPoints(48);
+        const seed = ((idx * 0.173 + (ribbonOffset + 1) * 0.29) % 1 + 1) % 1;
+
+        for (let i = 0; i < sampled.length - 1; i++) {
+          const p0 = sampled[i].clone().normalize().multiplyScalar(rOcean);
+          const p1 = sampled[i + 1].clone().normalize().multiplyScalar(rOcean);
+          const t0 = i / (sampled.length - 1);
+          const t1 = (i + 1) / (sampled.length - 1);
+          if (cur.warm) cTmp.copy(warmCol).lerp(warmGold, t0 * 0.6);
+          else cTmp.copy(coldCol).lerp(coldDeep, t0 * 0.55);
+
+          pos.push(p0.x, p0.y, p0.z, p1.x, p1.y, p1.z);
+          col.push(cTmp.r, cTmp.g, cTmp.b, cTmp.r, cTmp.g, cTmp.b);
+          flowT.push(t0, t1);
+          seeds.push(seed, seed);
+          speeds.push(0.75, 0.75);
+        }
+      }
+    });
+
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.setAttribute('aColor', new THREE.Float32BufferAttribute(col, 3));
+    geo.setAttribute('aFlowT', new THREE.Float32BufferAttribute(flowT, 1));
+    geo.setAttribute('aSeed', new THREE.Float32BufferAttribute(seeds, 1));
+    geo.setAttribute('aSpeed', new THREE.Float32BufferAttribute(speeds, 1));
+
+    const material = new THREE.ShaderMaterial({
+      vertexShader: FLOW_VERT,
+      fragmentShader: FLOW_FRAG,
+      uniforms: {
+        uTime: { value: 0 },
+        uOpacity: { value: 0.92 },
+        uPulseFreq: { value: 3.0 },
+        uCutawayEnabled: { value: 0 },
+      },
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    const mesh = new THREE.LineSegments(geo, material);
+    mesh.frustumCulled = false;
+    mesh.renderOrder = 12;
+    mesh.visible = false;
+    this.rootGroup.add(mesh);
+    this.currentsObj = { mesh, material };
+  }
+
+  private syncFromState(): void {
+    if (earthAtlasState.showAuroraOval) {
+      void this.ensureAuroraLoaded();
+    }
+    if (this.auroraGroup) this.auroraGroup.visible = earthAtlasState.showAuroraOval;
+
+    if (earthAtlasState.showGlobalWinds) {
+      this.ensureWindsBuilt();
+    }
+    if (this.windsObj) this.windsObj.mesh.visible = earthAtlasState.showGlobalWinds;
+
+    if (earthAtlasState.showOceanCurrents) {
+      this.ensureCurrentsBuilt();
+    }
+    if (this.currentsObj) this.currentsObj.mesh.visible = earthAtlasState.showOceanCurrents;
+  }
+
+  public update(deltaSec: number): void {
+    const anyOn =
+      earthAtlasState.showAuroraOval ||
+      earthAtlasState.showGlobalWinds ||
+      earthAtlasState.showOceanCurrents;
+    if (!anyOn) return;
+
+    this.elapsed += Math.min(0.1, Math.max(0.001, deltaSec));
+    const cutVal = config.earthCutaway ? 1.0 : 0.0;
+
+    if (earthAtlasState.showAuroraOval && this.auroraMaterials.length > 0) {
+      for (const mat of this.auroraMaterials) {
+        mat.uniforms.uTime.value = this.elapsed;
+        mat.uniforms.uCutawayEnabled.value = cutVal;
+      }
+    }
+    if (earthAtlasState.showGlobalWinds && this.windsObj) {
+      this.windsObj.material.uniforms.uTime.value = this.elapsed;
+      this.windsObj.material.uniforms.uCutawayEnabled.value = cutVal;
+    }
+    if (earthAtlasState.showOceanCurrents && this.currentsObj) {
+      this.currentsObj.material.uniforms.uTime.value = this.elapsed;
+      this.currentsObj.material.uniforms.uCutawayEnabled.value = cutVal;
+    }
+  }
+
+  public dispose(): void {
+    window.removeEventListener(EARTH_ATLAS_CHANGE_EVENT, this.boundOnStateChange);
+    if (this.earthMesh) this.earthMesh.remove(this.rootGroup);
+    if (this.auroraGroup) {
+      this.auroraGroup.traverse((child) => {
+        if ((child as THREE.Mesh).geometry) (child as THREE.Mesh).geometry.dispose();
+      });
+    }
+    for (const mat of this.auroraMaterials) mat.dispose();
+    this.auroraTex?.dispose();
+    this.windsObj?.mesh.geometry.dispose();
+    this.windsObj?.material.dispose();
+    this.currentsObj?.mesh.geometry.dispose();
+    this.currentsObj?.material.dispose();
+  }
+}

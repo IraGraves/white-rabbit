@@ -22,7 +22,7 @@ import {
 import { windowManager } from './WindowManager';
 
 type MobileTabId = 'explore' | 'visual' | 'time' | 'radar' | 'more';
-type MoreSubTabId = 'info' | 'nav' | 'music';
+type MoreSubTabId = 'info' | 'atlas' | 'nav' | 'music';
 
 interface MobileShellOptions {
   onResetHome: () => void;
@@ -37,6 +37,7 @@ const WINDOW_IDS = [
   'radar-window',
   'object-info',
   'music-window',
+  'earth-atlas-window',
 ] as const;
 
 export function setupMobileShell(options: MobileShellOptions): void {
@@ -82,6 +83,7 @@ export function setupMobileShell(options: MobileShellOptions): void {
       </div>
       <div class="msheet-more-subtabs" id="msheet-more-subtabs" style="display:none;">
         <button type="button" class="msheet-subtab active" data-msub="info">👆 Object Info</button>
+        <button type="button" class="msheet-subtab" data-msub="atlas">🌍 Atlas</button>
         <button type="button" class="msheet-subtab" data-msub="nav">🕹️ Navigation</button>
         <button type="button" class="msheet-subtab" data-msub="music">🎵 Music</button>
       </div>
@@ -251,6 +253,8 @@ export function setupMobileShell(options: MobileShellOptions): void {
       moreSubButtons.forEach((b) => b.classList.toggle('active', b.dataset.msub === activeMoreSub));
       if (activeMoreSub === 'info') {
         dockWindowIntoSheet('object-info');
+      } else if (activeMoreSub === 'atlas') {
+        dockWindowIntoSheet('earth-atlas-window');
       } else if (activeMoreSub === 'music') {
         dockWindowIntoSheet('music-window');
       } else {
@@ -313,6 +317,14 @@ export function setupMobileShell(options: MobileShellOptions): void {
   });
 
   closeBtn.addEventListener('click', () => closeSheet());
+
+  window.addEventListener('whiterabbit:mobile-open-atlas', () => {
+    if (!isMobile) return;
+    activeTab = 'more';
+    activeMoreSub = 'atlas';
+    isExpanded = true;
+    renderActiveSheet();
+  });
 
   // Touch swipe on sheet header: swipe up to expand, swipe down to collapse/close
   let swipeStartY = 0;

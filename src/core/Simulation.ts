@@ -28,6 +28,7 @@ import { FarahEasterEggController } from '../features/farahEasterEgg';
 import { initAutoRealScaleListener } from '../features/autoScale';
 import { CameraNavigationController } from '../features/cameraNavigation';
 import { EarthConstellationsController } from '../features/earthConstellations';
+import { EarthAtmosphereFlowController } from '../features/earthAtmosphereFlow';
 import { EarthGeoLayersController } from '../features/earthGeoLayers';
 import { EarthMapOverlayController } from '../features/earthMapOverlay';
 import { EarthPcGlobeController } from '../features/earthPcGlobe';
@@ -135,6 +136,7 @@ export class Simulation {
   earthGeoLayers: EarthGeoLayersController | null;
   earthPcGlobe: EarthPcGlobeController | null;
   earthScienceLayers: EarthScienceLayersController | null;
+  earthAtmosphereFlow: EarthAtmosphereFlowController | null;
   earthMapOverlay: EarthMapOverlayController | null;
   planetaryCutaways: PlanetaryCutawaysController | null;
   spacecraftFleets: SpacecraftFleetsController | null;
@@ -199,6 +201,7 @@ export class Simulation {
     this.earthGeoLayers = null;
     this.earthPcGlobe = null;
     this.earthScienceLayers = null;
+    this.earthAtmosphereFlow = null;
     this.earthMapOverlay = null;
     this.planetaryCutaways = null;
     this.spacecraftFleets = null;
@@ -505,6 +508,7 @@ export class Simulation {
           this.earthGeoLayers = new EarthGeoLayersController(planets, this.controls);
           this.earthPcGlobe = new EarthPcGlobeController(planets, this.controls);
           this.earthScienceLayers = new EarthScienceLayersController(planets, this.controls);
+          this.earthAtmosphereFlow = new EarthAtmosphereFlowController(planets);
           this.earthMapOverlay = new EarthMapOverlayController(planets);
           setupEarthAtlasWindow(planets);
           this.planetaryCutaways = new PlanetaryCutawaysController(planets, sun, 4.65);
@@ -909,6 +913,7 @@ export class Simulation {
       this.earthGeoLayers?.update(this.camera);
       this.earthPcGlobe?.update(this.camera, delta);
       this.earthScienceLayers?.update(this.camera, delta);
+      this.earthAtmosphereFlow?.update(delta);
       this.earthMapOverlay?.update(this.camera);
       this.planetaryCutaways?.update(this.camera, this.sun, this.config.date);
       this.smallBodies?.update(this.config.date);

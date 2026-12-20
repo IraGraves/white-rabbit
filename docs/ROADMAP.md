@@ -60,8 +60,10 @@ Alle zugehörigen 3D-Modelle und wissenschaftlichen Kataloge sind bereits herunt
   - [x] **Nord-fixierter Orbit-Modus (Turntable, `U` / `⊥`)** & **Sonnen-/Terminator-Lock (`T` / `☀`)**.
   - [x] **Smartphone- & Touch-Modus:** Höhenabhängiger 2-Finger-Pinch-Zoom, bodengesteuerte 1-Finger-Geschwindigkeit, harter Bodenstopp, kompaktes 5-Tab-Bottom-Sheet-Menü (Hoch- & Querformat) & DPR-2×-Cap.
   - [x] **10-Sprachen-i18n** (`en`, `de`, `nl`, `fr`, `es`, `pt`, `ru`, `ar` inkl. RTL, `zh`, `ja`), GeoIP-Spracherkennung, 17-Welten-Cutaways, 3-stufige Erdgrenzen (78 Länder), Glass-Settings-Popover & skalierbares Mini-Orrery.
-  - [ ] **Globales `mars_z7` (~81 m/px Tianwen-1 + 200 m DEM):** Pipeline läuft aktuell (`scripts/texture-pipeline/tools/build_mars_z7.py`), Virtual-Tile-Übergang (L8–L12) bereits vorbereitet.
-  - [ ] **Mausrad-Zoom Richtung Cursor (optional später):** Zoomen gezielt auf Cursor-Position statt Bildmitte.
+  - [x] **Globale `🌍 Earth Atlas` Suite (Phase 1 — PC Globe, Science & Street/NASA Maps):** Eigenes 4-Tab-Fenster (`src/ui/modules/earthAtlasWindow.ts`), `4096×2048` Country-ID-GPU-Choropleth (`earthPcGlobe.ts`, World Bank 1960–2023), PB2002 Tektonik / 58 Vulkane / Live-USGS-Erdbeben / Unterseekabel (`earthScienceLayers.ts`) & dynamisches 3D-Straßen-/Hybrid-/NASA-GIBS-Quadtree (`earthMapOverlay.ts`).
+  - [ ] **Earth Atlas „Level 2“ (in Arbeit):** Live-Polarlicht-Oval (NOAA SWPC OVATION 3D-Vorhang-Shader), animierte GPU-Windströmungen (Jetstream & Passatwinde), warme/kalte Meeresströmungen, PC-Globe-Länder-Steckbrief + 1960–2023 Sparklines + 2-Länder-Vergleich, Mobile-Integration & 10-Sprachen-i18n.
+  - [ ] **Globales `mars_z7` (~81 m/px Tianwen-1 + 200 m DEM):** Pipeline läuft aktuell in Stage 3 (`planet_tiler.py` Level 7), Virtual-Tile-Übergang (L8–L12) bereits aktiv.
+  - [ ] **Mausrad-Zoom Richtung Cursor:** Zoomen gezielt auf Cursor-Position (Google-Earth-/QGIS-Stil) statt Bildmitte.
 
 ---
 
@@ -71,7 +73,9 @@ Erweiterung der bereits vorhandenen 3D-Milchstraße (`src/core/milkyWay3D.ts`) a
 
 - [x] **Stufe A + B + C — Galaktische & Extragalaktische 3D-Ebene (`src/features/extragalacticUniverse.ts`)**
   - Dedizierter Float64-Mpc-Renderpass (0 Overhead im Sonnensystem < 8.000 Lj, kein Float32-Zittern bis 650 Mio. Lj): Milchstraßen-Kugelsternhaufen & Satelliten (ω Cen, M13, LMC, SMC, Sagittarius, Fornax), Lokale Gruppe & nahe Galaxien (**Andromeda M31, M33, M81/M82, Centaurus A, Sculptor, M101, M51, Sombrero M104, M87**) sowie Superhaufen & Kosmisches Netz (**Virgo, Fornax, Hydra-Centaurus, Great Attractor, Perseus-Pisces, Coma, Shapley**) inkl. Finder-Suche & Direktflug.
-  - [ ] Optional später: Vollständiger Cosmicflows-4 / 2MRS 55k-Galaxien-Datensatz + ESA Planck CMB-Horizont.
+  - [ ] **Stellarium-Bodenblick-Modus (Planetarium von der Oberfläche):** Im Surface-Modus an jedem Ort der Erde (und anderer Welten) nach oben schauen mit Kompass-Horizont (N/O/S/W), exaktem lokalen Sternenhimmel, Sternbild-Art/Linien, Milchstraße, Mondphase, Planeten-Auf-/Untergang und **Sonnenfinsternis-Korona & Diamantring vom Boden aus**.
+  - [ ] **1:1-Größenvergleich („Cosmic Lineup“):** Beliebige Planeten, Monde & Riesensterne nebeneinander im exakten Maßstab aufreihen (z. B. Mond → Erde → Jupiter → Sonne → Beteigeuze).
+  - [ ] **55k-Galaxien-Netz (Cosmicflows-4 / 2MRS) + ESA-Planck-CMB-Horizont:** Echte Filamente & Voids im Kosmischen Netz + kosmische Mikrowellen-Hintergrundstrahlung am Rand des beobachtbaren Universums.
 
 ---
 
@@ -85,8 +89,9 @@ Einheitliches deklaratives Tour-Format (`.tour.json`), das sowohl eigenständig 
   - *Powers of Ten*, *Pale Blue Dot (1990)*, *The Voyager Grand Tour*, *Weltbilder im Wandel*, *Back to the Moon – Apollo to Artemis*, *Century Eclipses 2026 & 2027*, *Ocean Worlds & Alien Suns*.
 - [x] **Lokale MCP-Regie- & Diagnose-Tools (`scripts/mcp-server/index.mjs`)**
   - `sim_tour_control` (list/start/step/pause/stop + `customTour`), `sim_fly_latlon`, `sim_s2_stats`, erweitertes `sim_set_state` sowie `wr_ui_inspect` & `wr_ui_action`.
-- [ ] **Teilbare eigene Touren (`#tour=<id>` über Cloudflare Worker + R2):** Eigene oder KI-erstellte Touren als Kurz-Link speichern & per Klick direkt abspielen (inkl. kleinem Tour-Builder/Export).
-- [ ] **Online-KI-Planetariums-Guide (serverlos im Cloudflare Worker):** Besucher tippen ein Thema/Wunschziel ein (z. B. *„Zeig mir die Vulkane auf Io, dann Olympus Mons auf dem Mars und die Finsternis 2027“*) → Worker generiert ein validiertes `TourDefinition`-JSON in der aktiven Sprache → `TourEngine` fliegt die individuelle Live-Tour sofort ab (inkl. Sprachausgabe & Share-Link!).
+- [x] **TourEngine v2, Regie-Features & Teilbare KI-Touren (`#tour=<id>` über Cloudflare Worker + R2)**
+  - Volle Kapitel-Visualisierungen (`visuals`, `earthAtlas`, Cutaways mit automatischer Oktant-Ausrichtung), Raumsonde-/Missions-Ziele, GUI-Steuerung (`step.ui`), 3D-/Oberflächen-/UI-Highlights (`src/features/tourHighlights.ts`), Kamera-Scheinwerfer (`step.lighting.headlamp` auf S2 & 3D), 8. Planeten-Schnitt-Tour, Auto-Restore, Share-Button, `/.well-known/ai-tour.json` & AI-Feedback-Inbox (`/.well-known/ai-feedback.json`, `POST/GET /feedback`, `wr_leave_feedback`).
+- [ ] **Online-KI-Planetariums-Guide (Direkt-Chat im Browser + Tour-Builder):** Besucher tippen ein Thema/Wunschziel ein → Cloudflare Worker generiert live ein validiertes `TourDefinition`-JSON in der aktiven Sprache → `TourEngine` fliegt die individuelle Live-Tour sofort ab (inkl. Sprachausgabe & Share-Link!).
 - [ ] **Optional später:** WorldWide-Telescope-`.wtt`-Import.
 
 ---

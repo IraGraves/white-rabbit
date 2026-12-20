@@ -39,6 +39,9 @@ export interface EarthAtlasState {
   showVolcanoes: boolean;
   showEarthquakes: boolean;
   showSubmarineCables: boolean;
+  showAuroraOval: boolean;
+  showGlobalWinds: boolean;
+  showOceanCurrents: boolean;
   mapOverlay: EarthMapOverlayMode;
   mapOpacity: number;
   mapAutoFadeOnZoom: boolean;
@@ -55,6 +58,9 @@ export const earthAtlasState: EarthAtlasState = {
   showVolcanoes: false,
   showEarthquakes: false,
   showSubmarineCables: false,
+  showAuroraOval: false,
+  showGlobalWinds: false,
+  showOceanCurrents: false,
   mapOverlay: 'off',
   mapOpacity: 0.88,
   mapAutoFadeOnZoom: false,
@@ -74,6 +80,9 @@ export function getActiveEarthAtlasLayerCount(): number {
   if (earthAtlasState.showVolcanoes) n++;
   if (earthAtlasState.showEarthquakes) n++;
   if (earthAtlasState.showSubmarineCables) n++;
+  if (earthAtlasState.showAuroraOval) n++;
+  if (earthAtlasState.showGlobalWinds) n++;
+  if (earthAtlasState.showOceanCurrents) n++;
   if (earthAtlasState.mapOverlay !== 'off') n++;
   return n;
 }

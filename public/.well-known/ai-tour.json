@@ -90,6 +90,9 @@
         "showVolcanoes": "boolean",
         "showEarthquakes": "boolean",
         "showSubmarineCables": "boolean",
+        "showAuroraOval": "boolean (live NOAA SWPC 3D aurora curtains)",
+        "showGlobalWinds": "boolean (animated GPU global jetstream & trade winds)",
+        "showOceanCurrents": "boolean (animated warm/cold global ocean currents)",
         "mapOverlay": "off | hybrid | streets | dark | topo | nasa_sst | nasa_ndvi | nasa_snow",
         "mapOpacity": "0.15..1.0"
       }

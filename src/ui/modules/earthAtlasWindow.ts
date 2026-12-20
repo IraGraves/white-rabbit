@@ -13,10 +13,21 @@ import {
   type PcGlobeMetricId,
   type PcGlobePaletteId,
 } from '../../features/earthAtlasState';
+import {
+  getLiveAuroraSummary,
+} from '../../features/earthAtmosphereFlow';
 import { EARTH_MAP_PROVIDERS } from '../../features/earthMapOverlay';
 import {
   flyToPcGlobeCountry,
+  formatPcGlobeValue,
+  getCountryMetricValue,
+  getPcGlobeCountries,
   getPcGlobeLegend,
+  getSelectedPcGlobeCountry,
+  iso2ToFlagEmoji,
+  PCGLOBE_SELECT_EVENT,
+  selectPcGlobeCountry,
+  type PcGlobeCountry,
 } from '../../features/earthPcGlobe';
 import {
   flyToEarthScienceLatLon,
@@ -45,7 +56,11 @@ export const EARTH_ATLAS_WINDOW_ID = 'earth-atlas-window';
 let earthAtlasInitialized = false;
 
 export function openEarthAtlasWindow(tab?: 'pcglobe' | 'maps' | 'science' | 'borders'): void {
-  windowManager.showWindow(EARTH_ATLAS_WINDOW_ID);
+  if (document.body.classList.contains('is-mobile')) {
+    window.dispatchEvent(new CustomEvent('whiterabbit:mobile-open-atlas', { detail: { tab } }));
+  } else {
+    windowManager.showWindow(EARTH_ATLAS_WINDOW_ID);
+  }
   if (tab) {
     const win = windowManager.windows.get(EARTH_ATLAS_WINDOW_ID);
     win?.controller?.selectTab?.(tab);
@@ -146,7 +161,8 @@ export function setupEarthAtlasWindow(planets: PlanetWrapper[]): void {
       </div>
     </div>
     <div id="ea-pc-legend" class="ea-legend-box" style="display:none;"></div>
-    <div class="ea-hint">Hover any country on 3D Earth for live statistics. Click a ranked country to fly there.</div>
+    <div id="ea-pc-inspector" class="ea-legend-box ea-inspector-box" style="display:none;"></div>
+    <div class="ea-hint">Hover any country on 3D Earth for live stats. Click a country to inspect trends &amp; compare!</div>
   `;
   panels.set('pcglobe', pcPanel);
 
@@ -198,6 +214,15 @@ export function setupEarthAtlasWindow(planets: PlanetWrapper[]): void {
     <div class="ea-field">
       <label class="ea-label">Geoscience & Global Infrastructure Layers</label>
       <div class="ea-stack" id="ea-sci-toggles">
+        <button type="button" class="ea-toggle-row" data-sci="aurora">
+          <span>🌌 Live Aurora Oval (NOAA Real-Time)</span><span class="ea-state">OFF</span>
+        </button>
+        <button type="button" class="ea-toggle-row" data-sci="winds">
+          <span>💨 Global Winds &amp; Jetstream (GPU)</span><span class="ea-state">OFF</span>
+        </button>
+        <button type="button" class="ea-toggle-row" data-sci="currents">
+          <span>🌊 Ocean Currents (Warm / Cold)</span><span class="ea-state">OFF</span>
+        </button>
         <button type="button" class="ea-toggle-row" data-sci="plates">
           <span>🌋 Tectonic Plate Boundaries (PB2002)</span><span class="ea-state">OFF</span>
         </button>
@@ -212,6 +237,7 @@ export function setupEarthAtlasWindow(planets: PlanetWrapper[]): void {
         </button>
       </div>
     </div>
+    <div id="ea-sci-aurora-box" class="ea-legend-box" style="display:none;"></div>
     <div id="ea-sci-quakes-box" class="ea-legend-box" style="display:none;"></div>
     <div id="ea-sci-volc-box" class="ea-legend-box" style="display:none;"></div>
   `;
@@ -240,6 +266,158 @@ export function setupEarthAtlasWindow(planets: PlanetWrapper[]): void {
   const pcOpSlider = pcPanel.querySelector('#ea-pc-op') as HTMLInputElement;
   const pcOpValEl = pcPanel.querySelector('#ea-pc-op-val') as HTMLElement;
   const legendBox = pcPanel.querySelector('#ea-pc-legend') as HTMLDivElement;
+  const inspectorBox = pcPanel.querySelector('#ea-pc-inspector') as HTMLDivElement;
+  let compareCountryId = 0;
+
+  const buildSparklineSvg = (country: PcGlobeCountry, metricId: PcGlobeMetricId, activeYear: number): string => {
+    const series = country.series[metricId];
+    if (!series) return '';
+    const pts = Object.entries(series)
+      .map(([y, v]) => ({ y: Number(y), v }))
+      .filter((p) => Number.isFinite(p.y) && Number.isFinite(p.v))
+      .sort((a, b) => a.y - b.y);
+    if (pts.length < 2) return '';
+    const minY = Math.min(...pts.map((p) => p.v));
+    const maxY = Math.max(...pts.map((p) => p.v));
+    const spanY = Math.max(1e-6, maxY - minY);
+    const minX = pts[0].y;
+    const maxX = pts[pts.length - 1].y;
+    const spanX = Math.max(1, maxX - minX);
+    const W = 250;
+    const H = 42;
+    const padX = 4;
+    const padY = 5;
+    const toX = (yr: number) => padX + ((yr - minX) / spanX) * (W - padX * 2);
+    const toY = (val: number) => H - padY - ((val - minY) / spanY) * (H - padY * 2);
+    const pathD = pts
+      .map((p, i) => `${i === 0 ? 'M' : 'L'}${toX(p.y).toFixed(1)},${toY(p.v).toFixed(1)}`)
+      .join(' ');
+    const areaD = `${pathD} L${toX(maxX).toFixed(1)},${H - padY} L${toX(minX).toFixed(1)},${H - padY} Z`;
+    const curVal = getCountryMetricValue(country, metricId, activeYear);
+    const dotSvg =
+      curVal !== null
+        ? `<circle cx="${toX(Math.max(minX, Math.min(maxX, activeYear))).toFixed(1)}" cy="${toY(curVal).toFixed(1)}" r="3.4" fill="#ffd86b" stroke="#081224" stroke-width="1.2"/>`
+        : '';
+    return `
+      <div class="ea-spark-wrap">
+        <div class="ea-spark-meta">
+          <span>${minX}: ${formatPcGlobeValue(metricId, pts[0].v)}</span>
+          <span>${maxX}: ${formatPcGlobeValue(metricId, pts[pts.length - 1].v)}</span>
+        </div>
+        <svg viewBox="0 0 ${W} ${H}" class="ea-spark-svg" preserveAspectRatio="none">
+          <defs>
+            <linearGradient id="eaSparkGrad" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stop-color="#00e5ff" stop-opacity="0.38"/>
+              <stop offset="100%" stop-color="#00e5ff" stop-opacity="0.02"/>
+            </linearGradient>
+          </defs>
+          <path d="${areaD}" fill="url(#eaSparkGrad)"/>
+          <path d="${pathD}" fill="none" stroke="#00e5ff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+          ${dotSvg}
+        </svg>
+      </div>
+    `;
+  };
+
+  const renderInspector = () => {
+    const sel = getSelectedPcGlobeCountry();
+    if (!sel || earthAtlasState.pcGlobeMetric === 'none') {
+      inspectorBox.style.display = 'none';
+      return;
+    }
+    const year = earthAtlasState.pcGlobeYear;
+    const activeMetric = earthAtlasState.pcGlobeMetric;
+    const allCountries = [...getPcGlobeCountries()].sort((a, b) => a.name.localeCompare(b.name));
+    const cmp = compareCountryId ? allCountries.find((c) => c.id === compareCountryId) ?? null : null;
+
+    const metricList: Array<{ id: PcGlobeMetricId; label: string }> = [
+      { id: 'pop', label: 'Population' },
+      { id: 'density', label: 'Density' },
+      { id: 'gdp', label: 'GDP / Cap' },
+      { id: 'life', label: 'Life Exp.' },
+      { id: 'renew', label: 'Renewables' },
+      { id: 'forest', label: 'Forest' },
+      { id: 'co2', label: 'CO₂ / Cap' },
+      { id: 'internet', label: 'Internet' },
+    ];
+
+    const sparkHtml =
+      activeMetric !== 'timezones' ? buildSparklineSvg(sel, activeMetric, year) : '';
+
+    let bodyHtml = '';
+    if (cmp && cmp.id !== sel.id) {
+      // Side-by-side 2-Country Comparison with dual proportional bars
+      const rowsHtml = metricList
+        .map((m) => {
+          const vA = getCountryMetricValue(sel, m.id, year);
+          const vB = getCountryMetricValue(cmp, m.id, year);
+          const maxV = Math.max(Math.abs(vA ?? 0), Math.abs(vB ?? 0), 1e-6);
+          const pA = vA !== null ? Math.max(4, Math.min(100, (Math.abs(vA) / maxV) * 100)) : 0;
+          const pB = vB !== null ? Math.max(4, Math.min(100, (Math.abs(vB) / maxV) * 100)) : 0;
+          return `
+            <div class="ea-cmp-row">
+              <div class="ea-cmp-lbl">${m.label}</div>
+              <div class="ea-cmp-bars">
+                <div class="ea-cmp-line"><span class="ea-cmp-bar-a" style="width:${pA.toFixed(0)}%"></span><em>${vA !== null ? formatPcGlobeValue(m.id, vA) : '—'}</em></div>
+                <div class="ea-cmp-line"><span class="ea-cmp-bar-b" style="width:${pB.toFixed(0)}%"></span><em>${vB !== null ? formatPcGlobeValue(m.id, vB) : '—'}</em></div>
+              </div>
+            </div>
+          `;
+        })
+        .join('');
+      bodyHtml = `
+        <div class="ea-cmp-head">
+          <span class="ea-cmp-tag-a">${iso2ToFlagEmoji(sel.iso2)} ${sel.name}</span>
+          <span>vs</span>
+          <span class="ea-cmp-tag-b">${iso2ToFlagEmoji(cmp.iso2)} ${cmp.name}</span>
+        </div>
+        <div class="ea-cmp-table">${rowsHtml}</div>
+      `;
+    } else {
+      const statsGrid = metricList
+        .map((m) => {
+          const v = getCountryMetricValue(sel, m.id, year);
+          const hi = m.id === activeMetric ? ' active' : '';
+          return `<div class="ea-stat-cell${hi}"><span>${m.label}</span><strong>${v !== null ? formatPcGlobeValue(m.id, v) : '—'}</strong></div>`;
+        })
+        .join('');
+      bodyHtml = `<div class="ea-stat-grid">${statsGrid}</div>`;
+    }
+
+    const optsHtml =
+      `<option value="0">⚔️ Compare with another country…</option>` +
+      allCountries
+        .filter((c) => c.id !== sel.id)
+        .map(
+          (c) =>
+            `<option value="${c.id}"${c.id === compareCountryId ? ' selected' : ''}>${iso2ToFlagEmoji(c.iso2)} ${c.name}</option>`
+        )
+        .join('');
+
+    inspectorBox.style.display = 'flex';
+    inspectorBox.innerHTML = `
+      <div class="ea-row-between">
+        <div class="ea-insp-title">${iso2ToFlagEmoji(sel.iso2)} <strong>${sel.name}</strong> <span class="ea-insp-sub">${sel.capital || sel.region}</span></div>
+        <div class="ea-insp-actions">
+          <button type="button" class="ea-mini-btn" id="ea-insp-fly" title="Fly to country">✈</button>
+          <button type="button" class="ea-mini-btn" id="ea-insp-close" title="Close">×</button>
+        </div>
+      </div>
+      ${sparkHtml}
+      ${bodyHtml}
+      <select id="ea-cmp-select" class="ea-select ea-cmp-select">${optsHtml}</select>
+    `;
+
+    inspectorBox.querySelector('#ea-insp-fly')?.addEventListener('click', () => flyToPcGlobeCountry(sel));
+    inspectorBox.querySelector('#ea-insp-close')?.addEventListener('click', () => {
+      compareCountryId = 0;
+      selectPcGlobeCountry(null);
+    });
+    inspectorBox.querySelector('#ea-cmp-select')?.addEventListener('change', (ev) => {
+      compareCountryId = Number((ev.target as HTMLSelectElement).value) || 0;
+      renderInspector();
+    });
+  };
 
   metricSel.addEventListener('change', () => {
     stopTimelapse();
@@ -378,12 +556,16 @@ export function setupEarthAtlasWindow(planets: PlanetWrapper[]): void {
   }
 
   // --- Wire Science controls ---
+  const auroraBox = sciPanel.querySelector('#ea-sci-aurora-box') as HTMLDivElement;
   const quakesBox = sciPanel.querySelector('#ea-sci-quakes-box') as HTMLDivElement;
   const volcBox = sciPanel.querySelector('#ea-sci-volc-box') as HTMLDivElement;
   sciPanel.querySelectorAll<HTMLButtonElement>('[data-sci]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const k = btn.dataset.sci;
-      if (k === 'plates') updateEarthAtlasState({ showTectonicPlates: !earthAtlasState.showTectonicPlates });
+      if (k === 'aurora') updateEarthAtlasState({ showAuroraOval: !earthAtlasState.showAuroraOval });
+      else if (k === 'winds') updateEarthAtlasState({ showGlobalWinds: !earthAtlasState.showGlobalWinds });
+      else if (k === 'currents') updateEarthAtlasState({ showOceanCurrents: !earthAtlasState.showOceanCurrents });
+      else if (k === 'plates') updateEarthAtlasState({ showTectonicPlates: !earthAtlasState.showTectonicPlates });
       else if (k === 'volcanoes') updateEarthAtlasState({ showVolcanoes: !earthAtlasState.showVolcanoes });
       else if (k === 'quakes') updateEarthAtlasState({ showEarthquakes: !earthAtlasState.showEarthquakes });
       else if (k === 'cables') updateEarthAtlasState({ showSubmarineCables: !earthAtlasState.showSubmarineCables });
@@ -519,8 +701,11 @@ export function setupEarthAtlasWindow(planets: PlanetWrapper[]): void {
           const itemBtn = document.createElement('button');
           itemBtn.type = 'button';
           itemBtn.className = 'ea-rank-row';
-          itemBtn.innerHTML = `<span>#${row.rank} ${row.country.name}</span><strong>${row.formatted}</strong>`;
-          itemBtn.addEventListener('click', () => flyToPcGlobeCountry(row.country));
+          itemBtn.innerHTML = `<span>#${row.rank} ${iso2ToFlagEmoji(row.country.iso2)} ${row.country.name}</span><strong>${row.formatted}</strong>`;
+          itemBtn.addEventListener('click', () => {
+            selectPcGlobeCountry(row.country);
+            flyToPcGlobeCountry(row.country);
+          });
           list.appendChild(itemBtn);
         }
         legendBox.appendChild(list);
@@ -528,6 +713,7 @@ export function setupEarthAtlasWindow(planets: PlanetWrapper[]): void {
     } else {
       legendBox.style.display = 'none';
     }
+    renderInspector();
 
     // Maps
     mapsPanel.querySelectorAll<HTMLButtonElement>('[data-map]').forEach((btn) => {
@@ -546,6 +732,9 @@ export function setupEarthAtlasWindow(planets: PlanetWrapper[]): void {
 
     // Science
     const sciMap: Record<string, boolean> = {
+      aurora: earthAtlasState.showAuroraOval,
+      winds: earthAtlasState.showGlobalWinds,
+      currents: earthAtlasState.showOceanCurrents,
       plates: earthAtlasState.showTectonicPlates,
       volcanoes: earthAtlasState.showVolcanoes,
       quakes: earthAtlasState.showEarthquakes,
@@ -557,6 +746,32 @@ export function setupEarthAtlasWindow(planets: PlanetWrapper[]): void {
       const st = btn.querySelector('.ea-state');
       if (st) st.textContent = on ? 'ON' : 'OFF';
     });
+
+    if (earthAtlasState.showAuroraOval) {
+      const au = getLiveAuroraSummary();
+      auroraBox.style.display = 'flex';
+      const label =
+        au.status === 'ready'
+          ? `🌌 NOAA Live Aurora · Peak ${au.maxProb}%`
+          : au.status === 'loading'
+            ? '🌌 Loading NOAA SWPC OVATION feed…'
+            : '🌌 Geomagnetic Aurora Oval (Offline Model)';
+      auroraBox.innerHTML = `
+        <div class="ea-legend-title">${label}</div>
+        <div class="ea-pill-row">
+          <button type="button" class="ea-pill" id="ea-fly-borealis">🧭 Aurora Borealis (North)</button>
+          <button type="button" class="ea-pill" id="ea-fly-australis">🧭 Aurora Australis (South)</button>
+        </div>
+      `;
+      auroraBox.querySelector('#ea-fly-borealis')?.addEventListener('click', () =>
+        flyToEarthScienceLatLon(72, -30, 'Aurora Borealis')
+      );
+      auroraBox.querySelector('#ea-fly-australis')?.addEventListener('click', () =>
+        flyToEarthScienceLatLon(-72, 120, 'Aurora Australis')
+      );
+    } else {
+      auroraBox.style.display = 'none';
+    }
 
     if (earthAtlasState.showEarthquakes) {
       const qs = getLiveEarthquakeSummary();
@@ -618,6 +833,10 @@ export function setupEarthAtlasWindow(planets: PlanetWrapper[]): void {
   };
 
   window.addEventListener(EARTH_ATLAS_CHANGE_EVENT, syncAll);
+  window.addEventListener(PCGLOBE_SELECT_EVENT, () => {
+    renderInspector();
+    if (getSelectedPcGlobeCountry() && activeTab !== 'pcglobe') selectTab('pcglobe');
+  });
   window.addEventListener(DISPLAY_SYNC_EVENT, syncAll);
   selectTab('pcglobe');
   syncAll();
