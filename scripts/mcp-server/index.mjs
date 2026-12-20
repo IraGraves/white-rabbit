@@ -237,15 +237,15 @@ server.registerTool(
   'sim_tour_control',
   {
     description:
-      'Control guided Planetarium Tours live in the main simulation: list built-in tours, start a built-in tour by tourId or play a custom declarative TourDefinition JSON, jump to a stepIndex, pause/resume, or stop.',
+      'Control guided Planetarium Tours live in the main simulation: list built-in tours, start a built-in tour or custom declarative TourDefinition JSON (supporting targetBody, targetMission, targetSpacecraft, surfaceLatLon, visuals.cutaway, interiorLabels, surfaceLabels, scalePreset, orbits, earth layers, cinemaMode, waitForSpeech, auto-restore), load a shareable #tour=<id>, publish/share a tour to a permanent https://whiterabbit.vision/#tour=<id> link, jump to stepIndex, pause/resume, or stop.',
     inputSchema: {
-      action: z.enum(['list', 'start', 'step', 'pause', 'stop']),
-      tourId: z.string().optional().describe('Built-in tour id for action="start"'),
+      action: z.enum(['list', 'start', 'loadById', 'share', 'step', 'pause', 'stop']),
+      tourId: z.string().optional().describe('Built-in tour id (action="start") or shareable R2 tour id (action="loadById")'),
       stepIndex: z.number().int().min(0).optional().describe('Chapter index for action="step"'),
       customTour: z
         .record(z.string(), z.unknown())
         .optional()
-        .describe('Custom declarative TourDefinition JSON for action="start"'),
+        .describe('Custom declarative TourDefinition JSON (v2 with visuals, cutaways, missions, spacecraft) for action="start" or "share"'),
       clientId: z.string().optional(),
     },
   },

@@ -37,6 +37,7 @@ interface Env {
 
 const MAX_BODY_BYTES = 4096;
 const MAX_FEEDBACK_BYTES = 8192;
+const MAX_TOUR_BYTES = 24576;
 const PUBLIC_CDN_BASE = 'https://tiles.whiterabbit.vision';
 const BASE36_CHARS = '0123456789abcdefghijklmnopqrstuvwxyz';
 const ALLOWED_ORIGINS = new Set([
@@ -158,6 +159,54 @@ function validateFeedbackPayload(raw: unknown): Record<string, unknown> | null {
   };
 }
 
+function validateTourPayload(raw: unknown): Record<string, unknown> | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const obj = raw as Record<string, unknown>;
+  const title = typeof obj.title === 'string' ? obj.title.trim().slice(0, 120) : '';
+  if (title.length < 2) return null;
+  if (!Array.isArray(obj.steps) || obj.steps.length === 0 || obj.steps.length > 30) return null;
+
+  const cleanSteps: Record<string, unknown>[] = [];
+  for (const sRaw of obj.steps) {
+    if (!sRaw || typeof sRaw !== 'object' || Array.isArray(sRaw)) return null;
+    const s = sRaw as Record<string, unknown>;
+    const sTitle =
+      typeof s.title === 'string' && s.title.trim()
+        ? s.title.trim().slice(0, 120)
+        : `Chapter ${cleanSteps.length + 1}`;
+    const narration = typeof s.narration === 'string' ? s.narration.trim().slice(0, 800) : '';
+    const dur =
+      typeof s.durationSec === 'number' && Number.isFinite(s.durationSec)
+        ? Math.max(2, Math.min(120, s.durationSec))
+        : 8;
+    cleanSteps.push({
+      ...s,
+      title: sTitle,
+      narration,
+      durationSec: dur,
+    });
+  }
+
+  return {
+    title,
+    subtitle:
+      typeof obj.subtitle === 'string'
+        ? obj.subtitle.trim().slice(0, 220)
+        : 'AI Planetarium Tour',
+    icon:
+      typeof obj.icon === 'string' && obj.icon.trim().length > 0
+        ? obj.icon.trim().slice(0, 6)
+        : '✨',
+    ...(typeof obj.author === 'string' && obj.author.trim()
+      ? { author: obj.author.trim().slice(0, 80) }
+      : {}),
+    ...(typeof obj.voiceByDefault === 'boolean' ? { voiceByDefault: obj.voiceByDefault } : {}),
+    ...(typeof obj.cinemaMode === 'boolean' ? { cinemaMode: obj.cinemaMode } : {}),
+    ...(typeof obj.restoreOnEnd === 'boolean' ? { restoreOnEnd: obj.restoreOnEnd } : {}),
+    steps: cleanSteps,
+  };
+}
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
@@ -242,6 +291,77 @@ export default {
       const obj = await env.TILES_BUCKET.get(`shares/${id}.json`);
       if (!obj) {
         return jsonResponse({ error: 'Share link not found' }, 404, request);
+      }
+      const bodyText = await obj.text();
+      return new Response(bodyText, {
+        status: 200,
+        headers: {
+          'Content-Type': 'application/json; charset=utf-8',
+          'Cache-Control': 'public, max-age=31536000, immutable',
+          ...corsHeaders(request),
+        },
+      });
+    }
+
+    // POST /tour -> store validated Planetarium Tour JSON in R2 under tours/<id>.json
+    if (request.method === 'POST' && path === '/tour') {
+      const contentLen = Number(request.headers.get('content-length') || 0);
+      if (contentLen > MAX_TOUR_BYTES) {
+        return jsonResponse({ error: 'Tour payload too large (max 24 KB)' }, 413, request);
+      }
+      const rawText = await request.text();
+      if (rawText.length === 0 || rawText.length > MAX_TOUR_BYTES) {
+        return jsonResponse({ error: 'Invalid tour payload size' }, 413, request);
+      }
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(rawText);
+      } catch {
+        return jsonResponse({ error: 'Invalid JSON' }, 400, request);
+      }
+      const valid = validateTourPayload(parsed);
+      if (!valid) {
+        return jsonResponse(
+          { error: 'Invalid White Rabbit tour payload (requires title + 1..30 steps)' },
+          400,
+          request
+        );
+      }
+      const canonical = JSON.stringify(valid);
+      const id = await computeShortId(`tour:${canonical}`);
+      const r2Key = `tours/${id}.json`;
+
+      const existing = await env.TILES_BUCKET.head(r2Key);
+      if (!existing) {
+        await env.TILES_BUCKET.put(r2Key, JSON.stringify({ id, ...valid }), {
+          httpMetadata: {
+            contentType: 'application/json; charset=utf-8',
+            cacheControl: 'public, max-age=31536000, immutable',
+          },
+        });
+      }
+      return jsonResponse(
+        {
+          ok: true,
+          id,
+          shareUrl: `https://whiterabbit.vision/#tour=${id}`,
+          cdnUrl: `${PUBLIC_CDN_BASE}/${r2Key}`,
+          cached: Boolean(existing),
+        },
+        200,
+        request
+      );
+    }
+
+    // GET /tour/:id -> CORS-safe reader fallback for shareable tours
+    if (request.method === 'GET' && path.startsWith('/tour/')) {
+      const id = path.slice('/tour/'.length).toLowerCase();
+      if (!/^[a-z0-9]{6,16}$/.test(id)) {
+        return jsonResponse({ error: 'Invalid tour ID' }, 400, request);
+      }
+      const obj = await env.TILES_BUCKET.get(`tours/${id}.json`);
+      if (!obj) {
+        return jsonResponse({ error: 'Tour not found' }, 404, request);
       }
       const bodyText = await obj.text();
       return new Response(bodyText, {

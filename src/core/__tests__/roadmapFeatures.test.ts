@@ -9,7 +9,7 @@ import {
 } from '../../features/extragalacticUniverse';
 import { latLonToPlanetLocalUnit } from '../../features/planetaryNomenclature';
 import { dateToJulianDate, propagateKeplerToScene } from '../../features/smallBodies';
-import { BUILTIN_TOURS } from '../../features/tourEngine';
+import { BUILTIN_TOURS, validateTourDefinition } from '../../features/tourEngine';
 
 describe('Roadmap Astronomy & Navigation Modules', () => {
   it('maps planetographic lat/lon to exact S2 GLTF Y-up unit vectors', () => {
@@ -68,8 +68,8 @@ describe('Roadmap Astronomy & Navigation Modules', () => {
     expect(Math.hypot(mx, my, mz)).toBeCloseTo(2.537 / 3.261563777, 3);
   });
 
-  it('ships all 7 built-in Planetarium Tours with valid chapter sequences', () => {
-    expect(BUILTIN_TOURS.length).toBe(7);
+  it('ships all 8 built-in Planetarium Tours with valid chapter sequences & validates custom AI tours', () => {
+    expect(BUILTIN_TOURS.length).toBe(8);
     for (const tour of BUILTIN_TOURS) {
       expect(tour.steps.length).toBeGreaterThanOrEqual(2);
       for (const step of tour.steps) {
@@ -77,5 +77,20 @@ describe('Roadmap Astronomy & Navigation Modules', () => {
         expect(step.durationSec).toBeGreaterThanOrEqual(5);
       }
     }
+    const valid = validateTourDefinition({
+      title: 'AI Cutaway Demo',
+      steps: [
+        {
+          title: 'Earth Core',
+          narration: 'Look inside Earth.',
+          durationSec: 6,
+          targetBody: 'Earth',
+          visuals: { cutaway: true, interiorLabels: true },
+        },
+      ],
+    });
+    expect(valid).not.toBeNull();
+    expect(valid!.steps[0].visuals?.cutaway).toBe(true);
+    expect(validateTourDefinition({ title: '', steps: [] })).toBeNull();
   });
 });

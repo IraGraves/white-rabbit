@@ -2144,6 +2144,10 @@ body.cinema-mode .planet-tooltip {
   transform: translate(-50%, 0);
 }
 
+body.cinema-mode .tour-player-bar.visible {
+  bottom: 22px;
+}
+
 .tour-player-top {
   display: flex;
   align-items: center;

@@ -20,6 +20,8 @@ import {
 import {
   BUILTIN_TOURS,
   getActiveTourState,
+  loadAndStartTourById,
+  shareActiveTour,
   startBuiltinTour,
   startCustomTour,
   stepActiveTour,
@@ -466,7 +468,7 @@ export function attachSimDebugHarness(ctx: SimDebugContext): SimDebugApi {
         globes,
       };
     },
-    sim_tour_control: (args) => {
+    sim_tour_control: async (args) => {
       const act = String(args.action || 'list');
       if (act === 'list') {
         return {
@@ -485,6 +487,17 @@ export function attachSimDebugHarness(ctx: SimDebugContext): SimDebugApi {
         }
         const ok = startBuiltinTour(String(args.tourId || ''));
         return { ok, state: getActiveTourState() };
+      }
+      if (act === 'loadById') {
+        const ok = await loadAndStartTourById(String(args.tourId || ''));
+        return { ok, state: getActiveTourState() };
+      }
+      if (act === 'share') {
+        if (args.customTour && typeof args.customTour === 'object') {
+          startCustomTour(args.customTour as TourDefinition);
+        }
+        const shareUrl = await shareActiveTour();
+        return { ok: Boolean(shareUrl), shareUrl, state: getActiveTourState() };
       }
       if (act === 'step') {
         const ok = stepActiveTour(Number(args.stepIndex ?? 0));

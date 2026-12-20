@@ -1,0 +1,83 @@
+{
+  "schema": "whiterabbit-ai-tour/v2",
+  "project": "White Rabbit 3D Solar System & Universe Simulator",
+  "website": "https://whiterabbit.vision/",
+  "description": "AI Planetarium Guide API: POST a declarative multi-chapter TourDefinition JSON to create a permanent shareable Planetarium Show link (https://whiterabbit.vision/#tour=<id>) that auto-plays with camera choreography, 3D interior cutaways, visualizations, spacecraft/missions, and optional TTS voice narration.",
+  "endpoint": "https://whiterabbit-share-links.live-clouds-mirror.workers.dev/tour",
+  "method": "POST",
+  "contentType": "application/json",
+  "maxBytes": 24576,
+  "maxSteps": 30,
+  "responseExample": {
+    "ok": true,
+    "id": "ab12cd34",
+    "shareUrl": "https://whiterabbit.vision/#tour=ab12cd34",
+    "cdnUrl": "https://tiles.whiterabbit.vision/tours/ab12cd34.json"
+  },
+  "supportedCutawayBodies": [
+    "Sun", "Mercury", "Venus", "Earth", "Moon", "Mars",
+    "Jupiter", "Saturn", "Uranus", "Neptune",
+    "Io", "Europa", "Ganymede", "Titan", "Enceladus", "Pluto", "Ceres"
+  ],
+  "supportedMissionIds": [
+    "voyager1", "voyager2", "pioneer10", "pioneer11", "galileo",
+    "cassini", "newHorizons", "parkerSolarProbe", "juno", "rosetta",
+    "ulysses", "teslaRoadster"
+  ],
+  "exampleSpacecraftTargets": [
+    "ISS", "JWST", "Hubble", "Tiangong", "LRO", "Gateway", "MRO"
+  ],
+  "stepSchema": {
+    "title": "Chapter heading (max 120 chars)",
+    "narration": "Subtitle & optional voice-over text (max 800 chars)",
+    "durationSec": "2..120 seconds",
+    "targetBody": "Sun | Mercury | Venus | Earth | Moon | Mars | Jupiter | Saturn | Uranus | Neptune | Io | Europa | Ganymede | Titan | Enceladus | Pluto | Ceres | ...",
+    "targetMission": "Optional mission ID from supportedMissionIds",
+    "targetSpacecraft": "Optional orbital spacecraft name (e.g. ISS, JWST, Hubble)",
+    "surfaceLatLon": "{ lat, lon, altMult? }",
+    "enterSurfaceMode": "boolean",
+    "extragalacticId": "m31 | lmc | smc | m33 | virgo_cluster | laniakea | ...",
+    "exoplanetHost": "TRAPPIST-1 | Proxima Centauri | ...",
+    "distanceMult": "Camera distance multiplier (~1.5 close, 3.0 default, 8.0 wide)",
+    "stationaryLock": "boolean (hover fixed above surface coordinate)",
+    "cinemaMode": "boolean (clean fullscreen chrome, subtitle bar stays visible)",
+    "waitForSpeech": "boolean (when voice enabled, advance after TTS ends)",
+    "jumpToDate": "ISO-8601 UTC date string",
+    "simSpeed": "number (simulation speed multiplier)",
+    "paused": "boolean",
+    "coordinateSystem": "Heliocentric | Geocentric | Tychonic | Barycentric",
+    "eclipseShadowMode": "realistic | highlight | off",
+    "visuals": {
+      "scalePreset": "Realistic | Artistic",
+      "cutaway": "boolean (true = targetBody, false = clear) | bodyName | bodyName[]",
+      "interiorLabels": "boolean | bodyName | bodyName[]",
+      "surfaceLabels": "boolean | bodyName | bodyName[]",
+      "showOrbits": "boolean",
+      "showPlanetColors": "boolean",
+      "showAxes": "boolean",
+      "showHabitableZone": "boolean",
+      "showMagneticFields": "boolean",
+      "showSunMagneticField": "boolean",
+      "showSmallBodies": "boolean",
+      "showDwarfPlanets": "boolean",
+      "showMilkyWay": "boolean",
+      "showDeepSky": "boolean",
+      "showZodiacs": "boolean",
+      "showConstellations": "boolean",
+      "showExoplanets": "boolean",
+      "showExtragalacticLabels": "boolean",
+      "magnitudeLimit": "number (3..14)",
+      "earthClouds": "boolean",
+      "earthNightLights": "boolean",
+      "earthAtmosphere": "boolean",
+      "earthBorders": "boolean",
+      "earthSubNations": "boolean",
+      "earthDistricts": "boolean",
+      "earthCapitalFlags": "boolean",
+      "showEarthConstellations": "boolean",
+      "satellites": "boolean | bodyName | bodyName[]",
+      "showSpacecraftTrails": "boolean",
+      "missions": "string[] (mission IDs to display)"
+    }
+  }
+}
