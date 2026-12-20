@@ -175,9 +175,17 @@ export function createRabbit(renderer: THREE.WebGLRenderer): RabbitSystem {
   const _rollQuat = new THREE.Quaternion();
   const _zAxis = new THREE.Vector3(0, 0, 1);
 
+  const rawHash = typeof window !== 'undefined' ? window.location.hash.trim().toLowerCase() : '';
+  const skipIntroFlyby =
+    rawHash === '#farah' ||
+    rawHash.startsWith('#farah&') ||
+    rawHash.startsWith('#farah/') ||
+    rawHash.startsWith('#tour=') ||
+    rawHash.startsWith('#s=');
+
   const state = {
-    active: true,
-    phase: 'delay' as 'delay' | 'fly' | 'idle',
+    active: !skipIntroFlyby,
+    phase: (skipIntroFlyby ? 'idle' : 'delay') as 'delay' | 'fly' | 'idle',
     startTime: performance.now() / 1000,
   };
 

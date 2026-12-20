@@ -351,7 +351,7 @@ export class FarahEasterEggController {
       window.addEventListener('hashchange', this.boundHashChange);
 
       if (this.isFarahHash(window.location.hash)) {
-        window.setTimeout(() => this.trigger(), 2800);
+        window.setTimeout(() => this.trigger(), 700);
       }
     }
   }
