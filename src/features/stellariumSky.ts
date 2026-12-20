@@ -683,15 +683,16 @@ export class StellariumSkyController {
         -radius * Math.cos(e1) * Math.cos(a1)
       );
     };
-    // Altitude rings at 0°, 30°, 60°
-    for (const alt of [0, 30, 60]) {
+    // Altitude rings every 15° (0°, 15°, 30°, 45°, 60°, 75°) — matching Stellarium's clean Alt/Az dome grid
+    for (const alt of [0, 15, 30, 45, 60, 75]) {
       for (let az = 0; az < 360; az += 5) {
         pushSeg(az, alt, az + 5, alt);
       }
     }
-    // Azimuth meridians every 30° from horizon (0°) to zenith (90°)
-    for (let az = 0; az < 360; az += 30) {
-      for (let alt = 0; alt < 90; alt += 5) {
+    // Azimuth meridians every 15° from horizon (0°) to 75° (and every 30° up to zenith 90° to avoid pole clutter)
+    for (let az = 0; az < 360; az += 15) {
+      const topAlt = az % 30 === 0 ? 90 : 75;
+      for (let alt = 0; alt < topAlt; alt += 5) {
         pushSeg(az, alt, az, alt + 5);
       }
     }
@@ -1196,8 +1197,30 @@ export class StellariumSkyController {
         const dist = toObj.length();
         if (dist < 1e-6) continue;
         toObj.divideScalar(dist);
-        const altDeg = THREE.MathUtils.radToDeg(Math.asin(Math.max(-1, Math.min(1, toObj.dot(this.tmpNormal)))));
+        const geomAltDeg = THREE.MathUtils.radToDeg(
+          Math.asin(Math.max(-1, Math.min(1, toObj.dot(this.tmpNormal))))
+        );
+        // Apply Saemundsson standard atmospheric refraction on Earth when Sky Atmosphere is active
+        // (matching Stellarium's apparent refracted altitude near the horizon: ~+0.57° at 0°, +0.33° at 1.3°)
+        let altDeg = geomAltDeg;
+        if (atmoType === 1.0 && this.showAtmosphere && geomAltDeg > -1.0 && geomAltDeg < 89.5) {
+          const rArcMin =
+            1.02 / Math.tan(THREE.MathUtils.degToRad(geomAltDeg + 10.3 / (geomAltDeg + 5.11)));
+          altDeg = geomAltDeg + Math.max(0, rArcMin / 60);
+        }
         if (altDeg < -1.5) continue; // Below local horizon
+
+        const horizObj = toObj.clone().addScaledVector(this.tmpNormal, -toObj.dot(this.tmpNormal));
+        let objAzDeg = 0;
+        if (horizObj.lengthSq() > 1e-8) {
+          horizObj.normalize();
+          objAzDeg =
+            (THREE.MathUtils.radToDeg(
+              Math.atan2(horizObj.dot(this.tmpEast), horizObj.dot(this.tmpNorth))
+            ) +
+              360) %
+            360;
+        }
 
         const proj = this.deps.camera.position.clone().addScaledVector(toObj, 200).project(this.deps.camera);
         if (proj.z <= -1 || proj.z >= 1 || Math.abs(proj.x) > 0.96 || Math.abs(proj.y) > 0.92) continue;
@@ -1207,7 +1230,8 @@ export class StellariumSkyController {
         const sy = (-proj.y * 0.5 + 0.5) * h;
         btn.style.display = 'inline-flex';
         btn.style.transform = `translate3d(${sx.toFixed(1)}px, ${(sy - 18).toFixed(1)}px, 0) translate(-50%, -100%)`;
-        btn.textContent = `${item.icon} ${item.name} · ${altDeg >= 0 ? '+' : ''}${altDeg.toFixed(0)}°`;
+        btn.textContent = `${item.icon} ${item.name} · ${altDeg >= 0 ? '+' : ''}${altDeg.toFixed(1)}°`;
+        btn.title = `${item.name} — Az ${objAzDeg.toFixed(1)}° · Alt ${altDeg >= 0 ? '+' : ''}${altDeg.toFixed(2)}°`;
         const dirSnap = toObj.clone();
         btn.onclick = () => pointSurfaceCameraToward(dirSnap);
       }

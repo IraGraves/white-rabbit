@@ -30,6 +30,7 @@ import { calculateKeplerianPosition } from '../physics/orbits';
 import { createMoons, updateMoonPositions } from '../systems/moons';
 import { resolveS2PlanetId } from '../config/tilesetUrls';
 import { S2BodyGlobe } from '../systems/lod/S2BodyGlobe';
+import { getBodyIauQuaternion } from './planetaryOrientation';
 import { createOrbitLine } from '../systems/orbits';
 import { createRing } from '../systems/rings';
 import type { CelestialBodyData, MoonWrapper, PlanetWrapper } from '../types';
@@ -427,26 +428,14 @@ export function updatePlanets(
       p.orbitLinesGroup.position.copy(p.mesh.position);
     }
 
-    // Apply rotation
-    if (p.data.name === 'Earth') {
-      // Use Sidereal Time for precise Earth rotation alignment (Greenwich matching coordinates)
-      // Greenwich Apparent Sidereal Time (GAST) in hours
-      const gst = Astronomy.SiderealTime(config.date);
-      // Convert to radians (0..24h -> 0..2PI)
-      const stRad = (gst / 24.0) * 2 * Math.PI;
-
-      // Alignment Offset:
-      // Texture Greenwich is usually at U=0.5 (or 0).
-      // If SphereGeometry starts at +X (u=0.5?), and ST=0 means Greenwich at +X.
-      // Then p.mesh.rotation.y = stRad should be correct (0 offset).
-      p.mesh.rotation.y = stRad;
+    // Apply exact IAU WGCCRE 2015 orientation (or exact Earth EQJ<->EQD precession+nutation + GAST)
+    const iauQuat = getBodyIauQuaternion(p.data.name, config.date);
+    if (iauQuat) {
+      p.mesh.quaternion.copy(iauQuat);
     } else if (p.data.rotationPeriod) {
-      // Calculate deterministic rotation based on time since J2000 epoch (zero Date allocation)
+      // Fallback for minor/custom bodies without IAU rotational elements
       const currentMs = config.date.getTime();
       const hoursSinceJ2000 = (currentMs - PLANET_J2000_MS) / (1000 * 60 * 60);
-
-      // rotationPeriod is in hours (e.g., Earth = 24 hours)
-      // Formula: angle = (elapsed / period) * 2π
       const rotationAngle = (hoursSinceJ2000 / p.data.rotationPeriod) * 2 * Math.PI;
       p.mesh.rotation.y = rotationAngle;
     }

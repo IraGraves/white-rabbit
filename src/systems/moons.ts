@@ -41,6 +41,11 @@ import { createOrbitLineMaterial } from '../materials/OrbitLineMaterial';
 import type { CelestialBodyData, MoonData, MoonWrapper, PlanetWrapper } from '../types';
 import { resolveS2PlanetId } from '../config/tilesetUrls';
 import { S2BodyGlobe } from './lod/S2BodyGlobe';
+import {
+  getBodyIauPrimeMeridianRad,
+  getBodyIauQuaternion,
+  getEquatorialPlaneQuaternion,
+} from '../core/planetaryOrientation';
 
 // Global resolution for Line2 materials
 const resolution = new THREE.Vector2(
@@ -1058,31 +1063,42 @@ export function updateMoonPositions(
       const remappedOrbitDist = scaledOrbitDist * remapScale + remapOffset;
       const finalScale = remappedOrbitDist / (baseOrbitDist * AU_TO_SCENE);
 
-      const currentTime = config.date.getTime();
-      const daysSinceEpoch = (currentTime - simpleEpochMs) / (24 * 60 * 60 * 1000);
-      const angle = (daysSinceEpoch * 2 * Math.PI) / m.data.period;
-
-      if (m.data.orbitLine) {
-        m.data.orbitLine.scale.setScalar(finalScale);
-
-        // ROTATE simple orbits to match the moon's position?
-        // We generated a circle at (R,0,0) around Y axis?
-        // No, we generated a circle in XZ plane.
-        // We want the moon to be at the "head" of the fade.
-        // If OrbitLineMaterial fades from center, we should rotate the mesh
-        // so that the center of the line geometry aligns with the moon.
-        // The circle loop has no beginning/end visually if solid, but for fading it matters.
-        // But for "Simple" orbits (circles), maybe we don't need the fade trail?
-        // Or we can just rotate it.
-        // Let's rotate it.
-        // m.data.orbitLine.rotation.y = -angle; // Rotate opposite?
-        // Need to check visual alignment.
-      }
-
       const radius = remappedOrbitDist;
-      xOffset = Math.cos(angle) * radius;
-      zOffset = Math.sin(angle) * radius;
-      yOffset = 0;
+      const planeQuat = getEquatorialPlaneQuaternion(planet.data.name, config.date);
+      const iauW = getBodyIauPrimeMeridianRad(m.data.name, config.date);
+
+      if (planeQuat) {
+        if (m.data.orbitLine) {
+          m.data.orbitLine.scale.setScalar(finalScale);
+          m.data.orbitLine.quaternion.copy(planeQuat);
+        }
+        // In the parent planet's true IAU equatorial plane (+X = ascending node W=0, -Z = +90° prograde):
+        // A synchronously locked moon whose lon=0 faces the planet sits at orbital angle W + π.
+        let orbitalAngle: number;
+        if (iauW !== null) {
+          orbitalAngle = iauW + Math.PI;
+        } else {
+          const currentTime = config.date.getTime();
+          const daysSinceEpoch = (currentTime - simpleEpochMs) / (24 * 60 * 60 * 1000);
+          orbitalAngle = (daysSinceEpoch * 2 * Math.PI) / m.data.period;
+        }
+        _moonLocalPos
+          .set(Math.cos(orbitalAngle) * radius, 0, -Math.sin(orbitalAngle) * radius)
+          .applyQuaternion(planeQuat);
+        xOffset = _moonLocalPos.x;
+        yOffset = _moonLocalPos.y;
+        zOffset = _moonLocalPos.z;
+      } else {
+        const currentTime = config.date.getTime();
+        const daysSinceEpoch = (currentTime - simpleEpochMs) / (24 * 60 * 60 * 1000);
+        const angle = (daysSinceEpoch * 2 * Math.PI) / m.data.period;
+        if (m.data.orbitLine) {
+          m.data.orbitLine.scale.setScalar(finalScale);
+        }
+        xOffset = Math.cos(angle) * radius;
+        zOffset = Math.sin(angle) * radius;
+        yOffset = 0;
+      }
     }
 
     // Apply positions directly (no expansion factor)
@@ -1090,18 +1106,15 @@ export function updateMoonPositions(
     m.mesh.position.z = planet.mesh.position.z + zOffset;
     m.mesh.position.y = planet.mesh.position.y + yOffset;
 
-    // Apply tidal locking: rotate moon to always face parent planet
-    // atan2(x, z) gives angle in XZ plane, +π rotates 180° to face inward
-    if (m.data.tidallyLocked) {
-      // Base rotation to face parent
+    // Apply exact IAU WGCCRE 2015 orientation (Moon with 13 libration terms, Galilean, Saturnian, etc.)
+    const moonIauQuat = getBodyIauQuaternion(m.data.name, config.date);
+    if (moonIauQuat) {
+      m.mesh.quaternion.copy(moonIauQuat);
+    } else if (m.data.tidallyLocked) {
+      // Fallback for minor/irregular moons without IAU elements: face parent planet (+X -> inward)
       let rotation = Math.atan2(xOffset, zOffset) + Math.PI;
-
-      // Add prime meridian offset if the texture's 0° longitude doesn't align with mesh -Z
-      // For Moon: LROC texture has 0° at ~far side center, we need +π to show near side
-      // Fine-tune this value if the Moon face is still rotated
-      const primeMeridianOffset = -Math.PI / 2; // -90° offset for LROC texture alignment
+      const primeMeridianOffset = -Math.PI / 2;
       rotation += primeMeridianOffset;
-
       m.mesh.rotation.y = rotation;
     }
 
