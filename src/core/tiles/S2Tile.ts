@@ -59,6 +59,7 @@ export class S2Tile {
   // Virtual procedural landing sub-tile (zoom > 6, borrows L6 GPU textures with zero network/VRAM overhead)
   public isVirtual: boolean = false;
   public virtualSourceTile: S2Tile | null = null;
+  public lastFailedTime: number = 0;
   // Cached CPU heightmap array for O(1) landing altitude / terrain collision queries
   public heightData: Float32Array | null = null;
   public heightDim: number = 0;
@@ -387,6 +388,7 @@ export class S2Tile {
 
       console.error(`Failed to load tile ${this.id}`, err);
       this.state = TILE_STATE.FAILED;
+      this.lastFailedTime = performance.now();
     } finally {
       if (this.abortController === controller) {
         this.abortController = null;

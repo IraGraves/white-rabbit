@@ -1139,10 +1139,7 @@ export class S2Tileset {
     const shouldRefine = sse > threshold && !(tile.zoom >= maxRealZ && !this.virtualLanding.enabled);
 
     if (!shouldRefine) {
-      return (
-        (tile.state === TILE_STATE.LOADED && !!tile.sceneObject) ||
-        tile.state === TILE_STATE.FAILED
-      );
+      return tile.state === TILE_STATE.LOADED && !!tile.sceneObject;
     }
 
     // If children exist and all visible children are ready (even through skipped levels), this branch is ready
@@ -1150,10 +1147,7 @@ export class S2Tileset {
       return true;
     }
 
-    return (
-      (tile.state === TILE_STATE.LOADED && !!tile.sceneObject) ||
-      tile.state === TILE_STATE.FAILED
-    );
+    return tile.state === TILE_STATE.LOADED && !!tile.sceneObject;
   }
 
   private traverse(
@@ -1248,6 +1242,10 @@ export class S2Tileset {
             this.computePatchPriorityBonus(tile) +
             sse * this.computeCenterBoost(tile)
           : this.computeGuardPriority(tile, tile.zoom <= 5 ? 0.92 : 0.49);
+        // Auto-retry transiently failed tiles (e.g. cellular drop on a train) after a 4s cooldown
+        if (tile.state === TILE_STATE.FAILED && performance.now() - tile.lastFailedTime > 4000) {
+          tile.state = TILE_STATE.UNLOADED;
+        }
         if (
           allowGuardLeaf &&
           (tile.state === TILE_STATE.UNLOADED || tile.state === TILE_STATE.LOADING) &&
@@ -1255,8 +1253,9 @@ export class S2Tileset {
         ) {
           this.scheduler.schedule(tile, priority);
         }
-        // Only block parent refinement if this unloaded leaf is actually visible on-screen
-        return !inFrustum || tile.state === TILE_STATE.FAILED;
+        // Only block parent refinement if this unloaded/failed leaf is actually visible on-screen
+        // (never hide a loaded parent behind a missing/failed tile -> zero see-through holes!)
+        return !inFrustum;
       }
     } else {
       // Needs refinement
@@ -1378,13 +1377,13 @@ export class S2Tileset {
             this.setTileVisible(child, false, true);
           }
 
-          return tileLoaded || !inFrustum || tile.state === TILE_STATE.FAILED;
+          return tileLoaded || !inFrustum;
         }
       } else {
         if (tileLoaded) {
           this.renderTile(tile, visibleAllowed, 0);
         }
-        return tileLoaded || !inFrustum || tile.state === TILE_STATE.FAILED;
+        return tileLoaded || !inFrustum;
       }
     }
   }

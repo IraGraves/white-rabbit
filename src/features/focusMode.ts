@@ -330,8 +330,9 @@ export function updateFocusMode(camera: THREE.Camera, controls: OriginAwareContr
       if (s2Globe && config.enableS2Terrain && s2Globe.isS2Active()) {
         const sample = s2Globe.sampleSurfaceRadiusMultiplier(camera);
         if (sample) {
-          // 15 meters clearance above exact 3D crater floor / ridge
-          const clearanceMult = 15.0 / sample.meanRadiusMeters;
+          // 120 meters clearance above exact 3D terrain relief in Orbit mode so the camera stops
+          // cleanly above mountains/cities without near-plane grazing or sinking underground
+          const clearanceMult = 120.0 / sample.meanRadiusMeters;
           localSurfaceRadius = visualRadius * (sample.surfaceMult + clearanceMult);
         }
       }
@@ -339,6 +340,18 @@ export function updateFocusMode(camera: THREE.Camera, controls: OriginAwareContr
       // Keep minDistance synced with dynamic planetScale and exact local 3D terrain height
       if (controls.minDistance !== undefined) {
         controls.minDistance = localSurfaceRadius;
+      }
+
+      // Enforce hard surface collision floor every frame (even when panning across rising mountains!)
+      if (dist > 0 && dist < localSurfaceRadius && controls.getVirtualPosition && controls.getVirtualTarget && controls.setVirtualPosition) {
+        const vPos = controls.getVirtualPosition();
+        const vTgt = controls.getVirtualTarget();
+        const radial = vPos.clone().sub(vTgt);
+        if (radial.lengthSq() > 1e-24) {
+          radial.normalize().multiplyScalar(localSurfaceRadius);
+          controls.setVirtualPosition(vTgt.clone().add(radial));
+          dist = localSurfaceRadius;
+        }
       }
 
       const trueAltitude = Math.max(0, dist - localSurfaceRadius);
@@ -354,17 +367,28 @@ export function updateFocusMode(camera: THREE.Camera, controls: OriginAwareContr
         }
       }
 
-      // Smoothly slow orbit rotation when skimming close to surface relief & landing altitude
+      // Match angular orbit rotation speed to the visible ground arc across the viewport
+      // (narrow portrait smartphones have smaller trackball radius, so scale down gently from altRatio < 1.0)
       if (controls.rotateSpeed !== undefined) {
+        const isNarrowViewport = typeof window !== 'undefined' && window.innerWidth <= 768;
+        const baseRotate = isNarrowViewport ? 0.34 : 0.5;
         controls.rotateSpeed =
-          altRatio < 0.35 ? Math.max(0.0005, 0.5 * (altRatio / 0.35)) : 0.5;
+          altRatio < 1.0
+            ? Math.max(0.0003, baseRotate * Math.min(1.0, altRatio * 0.72))
+            : baseRotate;
       }
 
-      // Tighten near-plane dynamically on very close landing approaches (prevents clipping at 1x real scale)
+      // Tighten near-plane dynamically on close approaches (including trueAltitude === 0 at minDistance!)
+      // so front ground tiles are never sliced away by the near clip plane
       if (camera instanceof THREE.PerspectiveCamera) {
+        const surfaceClearance = Math.max(
+          trueAltitude,
+          Math.max(0, localSurfaceRadius - visualRadius),
+          visualRadius * 1e-6
+        );
         const targetNear =
-          trueAltitude > 0 && trueAltitude < 1e-4
-            ? Math.max(1e-11, trueAltitude * 0.08)
+          trueAltitude < visualRadius * 0.05
+            ? Math.min(1e-7, Math.max(1e-11, surfaceClearance * 0.05))
             : 1e-7;
         if (Math.abs(camera.near - targetNear) > targetNear * 0.15) {
           camera.near = targetNear;
