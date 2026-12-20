@@ -44,12 +44,20 @@ import {
 } from './planetaryNomenclature';
 import {
   getActiveSpacecraftBodies,
+  getSpacecraftFleetEntries,
   setSpacecraftVisibleForBody,
 } from './spacecraftFleets';
 import { updateEarthDisplay } from '../ui/modules/visual/sceneUpdates';
 
 const SHARE_API_BASE = 'https://whiterabbit-share-links.live-clouds-mirror.workers.dev';
 const SHARE_CDN_BASE = 'https://tiles.whiterabbit.vision/shares';
+
+interface BodyVisualOverride {
+  mag?: boolean;
+  rings?: boolean;
+  axis?: boolean;
+  orbit?: boolean;
+}
 
 interface ShareableViewPayload {
   v?: number;
@@ -60,9 +68,53 @@ interface ShareableViewPayload {
   st?: boolean;
   d?: string;
   s?: number;
+  se?: number;
   pa?: boolean;
   sc?: 'Artistic' | 'Realistic';
+  ps?: number;
+  ss?: number;
   mg?: number;
+  sky?: {
+    sb?: number;
+    sat?: number;
+    g?: number;
+    mw?: boolean;
+    mwb?: number;
+    dso?: boolean;
+    exo?: boolean;
+    eg?: boolean;
+    egl?: boolean;
+    z?: boolean;
+    c?: boolean;
+    a?: boolean;
+    zs?: boolean;
+  };
+  sys?: {
+    cs?: string;
+    rp?: string;
+    os?: boolean;
+    op?: boolean;
+    od?: boolean;
+    om?: boolean;
+    ot?: number;
+    pc?: boolean;
+    dc?: boolean;
+    ax?: boolean;
+    hz?: boolean;
+    mf?: boolean;
+    smfb?: boolean;
+    smf?: boolean;
+    sb?: boolean;
+    dp?: boolean;
+    lm?: boolean;
+    mm?: boolean;
+    sm?: boolean;
+    su?: boolean;
+    pl?: boolean;
+    s2?: boolean;
+    ecl?: 'off' | 'realistic' | 'highlight';
+    mis?: string[];
+  };
   earth?: {
     cl?: boolean;
     cs?: boolean;
@@ -81,6 +133,13 @@ interface ShareableViewPayload {
   sat?: string[];
   tr?: boolean;
   ec?: boolean;
+  bov?: Record<string, BodyVisualOverride>;
+  ui?: {
+    cin?: boolean;
+    hud?: boolean;
+    wins?: string[];
+  };
+  // Legacy v1 top-level fallbacks
   dso?: boolean;
   exo?: boolean;
   orb?: boolean;
@@ -98,6 +157,7 @@ export interface CameraNavigationDeps {
   planets: PlanetWrapper[];
   sun: THREE.Mesh;
   resetHomeView?: () => void;
+  onShareStateRestored?: () => void;
 }
 
 const SCENE_UNIT_TO_KM = 149597870.7 / AU_TO_SCENE; // ~299,196 km per scene unit (500 units = 1 AU)
@@ -669,6 +729,64 @@ export class CameraNavigationController {
     showFocusNotification(this.turntableNorth ? 'North-Locked Turntable ON' : 'Free Arcball Orbit');
   }
 
+  private collectBodyOverrides(): Record<string, BodyVisualOverride> {
+    const out: Record<string, BodyVisualOverride> = {};
+    for (const p of this.deps.planets) {
+      const ov: BodyVisualOverride = {};
+      const mag = p.mesh.getObjectByName('MagneticField');
+      if (mag && mag.visible !== config.showMagneticFields) ov.mag = mag.visible;
+      const ring = p.mesh.getObjectByName('PlanetaryRing');
+      if (ring && !ring.visible) ov.rings = false;
+      const axis = p.data.axisLine;
+      if (axis && axis.visible !== config.showAxes) ov.axis = axis.visible;
+      if (p.data.orbitVisibleOverride !== undefined) ov.orbit = p.data.orbitVisibleOverride;
+      if (Object.keys(ov).length > 0) out[p.data.name] = ov;
+    }
+    const sunAxis = (this.deps.sun as unknown as { axisLine?: THREE.Object3D }).axisLine;
+    if (sunAxis && sunAxis.visible !== config.showAxes) {
+      out.Sun = { axis: sunAxis.visible };
+    }
+    return out;
+  }
+
+  private applyBodyOverrides(bov: Record<string, BodyVisualOverride>): void {
+    for (const [name, ov] of Object.entries(bov)) {
+      if (name === 'Sun') {
+        const sunAxis = (this.deps.sun as unknown as { axisLine?: THREE.Object3D }).axisLine;
+        if (sunAxis && typeof ov.axis === 'boolean') sunAxis.visible = ov.axis;
+        continue;
+      }
+      const p = this.deps.planets.find((pl) => pl.data.name === name);
+      if (!p) continue;
+      if (typeof ov.mag === 'boolean') {
+        const mag = p.mesh.getObjectByName('MagneticField');
+        if (mag) mag.visible = ov.mag;
+      }
+      if (typeof ov.rings === 'boolean') {
+        const ring = p.mesh.getObjectByName('PlanetaryRing');
+        if (ring) ring.visible = ov.rings;
+      }
+      if (typeof ov.axis === 'boolean' && p.data.axisLine) {
+        p.data.axisLine.visible = ov.axis;
+      }
+      if (typeof ov.orbit === 'boolean' && p.orbitLine) {
+        p.data.orbitVisibleOverride = ov.orbit;
+        p.orbitLine.visible = ov.orbit;
+      }
+    }
+  }
+
+  private collectOpenUiWindows(): string[] {
+    if (typeof document === 'undefined') return [];
+    const tracked = ['object-info', 'time-window', 'visual-tools', 'explorer-window', 'radar-window'];
+    const open: string[] = [];
+    for (const id of tracked) {
+      const el = document.getElementById(id);
+      if (el && el.style.display !== 'none') open.push(id);
+    }
+    return open;
+  }
+
   private buildSharePayload(): ShareableViewPayload {
     const focused = getFocusedObject();
     const focusName = focused ? (focused.data as Partial<CelestialBodyData>).name || '' : '';
@@ -678,6 +796,11 @@ export class CameraNavigationController {
 
     // Store position relative to focused body center if focused (so link works at any epoch!)
     const relPos = metrics ? camPos.clone().sub(metrics.bodyCenter) : camPos;
+
+    const activeMissions = Object.entries(config.showMissions)
+      .filter(([, on]) => Boolean(on))
+      .map(([id]) => id);
+    const bov = this.collectBodyOverrides();
 
     const payload: ShareableViewPayload = {
       v: 1,
@@ -696,9 +819,53 @@ export class CameraNavigationController {
       ],
       d: config.date.toISOString(),
       s: config.simulationSpeed,
+      se: config.speedExponent,
       pa: config.stop,
       sc: getScalePreset() === 'Realistic' ? 'Realistic' : 'Artistic',
+      ps: Number(config.planetScale.toPrecision(5)),
+      ss: Number(config.sunScale.toPrecision(5)),
       mg: Number(config.magnitudeLimit.toFixed(1)),
+      sky: {
+        sb: Number(config.starBrightness.toFixed(3)),
+        sat: Number(config.starSaturation.toFixed(3)),
+        g: Number(config.gamma.toFixed(2)),
+        mw: config.showMilkyWay,
+        mwb: Number((config.milkyWayBrightness ?? 0.45).toFixed(3)),
+        dso: config.showDeepSky,
+        exo: config.showExoplanets,
+        eg: config.showExtragalactic,
+        egl: config.showExtragalacticLabels,
+        z: config.showZodiacs,
+        c: config.showConstellations,
+        a: config.showAsterisms,
+        zs: config.showZodiacSigns,
+      },
+      sys: {
+        cs: config.coordinateSystem,
+        rp: config.referencePlane,
+        os: config.showSunOrbits,
+        op: config.showPlanetOrbits,
+        od: config.showDwarfPlanetOrbits,
+        om: config.showMoonOrbits,
+        ot: Number((config.orbitTrailLength ?? 0.62).toFixed(2)),
+        pc: config.showPlanetColors,
+        dc: config.showDwarfPlanetColors,
+        ax: config.showAxes,
+        hz: config.showHabitableZone,
+        mf: config.showMagneticFields,
+        smfb: config.showSunMagneticFieldBasic,
+        smf: config.showSunMagneticField,
+        sb: config.showSmallBodies,
+        dp: config.showDwarfPlanets,
+        lm: config.showLargestMoons,
+        mm: config.showMajorMoons,
+        sm: config.showSmallMoons,
+        su: config.showSun,
+        pl: config.showPlanets,
+        s2: config.enableS2Terrain,
+        ecl: config.eclipseShadowMode,
+        ...(activeMissions.length > 0 ? { mis: activeMissions } : {}),
+      },
       earth: {
         cl: config.earthClouds,
         cs: config.earthCloudShadows,
@@ -717,10 +884,12 @@ export class CameraNavigationController {
       sat: getActiveSpacecraftBodies(),
       tr: config.showSpacecraftTrails,
       ec: config.showEarthConstellations,
-      dso: config.showDeepSky,
-      exo: config.showExoplanets,
-      orb: config.showOrbits,
-      ecl: config.eclipseShadowMode,
+      ...(Object.keys(bov).length > 0 ? { bov } : {}),
+      ui: {
+        cin: this.cinemaMode,
+        hud: this.hudVisible,
+        wins: this.collectOpenUiWindows(),
+      },
     };
 
     if (focused && isStationaryFocusActive(focused.mesh)) {
@@ -822,14 +991,83 @@ export class CameraNavigationController {
       if (typeof parsed.s === 'number' && Number.isFinite(parsed.s)) {
         config.simulationSpeed = parsed.s;
       }
+      if (typeof parsed.se === 'number' && Number.isFinite(parsed.se)) {
+        config.speedExponent = parsed.se;
+      }
       if (typeof parsed.pa === 'boolean') {
         config.stop = parsed.pa;
       }
       if (parsed.sc === 'Artistic' || parsed.sc === 'Realistic') {
         applyScalePreset(parsed.sc);
       }
+      if (typeof parsed.ps === 'number' && Number.isFinite(parsed.ps) && parsed.ps > 0) {
+        config.planetScale = parsed.ps;
+      }
+      if (typeof parsed.ss === 'number' && Number.isFinite(parsed.ss) && parsed.ss > 0) {
+        config.sunScale = parsed.ss;
+      }
       if (typeof parsed.mg === 'number' && Number.isFinite(parsed.mg)) {
         config.magnitudeLimit = parsed.mg;
+      }
+
+      // Restore Sky, Stars, Constellations & Deep Space
+      if (parsed.sky) {
+        const sk = parsed.sky;
+        if (typeof sk.sb === 'number' && Number.isFinite(sk.sb)) config.starBrightness = sk.sb;
+        if (typeof sk.sat === 'number' && Number.isFinite(sk.sat)) config.starSaturation = sk.sat;
+        if (typeof sk.g === 'number' && Number.isFinite(sk.g)) config.gamma = sk.g;
+        if (typeof sk.mw === 'boolean') config.showMilkyWay = sk.mw;
+        if (typeof sk.mwb === 'number' && Number.isFinite(sk.mwb)) config.milkyWayBrightness = sk.mwb;
+        if (typeof sk.dso === 'boolean') config.showDeepSky = sk.dso;
+        if (typeof sk.exo === 'boolean') config.showExoplanets = sk.exo;
+        if (typeof sk.eg === 'boolean') config.showExtragalactic = sk.eg;
+        if (typeof sk.egl === 'boolean') config.showExtragalacticLabels = sk.egl;
+        if (typeof sk.z === 'boolean') config.showZodiacs = sk.z;
+        if (typeof sk.c === 'boolean') config.showConstellations = sk.c;
+        if (typeof sk.a === 'boolean') config.showAsterisms = sk.a;
+        if (typeof sk.zs === 'boolean') config.showZodiacSigns = sk.zs;
+      }
+
+      // Restore Solar System, Guides, Orbits, Coordinates & Missions
+      if (parsed.sys) {
+        const sy = parsed.sys;
+        if (
+          sy.cs === 'Heliocentric' ||
+          sy.cs === 'Geocentric' ||
+          sy.cs === 'Barycentric' ||
+          sy.cs === 'Tychonic'
+        ) {
+          config.coordinateSystem = sy.cs;
+        }
+        if (sy.rp === 'Ecliptic' || sy.rp === 'Equatorial') config.referencePlane = sy.rp;
+        if (typeof sy.os === 'boolean') config.showSunOrbits = sy.os;
+        if (typeof sy.op === 'boolean') config.showPlanetOrbits = sy.op;
+        if (typeof sy.od === 'boolean') config.showDwarfPlanetOrbits = sy.od;
+        if (typeof sy.om === 'boolean') config.showMoonOrbits = sy.om;
+        if (typeof sy.ot === 'number' && Number.isFinite(sy.ot)) config.orbitTrailLength = sy.ot;
+        if (typeof sy.pc === 'boolean') config.showPlanetColors = sy.pc;
+        if (typeof sy.dc === 'boolean') config.showDwarfPlanetColors = sy.dc;
+        if (typeof sy.ax === 'boolean') config.showAxes = sy.ax;
+        if (typeof sy.hz === 'boolean') config.showHabitableZone = sy.hz;
+        if (typeof sy.mf === 'boolean') config.showMagneticFields = sy.mf;
+        if (typeof sy.smfb === 'boolean') config.showSunMagneticFieldBasic = sy.smfb;
+        if (typeof sy.smf === 'boolean') config.showSunMagneticField = sy.smf;
+        if (typeof sy.sb === 'boolean') config.showSmallBodies = sy.sb;
+        if (typeof sy.dp === 'boolean') config.showDwarfPlanets = sy.dp;
+        if (typeof sy.lm === 'boolean') config.showLargestMoons = sy.lm;
+        if (typeof sy.mm === 'boolean') config.showMajorMoons = sy.mm;
+        if (typeof sy.sm === 'boolean') config.showSmallMoons = sy.sm;
+        if (typeof sy.su === 'boolean') config.showSun = sy.su;
+        if (typeof sy.pl === 'boolean') config.showPlanets = sy.pl;
+        if (typeof sy.s2 === 'boolean') config.enableS2Terrain = sy.s2;
+        if (sy.ecl === 'off' || sy.ecl === 'realistic' || sy.ecl === 'highlight') {
+          config.eclipseShadowMode = sy.ecl;
+        }
+        // Reset & restore active space missions
+        const activeMis = new Set(Array.isArray(sy.mis) ? sy.mis : []);
+        for (const mKey of Object.keys(config.showMissions)) {
+          (config.showMissions as Record<string, boolean>)[mKey] = activeMis.has(mKey);
+        }
       }
 
       // Restore Earth layers
@@ -869,7 +1107,7 @@ export class CameraNavigationController {
         }
       }
 
-      // Restore satellites, trails, constellations & global visual layers
+      // Restore satellites, trails, constellations & legacy top-level fallbacks
       if (Array.isArray(parsed.sat)) {
         const activeSet = new Set(parsed.sat.map((b) => b.toLowerCase()));
         for (const bodyKey of ['earth', 'moon', 'mars', 'mercury', 'venus', 'ceres']) {
@@ -879,28 +1117,42 @@ export class CameraNavigationController {
       if (typeof parsed.tr === 'boolean') config.showSpacecraftTrails = parsed.tr;
       if (typeof parsed.ec === 'boolean') {
         config.showEarthConstellations = parsed.ec;
-        window.dispatchEvent(
-          new CustomEvent('whiterabbit:layer-toggle', {
-            detail: { key: 'showEarthConstellations', visible: parsed.ec },
-          })
-        );
       }
       if (typeof parsed.dso === 'boolean') config.showDeepSky = parsed.dso;
-      if (typeof parsed.exo === 'boolean') {
-        config.showExoplanets = parsed.exo;
-        window.dispatchEvent(
-          new CustomEvent('whiterabbit:layer-toggle', {
-            detail: { key: 'showExoplanets', visible: parsed.exo },
-          })
-        );
-      }
+      if (typeof parsed.exo === 'boolean') config.showExoplanets = parsed.exo;
       if (typeof parsed.orb === 'boolean') config.showOrbits = parsed.orb;
       if (parsed.ecl === 'off' || parsed.ecl === 'realistic' || parsed.ecl === 'highlight') {
         config.eclipseShadowMode = parsed.ecl;
       }
 
+      // Apply complete 3D scene refresh from Simulation before applying per-body overrides & camera pose
+      this.deps.onShareStateRestored?.();
+      if (parsed.bov) {
+        this.applyBodyOverrides(parsed.bov);
+      }
+
       updateEarthDisplay(this.deps.planets);
       window.dispatchEvent(new CustomEvent('whiterabbit:display-sync'));
+
+      // Restore UI chrome (Cinema Mode, Flight-HUD visibility & open floating windows)
+      if (parsed.ui) {
+        if (typeof parsed.ui.hud === 'boolean') {
+          this.setHudVisible(parsed.ui.hud);
+        }
+        if (typeof parsed.ui.cin === 'boolean' && parsed.ui.cin !== this.cinemaMode) {
+          this.cinemaMode = parsed.ui.cin;
+          document.body.classList.toggle('cinema-mode', this.cinemaMode);
+          if (this.cinemaMode) this.setHelpOverlayVisible(false);
+          this.syncHudState();
+        }
+        if (Array.isArray(parsed.ui.wins)) {
+          window.dispatchEvent(
+            new CustomEvent('whiterabbit:restore-ui-windows', {
+              detail: { wins: parsed.ui.wins },
+            })
+          );
+        }
+      }
 
       if (parsed.f) {
         const target = this.findBodyByName(parsed.f);
@@ -951,6 +1203,21 @@ export class CameraNavigationController {
         if (m.data.name.toLowerCase() === low) {
           return { mesh: m.mesh, data: m.data, type: 'moon' };
         }
+      }
+    }
+    // Also resolve spacecraft orbiters, stations, spaceports & DSN complexes (ISS, Hubble, Madrid (DSN), etc.)
+    for (const e of getSpacecraftFleetEntries()) {
+      if (e.name.toLowerCase() === low || e.id.toLowerCase() === low) {
+        return {
+          mesh: e.mesh,
+          data: {
+            name: e.name,
+            radius: Math.max(e.mesh.scale.x * 1.4, 2e-7) / Math.max(config.planetScale, 1e-6),
+            requiresRealScale: e.requiresRealScale,
+            isExoplanet: true,
+          } as unknown as CelestialBodyData,
+          type: 'planet',
+        };
       }
     }
     return null;

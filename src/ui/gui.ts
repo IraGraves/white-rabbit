@@ -421,6 +421,21 @@ export function setupGUI(
     }
   });
 
+  // Restore exact open floating windows when loading a shared #s=<id> link
+  window.addEventListener('whiterabbit:restore-ui-windows', (ev: Event) => {
+    const wins = (ev as CustomEvent<{ wins?: string[] }>).detail?.wins;
+    if (!Array.isArray(wins)) return;
+    const openSet = new Set(wins);
+    for (const winId of ['object-info', 'time-window', 'visual-tools', 'explorer-window', 'radar-window']) {
+      if (openSet.has(winId)) {
+        windowManager.showWindow(winId);
+      } else {
+        windowManager.hideWindow(winId);
+      }
+    }
+    syncWindowDockStates();
+  });
+
   document.addEventListener('fullscreenchange', () => {
     const docAny = document as Document & { webkitFullscreenElement?: Element | null };
     menuDock.setActive('fullscreen', Boolean(document.fullscreenElement || docAny.webkitFullscreenElement));

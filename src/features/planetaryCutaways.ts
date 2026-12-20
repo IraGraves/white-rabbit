@@ -684,6 +684,7 @@ export class PlanetaryCutawaysController {
   private readonly targets = new Map<string, BodyTarget>();
   private readonly calloutOverlay: HTMLDivElement;
   private simFlowTime = 0;
+  private sunFlowTime = 0;
   private lastSimMs: number | null = null;
 
   private readonly tmpWorldPos = new THREE.Vector3();
@@ -849,15 +850,24 @@ export class PlanetaryCutawaysController {
   }
 
   public update(camera: THREE.Camera, sun: THREE.Mesh, date: Date): void {
-    // Strictly simulation-time-synced flow (0 when paused, gentle at 1x, smoothly capped at high warp, reversible!)
+    // Strictly simulation-time-synced flow (0 when paused, physically imperceptible at 1x real-time!).
+    // Planetary cores & mantles wake up subtly around ~1,000x (hours/days per sec) and glide smoothly at high warp.
+    // Solar plasma convection turns over faster (~10-min granulation -> wakes up gently around ~100x).
     const nowMs = date.getTime();
     if (this.lastSimMs !== null && !config.stop) {
       const dtSimSec = (nowMs - this.lastSimMs) * 0.001;
       if (Math.abs(dtSimSec) > 1e-6) {
         const sign = dtSimSec >= 0 ? 1 : -1;
         const absDt = Math.abs(dtSimSec);
-        const scaled = absDt < 0.5 ? absDt * 0.14 : (0.5 + Math.log1p(absDt - 0.5) * 0.32) * 0.14;
-        this.simFlowTime += sign * Math.min(scaled, 0.25);
+        const absDays = absDt / 86400;
+        const planetStep =
+          absDays < 0.002 ? absDays * 2.5 : 0.005 + Math.log1p((absDays - 0.002) * 18) * 0.012;
+        this.simFlowTime += sign * Math.min(planetStep, 0.042);
+
+        const absHours = absDt / 3600;
+        const sunStep =
+          absHours < 0.015 ? absHours * 0.65 : 0.00975 + Math.log1p((absHours - 0.015) * 8) * 0.014;
+        this.sunFlowTime += sign * Math.min(sunStep, 0.055);
       }
     }
     this.lastSimMs = nowMs;
@@ -881,8 +891,9 @@ export class PlanetaryCutawaysController {
       this.syncOuterGeometryCut(t, true);
       if (t.group) t.group.visible = true;
 
-      if (t.wallMat) t.wallMat.uniforms.uFlowTime.value = this.simFlowTime;
-      if (t.coreMat) t.coreMat.uniforms.uFlowTime.value = this.simFlowTime;
+      const flowT = t.key === 'sun' ? this.sunFlowTime : this.simFlowTime;
+      if (t.wallMat) t.wallMat.uniforms.uFlowTime.value = flowT;
+      if (t.coreMat) t.coreMat.uniforms.uFlowTime.value = flowT;
 
       t.mesh.updateWorldMatrix(true, false);
       t.mesh.getWorldPosition(this.tmpBodyPos);

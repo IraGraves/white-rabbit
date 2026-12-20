@@ -67,7 +67,23 @@ import { setupTooltipSystem } from '../systems/tooltips';
 import { alignZodiacSigns, createZodiacSigns } from '../systems/zodiacSigns';
 import type { CustomWindow, GUIControls, PlanetWrapper, RabbitSystem } from '../types';
 import { setupGUI, updateUI } from '../ui/gui';
-import { updateReferencePlane } from '../ui/modules/visual/sceneUpdates';
+import {
+  updateAsterismsVisibility,
+  updateAxesVisibility,
+  updateConstellationsBoundariesVisibility,
+  updateDwarfVisibility,
+  updateHabitableZoneVisibility,
+  updateMagneticFieldScales,
+  updateMagneticFieldsVisibility,
+  updateMoonVisibility,
+  updateOrbitColors,
+  updateOrbitsVisibility,
+  updatePlanetVisibility,
+  updateReferencePlane,
+  updateSunMagneticFieldScale,
+  updateSunVisibility,
+  updateZodiacSignsVisibility,
+} from '../ui/modules/visual/sceneUpdates';
 import { Logger } from '../utils/logger';
 import { createDeepSkyObjects } from './deepSky';
 import { createMilkyWayBackdrop, type MilkyWayController } from './milkyWay';
@@ -371,6 +387,79 @@ export class Simulation {
           domElement: renderer.domElement,
           planets,
           sun,
+          onShareStateRestored: () => {
+            // Apply full 1:1 scene state from restored #s=<id> share link
+            sun.scale.setScalar(config.sunScale);
+            for (const p of planets) {
+              p.mesh.scale.setScalar(config.planetScale);
+              for (const m of p.moons ?? []) {
+                m.mesh.scale.setScalar(config.planetScale);
+              }
+            }
+            if (this.orbitGroup && this.relativeOrbitGroup) {
+              updateRelativeOrbits(this.orbitGroup, this.relativeOrbitGroup, planets, sun);
+              updateOrbitsVisibility(this.orbitGroup, planets, null);
+              updateOrbitColors(this.orbitGroup, this.relativeOrbitGroup, planets);
+            }
+            if (this.universeGroup) {
+              updateReferencePlane(config.referencePlane, this.universeGroup);
+              updateSunMagneticFieldScale(this.universeGroup, config.sunScale);
+            }
+            updateMagneticFieldScales(planets);
+            updateMagneticFieldsVisibility(
+              config.showMagneticFields,
+              this.magneticFieldsGroup,
+              planets,
+              null
+            );
+            const sunParent = sun.parent;
+            const sunFieldBasic = sunParent?.getObjectByName('SunMagneticFieldBasic');
+            if (sunFieldBasic) sunFieldBasic.visible = config.showSunMagneticFieldBasic;
+            const solarWind = sunParent?.getObjectByName('MagneticField');
+            if (solarWind) solarWind.visible = config.showSunMagneticField;
+
+            updateAxesVisibility(
+              config.showAxes,
+              sun as unknown as { axisLine?: THREE.Object3D },
+              planets
+            );
+            updateHabitableZoneVisibility(config.showHabitableZone, habitableZone);
+            updateSunVisibility(config.showSun, sun);
+            updatePlanetVisibility(config.showPlanets, planets);
+            updateDwarfVisibility(config.showDwarfPlanets, planets);
+            updateMoonVisibility(config.showLargestMoons, planets, 'largest');
+            updateMoonVisibility(config.showMajorMoons, planets, 'major');
+            updateMoonVisibility(config.showSmallMoons, planets, 'small');
+            updateAsterismsVisibility(zodiacGroup, asterismsGroup);
+            updateConstellationsBoundariesVisibility(constellationsGroup);
+            updateZodiacSignsVisibility(config.showZodiacSigns, zodiacSignsGroup);
+
+            const stars = this.starsRef.value;
+            if (stars?.userData.manager) {
+              stars.userData.manager.setBrightness(config.starBrightness);
+              stars.userData.manager.setSaturation(config.starSaturation);
+              stars.userData.manager.setMagnitudeLimit(config.magnitudeLimit);
+            }
+            this.milkyWay?.setVisible(config.showMilkyWay);
+            this.milkyWay3D?.setVisible(config.showMilkyWay);
+            this.milkyWay?.setBrightness(config.milkyWayBrightness ?? 0.45);
+            this.milkyWay3D?.setBrightness(config.milkyWayBrightness ?? 0.45);
+            if (this.deepSkyGroup) this.deepSkyGroup.visible = config.showDeepSky;
+            if (this.renderer) this.renderer.toneMappingExposure = config.gamma;
+
+            this.smallBodies?.setVisible(config.showSmallBodies);
+            this.earthConstellations?.setVisible(config.showEarthConstellations);
+            this.exoplanets?.setVisible(config.showExoplanets);
+
+            updateMissions();
+            syncMissionProbes();
+            const roadster = planets.find((p) => p.data.name === 'Tesla Roadster');
+            if (roadster) {
+              const showR = config.showMissions.teslaRoadster;
+              if (roadster.group) roadster.group.visible = showR;
+              if (roadster.orbitLine) roadster.orbitLine.visible = showR;
+            }
+          },
         });
         this.nomenclature = new PlanetaryNomenclatureController(planets, this.controls);
         if (this.universeGroup) {
