@@ -5,6 +5,7 @@
 import * as THREE from 'three';
 import { config, PARSEC_TO_SCENE } from '../../config';
 import { DSO_SHELL_RADIUS } from '../../core/deepSky';
+import { getActiveExoplanetPickerState } from '../../features/exoplanets';
 import type {
   CelestialBodyData,
   DeepSkyObjectData,
@@ -93,6 +94,64 @@ export function setupTooltipSystem(
 
     let closestObject: ObjectHitResult | null = null;
 
+    raycaster.setFromCamera(mouse, camera);
+
+    // 0. Active 3D Exoplanet System (host star & orbiting exoplanets)
+    const exoState = getActiveExoplanetPickerState();
+    if (exoState) {
+      const exoMeshes: THREE.Object3D[] = [exoState.hostMesh, ...exoState.planets.map((p) => p.mesh)];
+      exoMeshes.forEach((m) => m.updateWorldMatrix(true, false));
+      const exoHits = raycaster.intersectObjects(exoMeshes, false);
+      const resolveExoHit = (obj: THREE.Object3D): ObjectHitResult | null => {
+        if (obj === exoState.hostMesh) {
+          return {
+            type: 'star',
+            data: {
+              name: `${exoState.system.host} (${exoState.system.planets.length} exoplanets)`,
+              dist: exoState.system.distPc,
+              mag: exoState.system.vmag ?? undefined,
+            } as StarData,
+          };
+        }
+        const pl = exoState.planets.find((p) => p.mesh === obj);
+        if (pl) {
+          return {
+            type: 'planet',
+            data: {
+              name: pl.rec.name,
+              type: 'Exoplanet',
+              radius: pl.rec.radiusEarth ?? 1,
+              period: pl.rec.periodDays,
+              details: {
+                temp: pl.rec.eqTempK ? `${Math.round(pl.rec.eqTempK)} K` : undefined,
+              },
+            } as CelestialBodyData,
+          };
+        }
+        return null;
+      };
+
+      if (exoHits.length > 0) {
+        closestObject = resolveExoHit(exoHits[0].object);
+      }
+      if (!closestObject) {
+        let minExoDist = 20;
+        const proj = new THREE.Vector3();
+        for (const m of exoMeshes) {
+          m.getWorldPosition(proj);
+          proj.project(camera);
+          if (proj.z > 1 || proj.z < -1) continue;
+          const sx = (proj.x * 0.5 + 0.5) * window.innerWidth;
+          const sy = (-(proj.y * 0.5) + 0.5) * window.innerHeight;
+          const d = Math.hypot(mouseX - sx, mouseY - sy);
+          if (d < minExoDist) {
+            minExoDist = d;
+            closestObject = resolveExoHit(m);
+          }
+        }
+      }
+    }
+
     // 1. Check Planets, Sun, and Moons using Raycaster (3D, non-recursive on visible body spheres only
     // so invisible overlays like Jupiter's 65-radii magnetic field lines never intercept hover tooltips)
     const isEffectivelyVisible = (obj: THREE.Object3D): boolean => {
@@ -102,31 +161,32 @@ export function setupTooltipSystem(
       return true;
     };
     const interactableObjects: THREE.Object3D[] = [];
-    if (isEffectivelyVisible(sun)) {
-      interactableObjects.push(sun);
-    }
-    planets.forEach((p) => {
-      if (isEffectivelyVisible(p.mesh)) {
-        interactableObjects.push(p.mesh);
+    if (!closestObject) {
+      if (isEffectivelyVisible(sun)) {
+        interactableObjects.push(sun);
       }
-      if (p.moons) {
-        for (const m of p.moons) {
-          if (isEffectivelyVisible(m.mesh)) {
-            interactableObjects.push(m.mesh);
+      planets.forEach((p) => {
+        if (isEffectivelyVisible(p.mesh)) {
+          interactableObjects.push(p.mesh);
+        }
+        if (p.moons) {
+          for (const m of p.moons) {
+            if (isEffectivelyVisible(m.mesh)) {
+              interactableObjects.push(m.mesh);
+            }
           }
         }
-      }
-    });
+      });
 
-    raycaster.setFromCamera(mouse, camera);
-    const intersects = raycaster.intersectObjects(interactableObjects, false);
+      const intersects = raycaster.intersectObjects(interactableObjects, false);
 
-    if (intersects.length > 0) {
-      // Found a 3D object (Planet/Sun/Moon)
-      const hit = intersects[0];
-      const objectData = getObjectData(hit.object, planets, sun);
-      if (objectData) {
-        closestObject = objectData;
+      if (intersects.length > 0) {
+        // Found a 3D object (Planet/Sun/Moon)
+        const hit = intersects[0];
+        const objectData = getObjectData(hit.object, planets, sun);
+        if (objectData) {
+          closestObject = objectData;
+        }
       }
     }
 

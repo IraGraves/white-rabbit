@@ -1240,12 +1240,22 @@ body:not(.lil-dragging) .lil-gui.main-gui.lil-closed > .lil-title:hover,
 
 .finder-hero-desc {
   font-size: 11px;
-  line-height: 1.35;
-  color: rgba(205, 222, 238, 0.78);
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
+  line-height: 1.38;
+  color: rgba(205, 222, 238, 0.82);
+  max-height: 92px;
+  overflow-y: auto;
+  padding-right: 4px;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(120, 195, 255, 0.32) transparent;
+}
+
+.finder-hero-desc::-webkit-scrollbar {
+  width: 4px;
+}
+
+.finder-hero-desc::-webkit-scrollbar-thumb {
+  background: rgba(120, 195, 255, 0.32);
+  border-radius: 4px;
 }
 
 .finder-actions {

@@ -228,7 +228,7 @@ async function fetchSummaryOnce(title: string): Promise<{
     }
     // Use Wikimedia's exact pre-bucketed thumbnail URL verbatim (arbitrary px rewrites return 400/ORB)
     const imageUrl = data.thumbnail?.source ?? null;
-    const extract = data.extract ? trimSummary(data.extract, 210) : null;
+    const extract = data.extract ? trimSummary(data.extract, 420) : null;
     return {
       result: {
         imageUrl,
@@ -246,14 +246,19 @@ async function fetchSummaryOnce(title: string): Promise<{
 function trimSummary(text: string, maxChars: number): string {
   const clean = text.replace(/\s+/g, ' ').trim();
   if (clean.length <= maxChars) return clean;
-  // Prefer ending cleanly at the first sentence boundary if long enough
+  // Prefer ending cleanly at the last complete sentence boundary within maxChars
+  const slice = clean.slice(0, maxChars);
+  const lastPeriod = slice.lastIndexOf('. ');
+  if (lastPeriod >= 60) {
+    return slice.slice(0, lastPeriod + 1);
+  }
+  // If the first sentence extends slightly beyond maxChars, keep the full sentence instead of cutting mid-sentence
   const firstPeriod = clean.indexOf('. ');
-  if (firstPeriod > 65 && firstPeriod <= maxChars) {
+  if (firstPeriod > 0 && firstPeriod <= maxChars + 140) {
     return clean.slice(0, firstPeriod + 1);
   }
-  const cut = clean.slice(0, maxChars);
-  const lastSpace = cut.lastIndexOf(' ');
-  return `${(lastSpace > 80 ? cut.slice(0, lastSpace) : cut).replace(/[.,;:\s]+$/, '')}…`;
+  const lastSpace = slice.lastIndexOf(' ');
+  return `${(lastSpace > 80 ? slice.slice(0, lastSpace) : slice).replace(/[.,;:\s]+$/, '')}…`;
 }
 
 /**

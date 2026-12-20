@@ -112,6 +112,8 @@ function createExoplanetMaterial(
       uIsTemperate: { value: isTemperate ? 1.0 : 0.0 },
     },
     vertexShader: /* glsl */ `
+      #include <common>
+      #include <logdepthbuf_pars_vertex>
       varying vec3 vObjNormal;
       varying vec3 vViewNormal;
       varying vec3 vViewPos;
@@ -121,9 +123,12 @@ function createExoplanetMaterial(
         vec4 mv = modelViewMatrix * vec4(position, 1.0);
         vViewPos = -mv.xyz;
         gl_Position = projectionMatrix * mv;
+        #include <logdepthbuf_vertex>
       }
     `,
     fragmentShader: /* glsl */ `
+      #include <common>
+      #include <logdepthbuf_pars_fragment>
       uniform vec3 uBaseColor;
       uniform vec3 uAtmoColor;
       uniform vec3 uLightDirLocal;
@@ -164,6 +169,7 @@ function createExoplanetMaterial(
       }
 
       void main() {
+        #include <logdepthbuf_fragment>
         vec3 n = normalize(vObjNormal);
         vec3 lDir = normalize(uLightDirLocal);
         float ndotl = dot(n, lDir);
@@ -206,6 +212,9 @@ function createExoplanetMaterial(
         gl_FragColor = vec4(col, 1.0);
       }
     `,
+    transparent: false,
+    depthWrite: true,
+    depthTest: true,
   });
 }
 
@@ -249,6 +258,16 @@ export function getActiveExoplanetClickTargets(): FocusableObject[] {
   return activeExoController?.getClickTargets() ?? [];
 }
 
+export interface ActiveExoplanetPickerState {
+  system: ExoplanetSystem;
+  hostMesh: THREE.Mesh;
+  planets: Array<{ mesh: THREE.Mesh; rec: ExoplanetRecord }>;
+}
+
+export function getActiveExoplanetPickerState(): ActiveExoplanetPickerState | null {
+  return activeExoController?.getPickerState() ?? null;
+}
+
 export class ExoplanetsController {
   public readonly group: THREE.Group;
   private deepSpaceGroup: THREE.Group;
@@ -269,11 +288,12 @@ export class ExoplanetsController {
     totalLength: number;
   }> = [];
   private activeHostPosLocal: THREE.Vector3 = new THREE.Vector3();
+  private lastVirtualCamPos: THREE.Vector3 = new THREE.Vector3();
   private lastShowPlanetColors: boolean = config.showPlanetColors;
   private loaded = false;
   private loading = false;
 
-  constructor(deepSpaceGroup: THREE.Group) {
+  constructor(deepSpaceGroup: THREE.Group, scene?: THREE.Scene) {
     this.deepSpaceGroup = deepSpaceGroup;
     activeExoController = this;
     registerExtraClickTargets(() => this.getClickTargets());
@@ -283,10 +303,12 @@ export class ExoplanetsController {
     this.group.visible = config.showExoplanets;
     deepSpaceGroup.add(this.group);
 
+    // Mount active 3D exoplanet system directly on Scene (Float64 camera-relative positioning)
+    // so planets, orbits & 3D raycasting have zero Float32 precision loss even at 1,000+ light-years!
     this.activeSystemGroup = new THREE.Group();
     this.activeSystemGroup.name = 'ActiveExoplanetSystemGroup';
     this.activeSystemGroup.visible = false;
-    deepSpaceGroup.add(this.activeSystemGroup);
+    (scene ?? deepSpaceGroup).add(this.activeSystemGroup);
 
     this.activeAnchorMesh = new THREE.Mesh(
       new THREE.SphereGeometry(0.6, 20, 20),
@@ -404,8 +426,8 @@ export class ExoplanetsController {
 
     const hostPosLocal = exoplanetHostToScenePos(sys.raDeg, sys.decDeg, sys.distPc);
     this.activeHostPosLocal.copy(hostPosLocal);
-    this.activeSystemGroup.position.copy(hostPosLocal);
     this.activeSystemGroup.visible = true;
+    this.syncCameraRelativeTransform();
 
     // Host star glow + habitable zone reference ring
     const maxA = Math.max(0.05, ...sys.planets.map((p) => p.aAu || 0.1));
@@ -586,8 +608,34 @@ export class ExoplanetsController {
     return targets;
   }
 
-  public update(date: Date): void {
+  public getPickerState(): ActiveExoplanetPickerState | null {
+    if (!this.activeSystem || !this.activeSystemGroup.visible) return null;
+    return {
+      system: this.activeSystem,
+      hostMesh: this.activeAnchorMesh,
+      planets: this.activePlanetMeshes.map((item) => ({ mesh: item.mesh, rec: item.rec })),
+    };
+  }
+
+  private syncCameraRelativeTransform(): void {
+    // If mounted directly on Scene, compute exact Float64 camera-relative position (zero Float32 jitter!)
+    if (this.activeSystemGroup.parent !== this.deepSpaceGroup) {
+      this.activeSystemGroup.quaternion.copy(this.deepSpaceGroup.quaternion);
+      const hostWorld = this.activeHostPosLocal
+        .clone()
+        .applyQuaternion(this.deepSpaceGroup.quaternion);
+      this.activeSystemGroup.position.copy(hostWorld).sub(this.lastVirtualCamPos);
+    } else {
+      this.activeSystemGroup.position.copy(this.activeHostPosLocal);
+    }
+  }
+
+  public update(date: Date, virtualCamPos?: THREE.Vector3): void {
+    if (virtualCamPos) {
+      this.lastVirtualCamPos.copy(virtualCamPos);
+    }
     if (!this.activeSystem || !this.activeSystemGroup.visible) return;
+    this.syncCameraRelativeTransform();
     const days = date.getTime() / 86400000;
     const useColor = config.showPlanetColors;
     const colorChanged = useColor !== this.lastShowPlanetColors;

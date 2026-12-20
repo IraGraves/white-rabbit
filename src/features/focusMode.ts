@@ -25,7 +25,7 @@ import type {
 } from '../types';
 import { getProbeWorldState } from './missions';
 
-const SCREEN_HIT_RADIUS = 15; // Pixels on screen for hit detection
+const SCREEN_HIT_RADIUS = 24; // Pixels on screen for hit detection
 const ANIMATION_DURATION = 2000; // ms for camera transition
 const TARGET_SCREEN_FRACTION = 0.35; // Target screen coverage fraction
 
@@ -839,6 +839,7 @@ function findObjectAtPosition(
   for (const provider of extraClickTargetProviders) {
     for (const target of provider()) {
       if (target.mesh?.visible) {
+        target.mesh.updateWorldMatrix(true, false);
         extraTargets.push(target);
         interactableObjects.push(target.mesh);
         objectMap.set(target.mesh.uuid, target);

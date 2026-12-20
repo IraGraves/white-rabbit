@@ -377,7 +377,7 @@ export class Simulation {
           this.spacecraftFleets = new SpacecraftFleetsController(this.universeGroup, planets, sun);
         }
         if (this.deepSpace3DGroup) {
-          this.exoplanets = new ExoplanetsController(this.deepSpace3DGroup);
+          this.exoplanets = new ExoplanetsController(this.deepSpace3DGroup, this.scene ?? undefined);
         }
         if (this.scene) {
           this.extragalactic = new ExtragalacticUniverseController(this.scene);
@@ -766,7 +766,7 @@ export class Simulation {
       this.smallBodies?.update(this.config.date);
       this.earthConstellations?.update(this.config.date);
       this.spacecraftFleets?.update(this.config.date, this.camera);
-      this.exoplanets?.update(this.config.date);
+      this.exoplanets?.update(this.config.date, this.controls?.getVirtualPosition());
       if (this.controls && this.universeGroup) {
         this.extragalactic?.update(
           this.camera,

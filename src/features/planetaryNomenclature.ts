@@ -69,6 +69,28 @@ interface PrecomputedFeature extends SurfaceFeature {
 
 let cachedDataset: NomenclatureDataset | null = null;
 let loadPromise: Promise<NomenclatureDataset | null> | null = null;
+const bodyLabelOverrides = new Map<string, boolean>();
+
+export function hasSurfaceLabelsForBody(bodyName: string): boolean {
+  return Boolean(BODY_KEY_ALIASES[bodyName.trim().toLowerCase()]);
+}
+
+export function isSurfaceLabelsVisibleForBody(bodyName: string): boolean {
+  const key = BODY_KEY_ALIASES[bodyName.trim().toLowerCase()];
+  if (!key) return false;
+  const override = bodyLabelOverrides.get(key);
+  return override !== undefined ? override : config.showNomenclature;
+}
+
+export function setSurfaceLabelsVisibleForBody(bodyName: string, visible: boolean): void {
+  const key = BODY_KEY_ALIASES[bodyName.trim().toLowerCase()];
+  if (!key) return;
+  bodyLabelOverrides.set(key, visible);
+}
+
+export function clearSurfaceLabelOverrides(): void {
+  bodyLabelOverrides.clear();
+}
 
 const ICONIC_SURFACE_EXTRAS: Record<string, SurfaceFeature[]> = {
   moon: [
@@ -187,13 +209,13 @@ export class PlanetaryNomenclatureController {
   }
 
   update(camera: THREE.Camera): void {
-    if (!config.showNomenclature || document.body.classList.contains('cinema-mode')) {
+    if (document.body.classList.contains('cinema-mode')) {
       this.hideAll();
       return;
     }
 
     const target = this.resolveTargetMesh();
-    if (!target) {
+    if (!target || !isSurfaceLabelsVisibleForBody(target.key)) {
       this.hideAll();
       return;
     }

@@ -19,9 +19,11 @@ import {
   setCameraMode,
 } from '../../features/cameraNavigation';
 import {
+  type ExoplanetRecord,
   type ExoplanetSystem,
   focusExoplanet,
   focusExoplanetSystem,
+  getActiveExoplanetPickerState,
   loadExoplanetSystems,
 } from '../../features/exoplanets';
 import {
@@ -38,8 +40,11 @@ import {
 } from '../../features/focusMode';
 import {
   focusAndFlyToFeature,
+  hasSurfaceLabelsForBody,
+  isSurfaceLabelsVisibleForBody,
   loadNomenclatureDataset,
   type SurfaceFeature,
+  setSurfaceLabelsVisibleForBody,
 } from '../../features/planetaryNomenclature';
 import {
   focusSpacecraftFleetEntry,
@@ -337,6 +342,54 @@ export function setupFindControlsCustom(
   const highlightsEl = root.querySelector('.finder-highlights') as HTMLDivElement;
   const listEl = root.querySelector('.finder-list') as HTMLDivElement;
   const detailEl = root.querySelector('.finder-detail') as HTMLDivElement;
+
+  function buildExoPlanetEntry(sys: ExoplanetSystem, pl: ExoplanetRecord): FinderEntry {
+    return {
+      id: `exo-planet:${sys.host}:${pl.name}`,
+      name: pl.name,
+      wikiName: pl.name,
+      kind: 'planet',
+      badge: 'Exoplanet',
+      subtitle: `${sys.host} · ${sys.distPc.toFixed(1)} pc · ${pl.periodDays ? `${pl.periodDays.toFixed(1)} d` : `${(pl.aAu ?? 0).toFixed(3)} AU`}`,
+      color: '#6ce8c2',
+      fallbackSummary: `Confirmed exoplanet ${pl.name} orbiting ${sys.host} (${(sys.distPc * 3.26156).toFixed(1)} light-years away) at ${(pl.aAu ?? 0).toFixed(3)} AU.`,
+      object: { mesh: sun, data: { name: pl.name, radius: 1 }, type: 'planet' },
+      getFacts: () => [
+        { label: 'Host Star', value: sys.host },
+        { label: 'Distance', value: `${(sys.distPc * 3.26156).toFixed(1)} ly` },
+        { label: 'Semi-Major Axis', value: pl.aAu ? `${pl.aAu.toFixed(4)} AU` : '—' },
+        { label: 'Orbital Period', value: pl.periodDays ? `${pl.periodDays.toFixed(2)} d` : '—' },
+        { label: 'Radius', value: pl.radiusEarth ? `${pl.radiusEarth.toFixed(2)} R⊕` : '—' },
+        { label: 'Eq. Temp', value: pl.eqTempK ? `${Math.round(pl.eqTempK)} K` : '—' },
+      ],
+      customGoTo: () => {
+        if (camera && controls) focusExoplanet(sys, pl.name, camera, controls);
+      },
+    };
+  }
+
+  function buildExoSystemEntry(sys: ExoplanetSystem): FinderEntry {
+    return {
+      id: `exo:${sys.host}`,
+      name: `${sys.host} (${sys.planets.length} exoplanets)`,
+      wikiName: sys.host,
+      kind: 'star',
+      badge: 'Exoplanet System',
+      subtitle: `${sys.distPc.toFixed(1)} pc · ${sys.planets.map((p) => p.name).slice(0, 3).join(', ')}`,
+      color: '#4de0a8',
+      fallbackSummary: `Confirmed NASA exoplanet system ${sys.host} at ${(sys.distPc * 3.26156).toFixed(1)} light-years hosting ${sys.planets.length} known planet(s).`,
+      object: { mesh: sun, data: { name: sys.host, radius: 5 }, type: 'star' },
+      getFacts: () => [
+        { label: 'Distance', value: `${(sys.distPc * 3.26156).toFixed(1)} ly` },
+        { label: 'Planets', value: String(sys.planets.length) },
+        { label: 'Innermost a', value: `${(sys.planets[0]?.aAu ?? 0).toFixed(3)} AU` },
+        { label: 'Eq. Temp', value: sys.planets[0]?.eqTempK ? `${sys.planets[0].eqTempK} K` : '—' },
+      ],
+      customGoTo: () => {
+        if (camera && controls) focusExoplanetSystem(sys, camera, controls);
+      },
+    };
+  }
 
   function buildSunEntry(): FinderEntry {
     return {
@@ -680,28 +733,7 @@ export function setupFindControlsCustom(
               const effPlScore = Math.max(pSc, hostScore >= 50 ? hostScore - 6 : 0);
               if (effPlScore >= 35 && exPlanetCount < 12) {
                 matches.push({
-                  entry: {
-                    id: `exo-planet:${sys.host}:${pl.name}`,
-                    name: pl.name,
-                    wikiName: pl.name,
-                    kind: 'planet',
-                    badge: 'Exoplanet',
-                    subtitle: `${sys.host} · ${sys.distPc.toFixed(1)} pc · ${pl.periodDays ? `${pl.periodDays.toFixed(1)} d` : `${(pl.aAu ?? 0).toFixed(3)} AU`}`,
-                    color: '#6ce8c2',
-                    fallbackSummary: `Confirmed exoplanet ${pl.name} orbiting ${sys.host} (${(sys.distPc * 3.26156).toFixed(1)} light-years away) at ${(pl.aAu ?? 0).toFixed(3)} AU.`,
-                    object: { mesh: sun, data: { name: pl.name, radius: 1 }, type: 'planet' },
-                    getFacts: () => [
-                      { label: 'Host Star', value: sys.host },
-                      { label: 'Distance', value: `${(sys.distPc * 3.26156).toFixed(1)} ly` },
-                      { label: 'Semi-Major Axis', value: pl.aAu ? `${pl.aAu.toFixed(4)} AU` : '—' },
-                      { label: 'Orbital Period', value: pl.periodDays ? `${pl.periodDays.toFixed(2)} d` : '—' },
-                      { label: 'Radius', value: pl.radiusEarth ? `${pl.radiusEarth.toFixed(2)} R⊕` : '—' },
-                      { label: 'Eq. Temp', value: pl.eqTempK ? `${Math.round(pl.eqTempK)} K` : '—' },
-                    ],
-                    customGoTo: () => {
-                      if (camera && controls) focusExoplanet(sys, pl.name, camera, controls);
-                    },
-                  },
+                  entry: buildExoPlanetEntry(sys, pl),
                   rank: effPlScore + (pSc > hostScore ? 22 : 12),
                 });
                 exPlanetCount++;
@@ -711,26 +743,7 @@ export function setupFindControlsCustom(
             const sysScore = Math.max(hostScore, bestPlanetScore);
             if (sysScore >= 35 && exSysCount < 8) {
               matches.push({
-                entry: {
-                  id: `exo:${sys.host}`,
-                  name: `${sys.host} (${sys.planets.length} exoplanets)`,
-                  wikiName: sys.host,
-                  kind: 'star',
-                  badge: 'Exoplanet System',
-                  subtitle: `${sys.distPc.toFixed(1)} pc · ${sys.planets.map((p) => p.name).slice(0, 3).join(', ')}`,
-                  color: '#4de0a8',
-                  fallbackSummary: `Confirmed NASA exoplanet system ${sys.host} at ${(sys.distPc * 3.26156).toFixed(1)} light-years hosting ${sys.planets.length} known planet(s).`,
-                  object: { mesh: sun, data: { name: sys.host, radius: 5 }, type: 'star' },
-                  getFacts: () => [
-                    { label: 'Distance', value: `${(sys.distPc * 3.26156).toFixed(1)} ly` },
-                    { label: 'Planets', value: String(sys.planets.length) },
-                    { label: 'Innermost a', value: `${(sys.planets[0]?.aAu ?? 0).toFixed(3)} AU` },
-                    { label: 'Eq. Temp', value: sys.planets[0]?.eqTempK ? `${sys.planets[0].eqTempK} K` : '—' },
-                  ],
-                  customGoTo: () => {
-                    if (camera && controls) focusExoplanetSystem(sys, camera, controls);
-                  },
-                },
+                entry: buildExoSystemEntry(sys),
                 rank: sysScore + 16,
               });
               exSysCount++;
@@ -1252,6 +1265,22 @@ export function setupFindControlsCustom(
           },
         });
       }
+
+      if (hasSurfaceLabelsForBody(entry.name)) {
+        toggles.push({
+          id: 'body-surface-labels',
+          icon: '🏷️',
+          label: 'Surface Labels',
+          title: `Toggle official USGS/IAU surface labels on ${entry.name}`,
+          isActive: () => isSurfaceLabelsVisibleForBody(entry.name),
+          toggle: () => {
+            setSurfaceLabelsVisibleForBody(
+              entry.name,
+              !isSurfaceLabelsVisibleForBody(entry.name)
+            );
+          },
+        });
+      }
     }
 
     return toggles;
@@ -1555,6 +1584,41 @@ export function setupFindControlsCustom(
     pickMouse.x = (clientX / window.innerWidth) * 2 - 1;
     pickMouse.y = -(clientY / window.innerHeight) * 2 + 1;
     pickRaycaster.setFromCamera(pickMouse, camera);
+
+    // 0. Active 3D Exoplanet System (host star & orbiting exoplanets in Float64 camera-relative space)
+    const exoState = getActiveExoplanetPickerState();
+    if (exoState) {
+      const exoMeshes: THREE.Object3D[] = [exoState.hostMesh, ...exoState.planets.map((p) => p.mesh)];
+      exoMeshes.forEach((m) => m.updateWorldMatrix(true, false));
+      const exoHits = pickRaycaster.intersectObjects(exoMeshes, false);
+      if (exoHits.length > 0) {
+        const hitObj = exoHits[0].object;
+        if (hitObj === exoState.hostMesh) return buildExoSystemEntry(exoState.system);
+        const foundPl = exoState.planets.find((p) => p.mesh === hitObj);
+        if (foundPl) return buildExoPlanetEntry(exoState.system, foundPl.rec);
+      }
+
+      // Generous 24px screen-space fallback for small orbiting exoplanets & host star
+      let minExoDist = 24;
+      let pickedExoEntry: FinderEntry | null = null;
+      const checkExoMesh = (mesh: THREE.Object3D, build: () => FinderEntry) => {
+        mesh.getWorldPosition(pickStarPos);
+        pickStarPos.project(camera);
+        if (pickStarPos.z > 1 || pickStarPos.z < -1) return;
+        const sx = (pickStarPos.x * 0.5 + 0.5) * window.innerWidth;
+        const sy = (-pickStarPos.y * 0.5 + 0.5) * window.innerHeight;
+        const d = Math.hypot(clientX - sx, clientY - sy);
+        if (d < minExoDist) {
+          minExoDist = d;
+          pickedExoEntry = build();
+        }
+      };
+      for (const pl of exoState.planets) {
+        checkExoMesh(pl.mesh, () => buildExoPlanetEntry(exoState.system, pl.rec));
+      }
+      checkExoMesh(exoState.hostMesh, () => buildExoSystemEntry(exoState.system));
+      if (pickedExoEntry) return pickedExoEntry;
+    }
 
     // 1. 3D non-recursive raycast on visible Sun, Planets, and Moons
     const bodies: THREE.Object3D[] = [];

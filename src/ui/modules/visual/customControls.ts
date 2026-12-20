@@ -7,6 +7,7 @@ import {
   toggleAliceHeadlamp,
 } from '../../../features/aliceCockpit';
 import { config } from '../../../config';
+import { clearSurfaceLabelOverrides } from '../../../features/planetaryNomenclature';
 import { setOrbitTrailLength } from '../../../materials/OrbitLineMaterial';
 import type { Config, PlanetWrapper } from '../../../types';
 import {
@@ -499,7 +500,7 @@ export function setupGuidesControlsCustom(
       configKey: 'showNomenclature',
       label: 'Surface Labels (IAU)',
       icon: '🏷️',
-      updateFn: () => {},
+      updateFn: () => clearSurfaceLabelOverrides(),
     },
     {
       configKey: 'showSpacecraftFleets',
