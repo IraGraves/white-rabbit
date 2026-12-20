@@ -1,0 +1,624 @@
+/**
+ * @file earthAtlasWindow.ts
+ * @description Dedicated, compact 4-tab `🗺️ Earth Atlas` window keeping the Earth Finder
+ * menu clean while unlocking full PC Globe GPU statistics, live QGIS/Science layers,
+ * dynamic Street/Hybrid/NASA GIBS map overlays, and political border controls.
+ */
+import { config } from '../../config';
+import {
+  EARTH_ATLAS_CHANGE_EVENT,
+  earthAtlasState,
+  updateEarthAtlasState,
+  type EarthMapOverlayMode,
+  type PcGlobeMetricId,
+  type PcGlobePaletteId,
+} from '../../features/earthAtlasState';
+import { EARTH_MAP_PROVIDERS } from '../../features/earthMapOverlay';
+import {
+  flyToPcGlobeCountry,
+  getPcGlobeLegend,
+} from '../../features/earthPcGlobe';
+import {
+  flyToEarthScienceLatLon,
+  getEarthVolcanoes,
+  getLiveEarthquakeSummary,
+} from '../../features/earthScienceLayers';
+import {
+  isCutawayActiveForBody,
+  setCutawayActiveForBody,
+} from '../../features/planetaryCutaways';
+import {
+  isSurfaceLabelsVisibleForBody,
+  setSurfaceLabelsVisibleForBody,
+} from '../../features/planetaryNomenclature';
+import {
+  isSpacecraftVisibleForBody,
+  setSpacecraftVisibleForBody,
+} from '../../features/spacecraftFleets';
+import type { PlanetWrapper } from '../../types';
+import { windowManager } from '../WindowManager';
+import { DISPLAY_SYNC_EVENT, emitDisplaySyncEvent } from './visual/index';
+import { updateEarthDisplay } from './visual/sceneUpdates';
+
+export const EARTH_ATLAS_WINDOW_ID = 'earth-atlas-window';
+
+let earthAtlasInitialized = false;
+
+export function openEarthAtlasWindow(tab?: 'pcglobe' | 'maps' | 'science' | 'borders'): void {
+  windowManager.showWindow(EARTH_ATLAS_WINDOW_ID);
+  if (tab) {
+    const win = windowManager.windows.get(EARTH_ATLAS_WINDOW_ID);
+    win?.controller?.selectTab?.(tab);
+  }
+}
+
+export function setupEarthAtlasWindow(planets: PlanetWrapper[]): void {
+  if (earthAtlasInitialized) return;
+  earthAtlasInitialized = true;
+
+  const win = windowManager.createWindow(EARTH_ATLAS_WINDOW_ID, '🌍 Earth Atlas', {
+    width: '328px',
+    snap: { x: 'right', y: 'top' },
+  });
+  windowManager.hideWindow(EARTH_ATLAS_WINDOW_ID);
+
+  const root = document.createElement('div');
+  root.className = 'earth-atlas-root';
+
+  const tabBar = document.createElement('div');
+  tabBar.className = 'ea-tabs';
+  const tabs: Array<{ id: 'pcglobe' | 'maps' | 'science' | 'borders'; label: string }> = [
+    { id: 'pcglobe', label: '📊 PC Globe' },
+    { id: 'maps', label: '🗺️ Maps' },
+    { id: 'science', label: '🌋 Science' },
+    { id: 'borders', label: '🏛️ Borders' },
+  ];
+
+  const panels = new Map<string, HTMLDivElement>();
+  const tabBtns = new Map<string, HTMLButtonElement>();
+  let activeTab: 'pcglobe' | 'maps' | 'science' | 'borders' = 'pcglobe';
+  let timelapseTimer: number | null = null;
+
+  const stopTimelapse = () => {
+    if (timelapseTimer !== null) {
+      window.clearInterval(timelapseTimer);
+      timelapseTimer = null;
+    }
+  };
+
+  const selectTab = (id: string) => {
+    activeTab = (id as typeof activeTab) || 'pcglobe';
+    for (const [k, btn] of tabBtns) btn.classList.toggle('active', k === activeTab);
+    for (const [k, p] of panels) p.style.display = k === activeTab ? 'flex' : 'none';
+  };
+  win.controller = { selectTab };
+
+  for (const t of tabs) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'ea-tab-btn';
+    btn.textContent = t.label;
+    btn.addEventListener('click', () => selectTab(t.id));
+    tabBar.appendChild(btn);
+    tabBtns.set(t.id, btn);
+  }
+
+  // --- TAB 1: PC GLOBE ---
+  const pcPanel = document.createElement('div');
+  pcPanel.className = 'ea-panel';
+  pcPanel.innerHTML = `
+    <div class="ea-field">
+      <label class="ea-label">Thematic Dataset</label>
+      <select id="ea-pc-metric" class="ea-select">
+        <option value="none">Off</option>
+        <option value="pop">Population (1960–2023)</option>
+        <option value="density">Population Density (/km²)</option>
+        <option value="gdp">GDP per Capita (USD)</option>
+        <option value="life">Life Expectancy (years)</option>
+        <option value="renew">Renewable Energy (%)</option>
+        <option value="forest">Forest Cover (%)</option>
+        <option value="co2">CO₂ per Capita (t)</option>
+        <option value="internet">Internet Access (%)</option>
+        <option value="timezones">Solar Time Zones (UTC)</option>
+      </select>
+    </div>
+    <div class="ea-field" id="ea-year-row">
+      <div class="ea-row-between">
+        <label class="ea-label">Year: <strong id="ea-year-val">2023</strong></label>
+        <button type="button" id="ea-year-play" class="ea-mini-btn">▶ Time-Lapse</button>
+      </div>
+      <input type="range" id="ea-year-slider" class="ea-slider" min="1960" max="2023" step="1" value="2023">
+    </div>
+    <div class="ea-field">
+      <div class="ea-row-between">
+        <label class="ea-label">Overlay Opacity</label>
+        <span id="ea-pc-op-val" class="ea-val">72%</span>
+      </div>
+      <input type="range" id="ea-pc-op" class="ea-slider" min="15" max="95" step="1" value="72">
+    </div>
+    <div class="ea-field">
+      <label class="ea-label">Color Shader Palette</label>
+      <div class="ea-pill-row" id="ea-palette-row">
+        <button type="button" class="ea-pill" data-pal="thermal">Thermal</button>
+        <button type="button" class="ea-pill" data-pal="viridis">Viridis</button>
+        <button type="button" class="ea-pill" data-pal="ocean">Ocean</button>
+        <button type="button" class="ea-pill" data-pal="neon">Neon</button>
+      </div>
+    </div>
+    <div id="ea-pc-legend" class="ea-legend-box" style="display:none;"></div>
+    <div class="ea-hint">Hover any country on 3D Earth for live statistics. Click a ranked country to fly there.</div>
+  `;
+  panels.set('pcglobe', pcPanel);
+
+  // --- TAB 2: MAPS & SATELLITE OVERLAYS ---
+  const mapsPanel = document.createElement('div');
+  mapsPanel.className = 'ea-panel';
+  const mapButtonsHtml = [
+    { id: 'off', label: '🛰️ Satellite Only' },
+    { id: 'hybrid', label: '🛣️ Hybrid Roads & Labels' },
+    { id: 'streets', label: '🗺️ Street Map' },
+    { id: 'dark', label: '🌑 Dark Atlas' },
+    { id: 'topo', label: '⛰️ Topographic' },
+    { id: 'nasa_sst', label: '🌡️ NASA Sea Temp' },
+    { id: 'nasa_ndvi', label: '🌿 NASA Vegetation' },
+    { id: 'nasa_snow', label: '❄️ NASA Snow & Ice' },
+  ]
+    .map((m) => `<button type="button" class="ea-grid-btn" data-map="${m.id}">${m.label}</button>`)
+    .join('');
+
+  mapsPanel.innerHTML = `
+    <div class="ea-field">
+      <label class="ea-label">Map & NASA GIBS Overlay (Zoom up to Street Level)</label>
+      <div class="ea-grid" id="ea-map-grid">${mapButtonsHtml}</div>
+    </div>
+    <div class="ea-field">
+      <div class="ea-row-between">
+        <label class="ea-label">Map Opacity</label>
+        <span id="ea-map-op-val" class="ea-val">88%</span>
+      </div>
+      <input type="range" id="ea-map-op" class="ea-slider" min="15" max="100" step="1" value="88">
+    </div>
+    <label class="ea-check-row">
+      <input type="checkbox" id="ea-map-autofade">
+      <span>Auto-fade map in only when zooming closer</span>
+    </label>
+    <div id="ea-map-attr" class="ea-hint"></div>
+    <div class="ea-divider"></div>
+    <div class="ea-field">
+      <label class="ea-label">Earth Satellite Base</label>
+      <div class="ea-grid" id="ea-base-grid"></div>
+    </div>
+  `;
+  panels.set('maps', mapsPanel);
+
+  // --- TAB 3: EARTH SCIENCE (LIVE QGIS) ---
+  const sciPanel = document.createElement('div');
+  sciPanel.className = 'ea-panel';
+  sciPanel.innerHTML = `
+    <div class="ea-field">
+      <label class="ea-label">Geoscience & Global Infrastructure Layers</label>
+      <div class="ea-stack" id="ea-sci-toggles">
+        <button type="button" class="ea-toggle-row" data-sci="plates">
+          <span>🌋 Tectonic Plate Boundaries (PB2002)</span><span class="ea-state">OFF</span>
+        </button>
+        <button type="button" class="ea-toggle-row" data-sci="volcanoes">
+          <span>🔥 Active Volcanoes · Ring of Fire</span><span class="ea-state">OFF</span>
+        </button>
+        <button type="button" class="ea-toggle-row" data-sci="quakes">
+          <span>🔴 Live Earthquakes (USGS 7-Day M2.5+)</span><span class="ea-state">OFF</span>
+        </button>
+        <button type="button" class="ea-toggle-row" data-sci="cables">
+          <span>🌐 Global Submarine Fiber Cables</span><span class="ea-state">OFF</span>
+        </button>
+      </div>
+    </div>
+    <div id="ea-sci-quakes-box" class="ea-legend-box" style="display:none;"></div>
+    <div id="ea-sci-volc-box" class="ea-legend-box" style="display:none;"></div>
+  `;
+  panels.set('science', sciPanel);
+
+  // --- TAB 4: BORDERS, LABELS & ORBITAL ---
+  const bordersPanel = document.createElement('div');
+  bordersPanel.className = 'ea-panel';
+  bordersPanel.innerHTML = `
+    <div class="ea-field">
+      <label class="ea-label">Cartography, Labels & Interior</label>
+      <div class="ea-stack" id="ea-borders-stack"></div>
+    </div>
+  `;
+  panels.set('borders', bordersPanel);
+
+  root.append(tabBar, pcPanel, mapsPanel, sciPanel, bordersPanel);
+  win.content.appendChild(root);
+
+  // --- Wire PC Globe controls ---
+  const metricSel = pcPanel.querySelector('#ea-pc-metric') as HTMLSelectElement;
+  const yearSlider = pcPanel.querySelector('#ea-year-slider') as HTMLInputElement;
+  const yearValEl = pcPanel.querySelector('#ea-year-val') as HTMLElement;
+  const yearPlayBtn = pcPanel.querySelector('#ea-year-play') as HTMLButtonElement;
+  const yearRow = pcPanel.querySelector('#ea-year-row') as HTMLElement;
+  const pcOpSlider = pcPanel.querySelector('#ea-pc-op') as HTMLInputElement;
+  const pcOpValEl = pcPanel.querySelector('#ea-pc-op-val') as HTMLElement;
+  const legendBox = pcPanel.querySelector('#ea-pc-legend') as HTMLDivElement;
+
+  metricSel.addEventListener('change', () => {
+    stopTimelapse();
+    updateEarthAtlasState({ pcGlobeMetric: metricSel.value as PcGlobeMetricId });
+  });
+  yearSlider.addEventListener('input', () => {
+    const yr = Number(yearSlider.value);
+    yearValEl.textContent = String(yr);
+    updateEarthAtlasState({ pcGlobeYear: yr });
+  });
+  yearPlayBtn.addEventListener('click', () => {
+    if (timelapseTimer !== null) {
+      stopTimelapse();
+      yearPlayBtn.textContent = '▶ Time-Lapse';
+      return;
+    }
+    if (earthAtlasState.pcGlobeMetric === 'none' || earthAtlasState.pcGlobeMetric === 'timezones') {
+      updateEarthAtlasState({ pcGlobeMetric: 'life' });
+    }
+    if (earthAtlasState.pcGlobeYear >= 2023) {
+      updateEarthAtlasState({ pcGlobeYear: 1960 });
+    }
+    yearPlayBtn.textContent = '⏸ Pause';
+    timelapseTimer = window.setInterval(() => {
+      const next = earthAtlasState.pcGlobeYear + 1;
+      if (next > 2023) {
+        stopTimelapse();
+        yearPlayBtn.textContent = '▶ Time-Lapse';
+        return;
+      }
+      updateEarthAtlasState({ pcGlobeYear: next });
+    }, 260);
+  });
+  pcOpSlider.addEventListener('input', () => {
+    const pct = Number(pcOpSlider.value);
+    pcOpValEl.textContent = `${pct}%`;
+    updateEarthAtlasState({ pcGlobeOpacity: pct / 100 });
+  });
+  pcPanel.querySelectorAll<HTMLButtonElement>('[data-pal]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      updateEarthAtlasState({ pcGlobePalette: btn.dataset.pal as PcGlobePaletteId });
+    });
+  });
+
+  // --- Wire Maps controls ---
+  const mapOpSlider = mapsPanel.querySelector('#ea-map-op') as HTMLInputElement;
+  const mapOpValEl = mapsPanel.querySelector('#ea-map-op-val') as HTMLElement;
+  const mapAutoFadeCb = mapsPanel.querySelector('#ea-map-autofade') as HTMLInputElement;
+  const mapAttrEl = mapsPanel.querySelector('#ea-map-attr') as HTMLElement;
+  const baseGrid = mapsPanel.querySelector('#ea-base-grid') as HTMLDivElement;
+
+  mapsPanel.querySelectorAll<HTMLButtonElement>('[data-map]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      updateEarthAtlasState({ mapOverlay: btn.dataset.map as EarthMapOverlayMode });
+    });
+  });
+  mapOpSlider.addEventListener('input', () => {
+    const pct = Number(mapOpSlider.value);
+    mapOpValEl.textContent = `${pct}%`;
+    updateEarthAtlasState({ mapOpacity: pct / 100 });
+  });
+  mapAutoFadeCb.addEventListener('change', () => {
+    updateEarthAtlasState({ mapAutoFadeOnZoom: mapAutoFadeCb.checked });
+  });
+
+  const baseToggles: Array<{ label: string; isActive: () => boolean; toggle: () => void }> = [
+    {
+      label: '☁️ Clouds',
+      isActive: () => config.earthClouds,
+      toggle: () => {
+        config.earthClouds = !config.earthClouds;
+        updateEarthDisplay(planets);
+        emitDisplaySyncEvent();
+      },
+    },
+    {
+      label: '🌤️ Shadows',
+      isActive: () => config.earthClouds && config.earthCloudShadows,
+      toggle: () => {
+        config.earthCloudShadows = !config.earthCloudShadows;
+        if (config.earthCloudShadows) config.earthClouds = true;
+        updateEarthDisplay(planets);
+        emitDisplaySyncEvent();
+      },
+    },
+    {
+      label: '🛰️ Live Weather',
+      isActive: () => config.earthClouds && config.earthLiveClouds,
+      toggle: () => {
+        config.earthLiveClouds = !config.earthLiveClouds;
+        if (config.earthLiveClouds) config.earthClouds = true;
+        updateEarthDisplay(planets);
+        emitDisplaySyncEvent();
+      },
+    },
+    {
+      label: '🍂 Seasons',
+      isActive: () => config.earthSeasons,
+      toggle: () => {
+        config.earthSeasons = !config.earthSeasons;
+        updateEarthDisplay(planets);
+        emitDisplaySyncEvent();
+      },
+    },
+    {
+      label: '✨ Night Lights',
+      isActive: () => config.earthNightLights,
+      toggle: () => {
+        config.earthNightLights = !config.earthNightLights;
+        updateEarthDisplay(planets);
+        emitDisplaySyncEvent();
+      },
+    },
+    {
+      label: '🔵 Atmosphere',
+      isActive: () => config.earthAtmosphere,
+      toggle: () => {
+        config.earthAtmosphere = !config.earthAtmosphere;
+        updateEarthDisplay(planets);
+        emitDisplaySyncEvent();
+      },
+    },
+  ];
+  const baseBtnRefs: Array<{ btn: HTMLButtonElement; isActive: () => boolean }> = [];
+  for (const item of baseToggles) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'ea-grid-btn';
+    b.textContent = item.label;
+    b.addEventListener('click', () => {
+      item.toggle();
+      syncAll();
+    });
+    baseGrid.appendChild(b);
+    baseBtnRefs.push({ btn: b, isActive: item.isActive });
+  }
+
+  // --- Wire Science controls ---
+  const quakesBox = sciPanel.querySelector('#ea-sci-quakes-box') as HTMLDivElement;
+  const volcBox = sciPanel.querySelector('#ea-sci-volc-box') as HTMLDivElement;
+  sciPanel.querySelectorAll<HTMLButtonElement>('[data-sci]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const k = btn.dataset.sci;
+      if (k === 'plates') updateEarthAtlasState({ showTectonicPlates: !earthAtlasState.showTectonicPlates });
+      else if (k === 'volcanoes') updateEarthAtlasState({ showVolcanoes: !earthAtlasState.showVolcanoes });
+      else if (k === 'quakes') updateEarthAtlasState({ showEarthquakes: !earthAtlasState.showEarthquakes });
+      else if (k === 'cables') updateEarthAtlasState({ showSubmarineCables: !earthAtlasState.showSubmarineCables });
+    });
+  });
+
+  // --- Wire Borders & Interior controls ---
+  const bordersStack = bordersPanel.querySelector('#ea-borders-stack') as HTMLDivElement;
+  const borderDefs: Array<{ label: string; isActive: () => boolean; toggle: () => void }> = [
+    {
+      label: '🗺️ Nations, Borders & Capitals',
+      isActive: () => config.earthBorders,
+      toggle: () => {
+        config.earthBorders = !config.earthBorders;
+        emitDisplaySyncEvent();
+      },
+    },
+    {
+      label: '🏛️ States / Provinces & Cities',
+      isActive: () => config.earthSubNations,
+      toggle: () => {
+        config.earthSubNations = !config.earthSubNations;
+        emitDisplaySyncEvent();
+      },
+    },
+    {
+      label: '🏘️ Districts / Counties & Towns',
+      isActive: () => config.earthDistricts,
+      toggle: () => {
+        config.earthDistricts = !config.earthDistricts;
+        emitDisplaySyncEvent();
+      },
+    },
+    {
+      label: '🚩 National Capital Flags',
+      isActive: () => config.earthCapitalFlags,
+      toggle: () => {
+        config.earthCapitalFlags = !config.earthCapitalFlags;
+        if (config.earthCapitalFlags) config.earthBorders = true;
+        emitDisplaySyncEvent();
+      },
+    },
+    {
+      label: '🏷️ Surface Geographic Labels',
+      isActive: () => isSurfaceLabelsVisibleForBody('Earth'),
+      toggle: () => {
+        setSurfaceLabelsVisibleForBody('Earth', !isSurfaceLabelsVisibleForBody('Earth'));
+        emitDisplaySyncEvent();
+      },
+    },
+    {
+      label: '📡 Artificial Satellites & ISS',
+      isActive: () => config.showEarthConstellations || isSpacecraftVisibleForBody('Earth'),
+      toggle: () => {
+        const next = !(config.showEarthConstellations || isSpacecraftVisibleForBody('Earth'));
+        config.showEarthConstellations = next;
+        setSpacecraftVisibleForBody('Earth', next);
+        window.dispatchEvent(
+          new CustomEvent('whiterabbit:layer-toggle', {
+            detail: { key: 'showEarthConstellations', visible: next },
+          })
+        );
+        emitDisplaySyncEvent();
+      },
+    },
+    {
+      label: '🌠 Satellite Orbital Trails',
+      isActive: () => config.showSpacecraftTrails,
+      toggle: () => {
+        config.showSpacecraftTrails = !config.showSpacecraftTrails;
+        emitDisplaySyncEvent();
+      },
+    },
+    {
+      label: '🍰 3D Interior Cutaway (Core & Mantle)',
+      isActive: () => isCutawayActiveForBody('Earth'),
+      toggle: () => {
+        setCutawayActiveForBody('Earth', !isCutawayActiveForBody('Earth'));
+        emitDisplaySyncEvent();
+      },
+    },
+  ];
+  const borderBtnRefs: Array<{ btn: HTMLButtonElement; stateEl: HTMLSpanElement; isActive: () => boolean }> = [];
+  for (const item of borderDefs) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'ea-toggle-row';
+    const lbl = document.createElement('span');
+    lbl.textContent = item.label;
+    const st = document.createElement('span');
+    st.className = 'ea-state';
+    b.append(lbl, st);
+    b.addEventListener('click', () => {
+      item.toggle();
+      syncAll();
+    });
+    bordersStack.appendChild(b);
+    borderBtnRefs.push({ btn: b, stateEl: st, isActive: item.isActive });
+  }
+
+  const syncAll = () => {
+    // PC Globe
+    metricSel.value = earthAtlasState.pcGlobeMetric;
+    yearSlider.value = String(earthAtlasState.pcGlobeYear);
+    yearValEl.textContent = String(earthAtlasState.pcGlobeYear);
+    yearRow.style.display =
+      earthAtlasState.pcGlobeMetric === 'none' || earthAtlasState.pcGlobeMetric === 'timezones'
+        ? 'none'
+        : 'flex';
+    const opPct = Math.round(earthAtlasState.pcGlobeOpacity * 100);
+    pcOpSlider.value = String(opPct);
+    pcOpValEl.textContent = `${opPct}%`;
+    pcPanel.querySelectorAll<HTMLButtonElement>('[data-pal]').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.pal === earthAtlasState.pcGlobePalette);
+    });
+
+    const legend = getPcGlobeLegend();
+    if (legend && earthAtlasState.pcGlobeMetric !== 'none') {
+      legendBox.style.display = 'flex';
+      legendBox.innerHTML = `
+        <div class="ea-legend-title">${legend.metricLabel}</div>
+        <div class="ea-legend-bar" style="background:${legend.gradientCss};"></div>
+        <div class="ea-legend-ticks">
+          <span>${legend.minLabel}</span>
+          <span>${legend.midLabel}</span>
+          <span>${legend.maxLabel}</span>
+        </div>
+      `;
+      if (legend.topCountries.length > 0) {
+        const list = document.createElement('div');
+        list.className = 'ea-rank-list';
+        for (const row of legend.topCountries) {
+          const itemBtn = document.createElement('button');
+          itemBtn.type = 'button';
+          itemBtn.className = 'ea-rank-row';
+          itemBtn.innerHTML = `<span>#${row.rank} ${row.country.name}</span><strong>${row.formatted}</strong>`;
+          itemBtn.addEventListener('click', () => flyToPcGlobeCountry(row.country));
+          list.appendChild(itemBtn);
+        }
+        legendBox.appendChild(list);
+      }
+    } else {
+      legendBox.style.display = 'none';
+    }
+
+    // Maps
+    mapsPanel.querySelectorAll<HTMLButtonElement>('[data-map]').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.map === earthAtlasState.mapOverlay);
+    });
+    const mPct = Math.round(earthAtlasState.mapOpacity * 100);
+    mapOpSlider.value = String(mPct);
+    mapOpValEl.textContent = `${mPct}%`;
+    mapAutoFadeCb.checked = earthAtlasState.mapAutoFadeOnZoom;
+    mapAttrEl.textContent =
+      earthAtlasState.mapOverlay !== 'off'
+        ? `Source: ${EARTH_MAP_PROVIDERS[earthAtlasState.mapOverlay].attribution}`
+        : 'Showing native White Rabbit HD S2 satellite globe.';
+
+    for (const ref of baseBtnRefs) ref.btn.classList.toggle('active', ref.isActive());
+
+    // Science
+    const sciMap: Record<string, boolean> = {
+      plates: earthAtlasState.showTectonicPlates,
+      volcanoes: earthAtlasState.showVolcanoes,
+      quakes: earthAtlasState.showEarthquakes,
+      cables: earthAtlasState.showSubmarineCables,
+    };
+    sciPanel.querySelectorAll<HTMLButtonElement>('[data-sci]').forEach((btn) => {
+      const on = Boolean(sciMap[btn.dataset.sci || '']);
+      btn.classList.toggle('active', on);
+      const st = btn.querySelector('.ea-state');
+      if (st) st.textContent = on ? 'ON' : 'OFF';
+    });
+
+    if (earthAtlasState.showEarthquakes) {
+      const qs = getLiveEarthquakeSummary();
+      quakesBox.style.display = 'flex';
+      if (qs.status === 'loading') {
+        quakesBox.innerHTML = `<div class="ea-legend-title">Loading live USGS feed…</div>`;
+      } else if (qs.status === 'error') {
+        quakesBox.innerHTML = `<div class="ea-legend-title">USGS feed unavailable (offline?)</div>`;
+      } else if (qs.topQuakes.length > 0) {
+        quakesBox.innerHTML = `<div class="ea-legend-title">🔴 ${qs.count} Quakes (Past 7 Days · Strongest)</div>`;
+        const list = document.createElement('div');
+        list.className = 'ea-rank-list';
+        for (const q of qs.topQuakes.slice(0, 5)) {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'ea-rank-row';
+          btn.innerHTML = `<span>M${q.mag.toFixed(1)} · ${q.place}</span><strong>${Math.round(q.depthKm)} km</strong>`;
+          btn.addEventListener('click', () =>
+            flyToEarthScienceLatLon(q.lat, q.lon, `M${q.mag.toFixed(1)} ${q.place}`)
+          );
+          list.appendChild(btn);
+        }
+        quakesBox.appendChild(list);
+      }
+    } else {
+      quakesBox.style.display = 'none';
+    }
+
+    if (earthAtlasState.showVolcanoes) {
+      const vols = getEarthVolcanoes();
+      if (vols.length > 0) {
+        volcBox.style.display = 'flex';
+        volcBox.innerHTML = `<div class="ea-legend-title">🔥 Famous Active Volcanoes (${vols.length} total)</div>`;
+        const row = document.createElement('div');
+        row.className = 'ea-pill-row';
+        const featured = ['Mount Etna', 'Mount Fuji', 'Kilauea', 'Popocatépetl', 'Mount Merapi', 'Eyjafjallajökull'];
+        for (const name of featured) {
+          const v = vols.find((item) => item.n === name);
+          if (!v) continue;
+          const b = document.createElement('button');
+          b.type = 'button';
+          b.className = 'ea-pill';
+          b.textContent = v.n.replace(/^Mount /, '');
+          b.addEventListener('click', () => flyToEarthScienceLatLon(v.lat, v.lon, `${v.n} (${v.el} m)`));
+          row.appendChild(b);
+        }
+        volcBox.appendChild(row);
+      }
+    } else {
+      volcBox.style.display = 'none';
+    }
+
+    // Borders
+    for (const ref of borderBtnRefs) {
+      const on = ref.isActive();
+      ref.btn.classList.toggle('active', on);
+      ref.stateEl.textContent = on ? 'ON' : 'OFF';
+    }
+  };
+
+  window.addEventListener(EARTH_ATLAS_CHANGE_EVENT, syncAll);
+  window.addEventListener(DISPLAY_SYNC_EVENT, syncAll);
+  selectTab('pcglobe');
+  syncAll();
+}

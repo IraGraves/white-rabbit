@@ -28,7 +28,7 @@
     "ISS", "JWST", "Hubble", "Tiangong", "LRO", "Gateway", "MRO"
   ],
   "uiWindowAliases": [
-    "finder", "visual", "time", "info", "nav", "music", "credits"
+    "finder", "visual", "time", "info", "nav", "music", "credits", "atlas"
   ],
   "stepSchema": {
     "title": "Chapter heading (max 120 chars)",
@@ -80,7 +80,19 @@
       "showEarthConstellations": "boolean",
       "satellites": "boolean | bodyName | bodyName[]",
       "showSpacecraftTrails": "boolean",
-      "missions": "string[] (mission IDs to display)"
+      "missions": "string[] (mission IDs to display)",
+      "earthAtlas": {
+        "pcGlobeMetric": "none | pop | density | gdp | life | renew | forest | co2 | internet | timezones",
+        "pcGlobeYear": "1960..2023",
+        "pcGlobePalette": "thermal | viridis | ocean | neon",
+        "pcGlobeOpacity": "0.15..0.95",
+        "showTectonicPlates": "boolean",
+        "showVolcanoes": "boolean",
+        "showEarthquakes": "boolean",
+        "showSubmarineCables": "boolean",
+        "mapOverlay": "off | hybrid | streets | dark | topo | nasa_sst | nasa_ndvi | nasa_snow",
+        "mapOpacity": "0.15..1.0"
+      }
     },
     "ui": {
       "hideAll": "boolean (hides all UI chrome except tour subtitle bar)",

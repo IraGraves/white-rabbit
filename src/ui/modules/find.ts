@@ -14,6 +14,11 @@ import { CONSTELLATION_NAMES } from '../../data/constellationNames';
 import { sunData } from '../../data/sun';
 import { applyScalePreset, getScalePreset } from '../../features/autoScale';
 import {
+  EARTH_ATLAS_CHANGE_EVENT,
+  getActiveEarthAtlasLayerCount,
+} from '../../features/earthAtlasState';
+import { openEarthAtlasWindow } from './earthAtlasWindow';
+import {
   CAMERA_MODE_CHANGE_EVENT,
   enterSurfaceModeForObject,
   isSurfaceModeActiveForMesh,
@@ -1154,6 +1159,9 @@ export function setupFindControlsCustom(
   window.addEventListener(DISPLAY_SYNC_EVENT, () => {
     activeToggleSync?.();
   });
+  window.addEventListener(EARTH_ATLAS_CHANGE_EVENT, () => {
+    activeToggleSync?.();
+  });
   window.addEventListener(FOCUS_CHANGE_EVENT, () => {
     activeToggleSync?.();
   });
@@ -1168,9 +1176,20 @@ export function setupFindControlsCustom(
     const toggles: BodyToggleSpec[] = [];
     const mesh = entry.object?.mesh;
 
-    // 1. Earth-specific photorealistic layers (synced with Visual Tools -> Earth tab)
+    // 1. Earth: streamlined core toggles + dedicated Earth Atlas window (PC Globe, Maps, Science, Borders)
     if (entry.kind === 'planet' && entry.name === 'Earth') {
+      const atlasCount = getActiveEarthAtlasLayerCount();
       toggles.push(
+        {
+          id: 'earth-atlas-open',
+          icon: '🌍',
+          label: atlasCount > 0 ? `Earth Atlas (${atlasCount})` : 'Earth Atlas…',
+          title: 'Open Earth Atlas: PC Globe statistics, Street/Hybrid/NASA maps, Tectonic Plates, Live Earthquakes, Volcanoes, Submarine Cables & Borders',
+          isActive: () => atlasCount > 0,
+          toggle: () => {
+            openEarthAtlasWindow();
+          },
+        },
         {
           id: 'earth-clouds',
           icon: '☁️',
@@ -1179,53 +1198,6 @@ export function setupFindControlsCustom(
           isActive: () => config.earthClouds,
           toggle: () => {
             config.earthClouds = !config.earthClouds;
-            updateEarthDisplay(planets);
-            emitDisplaySyncEvent();
-          },
-        },
-        {
-          id: 'earth-cloud-shadows',
-          icon: '🌤️',
-          label: 'Cloud Shadows',
-          title: 'Toggle parallax cloud shadows cast onto Earth surface & oceans',
-          isActive: () => config.earthClouds && config.earthCloudShadows,
-          isDimmed: () => !config.earthClouds,
-          toggle: () => {
-            if (!config.earthClouds) {
-              config.earthClouds = true;
-              config.earthCloudShadows = true;
-            } else {
-              config.earthCloudShadows = !config.earthCloudShadows;
-            }
-            updateEarthDisplay(planets);
-            emitDisplaySyncEvent();
-          },
-        },
-        {
-          id: 'earth-live-clouds',
-          icon: '🛰️',
-          label: 'Live Weather',
-          title: 'Use live global satellite weather clouds mirrored on tiles.whiterabbit.vision (updated every 3h)',
-          isActive: () => config.earthClouds && config.earthLiveClouds,
-          isDimmed: () => !config.earthClouds,
-          toggle: () => {
-            const next = !config.earthLiveClouds;
-            config.earthLiveClouds = next;
-            if (next && !config.earthClouds) {
-              config.earthClouds = true;
-            }
-            updateEarthDisplay(planets);
-            emitDisplaySyncEvent();
-          },
-        },
-        {
-          id: 'earth-seasons',
-          icon: '🍂',
-          label: 'Seasons',
-          title: 'Toggle 12-month NASA seasonal snow & vegetation cycle',
-          isActive: () => config.earthSeasons,
-          toggle: () => {
-            config.earthSeasons = !config.earthSeasons;
             updateEarthDisplay(planets);
             emitDisplaySyncEvent();
           },
@@ -1243,22 +1215,10 @@ export function setupFindControlsCustom(
           },
         },
         {
-          id: 'earth-atmosphere',
-          icon: '🔵',
-          label: 'Atmosphere',
-          title: 'Toggle Earth Rayleigh blue horizon halo & atmospheric scattering',
-          isActive: () => config.earthAtmosphere,
-          toggle: () => {
-            config.earthAtmosphere = !config.earthAtmosphere;
-            updateEarthDisplay(planets);
-            emitDisplaySyncEvent();
-          },
-        },
-        {
           id: 'earth-borders',
           icon: '🗺️',
           label: 'Nations',
-          title: 'Toggle 1:10m 3D country borders, coastlines, country names & national capitals',
+          title: 'Toggle 1:10m 3D country borders, country names & capitals (more levels in Earth Atlas)',
           isActive: () => config.earthBorders,
           toggle: () => {
             config.earthBorders = !config.earthBorders;
@@ -1266,48 +1226,10 @@ export function setupFindControlsCustom(
           },
         },
         {
-          id: 'earth-subnations',
-          icon: '🏛️',
-          label: 'States & Cities',
-          title: 'Toggle subtle 1:10m state/province borders (Bundesländer, US States) & major cities when zoomed closer',
-          isActive: () => config.earthSubNations,
-          toggle: () => {
-            config.earthSubNations = !config.earthSubNations;
-            emitDisplaySyncEvent();
-          },
-        },
-        {
-          id: 'earth-districts',
-          icon: '🏘️',
-          label: 'Districts & Towns',
-          title: 'Toggle fine sub-state borders (Landkreise, US Counties, Départements, Bezirke) & regional towns on close zoom',
-          isActive: () => config.earthDistricts,
-          toggle: () => {
-            config.earthDistricts = !config.earthDistricts;
-            emitDisplaySyncEvent();
-          },
-        },
-        {
-          id: 'earth-capital-flags',
-          icon: '🚩',
-          label: 'Flags',
-          title: 'Toggle full-color national flags next to world capitals',
-          isActive: () => config.earthCapitalFlags,
-          isDimmed: () => !config.earthBorders && !config.earthCapitalFlags,
-          toggle: () => {
-            const next = !config.earthCapitalFlags;
-            config.earthCapitalFlags = next;
-            if (next && !config.earthBorders) {
-              config.earthBorders = true;
-            }
-            emitDisplaySyncEvent();
-          },
-        },
-        {
           id: 'earth-satellites',
           icon: '📡',
           label: 'Satellites',
-          title: 'Toggle Earth artificial satellites (260 NORAD TLE constellations + ISS, Hubble, Tiangong, spaceports)',
+          title: 'Toggle Earth artificial satellites (260 NORAD TLE constellations + ISS, Hubble, Tiangong)',
           isActive: () => config.showEarthConstellations || isSpacecraftVisibleForBody('Earth'),
           toggle: () => {
             const next = !(config.showEarthConstellations || isSpacecraftVisibleForBody('Earth'));
@@ -1318,32 +1240,6 @@ export function setupFindControlsCustom(
                 detail: { key: 'showEarthConstellations', visible: next },
               })
             );
-            emitDisplaySyncEvent();
-          },
-        },
-        {
-          id: 'earth-sat-trails',
-          icon: '🌠',
-          label: 'Trails',
-          title: 'Toggle short fading orbital trails behind spacecraft & Earth satellites',
-          isActive: () =>
-            config.showSpacecraftTrails &&
-            (config.showEarthConstellations || isSpacecraftVisibleForBody('Earth')),
-          isDimmed: () => !(config.showEarthConstellations || isSpacecraftVisibleForBody('Earth')),
-          toggle: () => {
-            const satsOn = config.showEarthConstellations || isSpacecraftVisibleForBody('Earth');
-            if (!satsOn) {
-              config.showEarthConstellations = true;
-              setSpacecraftVisibleForBody('Earth', true);
-              window.dispatchEvent(
-                new CustomEvent('whiterabbit:layer-toggle', {
-                  detail: { key: 'showEarthConstellations', visible: true },
-                })
-              );
-              config.showSpacecraftTrails = true;
-            } else {
-              config.showSpacecraftTrails = !config.showSpacecraftTrails;
-            }
             emitDisplaySyncEvent();
           },
         }

@@ -22,6 +22,11 @@ import type { CelestialBodyData, CustomWindow, OriginAwareControls, PlanetWrappe
 import { updateEarthDisplay } from '../ui/modules/visual/sceneUpdates';
 import { windowManager } from '../ui/WindowManager';
 import { setTourHeadlamp, getTourHeadlamp } from '../systems/lod/S2BodyGlobe';
+import {
+  earthAtlasState,
+  updateEarthAtlasState,
+  type EarthAtlasState,
+} from './earthAtlasState';
 import { applyScalePreset, getScalePreset } from './autoScale';
 import {
   enterSurfaceModeForObject,
@@ -121,6 +126,8 @@ export interface TourVisuals {
   showSpacecraftTrails?: boolean;
   /** Mission IDs to enable, e.g. ['voyager1', 'voyager2', 'cassini'] */
   missions?: string[];
+  /** Earth Atlas overlays (PC Globe metrics, Tectonic Plates, Volcanoes, Earthquakes, Submarine Cables, Street/NASA Maps) */
+  earthAtlas?: Partial<EarthAtlasState>;
 }
 
 export interface TourUiControl {
@@ -647,6 +654,7 @@ interface TourPreSnapshot {
   headlampColorHex: string;
   flightHudVisible: boolean;
   openWindowIds: string[];
+  earthAtlas: EarthAtlasState;
 }
 
 let activeTourEngine: TourEngine | null = null;
@@ -822,6 +830,8 @@ const WINDOW_ID_ALIASES: Record<string, string> = {
   navigation: 'navigation-window',
   music: 'music-window',
   credits: 'credits-window',
+  atlas: 'earth-atlas-window',
+  'earth-atlas': 'earth-atlas-window',
 };
 
 function resolveWindowId(raw: string): string {
@@ -997,6 +1007,7 @@ export class TourEngine {
       openWindowIds: Array.from(windowManager.windows.entries())
         .filter(([, w]) => w.element.style.display !== 'none')
         .map(([id]) => id),
+      earthAtlas: { ...earthAtlasState },
     };
   }
 
@@ -1075,6 +1086,7 @@ export class TourEngine {
     config.gamma = snap.gamma;
     if (this.deps.ambientLight) this.deps.ambientLight.intensity = snap.ambientIntensity;
     setTourHeadlamp(snap.headlampIntensity, snap.headlampColorHex);
+    updateEarthAtlasState(snap.earthAtlas);
 
     updateCoordinateSystem(universeGroup, planets, sun);
     updateRelativeOrbits(orbitGroup, relativeOrbitGroup, planets, sun);
@@ -1449,6 +1461,9 @@ export class TourEngine {
         (config.showMissions as unknown as Record<string, boolean>)[mKey] = activeM.has(mKey.toLowerCase());
       }
       needsSceneSync = true;
+    }
+    if (v.earthAtlas && typeof v.earthAtlas === 'object') {
+      updateEarthAtlasState(v.earthAtlas);
     }
 
     if (needsEarthDisplay) {

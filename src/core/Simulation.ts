@@ -29,6 +29,10 @@ import { initAutoRealScaleListener } from '../features/autoScale';
 import { CameraNavigationController } from '../features/cameraNavigation';
 import { EarthConstellationsController } from '../features/earthConstellations';
 import { EarthGeoLayersController } from '../features/earthGeoLayers';
+import { EarthMapOverlayController } from '../features/earthMapOverlay';
+import { EarthPcGlobeController } from '../features/earthPcGlobe';
+import { EarthScienceLayersController } from '../features/earthScienceLayers';
+import { setupEarthAtlasWindow } from '../ui/modules/earthAtlasWindow';
 import { PlanetaryCutawaysController } from '../features/planetaryCutaways';
 import { ExoplanetsController, resizeExoplanetOrbits } from '../features/exoplanets';
 import { ExtragalacticUniverseController } from '../features/extragalacticUniverse';
@@ -129,6 +133,9 @@ export class Simulation {
   smallBodies: SmallBodiesController | null;
   earthConstellations: EarthConstellationsController | null;
   earthGeoLayers: EarthGeoLayersController | null;
+  earthPcGlobe: EarthPcGlobeController | null;
+  earthScienceLayers: EarthScienceLayersController | null;
+  earthMapOverlay: EarthMapOverlayController | null;
   planetaryCutaways: PlanetaryCutawaysController | null;
   spacecraftFleets: SpacecraftFleetsController | null;
   exoplanets: ExoplanetsController | null;
@@ -190,6 +197,9 @@ export class Simulation {
     this.smallBodies = null;
     this.earthConstellations = null;
     this.earthGeoLayers = null;
+    this.earthPcGlobe = null;
+    this.earthScienceLayers = null;
+    this.earthMapOverlay = null;
     this.planetaryCutaways = null;
     this.spacecraftFleets = null;
     this.exoplanets = null;
@@ -493,6 +503,10 @@ export class Simulation {
           }
           this.spacecraftFleets = new SpacecraftFleetsController(this.universeGroup, planets, sun);
           this.earthGeoLayers = new EarthGeoLayersController(planets, this.controls);
+          this.earthPcGlobe = new EarthPcGlobeController(planets, this.controls);
+          this.earthScienceLayers = new EarthScienceLayersController(planets, this.controls);
+          this.earthMapOverlay = new EarthMapOverlayController(planets);
+          setupEarthAtlasWindow(planets);
           this.planetaryCutaways = new PlanetaryCutawaysController(planets, sun, 4.65);
         }
         if (this.deepSpace3DGroup) {
@@ -893,6 +907,9 @@ export class Simulation {
       updateAllS2Globes(this.camera, this.sun, this.ambientLight);
       this.nomenclature?.update(this.camera);
       this.earthGeoLayers?.update(this.camera);
+      this.earthPcGlobe?.update(this.camera, delta);
+      this.earthScienceLayers?.update(this.camera, delta);
+      this.earthMapOverlay?.update(this.camera);
       this.planetaryCutaways?.update(this.camera, this.sun, this.config.date);
       this.smallBodies?.update(this.config.date);
       this.earthConstellations?.update(this.config.date);
