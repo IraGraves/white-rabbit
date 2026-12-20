@@ -27,14 +27,22 @@ export class OriginAwareArcballControls extends ArcballControls {
   private _lastPinchDist: number = 0;
   private _pinchLogVel: number = 0;
   private _isPinching: boolean = false;
+  private _twoFingerPinched: boolean = false;
+  private _pinchInitDist: number = 0;
+  private _lastTwoFingerEndMs: number = 0;
 
   // Declare properties/methods from ArcballControls that might be missing in type definitions
   declare _gizmos: THREE.Group;
   declare _cameraMatrixState: THREE.Matrix4;
   declare _gizmoMatrixState: THREE.Matrix4;
   declare _timeStart: number;
+  declare _timeCurrent: number;
+  declare _timePrev: number;
   declare _angleCurrent: number;
+  declare _anglePrev: number;
   declare _w0: number;
+  declare _wCurr: number;
+  declare _wPrev: number;
   declare _state: number;
   declare _tbRadius: number;
   declare _animationId: number;
@@ -42,6 +50,8 @@ export class OriginAwareArcballControls extends ArcballControls {
   declare _devPxRatio: number;
   declare _startFingerDistance: number;
   declare _currentFingerDistance: number;
+  declare _switchSensibility: number;
+  declare wMax: number;
 
   // Declare public properties that TS claims are missing
   declare target: THREE.Vector3;
@@ -83,6 +93,11 @@ export class OriginAwareArcballControls extends ArcballControls {
     super(virtualCamera, domElement, scene);
 
     this.setGizmosVisible(false);
+
+    // Prevent releasing 1 finger of a 2-finger pinch/pan from morphing into a 1-finger spin fling,
+    // and cap rotational inertia to a dignified speed instead of ArcballControls' default 20 rad/s!
+    this._switchSensibility = 999999;
+    this.wMax = 4.0;
 
     /** @type {THREE.Camera} The actual render camera */
     this._realCamera = camera;
@@ -385,6 +400,11 @@ export class OriginAwareArcballControls extends ArcballControls {
 
       this._syncState();
       this.setGizmosVisible(false);
+
+    // Prevent releasing 1 finger of a 2-finger pinch/pan from morphing into a 1-finger spin fling,
+    // and cap rotational inertia to a dignified speed instead of ArcballControls' default 20 rad/s!
+    this._switchSensibility = 999999;
+    this.wMax = 4.0;
     }
   }
 
@@ -514,7 +534,37 @@ export class OriginAwareArcballControls extends ArcballControls {
     // intentionally no-op
   }
 
+  private _clearRotationInertia(): void {
+    if (this._animationId !== -1) {
+      window.cancelAnimationFrame(this._animationId);
+      this._animationId = -1;
+    }
+    this._w0 = 0;
+    this._wCurr = 0;
+    this._wPrev = 0;
+    this._angleCurrent = 0;
+    this._anglePrev = 0;
+    this._timeStart = -1;
+    this._timeCurrent = 0;
+    this._timePrev = 0;
+  }
+
+  onSinglePanEnd(): void {
+    // Never fire a rotational fling right after lifting fingers from a 2-finger pinch/pan
+    if (performance.now() - this._lastTwoFingerEndMs < 350) {
+      this._clearRotationInertia();
+      this.updateTbState(0, false);
+      this.activateGizmos(false);
+      return;
+    }
+    const proto = Object.getPrototypeOf(Object.getPrototypeOf(this));
+    if (proto && typeof proto.onSinglePanEnd === 'function') {
+      proto.onSinglePanEnd.call(this);
+    }
+  }
+
   onDoublePanStart(): void {
+    this._clearRotationInertia();
     if (!this.enabled || !this.enablePan) return;
     const proto = Object.getPrototypeOf(Object.getPrototypeOf(this));
     if (proto && typeof proto.onDoublePanStart === 'function') {
@@ -523,17 +573,30 @@ export class OriginAwareArcballControls extends ArcballControls {
   }
 
   onDoublePanMove(): void {
-    // Suppress 2-finger pan whenever pan is disabled (e.g. planet focus) or actively pinching
-    if (!this.enabled || !this.enablePan || Math.abs(this._pinchLogVel) > 0.04) return;
+    // Suppress 2-finger pan whenever pan is disabled (planet focus) or this gesture locked to pinch
+    if (!this.enabled || !this.enablePan || this._twoFingerPinched || Math.abs(this._pinchLogVel) > 0.04) {
+      return;
+    }
     const proto = Object.getPrototypeOf(Object.getPrototypeOf(this));
     if (proto && typeof proto.onDoublePanMove === 'function') {
       proto.onDoublePanMove.call(this);
     }
   }
 
+  onDoublePanEnd(): void {
+    this._lastTwoFingerEndMs = performance.now();
+    this._clearRotationInertia();
+    const proto = Object.getPrototypeOf(Object.getPrototypeOf(this));
+    if (proto && typeof proto.onDoublePanEnd === 'function') {
+      proto.onDoublePanEnd.call(this);
+    }
+  }
+
   onPinchStart(): void {
     if (!this.enabled || !this.enableZoom) return;
+    this._clearRotationInertia();
     this._isPinching = true;
+    this._twoFingerPinched = false;
     this._pinchLogVel = 0;
     const proto = Object.getPrototypeOf(Object.getPrototypeOf(this));
     if (proto && typeof proto.onPinchStart === 'function') {
@@ -545,6 +608,7 @@ export class OriginAwareArcballControls extends ArcballControls {
         this.calculatePointersDistance(this._touchCurrent[0], this._touchCurrent[1]),
         minD
       );
+      this._pinchInitDist = this._lastPinchDist;
     }
   }
 
@@ -559,7 +623,12 @@ export class OriginAwareArcballControls extends ArcballControls {
     );
     if (this._lastPinchDist <= 0) {
       this._lastPinchDist = curDist;
+      this._pinchInitDist = curDist;
       return;
+    }
+
+    if (this._pinchInitDist > 0 && Math.abs(curDist / this._pinchInitDist - 1.0) > 0.04) {
+      this._twoFingerPinched = true;
     }
 
     const rawRatio = THREE.MathUtils.clamp(curDist / this._lastPinchDist, 0.75, 1.33);
@@ -577,7 +646,11 @@ export class OriginAwareArcballControls extends ArcballControls {
 
   onPinchEnd(): void {
     this._isPinching = false;
+    this._twoFingerPinched = false;
     this._lastPinchDist = 0;
+    this._pinchInitDist = 0;
+    this._lastTwoFingerEndMs = performance.now();
+    this._clearRotationInertia();
     const proto = Object.getPrototypeOf(Object.getPrototypeOf(this));
     if (proto && typeof proto.onPinchEnd === 'function') {
       proto.onPinchEnd.call(this);
