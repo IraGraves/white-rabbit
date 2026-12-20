@@ -898,8 +898,8 @@ function enableHighRes(objectWrapper: FocusableObject): void {
   // Already upgraded to high-res geometry: avoid allocating & leaking a second SphereGeometry
   if (objectWrapper.originalGeometry) return;
   const currentGeo = (objectWrapper.mesh as THREE.Mesh).geometry;
-  // Do not overwrite an active 7/8 interior cutaway geometry (already high-res!)
-  if (currentGeo?.userData?.isCutawayGeo) return;
+  // Do not overwrite an active 7/8 interior cutaway or custom non-spherical body (Arrokoth, Haumea)
+  if (currentGeo?.userData?.isCutawayGeo || currentGeo?.userData?.preserveCustomShape) return;
 
   objectWrapper.originalGeometry = currentGeo;
   const radius =

@@ -131,10 +131,23 @@ export function createPlanets(
     scene.add(planetGroup); // Add the group to the scene
 
     const radius = data.radius || 1;
-    const geometry = new THREE.SphereGeometry(radius, 32, 32);
+    let geometry: THREE.BufferGeometry;
+    if (data.name === 'Arrokoth') {
+      geometry = createArrokothGeometry(radius);
+      geometry.userData.preserveCustomShape = true;
+    } else {
+      geometry = new THREE.SphereGeometry(radius, 48, 36);
+      // Haumea spins in 3.9 hours -> authentic fast-spinning triaxial ellipsoid!
+      if (data.name === 'Haumea') {
+        geometry.scale(1.38, 0.72, 1.05);
+        geometry.userData.preserveCustomShape = true;
+      }
+    }
     // Start with base color
     const material = new THREE.MeshStandardMaterial({
       color: data.color as THREE.ColorRepresentation,
+      roughness: data.name === 'Planet Nine' ? 0.55 : 0.88,
+      metalness: 0.04,
     });
 
     // Patch for camera-relative positioning (precision fix at astronomical distances)
@@ -142,6 +155,13 @@ export function createPlanets(
 
     if (data.texture) {
       textureManager.loadTexture(data.texture as string, material, data.name);
+    } else if (data.name !== 'Tesla Roadster') {
+      const procTex = createProceduralOuterBodyTexture(data.name, data.color);
+      if (procTex) {
+        material.map = procTex;
+        material.color.setHex(0xffffff);
+        material.needsUpdate = true;
+      }
     }
     const mesh = new THREE.Mesh(geometry, material);
     mesh.castShadow = true;
@@ -462,4 +482,205 @@ export function updatePlanets(
       });
     }
   });
+}
+
+/**
+ * Builds an unmistakable 3D bilobed contact-binary ("snowman") mesh for 486958 Arrokoth
+ * (larger flattened Ultima lobe + smaller Thule lobe joined at a narrow bright collar neck).
+ */
+function createArrokothGeometry(radius: number): THREE.BufferGeometry {
+  // Build two distinct flattened overlapping ellipsoids (Ultima + Thule) and merge into one BufferGeometry
+  const makeLobe = (
+    rx: number,
+    ry: number,
+    rz: number,
+    offsetX: number,
+    offsetY: number,
+    seed: number
+  ): THREE.BufferGeometry => {
+    const g = new THREE.SphereGeometry(radius, 32, 24);
+    const p = g.attributes.position as THREE.BufferAttribute;
+    for (let i = 0; i < p.count; i++) {
+      const ux = p.getX(i) / radius;
+      const uy = p.getY(i) / radius;
+      const uz = p.getZ(i) / radius;
+      const bump =
+        1.0 +
+        0.055 * Math.sin(ux * 6.5 + seed + uy * 5.2) * Math.cos(uz * 6.1 - seed) +
+        0.03 * Math.cos(ux * 13.0 - uz * 11.0 + seed);
+      p.setXYZ(
+        i,
+        (ux * rx * bump + offsetX) * radius,
+        (uy * ry * bump + offsetY) * radius,
+        uz * rz * bump * radius
+      );
+    }
+    g.computeVertexNormals();
+    return g;
+  };
+
+  // Larger pancake lobe ("Ultima") + smaller round lobe ("Thule") touching at a clear pinched neck!
+  const ultima = makeLobe(0.95, 0.48, 0.88, -0.62, 0.0, 1.3);
+  const thule = makeLobe(0.68, 0.42, 0.66, 0.78, 0.04, 4.7);
+
+  const posA = ultima.attributes.position as THREE.BufferAttribute;
+  const normA = ultima.attributes.normal as THREE.BufferAttribute;
+  const uvA = ultima.attributes.uv as THREE.BufferAttribute;
+  const idxA = ultima.index!;
+
+  const posB = thule.attributes.position as THREE.BufferAttribute;
+  const normB = thule.attributes.normal as THREE.BufferAttribute;
+  const uvB = thule.attributes.uv as THREE.BufferAttribute;
+  const idxB = thule.index!;
+
+  const totalVerts = posA.count + posB.count;
+  const positions = new Float32Array(totalVerts * 3);
+  const normals = new Float32Array(totalVerts * 3);
+  const uvs = new Float32Array(totalVerts * 2);
+
+  positions.set(posA.array as Float32Array, 0);
+  positions.set(posB.array as Float32Array, posA.count * 3);
+  normals.set(normA.array as Float32Array, 0);
+  normals.set(normB.array as Float32Array, normA.count * 3);
+  uvs.set(uvA.array as Float32Array, 0);
+  uvs.set(uvB.array as Float32Array, uvA.count * 2);
+
+  const indices = new Uint32Array(idxA.count + idxB.count);
+  indices.set(idxA.array, 0);
+  for (let i = 0; i < idxB.count; i++) {
+    indices[idxA.count + i] = idxB.getX(i) + posA.count;
+  }
+
+  ultima.dispose();
+  thule.dispose();
+
+  const merged = new THREE.BufferGeometry();
+  merged.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  merged.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+  merged.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  merged.setIndex(new THREE.BufferAttribute(indices, 1));
+  return merged;
+}
+
+/**
+ * Generates deterministic high-detail procedural equirectangular canvas textures for
+ * outer Solar System dwarf planets, Centaurs, Arrokoth & hypothetical Planet Nine.
+ */
+function createProceduralOuterBodyTexture(
+  name: string,
+  baseHex: number
+): THREE.CanvasTexture | null {
+  if (typeof document === 'undefined') return null;
+  const w = 512;
+  const h = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+
+  const baseColor = new THREE.Color(baseHex);
+  const r0 = Math.round(baseColor.r * 255);
+  const g0 = Math.round(baseColor.g * 255);
+  const b0 = Math.round(baseColor.b * 255);
+
+  // Deterministic PRNG seeded by body name
+  let seed = 2166136261;
+  for (let i = 0; i < name.length; i++) {
+    seed ^= name.charCodeAt(i);
+    seed = Math.imul(seed, 16777619) >>> 0;
+  }
+  const rand = () => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+
+  if (name === 'Planet Nine') {
+    // Deep-sapphire banded super-Earth / ice-giant atmosphere with pale methane cloud streaks
+    const grad = ctx.createLinearGradient(0, 0, 0, h);
+    grad.addColorStop(0.0, '#1e356e');
+    grad.addColorStop(0.22, '#2d57b0');
+    grad.addColorStop(0.42, '#4379db');
+    grad.addColorStop(0.52, '#294c9e');
+    grad.addColorStop(0.72, '#3c71d4');
+    grad.addColorStop(1.0, '#192d5c');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, w, h);
+
+    for (let i = 0; i < 42; i++) {
+      const y = rand() * h;
+      const bh = 2 + rand() * 10;
+      const alpha = 0.06 + rand() * 0.14;
+      ctx.fillStyle =
+        rand() > 0.45 ? `rgba(170, 215, 255, ${alpha})` : `rgba(18, 34, 82, ${alpha})`;
+      ctx.fillRect(0, y, w, bh);
+    }
+    for (let i = 0; i < 6; i++) {
+      const cx = rand() * w;
+      const cy = 40 + rand() * (h - 80);
+      const rx = 14 + rand() * 28;
+      const ry = 5 + rand() * 9;
+      ctx.fillStyle = 'rgba(190, 228, 255, 0.22)';
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  } else {
+    // Cratered / mottled icy-tholin outer Solar System world
+    ctx.fillStyle = `rgb(${r0}, ${g0}, ${b0})`;
+    ctx.fillRect(0, 0, w, h);
+
+    // Subtle regional albedo patches (tholins / frost / dark terrains)
+    for (let i = 0; i < 95; i++) {
+      const cx = rand() * w;
+      const cy = rand() * h;
+      const rad = 12 + rand() * 54;
+      const delta = (rand() - 0.5) * 65;
+      const rr = Math.max(0, Math.min(255, Math.round(r0 + delta)));
+      const gg = Math.max(0, Math.min(255, Math.round(g0 + delta * 0.9)));
+      const bb = Math.max(0, Math.min(255, Math.round(b0 + delta * 0.85)));
+      const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, rad);
+      g.addColorStop(0, `rgba(${rr}, ${gg}, ${bb}, 0.35)`);
+      g.addColorStop(1, `rgba(${rr}, ${gg}, ${bb}, 0.0)`);
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(cx, cy, rad, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Impact craters with bright icy rims & dark floors
+    const craterCount = name === 'Arrokoth' ? 45 : 85;
+    for (let i = 0; i < craterCount; i++) {
+      const cx = rand() * w;
+      const cy = 12 + rand() * (h - 24);
+      const rad = 2 + rand() * 14;
+      ctx.strokeStyle = `rgba(255, 245, 235, ${0.14 + rand() * 0.16})`;
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.arc(cx, cy, rad, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.fillStyle = `rgba(18, 12, 10, ${0.12 + rand() * 0.18})`;
+      ctx.beginPath();
+      ctx.arc(cx, cy, rad * 0.78, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Bright pale neck collar for Arrokoth (New Horizons observation!)
+    if (name === 'Arrokoth') {
+      const neck = ctx.createLinearGradient(w * 0.42, 0, w * 0.58, 0);
+      neck.addColorStop(0, 'rgba(245, 224, 206, 0.0)');
+      neck.addColorStop(0.5, 'rgba(245, 224, 206, 0.42)');
+      neck.addColorStop(1, 'rgba(245, 224, 206, 0.0)');
+      ctx.fillStyle = neck;
+      ctx.fillRect(w * 0.42, 0, w * 0.16, h);
+    }
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.needsUpdate = true;
+  return tex;
 }

@@ -279,6 +279,18 @@ export interface MissionVisibility {
   rosetta: boolean;
   ulysses: boolean;
   teslaRoadster: boolean;
+  europaClipper: boolean;
+  juice: boolean;
+  psyche: boolean;
+  bepiColombo: boolean;
+  lucy: boolean;
+  osirisApex: boolean;
+  hera: boolean;
+  solarOrbiter: boolean;
+  apollo11: boolean;
+  dawn: boolean;
+  messenger: boolean;
+  hayabusa2: boolean;
   [key: string]: boolean;
 }
 
@@ -347,6 +359,12 @@ export interface Config {
   showSpacecraftTrails: boolean;
   showExtragalactic: boolean;
   showExtragalacticLabels: boolean;
+  showPlanetNine: boolean;
+  showHeliosphere: boolean;
+  showOortCloud: boolean;
+  showEarthDebris: boolean;
+  showCosmicWeb: boolean;
+  showCmbHorizon: boolean;
   showFPS: boolean;
   showMissions: MissionVisibility;
   date: Date;

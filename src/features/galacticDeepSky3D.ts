@@ -19,6 +19,11 @@ const DEG2RAD = Math.PI / 180;
 
 export type GalacticDsoKind =
   | 'blackhole'
+  | 'pulsar'
+  | 'binary_system'
+  | 'hypergiant'
+  | 'pinwheel_wr'
+  | 'homunculus'
   | 'planetary_ring'
   | 'planetary_helix'
   | 'planetary_dumbbell'
@@ -231,6 +236,260 @@ export const GALACTIC_DSO_3D_CATALOG: readonly GalacticDsoSpec[] = [
     secondaryColor: 0xff8850,
     coreColor: 0xf0f8ff,
     summary: 'Twin dazzling open clusters of young blue-white and contrasting red supergiant stars in the Perseus Arm.',
+  },
+  // --- Pack 4: Exotic Galactic Objects (Black Holes, Pulsars, Magnetars, Multi-Star Orbits & Giants) ---
+  {
+    id: 'cygnus_x1',
+    catalogAliases: ['CYGNUS X-1', 'CYG X-1', 'HDE 226868'],
+    name: 'Cygnus X-1 (Black Hole Binary)',
+    kind: 'blackhole',
+    raDeg: 299.5903,
+    decDeg: 35.2016,
+    distLy: 7200,
+    diameterLy: 0.04,
+    primaryColor: 0x6ec6ff,
+    secondaryColor: 0xff7a28,
+    coreColor: 0xe6f8ff,
+    summary: 'Famous 21-solar-mass stellar black hole siphoning superheated stellar wind from the blue supergiant HDE 226868.',
+  },
+  {
+    id: 'gaia_bh1',
+    catalogAliases: ['GAIA BH1', 'BH1'],
+    name: 'Gaia BH1 (Nearest Black Hole)',
+    kind: 'blackhole',
+    raDeg: 262.1712,
+    decDeg: -0.5811,
+    distLy: 1560,
+    diameterLy: 0.03,
+    primaryColor: 0xffc66e,
+    secondaryColor: 0xff6228,
+    coreColor: 0xfff4d4,
+    summary: 'Closest known black hole to Earth (1,560 ly in Ophiuchus): a dormant ~9.6 M☉ black hole orbited by a Sun-like G-type star.',
+  },
+  {
+    id: 'gaia_bh3',
+    catalogAliases: ['GAIA BH3', 'BH3'],
+    name: 'Gaia BH3 (33 M☉ Black Hole)',
+    kind: 'blackhole',
+    raDeg: 294.8278,
+    decDeg: 14.9309,
+    distLy: 1926,
+    diameterLy: 0.035,
+    primaryColor: 0xffaa44,
+    secondaryColor: 0xff4c18,
+    coreColor: 0xffe8c2,
+    summary: 'Most massive known stellar-origin black hole in the Milky Way (33 M☉), discovered in 2024 in Aquila.',
+  },
+  {
+    id: 'v404_cyg',
+    catalogAliases: ['V404 CYGNI', 'V404 CYG'],
+    name: 'V404 Cygni (Microquasar)',
+    kind: 'blackhole',
+    raDeg: 306.0159,
+    decDeg: 33.8672,
+    distLy: 7800,
+    diameterLy: 0.04,
+    primaryColor: 0x74d4ff,
+    secondaryColor: 0xff6633,
+    coreColor: 0xffffff,
+    summary: 'Volatile 9-solar-mass black hole microquasar famous for violent relativistic plasma jets and X-ray outbursts.',
+  },
+  {
+    id: 'crab_pulsar',
+    catalogAliases: ['CRAB PULSAR', 'PSR B0531+21', 'PSR J0534+2200'],
+    name: 'Crab Pulsar (PSR B0531+21)',
+    kind: 'pulsar',
+    raDeg: 83.6331,
+    decDeg: 22.0145,
+    distLy: 6498.5,
+    diameterLy: 0.025,
+    primaryColor: 0x6ce8ff,
+    secondaryColor: 0x4c7eff,
+    coreColor: 0xffffff,
+    summary: '20 km city-sized neutron star spinning 30.2 times per second at the heart of the Crab Nebula, sweeping twin lighthouse beams.',
+  },
+  {
+    id: 'vela_pulsar',
+    catalogAliases: ['VELA PULSAR', 'PSR B0833-45', 'PSR J0835-4510'],
+    name: 'Vela Pulsar (PSR B0833-45)',
+    kind: 'pulsar',
+    raDeg: 128.836,
+    decDeg: -45.1764,
+    distLy: 936,
+    diameterLy: 0.022,
+    primaryColor: 0x56f0ff,
+    secondaryColor: 0x6b6eff,
+    coreColor: 0xeaffff,
+    summary: 'One of the closest and brightest radio/gamma-ray pulsars (936 ly), rotating 11 times per second with curved X-ray jets.',
+  },
+  {
+    id: 'sgr_1806_20',
+    catalogAliases: ['SGR 1806-20', 'MAGNETAR'],
+    name: 'SGR 1806-20 (Magnetar)',
+    kind: 'pulsar',
+    raDeg: 272.1638,
+    decDeg: -20.4111,
+    distLy: 28000,
+    diameterLy: 0.028,
+    primaryColor: 0xff5ce6,
+    secondaryColor: 0x8a4fff,
+    coreColor: 0xffe8ff,
+    summary: 'Extreme magnetar boasting a 10¹⁵ Gauss magnetic field—source of the brightest extra-solar gamma-ray flare ever recorded (2004).',
+  },
+  {
+    id: 'alpha_centauri',
+    catalogAliases: ['ALPHA CENTAURI', 'RIGIL KENTAURUS', 'PROXIMA', 'ALPHA CEN'],
+    name: 'Alpha Centauri A/B + Proxima',
+    kind: 'binary_system',
+    raDeg: 219.9021,
+    decDeg: -60.834,
+    distLy: 4.37,
+    diameterLy: 0.012,
+    primaryColor: 0xfff0b8,
+    secondaryColor: 0xffad66,
+    coreColor: 0xff5a3c,
+    summary: 'Closest star system to our Sun (4.37 ly): golden Sun-like Alpha Centauri A and orange K1V companion B orbiting every 79.9 years, accompanied by red dwarf Proxima Centauri.',
+  },
+  {
+    id: 'sirius_ab',
+    catalogAliases: ['SIRIUS A/B', 'SIRIUS B', 'SIRIUS BINARY'],
+    name: 'Sirius A + Sirius B (White Dwarf)',
+    kind: 'binary_system',
+    raDeg: 101.2872,
+    decDeg: -16.7161,
+    distLy: 8.6,
+    diameterLy: 0.01,
+    primaryColor: 0xd4ebff,
+    secondaryColor: 0x99d6ff,
+    coreColor: 0xffffff,
+    summary: 'Brightest star in Earth’s night sky (Sirius A, 25× solar luminosity) locked in a 50-year orbit with Earth-sized white dwarf Sirius B.',
+  },
+  {
+    id: 'eta_carinae',
+    catalogAliases: ['ETA CARINAE', 'HOMUNCULUS'],
+    name: 'Eta Carinae (Homunculus Nebula)',
+    kind: 'homunculus',
+    raDeg: 161.265,
+    decDeg: -59.6844,
+    distLy: 7500,
+    diameterLy: 0.72,
+    primaryColor: 0xffa652,
+    secondaryColor: 0xff5838,
+    coreColor: 0xe0f6ff,
+    summary: 'Hypermassive 100+ M☉ luminous blue variable binary shrouded in the twin dusty bipolar lobes of the 1843 Great Eruption.',
+  },
+  {
+    id: 'wr_104',
+    catalogAliases: ['WR 104', 'PINWHEEL NEBULA'],
+    name: 'WR 104 (Wolf-Rayet Pinwheel)',
+    kind: 'pinwheel_wr',
+    raDeg: 270.525,
+    decDeg: -23.628,
+    distLy: 8400,
+    diameterLy: 0.08,
+    primaryColor: 0xffb84d,
+    secondaryColor: 0xff4c24,
+    coreColor: 0xfff4d4,
+    summary: 'Colliding-wind Wolf-Rayet + OB star binary spinning out a glowing Archimedean carbon-dust spiral 200 AU across every 220 days.',
+  },
+  {
+    id: 'stephenson_2_18',
+    catalogAliases: ['STEPHENSON 2-18', 'ST2-18'],
+    name: 'Stephenson 2-18 (Red Hypergiant)',
+    kind: 'hypergiant',
+    raDeg: 279.8458,
+    decDeg: -6.0389,
+    distLy: 19000,
+    diameterLy: 0.008,
+    primaryColor: 0xff461c,
+    secondaryColor: 0xff9b38,
+    coreColor: 0xffe49c,
+    summary: 'One of the largest known stars in the universe (~2,150 solar radii—large enough to swallow Saturn’s orbit!).',
+  },
+  {
+    id: 'uy_scuti',
+    catalogAliases: ['UY SCUTI', 'UY SCT'],
+    name: 'UY Scuti (Red Supergiant)',
+    kind: 'hypergiant',
+    raDeg: 276.9036,
+    decDeg: -12.4648,
+    distLy: 5200,
+    diameterLy: 0.006,
+    primaryColor: 0xff5022,
+    secondaryColor: 0xffa846,
+    coreColor: 0xffecc0,
+    summary: 'Pulsating red supergiant in Scutum (~750–1,700 R☉) shedding a vast dusty circumstellar envelope.',
+  },
+  // --- 5 New Iconic 3D Volumetric Nebulae ---
+  {
+    id: 'horsehead',
+    catalogAliases: ['B33', 'BARNARD 33', 'IC 434', 'HORSEHEAD'],
+    name: 'Barnard 33 — Horsehead Nebula',
+    kind: 'emission_nebula',
+    raDeg: 85.2458,
+    decDeg: -2.4583,
+    distLy: 1375,
+    diameterLy: 3.5,
+    primaryColor: 0xff3c58,
+    secondaryColor: 0x5c1828,
+    coreColor: 0xff9eb0,
+    summary: 'Iconic dark molecular dust pillar silhouetted against the glowing crimson H-alpha wall of IC 434 in Orion.',
+  },
+  {
+    id: 'rosette',
+    catalogAliases: ['NGC 2237', 'NGC 2244', 'C49', 'ROSETTE'],
+    name: 'NGC 2237 — Rosette Nebula',
+    kind: 'planetary_ring',
+    raDeg: 98.0,
+    decDeg: 4.95,
+    distLy: 5200,
+    diameterLy: 130,
+    primaryColor: 0xff547c,
+    secondaryColor: 0xff9258,
+    coreColor: 0xb8e6ff,
+    summary: 'Vast rose-shaped H II emission wreath in Monoceros hollowed out at its center by radiation from the young NGC 2244 cluster.',
+  },
+  {
+    id: 'veil',
+    catalogAliases: ['NGC 6992', 'NGC 6960', 'C33', 'VEIL', 'CYGNUS LOOP'],
+    name: 'NGC 6992 — Veil Nebula (Cygnus Loop)',
+    kind: 'supernova',
+    raDeg: 313.15,
+    decDeg: 31.72,
+    distLy: 2400,
+    diameterLy: 110,
+    primaryColor: 0x44e2ff,
+    secondaryColor: 0xff4a6e,
+    coreColor: 0xe2f8ff,
+    summary: 'Delicate glowing filaments of ionized oxygen and hydrogen expanding from a massive supernova explosion ~10,000–20,000 years ago.',
+  },
+  {
+    id: 'cats_eye',
+    catalogAliases: ['NGC 6543', 'C6', 'CATS EYE'],
+    name: "NGC 6543 — Cat's Eye Nebula",
+    kind: 'planetary_helix',
+    raDeg: 269.6392,
+    decDeg: 66.6332,
+    distLy: 3300,
+    diameterLy: 3.0,
+    primaryColor: 0x38f2d8,
+    secondaryColor: 0xff5a8a,
+    coreColor: 0xe6ffff,
+    summary: 'One of the most structurally intricate planetary nebulae known, displaying concentric gas shells, knots, and high-speed jets.',
+  },
+  {
+    id: 'tarantula',
+    catalogAliases: ['NGC 2070', '30 DORADUS', 'TARANTULA', 'C103'],
+    name: '30 Doradus — Tarantula Nebula (LMC)',
+    kind: 'emission_nebula',
+    raDeg: 84.6766,
+    decDeg: -69.1009,
+    distLy: 160000,
+    diameterLy: 900,
+    primaryColor: 0xff6296,
+    secondaryColor: 0x5ad8ff,
+    coreColor: 0xfff4ff,
+    summary: 'Most energetic starburst complex in the entire Local Group (in the Large Magellanic Cloud), powered by monster star cluster R136.',
   },
 ];
 
@@ -877,6 +1136,7 @@ interface BuiltDsoNode {
   group: THREE.Group;
   timeUniforms: Array<{ value: number }>;
   orbiters?: Array<{ mesh: THREE.Object3D; a: number; b: number; speed: number; phase: number; tiltX: number; tiltZ: number }>;
+  rotators?: Array<{ obj: THREE.Object3D; speedX: number; speedY: number; speedZ: number }>;
   pulsarSprite?: THREE.Sprite;
 }
 
@@ -940,7 +1200,15 @@ export class GalacticDeepSky3DController {
 
     this.pinnedId = spec.id;
     const targetVirtual = this.getVirtualPos(spec);
-    const viewDist = spec.diameterLy * SCENE_PER_LY * (spec.kind === 'blackhole' ? 1.55 : 1.45);
+    const distMult =
+      spec.kind === 'pulsar'
+        ? 2.25
+        : spec.kind === 'blackhole'
+          ? 1.75
+          : spec.kind === 'binary_system'
+            ? 1.85
+            : 1.45;
+    const viewDist = spec.diameterLy * SCENE_PER_LY * distMult;
     const viewDir =
       spec.kind === 'blackhole'
         ? new THREE.Vector3(0.15, 0.24, 0.96).normalize()
@@ -982,52 +1250,449 @@ export class GalacticDeepSky3DController {
       bhMesh.frustumCulled = false;
       group.add(bhMesh);
 
-      // Orbiting S-stars (S2, S1, S38, S55, etc.) around Sgr A*!
       const rand = seededRand(seed);
       const orbiters: BuiltDsoNode['orbiters'] = [];
-      for (let i = 0; i < 14; i++) {
-        const a = 0.65 + rand() * 0.85;
-        const b = a * (0.45 + rand() * 0.42);
-        const tiltX = (rand() - 0.5) * 2.4;
-        const tiltZ = (rand() - 0.5) * 2.4;
-        const speed = 0.35 + rand() * 0.85;
-        const phase = rand() * Math.PI * 2;
 
-        // Subtle orbital ellipse trace
-        const pts: THREE.Vector3[] = [];
-        const qTilt = new THREE.Quaternion().setFromEuler(new THREE.Euler(tiltX, 0, tiltZ));
-        for (let s = 0; s <= 48; s++) {
-          const th = (s / 48) * Math.PI * 2;
-          pts.push(new THREE.Vector3(Math.cos(th) * a, 0, Math.sin(th) * b).applyQuaternion(qTilt));
+      // Relativistic bipolar jets with soft longitudinal & radial fade for active X-ray binary / microquasar black holes
+      if (spec.id === 'cygnus_x1' || spec.id === 'v404_cyg') {
+        const jetGeo = new THREE.ConeGeometry(0.14, 2.5, 24, 1, true);
+        const jetMat = new THREE.ShaderMaterial({
+          uniforms: {
+            uColor: { value: new THREE.Color(spec.id === 'v404_cyg' ? 0x84e0ff : 0x56b8ff) },
+          },
+          vertexShader: /* glsl */ `
+            #include <common>
+            #include <logdepthbuf_pars_vertex>
+            varying vec2 vUv;
+            varying float vEdge;
+            void main() {
+              vUv = uv;
+              vec3 vn = normalize(normalMatrix * normal);
+              vec3 vv = normalize(-(modelViewMatrix * vec4(position, 1.0)).xyz);
+              vEdge = pow(abs(dot(vn, vv)), 1.6);
+              gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+              #include <logdepthbuf_vertex>
+            }
+          `,
+          fragmentShader: /* glsl */ `
+            #include <logdepthbuf_pars_fragment>
+            uniform vec3 uColor;
+            varying vec2 vUv;
+            varying float vEdge;
+            void main() {
+              #include <logdepthbuf_fragment>
+              float fadeTip = smoothstep(0.0, 0.85, vUv.y) * smoothstep(1.0, 0.82, vUv.y);
+              float a = fadeTip * vEdge * 0.55;
+              if (a < 0.005) discard;
+              gl_FragColor = vec4(uColor, a);
+            }
+          `,
+          transparent: true,
+          depthWrite: false,
+          side: THREE.DoubleSide,
+          blending: THREE.AdditiveBlending,
+        });
+        const jetTop = new THREE.Mesh(jetGeo, jetMat);
+        jetTop.position.y = 1.25;
+        jetTop.rotation.x = Math.PI;
+        group.add(jetTop);
+        const jetBot = new THREE.Mesh(jetGeo, jetMat);
+        jetBot.position.y = -1.25;
+        group.add(jetBot);
+      }
+
+      if (spec.id === 'sgr_a') {
+        // Orbiting S-stars (S2, S1, S38, S55, etc.) around Sgr A*!
+        for (let i = 0; i < 14; i++) {
+          const a = 0.65 + rand() * 0.85;
+          const b = a * (0.45 + rand() * 0.42);
+          const tiltX = (rand() - 0.5) * 2.4;
+          const tiltZ = (rand() - 0.5) * 2.4;
+          const speed = 0.35 + rand() * 0.85;
+          const phase = rand() * Math.PI * 2;
+
+          const pts: THREE.Vector3[] = [];
+          const qTilt = new THREE.Quaternion().setFromEuler(new THREE.Euler(tiltX, 0, tiltZ));
+          for (let s = 0; s <= 48; s++) {
+            const th = (s / 48) * Math.PI * 2;
+            pts.push(new THREE.Vector3(Math.cos(th) * a, 0, Math.sin(th) * b).applyQuaternion(qTilt));
+          }
+          const orbitGeo = new THREE.BufferGeometry().setFromPoints(pts);
+          const orbitLine = new THREE.Line(
+            orbitGeo,
+            new THREE.LineBasicMaterial({
+              color: i === 0 ? 0x99d8ff : 0x5588bb,
+              transparent: true,
+              opacity: i === 0 ? 0.35 : 0.14,
+              depthWrite: false,
+              blending: THREE.AdditiveBlending,
+            })
+          );
+          group.add(orbitLine);
+
+          const starSpr = new THREE.Sprite(
+            new THREE.SpriteMaterial({
+              map: this.sparkTex ?? undefined,
+              color: i % 3 === 0 ? 0x9fd2ff : 0xfff2d6,
+              transparent: true,
+              opacity: 0.95,
+              depthWrite: false,
+              blending: THREE.AdditiveBlending,
+            })
+          );
+          starSpr.scale.setScalar(i === 0 ? 0.095 : 0.055 + rand() * 0.03);
+          group.add(starSpr);
+          orbiters.push({ mesh: starSpr, a, b, speed, phase, tiltX, tiltZ });
         }
-        const orbitGeo = new THREE.BufferGeometry().setFromPoints(pts);
-        const orbitLine = new THREE.Line(
-          orbitGeo,
-          new THREE.LineBasicMaterial({
-            color: i === 0 ? 0x99d8ff : 0x5588bb,
-            transparent: true,
-            opacity: i === 0 ? 0.35 : 0.14,
-            depthWrite: false,
-            blending: THREE.AdditiveBlending,
-          })
+      } else {
+        // Stellar binary companion star orbiting Cygnus X-1 / Gaia BH1 / Gaia BH3 / V404 Cygni
+        const compColor =
+          spec.id === 'cygnus_x1' ? 0x76c8ff : spec.id === 'gaia_bh1' ? 0xffe49c : 0xffb86c;
+        const compR = spec.id === 'cygnus_x1' ? 0.14 : 0.11;
+        const compMesh = new THREE.Mesh(
+          new THREE.SphereGeometry(compR, 24, 24),
+          new THREE.MeshBasicMaterial({ color: compColor })
         );
-        group.add(orbitLine);
-
-        const starSpr = new THREE.Sprite(
+        if (this.softGlowTex) {
+          const halo = new THREE.Sprite(
+            new THREE.SpriteMaterial({
+              map: this.softGlowTex,
+              color: compColor,
+              transparent: true,
+              opacity: 0.78,
+              depthWrite: false,
+              blending: THREE.AdditiveBlending,
+            })
+          );
+          halo.scale.setScalar(compR * 5.2);
+          compMesh.add(halo);
+        }
+        group.add(compMesh);
+        orbiters.push({ mesh: compMesh, a: 1.45, b: 1.2, speed: 0.55, phase: 0.4, tiltX: 0.18, tiltZ: 0.08 });
+      }
+      node.orbiters = orbiters;
+    } else if (spec.kind === 'pulsar') {
+      // Blazing neutron star / magnetar core + sweeping tilted lighthouse beams + dipole field lines
+      const coreMesh = new THREE.Mesh(
+        new THREE.SphereGeometry(0.11, 24, 24),
+        new THREE.MeshBasicMaterial({ color: spec.coreColor })
+      );
+      group.add(coreMesh);
+      if (this.softGlowTex) {
+        const coreGlow = new THREE.Sprite(
           new THREE.SpriteMaterial({
-            map: this.sparkTex ?? undefined,
-            color: i % 3 === 0 ? 0x9fd2ff : 0xfff2d6,
+            map: this.softGlowTex,
+            color: spec.primaryColor,
             transparent: true,
             opacity: 0.95,
             depthWrite: false,
             blending: THREE.AdditiveBlending,
           })
         );
-        starSpr.scale.setScalar(i === 0 ? 0.095 : 0.055 + rand() * 0.03);
-        group.add(starSpr);
-        orbiters.push({ mesh: starSpr, a, b, speed, phase, tiltX, tiltZ });
+        coreGlow.scale.setScalar(0.68);
+        group.add(coreGlow);
+        node.pulsarSprite = coreGlow;
+      }
+
+      const rotorGroup = new THREE.Group();
+      const magGroup = new THREE.Group();
+      magGroup.rotation.z = 0.66;
+      rotorGroup.add(magGroup);
+
+      const coneGeo = new THREE.ConeGeometry(0.36, 2.3, 28, 1, true);
+      const coneMat = new THREE.ShaderMaterial({
+        uniforms: {
+          uColor: { value: new THREE.Color(spec.primaryColor) },
+          uCoreColor: { value: new THREE.Color(spec.coreColor) },
+        },
+        vertexShader: /* glsl */ `
+          #include <common>
+          #include <logdepthbuf_pars_vertex>
+          varying vec2 vUv;
+          varying float vEdge;
+          void main() {
+            vUv = uv;
+            vec3 vn = normalize(normalMatrix * normal);
+            vec3 vv = normalize(-(modelViewMatrix * vec4(position, 1.0)).xyz);
+            vEdge = pow(abs(dot(vn, vv)), 1.75);
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+            #include <logdepthbuf_vertex>
+          }
+        `,
+        fragmentShader: /* glsl */ `
+          #include <logdepthbuf_pars_fragment>
+          uniform vec3 uColor;
+          uniform vec3 uCoreColor;
+          varying vec2 vUv;
+          varying float vEdge;
+          void main() {
+            #include <logdepthbuf_fragment>
+            // Cone apex is vUv.y = 1.0 (near neutron star), wide rim is vUv.y = 0.0 -> fade smoothly to 0!
+            float along = pow(clamp(vUv.y, 0.0, 1.0), 1.45) * smoothstep(0.0, 0.32, vUv.y);
+            vec3 col = mix(uColor, uCoreColor, smoothstep(0.55, 1.0, vUv.y) * 0.7);
+            float a = along * vEdge * 0.72;
+            if (a < 0.005) discard;
+            gl_FragColor = vec4(col, a);
+          }
+        `,
+        transparent: true,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
+      });
+      const coneTop = new THREE.Mesh(coneGeo, coneMat);
+      coneTop.position.y = 1.15;
+      coneTop.rotation.x = Math.PI;
+      magGroup.add(coneTop);
+      const coneBot = new THREE.Mesh(coneGeo, coneMat);
+      coneBot.position.y = -1.15;
+      magGroup.add(coneBot);
+
+      const loopCount = spec.id === 'sgr_1806_20' ? 16 : 10;
+      for (let i = 0; i < loopCount; i++) {
+        const az = (i / loopCount) * Math.PI * 2;
+        const pts: THREE.Vector3[] = [];
+        const rMax = spec.id === 'sgr_1806_20' ? 0.95 : 0.78;
+        for (let s = 0; s <= 40; s++) {
+          const theta = (s / 40) * Math.PI;
+          const r = rMax * Math.sin(theta) * Math.sin(theta);
+          const twist = spec.id === 'sgr_1806_20' ? Math.cos(theta) * 0.65 : 0;
+          pts.push(
+            new THREE.Vector3(
+              r * Math.sin(theta) * Math.cos(az + twist),
+              r * Math.cos(theta),
+              r * Math.sin(theta) * Math.sin(az + twist)
+            )
+          );
+        }
+        const loopLine = new THREE.Line(
+          new THREE.BufferGeometry().setFromPoints(pts),
+          new THREE.LineBasicMaterial({
+            color: i % 2 === 0 ? spec.secondaryColor : spec.primaryColor,
+            transparent: true,
+            opacity: spec.id === 'sgr_1806_20' ? 0.62 : 0.38,
+            depthWrite: false,
+            blending: THREE.AdditiveBlending,
+          })
+        );
+        magGroup.add(loopLine);
+      }
+
+      group.add(rotorGroup);
+      const spinSpeed = spec.id === 'crab_pulsar' ? 4.8 : spec.id === 'vela_pulsar' ? 2.6 : 1.4;
+      node.rotators = [{ obj: rotorGroup, speedX: 0, speedY: spinSpeed, speedZ: 0 }];
+    } else if (spec.kind === 'binary_system') {
+      const orbiters: BuiltDsoNode['orbiters'] = [];
+      const makeStar = (r: number, colHex: number, glowScale: number) => {
+        const m = new THREE.Mesh(
+          new THREE.SphereGeometry(r, 24, 24),
+          new THREE.MeshBasicMaterial({ color: colHex })
+        );
+        if (this.softGlowTex) {
+          const spr = new THREE.Sprite(
+            new THREE.SpriteMaterial({
+              map: this.softGlowTex,
+              color: colHex,
+              transparent: true,
+              opacity: 0.88,
+              depthWrite: false,
+              blending: THREE.AdditiveBlending,
+            })
+          );
+          spr.scale.setScalar(r * glowScale);
+          m.add(spr);
+        }
+        return m;
+      };
+      const addOrbitTrace = (a: number, b: number, colHex: number) => {
+        const pts: THREE.Vector3[] = [];
+        for (let s = 0; s <= 64; s++) {
+          const th = (s / 64) * Math.PI * 2;
+          pts.push(new THREE.Vector3(Math.cos(th) * a, 0, Math.sin(th) * b));
+        }
+        group.add(
+          new THREE.Line(
+            new THREE.BufferGeometry().setFromPoints(pts),
+            new THREE.LineBasicMaterial({
+              color: colHex,
+              transparent: true,
+              opacity: 0.28,
+              depthWrite: false,
+              blending: THREE.AdditiveBlending,
+            })
+          )
+        );
+      };
+
+      const starA = makeStar(spec.id === 'sirius_ab' ? 0.24 : 0.2, spec.primaryColor, 5.2);
+      const starB = makeStar(spec.id === 'sirius_ab' ? 0.065 : 0.15, spec.secondaryColor, 5.0);
+      group.add(starA, starB);
+      addOrbitTrace(0.45, 0.38, spec.primaryColor);
+      addOrbitTrace(0.75, 0.63, spec.secondaryColor);
+      orbiters.push(
+        { mesh: starA, a: 0.45, b: 0.38, speed: 0.55, phase: 0, tiltX: 0, tiltZ: 0 },
+        { mesh: starB, a: 0.75, b: 0.63, speed: 0.55, phase: Math.PI, tiltX: 0, tiltZ: 0 }
+      );
+      if (spec.id === 'alpha_centauri') {
+        const prox = makeStar(0.06, spec.coreColor, 5.8);
+        group.add(prox);
+        addOrbitTrace(1.38, 1.32, 0xff5a3c);
+        orbiters.push({ mesh: prox, a: 1.38, b: 1.32, speed: 0.14, phase: 1.1, tiltX: 0.22, tiltZ: 0.12 });
       }
       node.orbiters = orbiters;
+    } else if (spec.kind === 'hypergiant') {
+      const hgMat = new THREE.ShaderMaterial({
+        uniforms: {
+          uTime: { value: 0 },
+          uCol1: { value: new THREE.Color(spec.primaryColor) },
+          uCol2: { value: new THREE.Color(spec.secondaryColor) },
+          uCore: { value: new THREE.Color(spec.coreColor) },
+        },
+        vertexShader: /* glsl */ `
+          #include <common>
+          #include <logdepthbuf_pars_vertex>
+          varying vec3 vPos;
+          varying vec3 vNorm;
+          varying vec3 vView;
+          void main() {
+            vPos = normalize(position);
+            vNorm = normalize(normalMatrix * normal);
+            vec4 mv = modelViewMatrix * vec4(position, 1.0);
+            vView = normalize(-mv.xyz);
+            gl_Position = projectionMatrix * mv;
+            #include <logdepthbuf_vertex>
+          }
+        `,
+        fragmentShader: /* glsl */ `
+          #include <logdepthbuf_pars_fragment>
+          uniform float uTime;
+          uniform vec3 uCol1;
+          uniform vec3 uCol2;
+          uniform vec3 uCore;
+          varying vec3 vPos;
+          varying vec3 vNorm;
+          varying vec3 vView;
+          void main() {
+            #include <logdepthbuf_fragment>
+            float n1 = sin(vPos.x * 7.5 + uTime * 0.45) * cos(vPos.y * 6.8 - uTime * 0.35) * sin(vPos.z * 7.2 + uTime * 0.28);
+            float n2 = cos(vPos.x * 16.0 - vPos.z * 14.0 + uTime * 0.7) * 0.5;
+            float cell = clamp(0.5 + 0.42 * n1 + 0.22 * n2, 0.0, 1.0);
+            float limb = pow(clamp(dot(vNorm, vView), 0.0, 1.0), 0.55);
+            vec3 col = mix(uCol1 * 0.45, uCol2, cell);
+            col = mix(col, uCore, smoothstep(0.65, 1.0, cell) * limb);
+            col *= 0.45 + 0.75 * limb;
+            gl_FragColor = vec4(col, 1.0);
+          }
+        `,
+      });
+      timeUniforms.push(hgMat.uniforms.uTime);
+      const starMesh = new THREE.Mesh(new THREE.SphereGeometry(0.68, 48, 48), hgMat);
+      group.add(starMesh);
+      if (this.softGlowTex) {
+        const dustShell = new THREE.Sprite(
+          new THREE.SpriteMaterial({
+            map: this.softGlowTex,
+            color: spec.primaryColor,
+            transparent: true,
+            opacity: 0.62,
+            depthWrite: false,
+            blending: THREE.AdditiveBlending,
+          })
+        );
+        dustShell.scale.setScalar(2.6);
+        group.add(dustShell);
+      }
+      node.rotators = [{ obj: starMesh, speedX: 0, speedY: 0.08, speedZ: 0 }];
+    } else if (spec.kind === 'pinwheel_wr') {
+      const spiralGroup = new THREE.Group();
+      const count = 2400;
+      const pos = new Float32Array(count * 3);
+      const col = new Float32Array(count * 3);
+      const rand = seededRand(seed);
+      const cHot = new THREE.Color(spec.coreColor);
+      const cMid = new THREE.Color(spec.primaryColor);
+      const cOuter = new THREE.Color(spec.secondaryColor);
+      const tmpC = new THREE.Color();
+      for (let i = 0; i < count; i++) {
+        const t = i / count;
+        const theta = t * Math.PI * 5.2;
+        const r = 0.08 + t * 0.96 + (rand() - 0.5) * (0.04 + t * 0.14);
+        const y = (rand() - 0.5) * (0.04 + t * 0.18);
+        pos[i * 3] = Math.cos(theta) * r;
+        pos[i * 3 + 1] = y;
+        pos[i * 3 + 2] = Math.sin(theta) * r;
+        tmpC.copy(cHot).lerp(cMid, Math.min(1, t * 1.6)).lerp(cOuter, Math.max(0, t * 1.4 - 0.4));
+        const b = 1.0 - t * 0.62;
+        col[i * 3] = tmpC.r * b;
+        col[i * 3 + 1] = tmpC.g * b;
+        col[i * 3 + 2] = tmpC.b * b;
+      }
+      const pGeo = new THREE.BufferGeometry();
+      pGeo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+      pGeo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+      const pMat = new THREE.PointsMaterial({
+        size: 5.5,
+        sizeAttenuation: false,
+        vertexColors: true,
+        map: this.softGlowTex ?? undefined,
+        transparent: true,
+        opacity: 0.85,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      });
+      spiralGroup.add(new THREE.Points(pGeo, pMat));
+      if (this.sparkTex) {
+        const core = new THREE.Sprite(
+          new THREE.SpriteMaterial({
+            map: this.sparkTex,
+            color: 0xffffff,
+            transparent: true,
+            opacity: 1.0,
+            depthWrite: false,
+            blending: THREE.AdditiveBlending,
+          })
+        );
+        core.scale.setScalar(0.28);
+        spiralGroup.add(core);
+      }
+      group.add(spiralGroup);
+      node.rotators = [{ obj: spiralGroup, speedX: 0, speedY: 0.45, speedZ: 0 }];
+    } else if (spec.kind === 'homunculus') {
+      const mat = createPlanetaryNebulaMaterial(2, spec.primaryColor, spec.secondaryColor);
+      timeUniforms.push(mat.uniforms.uTime);
+      const volMesh = new THREE.Mesh(boxGeo, mat);
+      volMesh.rotation.z = 0.55;
+      volMesh.frustumCulled = false;
+      group.add(volMesh);
+
+      const skirtGeo = new THREE.RingGeometry(0.16, 0.72, 48);
+      const skirtMat = new THREE.MeshBasicMaterial({
+        color: spec.secondaryColor,
+        transparent: true,
+        opacity: 0.24,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      });
+      const skirt = new THREE.Mesh(skirtGeo, skirtMat);
+      skirt.rotation.x = Math.PI / 2;
+      skirt.rotation.y = 0.55;
+      group.add(skirt);
+
+      if (this.sparkTex) {
+        const core = new THREE.Sprite(
+          new THREE.SpriteMaterial({
+            map: this.sparkTex,
+            color: spec.coreColor,
+            transparent: true,
+            opacity: 1.0,
+            depthWrite: false,
+            blending: THREE.AdditiveBlending,
+          })
+        );
+        core.scale.setScalar(0.32);
+        group.add(core);
+      }
     } else if (
       spec.kind === 'planetary_ring' ||
       spec.kind === 'planetary_helix' ||
@@ -1260,27 +1925,44 @@ export class GalacticDeepSky3DController {
   ): void {
     this.elapsedSec += Math.min(deltaSec, 0.1);
 
-    // Quick exit when deep inside the Solar System (< 80 ly from Sun -> 0 cost!)
+    // Quick exit when deep inside the Solar System (< 1.5 ly from Sun -> 0 cost! Allows Alpha Centauri 4.37 ly!)
     const camDistLy = virtualCamPos.length() / SCENE_PER_LY;
-    if (camDistLy < 80) {
+    if (camDistLy < 1.5) {
       if (this.root.visible) this.root.visible = false;
       this.pinnedId = null;
       return;
     }
 
-    // Find closest Galactic 3D DSO within activation radius
+    // Find closest Galactic 3D DSO within activation radius — always honoring a pinned Go-To target
+    // first so nested objects (like Crab Pulsar inside M1 Crab Nebula!) never get shadowed by their parent!
     let bestSpec: GalacticDsoSpec | null = null;
     let bestDistScene = Infinity;
     let bestVirtualPos: THREE.Vector3 | null = null;
 
-    for (const spec of GALACTIC_DSO_3D_CATALOG) {
-      const vPos = this.getVirtualPos(spec);
-      const dist = virtualCamPos.distanceTo(vPos);
-      const activationRadius = Math.max(spec.diameterLy * 28, 35) * SCENE_PER_LY;
-      if (dist < activationRadius && dist < bestDistScene) {
-        bestDistScene = dist;
-        bestSpec = spec;
-        bestVirtualPos = vPos;
+    if (this.pinnedId) {
+      const pinnedSpec = GALACTIC_DSO_3D_CATALOG.find((s) => s.id === this.pinnedId) ?? null;
+      if (pinnedSpec) {
+        const pPos = this.getVirtualPos(pinnedSpec);
+        const pDist = virtualCamPos.distanceTo(pPos);
+        const pAct = Math.max(pinnedSpec.diameterLy * 28, 35) * SCENE_PER_LY;
+        if (pDist < pAct) {
+          bestSpec = pinnedSpec;
+          bestDistScene = pDist;
+          bestVirtualPos = pPos;
+        }
+      }
+    }
+
+    if (!bestSpec) {
+      for (const spec of GALACTIC_DSO_3D_CATALOG) {
+        const vPos = this.getVirtualPos(spec);
+        const dist = virtualCamPos.distanceTo(vPos);
+        const activationRadius = Math.max(spec.diameterLy * 28, 35) * SCENE_PER_LY;
+        if (dist < activationRadius && dist < bestDistScene) {
+          bestDistScene = dist;
+          bestSpec = spec;
+          bestVirtualPos = vPos;
+        }
       }
     }
 
@@ -1335,9 +2017,17 @@ export class GalacticDeepSky3DController {
       }
     }
 
+    if (node.rotators) {
+      for (const rot of node.rotators) {
+        rot.obj.rotation.x = this.elapsedSec * rot.speedX;
+        rot.obj.rotation.y = this.elapsedSec * rot.speedY;
+        rot.obj.rotation.z = this.elapsedSec * rot.speedZ;
+      }
+    }
+
     if (node.pulsarSprite) {
       const pulse = 0.8 + 0.35 * Math.sin(this.elapsedSec * 14.0);
-      node.pulsarSprite.scale.setScalar(0.15 * pulse);
+      node.pulsarSprite.scale.setScalar(0.62 * pulse);
     }
 
     void this.pinnedId;

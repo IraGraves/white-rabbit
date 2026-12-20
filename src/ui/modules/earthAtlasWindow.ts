@@ -32,6 +32,7 @@ import {
 } from '../../features/earthPcGlobe';
 import {
   flyToEarthScienceLatLon,
+  getEarthImpactCraters,
   getEarthVolcanoes,
   getLiveEarthquakeSummary,
 } from '../../features/earthScienceLayers';
@@ -253,11 +254,18 @@ export function setupEarthAtlasWindow(planets: PlanetWrapper[]): void {
         <button type="button" class="ea-toggle-row" data-sci="cables">
           <span>🌐 Global Submarine Fiber Cables</span><span class="ea-state">OFF</span>
         </button>
+        <button type="button" class="ea-toggle-row" data-sci="craters">
+          <span>☄️ Major Impact Craters (18)</span><span class="ea-state">OFF</span>
+        </button>
+        <button type="button" class="ea-toggle-row" data-sci="debris">
+          <span>🛰️ LEO Space Debris Belt</span><span class="ea-state">OFF</span>
+        </button>
       </div>
     </div>
     <div id="ea-sci-aurora-box" class="ea-legend-box" style="display:none;"></div>
     <div id="ea-sci-quakes-box" class="ea-legend-box" style="display:none;"></div>
     <div id="ea-sci-volc-box" class="ea-legend-box" style="display:none;"></div>
+    <div id="ea-sci-craters-box" class="ea-legend-box" style="display:none;"></div>
   `;
   panels.set('science', sciPanel);
 
@@ -601,6 +609,7 @@ export function setupEarthAtlasWindow(planets: PlanetWrapper[]): void {
   const auroraBox = sciPanel.querySelector('#ea-sci-aurora-box') as HTMLDivElement;
   const quakesBox = sciPanel.querySelector('#ea-sci-quakes-box') as HTMLDivElement;
   const volcBox = sciPanel.querySelector('#ea-sci-volc-box') as HTMLDivElement;
+  const cratersBox = sciPanel.querySelector('#ea-sci-craters-box') as HTMLDivElement;
   sciPanel.querySelectorAll<HTMLButtonElement>('[data-sci]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const k = btn.dataset.sci;
@@ -611,6 +620,17 @@ export function setupEarthAtlasWindow(planets: PlanetWrapper[]): void {
       else if (k === 'volcanoes') updateEarthAtlasState({ showVolcanoes: !earthAtlasState.showVolcanoes });
       else if (k === 'quakes') updateEarthAtlasState({ showEarthquakes: !earthAtlasState.showEarthquakes });
       else if (k === 'cables') updateEarthAtlasState({ showSubmarineCables: !earthAtlasState.showSubmarineCables });
+      else if (k === 'craters') updateEarthAtlasState({ showImpactCraters: !earthAtlasState.showImpactCraters });
+      else if (k === 'debris') {
+        const next = !config.showEarthDebris;
+        config.showEarthDebris = next;
+        window.dispatchEvent(
+          new CustomEvent('whiterabbit:layer-toggle', {
+            detail: { key: 'showEarthDebris', visible: next },
+          })
+        );
+        emitDisplaySyncEvent();
+      }
     });
   });
 
@@ -789,6 +809,8 @@ export function setupEarthAtlasWindow(planets: PlanetWrapper[]): void {
       volcanoes: earthAtlasState.showVolcanoes,
       quakes: earthAtlasState.showEarthquakes,
       cables: earthAtlasState.showSubmarineCables,
+      craters: earthAtlasState.showImpactCraters,
+      debris: config.showEarthDebris,
     };
     sciPanel.querySelectorAll<HTMLButtonElement>('[data-sci]').forEach((btn) => {
       const on = Boolean(sciMap[btn.dataset.sci || '']);
@@ -872,6 +894,30 @@ export function setupEarthAtlasWindow(planets: PlanetWrapper[]): void {
       }
     } else {
       volcBox.style.display = 'none';
+    }
+
+    if (earthAtlasState.showImpactCraters) {
+      const craters = getEarthImpactCraters();
+      cratersBox.style.display = 'flex';
+      cratersBox.innerHTML = `<div class="ea-legend-title">☄️ Famous Impact Craters (${craters.length} total)</div>`;
+      const row = document.createElement('div');
+      row.className = 'ea-pill-row';
+      const featured = ['Chicxulub', 'Nördlinger Ries', 'Vredefort', 'Barringer (Meteor Crater)', 'Manicouagan', 'Popigai'];
+      for (const name of featured) {
+        const cr = craters.find((item) => item.n === name);
+        if (!cr) continue;
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'ea-pill';
+        b.textContent = cr.n.replace(' (Meteor Crater)', '');
+        b.addEventListener('click', () =>
+          flyToEarthScienceLatLon(cr.lat, cr.lon, `${cr.n} (${cr.diamKm} km · ${cr.ageMa})`)
+        );
+        row.appendChild(b);
+      }
+      cratersBox.appendChild(row);
+    } else {
+      cratersBox.style.display = 'none';
     }
 
     // Borders

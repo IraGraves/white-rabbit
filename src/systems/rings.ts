@@ -57,6 +57,17 @@ export function createRing(data: CelestialBodyData, mesh: THREE.Mesh): void {
       roughness: 0.8,
       metalness: 0.2,
     });
+  } else if (data.name === 'Chariklo' || data.name === 'Quaoar' || data.name === 'Haumea') {
+    const ringTexture = createSmallBodyRingTexture(data.name);
+    ringMat = new THREE.MeshStandardMaterial({
+      map: ringTexture,
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: 0.92,
+      roughness: 0.85,
+      metalness: 0.1,
+      depthWrite: false,
+    });
   } else if (data.ring.texture) {
     ringMat = new THREE.MeshStandardMaterial({
       side: THREE.DoubleSide,
@@ -76,6 +87,53 @@ export function createRing(data: CelestialBodyData, mesh: THREE.Mesh): void {
   ring.name = 'PlanetaryRing';
   ring.rotation.x = Math.PI / 2;
   mesh.add(ring);
+}
+
+/**
+ * Generates bespoke radial ring textures for ringed minor bodies:
+ *  - Chariklo: crisp C1R (7 km) + dark gap + C2R (3 km) double ring
+ *  - Quaoar: distant clumpy icy/dust ring outside the classical Roche limit
+ *  - Haumea: delicate narrow crystalline water-ice ring
+ */
+function createSmallBodyRingTexture(bodyName: 'Chariklo' | 'Quaoar' | 'Haumea'): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 1;
+  const ctx = canvas.getContext('2d') as CanvasRenderingContext2D;
+  const grad = ctx.createLinearGradient(0, 0, 512, 0);
+
+  if (bodyName === 'Chariklo') {
+    // Double ring: C1R (inner, brighter & wider) + gap + C2R (outer, narrower)
+    grad.addColorStop(0.0, 'rgba(215, 198, 178, 0.0)');
+    grad.addColorStop(0.14, 'rgba(225, 208, 186, 0.95)');
+    grad.addColorStop(0.38, 'rgba(215, 198, 178, 0.92)');
+    grad.addColorStop(0.46, 'rgba(40, 35, 30, 0.02)');
+    grad.addColorStop(0.66, 'rgba(40, 35, 30, 0.02)');
+    grad.addColorStop(0.74, 'rgba(205, 192, 176, 0.78)');
+    grad.addColorStop(0.86, 'rgba(195, 182, 166, 0.72)');
+    grad.addColorStop(1.0, 'rgba(190, 178, 162, 0.0)');
+  } else if (bodyName === 'Quaoar') {
+    grad.addColorStop(0.0, 'rgba(220, 196, 176, 0.0)');
+    grad.addColorStop(0.22, 'rgba(224, 200, 180, 0.35)');
+    grad.addColorStop(0.48, 'rgba(232, 210, 192, 0.78)');
+    grad.addColorStop(0.62, 'rgba(216, 192, 174, 0.65)');
+    grad.addColorStop(0.82, 'rgba(204, 180, 164, 0.25)');
+    grad.addColorStop(1.0, 'rgba(200, 178, 162, 0.0)');
+  } else {
+    // Haumea crystalline water-ice ring
+    grad.addColorStop(0.0, 'rgba(215, 232, 248, 0.0)');
+    grad.addColorStop(0.3, 'rgba(220, 236, 250, 0.65)');
+    grad.addColorStop(0.5, 'rgba(235, 246, 255, 0.85)');
+    grad.addColorStop(0.7, 'rgba(220, 236, 250, 0.60)');
+    grad.addColorStop(1.0, 'rgba(215, 232, 248, 0.0)');
+  }
+
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 512, 1);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  return tex;
 }
 
 /**

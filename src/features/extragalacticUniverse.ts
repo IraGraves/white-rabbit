@@ -24,7 +24,7 @@ export interface ExtragalacticLandmark {
   id: string;
   name: string;
   tier: 'halo' | 'local' | 'supercluster';
-  kind: 'globular' | 'dwarf' | 'spiral' | 'elliptical' | 'cluster' | 'supercluster';
+  kind: 'globular' | 'dwarf' | 'spiral' | 'elliptical' | 'cluster' | 'supercluster' | 'quasar';
   raDeg: number;
   decDeg: number;
   distMly: number; // Distance from Sun in Million Light-Years
@@ -377,6 +377,46 @@ export const EXTRAGALACTIC_LANDMARKS: readonly ExtragalacticLandmark[] = [
     diameterMly: 110.0,
     color: 0xff92c2,
     summary: 'Largest concentration of galaxies in our nearby cosmic neighborhood (650 Mly).',
+  },
+  {
+    id: 'laniakea',
+    name: 'Laniakea Supercluster',
+    tier: 'supercluster',
+    kind: 'supercluster',
+    raDeg: 196.0,
+    decDeg: -43.0,
+    distMly: 250.0,
+    diameterMly: 260.0,
+    color: 0xffc478,
+    summary: 'Our home supercluster basin ("Immeasurable Heaven") spanning 520 million light-years and 100,000 galaxies flowing toward the Great Attractor.',
+  },
+  {
+    id: 'qso_3c273',
+    name: '3C 273 (Nearest Bright Quasar)',
+    tier: 'supercluster',
+    kind: 'quasar',
+    raDeg: 187.2779,
+    decDeg: 2.0524,
+    distMly: 2440.0,
+    diameterMly: 12.0,
+    color: 0x7ee6ff,
+    jetColor: 0x52c8ff,
+    bipolarJet: false,
+    summary: 'First quasar ever identified (1963) and brightest in Earth’s sky—powered by an 886-million-M☉ black hole shining 4 trillion times brighter than the Sun (2.44 Gly).',
+  },
+  {
+    id: 'ton_618',
+    name: 'TON 618 (Hyperluminous Quasar)',
+    tier: 'supercluster',
+    kind: 'quasar',
+    raDeg: 187.104,
+    decDeg: 26.584,
+    distMly: 10400.0,
+    diameterMly: 38.0,
+    color: 0xffd27a,
+    jetColor: 0x86e0ff,
+    bipolarJet: true,
+    summary: 'One of the most massive black holes ever discovered (~40–66 billion M☉), outshining the Milky Way 140 trillion times over (10.4 Gly).',
   },
 ];
 
@@ -756,6 +796,9 @@ export class ExtragalacticUniverseController {
   private labelPool: HTMLDivElement[] = [];
   private landmarkRecords: LandmarkRecord[] = [];
   private cosmicWebPoints: THREE.Points | null = null;
+  private cosmicWebLines: THREE.LineSegments | null = null;
+  private cmbHorizonMesh: THREE.Mesh | null = null;
+  private cmbHorizonMat: THREE.ShaderMaterial | null = null;
   private galaxyDiscs: THREE.Group;
   private readonly texLoader = new THREE.TextureLoader();
   private readonly sparkTex: THREE.CanvasTexture | null;
@@ -897,6 +940,22 @@ export class ExtragalacticUniverseController {
           assembly.add(jet);
         }
 
+        // - EHT glowing golden photon-ring core on M87*
+        if (lm.id === 'm87') {
+          const ringGeo = new THREE.RingGeometry(0.032, 0.058, 48);
+          const ringMat = new THREE.MeshBasicMaterial({
+            color: 0xffa638,
+            transparent: true,
+            opacity: 0.92,
+            side: THREE.DoubleSide,
+            depthWrite: false,
+            blending: THREE.AdditiveBlending,
+          });
+          const ehtRing = new THREE.Mesh(ringGeo, ringMat);
+          ehtRing.position.z = 0.01;
+          assembly.add(ehtRing);
+        }
+
         // - Crimson H-alpha bipolar starburst superwind on M82
         if (lm.starburstOutflow) {
           const outflow = buildRelativisticJet(0xff4e6a, true);
@@ -904,8 +963,8 @@ export class ExtragalacticUniverseController {
           assembly.add(outflow);
         }
       } else {
-        // Superclusters / halo globulars without a disk photo: clean volumetric glow card + halo
-        const glowMat = createGalaxyPhotoDiskMaterial(lm.color, lm.kind === 'spiral', 0.92);
+        // Superclusters / Quasars / halo globulars without a disk photo: clean volumetric glow card + halo
+        const glowMat = createGalaxyPhotoDiskMaterial(lm.color, lm.kind === 'spiral', lm.kind === 'quasar' ? 1.0 : 0.92);
         const card = new THREE.Mesh(discGeo, glowMat);
         card.frustumCulled = false;
         assembly.add(card);
@@ -914,6 +973,25 @@ export class ExtragalacticUniverseController {
           card2.rotation.y = Math.PI / 2;
           card2.frustumCulled = false;
           assembly.add(card2);
+        }
+        // Relativistic jets & blazing accretion ring on Quasars (3C 273, TON 618)
+        if (lm.kind === 'quasar') {
+          const qJet = buildRelativisticJet(lm.jetColor ?? 0x70d8ff, Boolean(lm.bipolarJet));
+          qJet.scale.setScalar(1.35);
+          assembly.add(qJet);
+          const qRing = new THREE.Mesh(
+            new THREE.RingGeometry(0.08, 0.22, 48),
+            new THREE.MeshBasicMaterial({
+              color: lm.color,
+              transparent: true,
+              opacity: 0.85,
+              side: THREE.DoubleSide,
+              depthWrite: false,
+              blending: THREE.AdditiveBlending,
+            })
+          );
+          qRing.rotation.x = Math.PI * 0.38;
+          assembly.add(qRing);
         }
       }
 
@@ -927,9 +1005,11 @@ export class ExtragalacticUniverseController {
       });
     }
 
-    // Cosmic Web filament field anchored strictly to real supercluster axes
-    const anchors = this.landmarkRecords.filter((x) => x.lm.tier !== 'halo');
-    const webCount = 1600;
+    // Cosmic Web filament field (8,500 galaxies + luminous inter-supercluster filaments + deep Voronoi voids)
+    const anchors = this.landmarkRecords.filter(
+      (x) => x.lm.tier !== 'halo' && x.lm.kind !== 'quasar'
+    );
+    const webCount = 8500;
     const pos = new Float32Array(webCount * 3);
     const col = new Float32Array(webCount * 3);
 
@@ -940,22 +1020,69 @@ export class ExtragalacticUniverseController {
     };
     const gauss = () => (rand() + rand() + rand() - 1.5) * 0.85;
 
+    // Generate 36 deeper cosmic-web supercluster nodes out to ~420 Mpc (~1.37 Gly)
+    const webNodes: Array<{ pos: [number, number, number]; color: THREE.Color }> = anchors.map(
+      (a) => ({ pos: a.mpc, color: new THREE.Color(a.lm.color) })
+    );
+    const deepPalette = [0xffc888, 0x8cc8ff, 0xff9ec8, 0x98f0e8, 0xffdc96];
+    for (let k = 0; k < 36; k++) {
+      const rMpc = 80 + Math.pow(rand(), 0.72) * 340;
+      const th = Math.acos(2 * rand() - 1);
+      const ph = rand() * Math.PI * 2;
+      webNodes.push({
+        pos: [
+          rMpc * Math.sin(th) * Math.cos(ph),
+          rMpc * Math.cos(th),
+          rMpc * Math.sin(th) * Math.sin(ph),
+        ],
+        color: new THREE.Color(deepPalette[k % deepPalette.length]),
+      });
+    }
+
+    // Build nearest-neighbor filament edges connecting nodes across cosmic voids
+    const filamentPairs: Array<[number, number]> = [];
+    const linePos: number[] = [];
+    const lineCol: number[] = [];
+    for (let i = 0; i < webNodes.length; i++) {
+      const dists: Array<{ j: number; d2: number }> = [];
+      for (let j = i + 1; j < webNodes.length; j++) {
+        const dx = webNodes[i].pos[0] - webNodes[j].pos[0];
+        const dy = webNodes[i].pos[1] - webNodes[j].pos[1];
+        const dz = webNodes[i].pos[2] - webNodes[j].pos[2];
+        dists.push({ j, d2: dx * dx + dy * dy + dz * dz });
+      }
+      dists.sort((u, v) => u.d2 - v.d2);
+      const links = Math.min(3, dists.length);
+      for (let k = 0; k < links; k++) {
+        const j = dists[k].j;
+        filamentPairs.push([i, j]);
+        linePos.push(...webNodes[i].pos, ...webNodes[j].pos);
+        lineCol.push(
+          webNodes[i].color.r * 0.42,
+          webNodes[i].color.g * 0.42,
+          webNodes[i].color.b * 0.42,
+          webNodes[j].color.r * 0.42,
+          webNodes[j].color.g * 0.42,
+          webNodes[j].color.b * 0.42
+        );
+      }
+    }
+
     for (let i = 0; i < webCount; i++) {
-      const a = anchors[i % anchors.length];
-      const b = anchors[(i * 7 + 3) % anchors.length];
+      const [ia, ib] = filamentPairs[i % filamentPairs.length];
+      const na = webNodes[ia];
+      const nb = webNodes[ib];
       const t = rand();
-      const spread = a.lm.tier === 'supercluster' ? 7.5 : 1.4;
+      // Pinch denser near supercluster nodes, thinner along inter-void filaments
+      const nodePinch = 0.45 + 0.55 * Math.sin(t * Math.PI);
+      const spread = (ia < anchors.length ? 5.2 : 9.5) * nodePinch;
 
-      const x = a.mpc[0] * (1 - t) + b.mpc[0] * t + gauss() * spread;
-      const y = a.mpc[1] * (1 - t) + b.mpc[1] * t + gauss() * spread;
-      const z = a.mpc[2] * (1 - t) + b.mpc[2] * t + gauss() * spread;
+      pos[i * 3] = na.pos[0] * (1 - t) + nb.pos[0] * t + gauss() * spread;
+      pos[i * 3 + 1] = na.pos[1] * (1 - t) + nb.pos[1] * t + gauss() * spread;
+      pos[i * 3 + 2] = na.pos[2] * (1 - t) + nb.pos[2] * t + gauss() * spread;
 
-      pos[i * 3] = x;
-      pos[i * 3 + 1] = y;
-      pos[i * 3 + 2] = z;
-
-      const c = new THREE.Color(a.lm.color).lerp(new THREE.Color(b.lm.color), t);
-      const dim = 0.35 + 0.5 * rand();
+      const c = na.color.clone().lerp(nb.color, t);
+      const dim = 0.28 + 0.62 * rand();
       col[i * 3] = c.r * dim;
       col[i * 3 + 1] = c.g * dim;
       col[i * 3 + 2] = c.b * dim;
@@ -965,17 +1092,105 @@ export class ExtragalacticUniverseController {
     webGeo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
     webGeo.setAttribute('color', new THREE.BufferAttribute(col, 3));
     const webMat = new THREE.PointsMaterial({
-      size: 2.3,
+      size: 2.1,
       sizeAttenuation: false,
       vertexColors: true,
       transparent: true,
-      opacity: 0.62,
+      opacity: 0.65,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
     });
     this.cosmicWebPoints = new THREE.Points(webGeo, webMat);
     this.cosmicWebPoints.frustumCulled = false;
     this.group.add(this.cosmicWebPoints);
+
+    const filGeo = new THREE.BufferGeometry();
+    filGeo.setAttribute('position', new THREE.Float32BufferAttribute(linePos, 3));
+    filGeo.setAttribute('color', new THREE.Float32BufferAttribute(lineCol, 3));
+    this.cosmicWebLines = new THREE.LineSegments(
+      filGeo,
+      new THREE.LineBasicMaterial({
+        vertexColors: true,
+        transparent: true,
+        opacity: 0.16,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      })
+    );
+    this.cosmicWebLines.frustumCulled = false;
+    this.group.add(this.cosmicWebLines);
+
+    // ESA Planck Cosmic Microwave Background (CMB) Last-Scattering Horizon Sphere (~46.5 Gly observable rim)
+    const cmbGeo = new THREE.SphereGeometry(14200, 64, 48); // ~46.3 Gly in Mpc!
+    this.cmbHorizonMat = new THREE.ShaderMaterial({
+      uniforms: {
+        uOpacity: { value: 0.0 },
+      },
+      vertexShader: /* glsl */ `
+        #include <common>
+        #include <logdepthbuf_pars_vertex>
+        varying vec3 vDir;
+        void main() {
+          vDir = normalize(position);
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          #include <logdepthbuf_vertex>
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        #include <logdepthbuf_pars_fragment>
+        uniform float uOpacity;
+        varying vec3 vDir;
+        float h3(vec3 p) {
+          p = fract(p * 0.3183099 + 0.1);
+          p *= 17.0;
+          return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
+        }
+        float n3(vec3 x) {
+          vec3 i = floor(x);
+          vec3 f = fract(x);
+          f = f * f * (3.0 - 2.0 * f);
+          return mix(
+            mix(mix(h3(i+vec3(0,0,0)), h3(i+vec3(1,0,0)), f.x),
+                mix(h3(i+vec3(0,1,0)), h3(i+vec3(1,1,0)), f.x), f.y),
+            mix(mix(h3(i+vec3(0,0,1)), h3(i+vec3(1,0,1)), f.x),
+                mix(h3(i+vec3(0,1,1)), h3(i+vec3(1,1,1)), f.x), f.y),
+            f.z
+          );
+        }
+        float fbm(vec3 p) {
+          float v = 0.0;
+          float a = 0.5;
+          for (int i = 0; i < 5; i++) {
+            v += a * n3(p);
+            p = p * 2.15 + vec3(3.1, -1.7, 2.3);
+            a *= 0.52;
+          }
+          return v;
+        }
+        void main() {
+          #include <logdepthbuf_fragment>
+          if (uOpacity < 0.005) discard;
+          // Multi-scale Planck acoustic-peak temperature fluctuations (cold blue -> cyan -> yellow -> hot red)
+          float t = clamp((fbm(vDir * 6.5) * 0.65 + fbm(vDir * 16.0) * 0.35 - 0.18) * 1.65, 0.0, 1.0);
+          vec3 c0 = vec3(0.05, 0.16, 0.52);
+          vec3 c1 = vec3(0.16, 0.62, 0.88);
+          vec3 c2 = vec3(0.95, 0.84, 0.36);
+          vec3 c3 = vec3(0.86, 0.22, 0.10);
+          vec3 col = t < 0.35 ? mix(c0, c1, t / 0.35)
+                   : t < 0.68 ? mix(c1, c2, (t - 0.35) / 0.33)
+                              : mix(c2, c3, (t - 0.68) / 0.32);
+          gl_FragColor = vec4(col * 0.55, uOpacity);
+        }
+      `,
+      transparent: true,
+      depthWrite: false,
+      side: THREE.BackSide,
+      blending: THREE.AdditiveBlending,
+    });
+    this.cmbHorizonMesh = new THREE.Mesh(cmbGeo, this.cmbHorizonMat);
+    this.cmbHorizonMesh.name = 'PlanckCmbHorizon';
+    this.cmbHorizonMesh.frustumCulled = false;
+    this.group.add(this.cmbHorizonMesh);
   }
 
   public flyToLandmark(landmarkId: string, controls: OriginAwareControls): boolean {
@@ -1055,6 +1270,19 @@ export class ExtragalacticUniverseController {
 
     this.group.visible = true;
     this.ensureTexturesLoaded();
+
+    // Sync Cosmic Web & ESA Planck CMB Horizon visibility/fade at deep cosmological scales
+    const showWeb = config.showCosmicWeb;
+    if (this.cosmicWebPoints) this.cosmicWebPoints.visible = showWeb;
+    if (this.cosmicWebLines) this.cosmicWebLines.visible = showWeb && camDistLy > 15_000_000;
+    if (this.cmbHorizonMesh && this.cmbHorizonMat) {
+      const camMly = camDistLy / 1_000_000;
+      const cmbFade = config.showCmbHorizon
+        ? Math.max(0, Math.min(0.42, ((camMly - 180) / 800) * 0.42))
+        : 0;
+      this.cmbHorizonMesh.visible = cmbFade > 0.005;
+      this.cmbHorizonMat.uniforms.uOpacity.value = cmbFade;
+    }
 
     // Position the Mpc group cleanly relative to camera in Float64!
     const MPC_TO_RENDER = 1000;

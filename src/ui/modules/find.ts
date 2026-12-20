@@ -1094,7 +1094,12 @@ export function setupFindControlsCustom(
       else config.showLargestMoons = true;
     } else if (entry.kind === 'dwarf') {
       mesh.visible = true;
-      config.showDwarfPlanets = true;
+      if (entry.name === 'Planet Nine') {
+        config.showPlanetNine = true;
+        if (mesh.parent) mesh.parent.visible = true;
+      } else {
+        config.showDwarfPlanets = true;
+      }
     }
   }
 

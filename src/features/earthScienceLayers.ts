@@ -215,8 +215,42 @@ export function getLiveEarthquakeSummary(): LiveEarthquakeSummary {
   );
 }
 
+export interface ImpactCraterEntry {
+  n: string;
+  country: string;
+  lat: number;
+  lon: number;
+  diamKm: number;
+  ageMa: string;
+}
+
+export const EARTH_IMPACT_CRATERS: readonly ImpactCraterEntry[] = [
+  { n: 'Vredefort', country: 'South Africa', lat: -27.0, lon: 27.5, diamKm: 160, ageMa: '2,023 Ma' },
+  { n: 'Chicxulub', country: 'Mexico', lat: 21.33, lon: -89.5, diamKm: 150, ageMa: '66 Ma' },
+  { n: 'Sudbury', country: 'Canada', lat: 46.6, lon: -81.18, diamKm: 130, ageMa: '1,849 Ma' },
+  { n: 'Popigai', country: 'Russia', lat: 71.65, lon: 111.18, diamKm: 90, ageMa: '35.7 Ma' },
+  { n: 'Acraman', country: 'Australia', lat: -32.02, lon: 135.45, diamKm: 90, ageMa: '580 Ma' },
+  { n: 'Manicouagan', country: 'Canada', lat: 51.38, lon: -68.7, diamKm: 85, ageMa: '214 Ma' },
+  { n: 'Morokweng', country: 'South Africa', lat: -26.47, lon: 23.53, diamKm: 70, ageMa: '145 Ma' },
+  { n: 'Kara', country: 'Russia', lat: 69.1, lon: 64.15, diamKm: 65, ageMa: '70.3 Ma' },
+  { n: 'Siljan', country: 'Sweden', lat: 61.03, lon: 14.87, diamKm: 52, ageMa: '377 Ma' },
+  { n: 'Chesapeake Bay', country: 'USA', lat: 37.28, lon: -76.02, diamKm: 40, ageMa: '35.5 Ma' },
+  { n: 'Nördlinger Ries', country: 'Germany', lat: 48.88, lon: 10.62, diamKm: 24, ageMa: '14.8 Ma' },
+  { n: 'Gosses Bluff', country: 'Australia', lat: -23.82, lon: 132.32, diamKm: 22, ageMa: '142 Ma' },
+  { n: 'Bosumtwi', country: 'Ghana', lat: 6.5, lon: -1.42, diamKm: 10.5, ageMa: '1.07 Ma' },
+  { n: 'Pingualuit', country: 'Canada', lat: 61.28, lon: -73.66, diamKm: 3.4, ageMa: '1.4 Ma' },
+  { n: 'Roter Kamm', country: 'Namibia', lat: -27.77, lon: 16.3, diamKm: 2.5, ageMa: '3.7 Ma' },
+  { n: 'Lonar', country: 'India', lat: 19.98, lon: 76.51, diamKm: 1.8, ageMa: '0.05 Ma' },
+  { n: 'Barringer (Meteor Crater)', country: 'USA', lat: 35.03, lon: -111.02, diamKm: 1.2, ageMa: '0.05 Ma' },
+  { n: 'Wolfe Creek', country: 'Australia', lat: -19.17, lon: 127.8, diamKm: 0.9, ageMa: '0.12 Ma' },
+];
+
 export function getEarthVolcanoes(): VolcanoEntry[] {
   return activeScienceController?.getVolcanoes() ?? [];
+}
+
+export function getEarthImpactCraters(): readonly ImpactCraterEntry[] {
+  return EARTH_IMPACT_CRATERS;
 }
 
 export function flyToEarthScienceLatLon(lat: number, lon: number, label: string): void {
@@ -234,6 +268,12 @@ export class EarthScienceLayersController {
   private cablesObj: { mesh: THREE.LineSegments; material: THREE.ShaderMaterial } | null = null;
   private volcanoesObj: { points: THREE.Points; material: THREE.ShaderMaterial } | null = null;
   private quakesObj: { points: THREE.Points; material: THREE.ShaderMaterial } | null = null;
+  private cratersObj: {
+    rings: THREE.LineSegments;
+    ringMat: THREE.ShaderMaterial;
+    points: THREE.Points;
+    pointMat: THREE.ShaderMaterial;
+  } | null = null;
 
   private scienceData: EarthScienceJson | null = null;
   private loadingStatic = false;
@@ -464,6 +504,91 @@ export class EarthScienceLayersController {
     this.quakesObj = { points, material };
   }
 
+  private ensureCratersBuilt(): void {
+    if (this.cratersObj || !this.earthMesh) return;
+    const n = EARTH_IMPACT_CRATERS.length;
+    const pos = new Float32Array(n * 3);
+    const col = new Float32Array(n * 3);
+    const size = new Float32Array(n);
+    const phase = new Float32Array(n);
+    const ringPos: number[] = [];
+    const ringCol: number[] = [];
+
+    const cBig = new THREE.Color('#ff70ff');
+    const cMed = new THREE.Color('#ffd055');
+    const center = new THREE.Vector3();
+    const north = new THREE.Vector3(0, 1, 0);
+    const tangentA = new THREE.Vector3();
+    const tangentB = new THREE.Vector3();
+    const ptA = new THREE.Vector3();
+    const ptB = new THREE.Vector3();
+    const surfR = this.earthRadius * 1.0068;
+    const segs = 28;
+
+    for (let i = 0; i < n; i++) {
+      const cr = EARTH_IMPACT_CRATERS[i];
+      latLonToPlanetLocalUnit(cr.lat, cr.lon, center);
+      pos[i * 3] = center.x * surfR;
+      pos[i * 3 + 1] = center.y * surfR;
+      pos[i * 3 + 2] = center.z * surfR;
+      const c = cr.diamKm >= 60 ? cBig : cMed;
+      col[i * 3] = c.r;
+      col[i * 3 + 1] = c.g;
+      col[i * 3 + 2] = c.b;
+      size[i] = cr.diamKm >= 100 ? 1.45 : cr.diamKm >= 20 ? 1.1 : 0.85;
+      phase[i] = (i * 0.17) % 1;
+
+      // Build crisp tangent impact rim circle scaled visibly by crater diameter
+      tangentA.crossVectors(north, center);
+      if (tangentA.lengthSq() < 1e-4) tangentA.set(1, 0, 0);
+      tangentA.normalize();
+      tangentB.crossVectors(center, tangentA).normalize();
+      const angRad = Math.max(0.012, Math.min(0.055, (cr.diamKm / 6371) * 1.9 + 0.012));
+      for (let s = 0; s < segs; s++) {
+        const a0 = (s / segs) * Math.PI * 2;
+        const a1 = ((s + 1) / segs) * Math.PI * 2;
+        ptA
+          .copy(center)
+          .addScaledVector(tangentA, Math.cos(a0) * angRad)
+          .addScaledVector(tangentB, Math.sin(a0) * angRad)
+          .normalize()
+          .multiplyScalar(surfR);
+        ptB
+          .copy(center)
+          .addScaledVector(tangentA, Math.cos(a1) * angRad)
+          .addScaledVector(tangentB, Math.sin(a1) * angRad)
+          .normalize()
+          .multiplyScalar(surfR);
+        ringPos.push(ptA.x, ptA.y, ptA.z, ptB.x, ptB.y, ptB.z);
+        ringCol.push(c.r, c.g, c.b, c.r, c.g, c.b);
+      }
+    }
+
+    const rGeo = new THREE.BufferGeometry();
+    rGeo.setAttribute('position', new THREE.Float32BufferAttribute(ringPos, 3));
+    rGeo.setAttribute('aColor', new THREE.Float32BufferAttribute(ringCol, 3));
+    const ringMat = makeScienceLineMaterial(0.88);
+    const rings = new THREE.LineSegments(rGeo, ringMat);
+    rings.frustumCulled = false;
+    rings.renderOrder = 12;
+    rings.visible = earthAtlasState.showImpactCraters;
+    this.rootGroup.add(rings);
+
+    const pGeo = new THREE.BufferGeometry();
+    pGeo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    pGeo.setAttribute('aColor', new THREE.BufferAttribute(col, 3));
+    pGeo.setAttribute('aSize', new THREE.BufferAttribute(size, 1));
+    pGeo.setAttribute('aPhase', new THREE.BufferAttribute(phase, 1));
+    const pointMat = makePulsePointMaterial();
+    const points = new THREE.Points(pGeo, pointMat);
+    points.frustumCulled = false;
+    points.renderOrder = 13;
+    points.visible = earthAtlasState.showImpactCraters;
+    this.rootGroup.add(points);
+
+    this.cratersObj = { rings, ringMat, points, pointMat };
+  }
+
   private syncFromState(): void {
     const needStatic =
       earthAtlasState.showTectonicPlates ||
@@ -475,10 +600,17 @@ export class EarthScienceLayersController {
     if (earthAtlasState.showEarthquakes) {
       void this.ensureQuakesLoaded();
     }
+    if (earthAtlasState.showImpactCraters) {
+      this.ensureCratersBuilt();
+    }
     if (this.platesObj) this.platesObj.mesh.visible = earthAtlasState.showTectonicPlates;
     if (this.cablesObj) this.cablesObj.mesh.visible = earthAtlasState.showSubmarineCables;
     if (this.volcanoesObj) this.volcanoesObj.points.visible = earthAtlasState.showVolcanoes;
     if (this.quakesObj) this.quakesObj.points.visible = earthAtlasState.showEarthquakes;
+    if (this.cratersObj) {
+      this.cratersObj.rings.visible = earthAtlasState.showImpactCraters;
+      this.cratersObj.points.visible = earthAtlasState.showImpactCraters;
+    }
   }
 
   public update(camera: THREE.Camera, deltaSec: number): void {
@@ -487,7 +619,8 @@ export class EarthScienceLayersController {
       earthAtlasState.showTectonicPlates ||
       earthAtlasState.showSubmarineCables ||
       earthAtlasState.showVolcanoes ||
-      earthAtlasState.showEarthquakes;
+      earthAtlasState.showEarthquakes ||
+      earthAtlasState.showImpactCraters;
     if (!anyVisible) return;
 
     this.elapsed += Math.min(0.1, Math.max(0.001, deltaSec));
@@ -503,6 +636,11 @@ export class EarthScienceLayersController {
       this.quakesObj.material.uniforms.uCutawayEnabled.value = cutVal;
       this.quakesObj.material.uniforms.uTime.value = this.elapsed;
     }
+    if (this.cratersObj) {
+      this.cratersObj.ringMat.uniforms.uCutawayEnabled.value = cutVal;
+      this.cratersObj.pointMat.uniforms.uCutawayEnabled.value = cutVal;
+      this.cratersObj.pointMat.uniforms.uTime.value = this.elapsed * 0.45;
+    }
   }
 
   public dispose(): void {
@@ -516,5 +654,9 @@ export class EarthScienceLayersController {
     this.volcanoesObj?.material.dispose();
     this.quakesObj?.points.geometry.dispose();
     this.quakesObj?.material.dispose();
+    this.cratersObj?.rings.geometry.dispose();
+    this.cratersObj?.ringMat.dispose();
+    this.cratersObj?.points.geometry.dispose();
+    this.cratersObj?.pointMat.dispose();
   }
 }

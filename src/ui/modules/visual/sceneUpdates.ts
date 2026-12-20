@@ -84,13 +84,26 @@ export function updateConstellationsBoundariesVisibility(
 
 export function updateDwarfVisibility(val: boolean, planets: PlanetWrapper[]) {
   planets.forEach((p) => {
-    if (p.data.type === 'dwarf' && p.data.name !== 'Tesla Roadster') {
+    if (
+      p.data.type === 'dwarf' &&
+      p.data.name !== 'Tesla Roadster' &&
+      p.data.name !== 'Planet Nine'
+    ) {
       if (p.group) p.group.visible = val;
       if (p.orbitLine) {
         p.orbitLine.visible = val && config.showDwarfPlanetOrbits;
       }
     }
   });
+}
+
+export function updatePlanetNineVisibility(val: boolean, planets: PlanetWrapper[]): void {
+  const p9 = planets.find((p) => p.data.name === 'Planet Nine');
+  if (!p9) return;
+  if (p9.group) p9.group.visible = val;
+  if (p9.orbitLine) {
+    p9.orbitLine.visible = val && config.showDwarfPlanetOrbits;
+  }
 }
 
 export function updateHabitableZoneVisibility(
@@ -254,8 +267,10 @@ export function updateOrbitsVisibility(
       }
     } else {
       // Dwarf Planet Orbits
-      // Special case: Tesla Roadster is controlled by Mission toggle, not Dwarf toggle
-      if (p.orbitLine && p.data.name !== 'Tesla Roadster') {
+      // Special cases: Tesla Roadster (Mission toggle) & Planet Nine (Research layer toggle)
+      if (p.orbitLine && p.data.name === 'Planet Nine') {
+        p.orbitLine.visible = config.showDwarfPlanetOrbits && config.showPlanetNine;
+      } else if (p.orbitLine && p.data.name !== 'Tesla Roadster') {
         p.orbitLine.visible = config.showDwarfPlanetOrbits && config.showDwarfPlanets;
       }
     }

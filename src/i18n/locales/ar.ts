@@ -428,6 +428,12 @@ const ar: Record<string, string> = {
   'Show selected HD satellite across full globe': 'عرض مصدر الأقمار عالي الدقة المحدد على كامل الكوكب',
   'Auto HD Satellite on close-up (< 180 km)': 'أقمار عالية الدقة تلقائياً عند التقريب (< 180 كم)',
   'Showing native White Rabbit HD S2 satellite globe.': 'عرض كرة White Rabbit HD S2 الأساسية.',
+  'Planet Nine (Hyp.)': 'الكوكب التاسع (افتراضي)',
+  'Heliosphere (~120 AU)': 'الغلاف الشمسي (~120 و.ف)',
+  'Oort Cloud': 'سحابة أورت',
+  'LEO Space Debris': 'الحطام الفضائي المداري',
+  '☄️ Major Impact Craters (18)': '☄️ فوهات النيازك الكبرى (18)',
+  '🛰️ LEO Space Debris Belt': '🛰️ حزام الحطام الفضائي LEO',
   ...arContent,
 };
 

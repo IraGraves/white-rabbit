@@ -47,6 +47,7 @@ export interface EarthAtlasState {
   showVolcanoes: boolean;
   showEarthquakes: boolean;
   showSubmarineCables: boolean;
+  showImpactCraters: boolean;
   showAuroraOval: boolean;
   showGlobalWinds: boolean;
   showOceanCurrents: boolean;
@@ -101,6 +102,7 @@ export const earthAtlasState: EarthAtlasState = {
   showVolcanoes: false,
   showEarthquakes: false,
   showSubmarineCables: false,
+  showImpactCraters: false,
   showAuroraOval: false,
   showGlobalWinds: false,
   showOceanCurrents: false,
@@ -135,6 +137,7 @@ export function getActiveEarthAtlasLayerCount(): number {
   if (earthAtlasState.showVolcanoes) n++;
   if (earthAtlasState.showEarthquakes) n++;
   if (earthAtlasState.showSubmarineCables) n++;
+  if (earthAtlasState.showImpactCraters) n++;
   if (earthAtlasState.showAuroraOval) n++;
   if (earthAtlasState.showGlobalWinds) n++;
   if (earthAtlasState.showOceanCurrents) n++;

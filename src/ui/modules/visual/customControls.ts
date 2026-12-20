@@ -22,6 +22,7 @@ import {
   updateMoonVisibility,
   updateOrbitColors,
   updateOrbitsVisibility,
+  updatePlanetNineVisibility,
   updatePlanetVisibility,
   updateSunVisibility,
   updateZodiacSignsVisibility,
@@ -495,6 +496,30 @@ export function setupGuidesControlsCustom(
       label: 'Habitable Zone',
       icon: '🟢',
       updateFn: (val: boolean) => updateHabitableZoneVisibility(val, habitableZone),
+    },
+    {
+      configKey: 'showPlanetNine',
+      label: 'Planet Nine (Hyp.)',
+      icon: '🔵',
+      updateFn: (val: boolean) => updatePlanetNineVisibility(val, planets),
+    },
+    {
+      configKey: 'showHeliosphere',
+      label: 'Heliosphere (~120 AU)',
+      icon: '🛡️',
+      updateFn: (val: boolean) => emitLayerToggle('showHeliosphere', val),
+    },
+    {
+      configKey: 'showOortCloud',
+      label: 'Oort Cloud',
+      icon: '❄️',
+      updateFn: (val: boolean) => emitLayerToggle('showOortCloud', val),
+    },
+    {
+      configKey: 'showEarthDebris',
+      label: 'LEO Space Debris',
+      icon: '🛰️',
+      updateFn: (val: boolean) => emitLayerToggle('showEarthDebris', val),
     },
     {
       configKey: 'showNomenclature',

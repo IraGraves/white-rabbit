@@ -1,10 +1,10 @@
 /**
  * @file smallBodies.ts
  * @description Renders 9,000+ real NASA/JPL Small Bodies (6,000 Main-Belt Asteroids,
- * 2,000 Jupiter Trojans, 1,000 Near-Earth Objects) plus 9 iconic asteroids, comets, and
- * interstellar visitors (Apophis, Bennu, Ryugu, Psyche, 1P/Halley, 67P, 1I/'Oumuamua,
- * 2I/Borisov, C/2023 A3 Tsuchinshan-ATLAS) with real Keplerian (elliptical & hyperbolic)
- * propagation at the live simulation date.
+ * 2,000 Jupiter Trojans, 1,000 Near-Earth Objects) plus 16 iconic 3D-sculpted asteroids,
+ * binary asteroid systems (Didymos+Dimorphos, Ida+Dactyl), dynamic dual-tail comets
+ * (1P/Halley, 67P, Hale-Bopp, NEOWISE, C/2023 A3, Shoemaker-Levy 9), and interstellar
+ * visitors (1I/'Oumuamua, 2I/Borisov) with live Keplerian propagation.
  */
 import * as THREE from 'three';
 import { AU_TO_SCENE, config } from '../config';
@@ -40,6 +40,94 @@ interface SmallBodiesJson {
   neos: SmallBodyTuple[];
   iconic: Record<string, Omit<IconicSmallBody, 'id'>>;
 }
+
+// Additional iconic asteroids, binaries & historic comets (real NASA/JPL J2000 elements)
+const EXTRA_ICONIC_BODIES: Record<string, Omit<IconicSmallBody, 'id'>> = {
+  itokawa: {
+    fullname: '25143 Itokawa',
+    kind: 'an',
+    orbitClass: 'Apollo NEO (Rubble-Pile Peanut)',
+    epochJd: 2460600.5,
+    elements: { a: 1.3241, q: 0.953, e: 0.2802, i: 1.621, om: 69.08, w: 162.82, ma: 215.4, per: 556.38 },
+  },
+  eros: {
+    fullname: '433 Eros',
+    kind: 'an',
+    orbitClass: 'Amor NEO (NEAR Shoemaker)',
+    epochJd: 2460600.5,
+    elements: { a: 1.4581, q: 1.133, e: 0.2229, i: 10.828, om: 304.29, w: 178.89, ma: 124.7, per: 643.22 },
+  },
+  didymos: {
+    fullname: '65803 Didymos & Dimorphos',
+    kind: 'an',
+    orbitClass: 'Apollo Binary NEO (DART / Hera)',
+    epochJd: 2460600.5,
+    elements: { a: 1.6442, q: 1.013, e: 0.3838, i: 3.408, om: 73.19, w: 319.32, ma: 310.2, per: 770.1 },
+  },
+  ida: {
+    fullname: '243 Ida & Dactyl',
+    kind: 'a',
+    orbitClass: 'Main-Belt Binary Asteroid (Galileo)',
+    epochJd: 2460600.5,
+    elements: { a: 2.8615, q: 2.741, e: 0.0422, i: 1.132, om: 324.02, w: 110.48, ma: 48.2, per: 1768.2 },
+  },
+  hale_bopp: {
+    fullname: 'C/1995 O1 (Hale-Bopp)',
+    kind: 'c',
+    orbitClass: 'Long-Period Great Comet',
+    epochJd: 2450539.5, // Perihelion April 1, 1997
+    elements: { a: 186.0, q: 0.914, e: 0.995086, i: 89.43, om: 282.47, w: 130.59, ma: 0.0, per: 926000 },
+  },
+  neowise: {
+    fullname: 'C/2020 F3 (NEOWISE)',
+    kind: 'c',
+    orbitClass: 'Long-Period Comet',
+    epochJd: 2459033.6, // Perihelion July 3, 2020
+    elements: { a: 358.0, q: 0.2947, e: 0.99918, i: 128.94, om: 61.01, w: 37.28, ma: 0.0, per: 2470000 },
+  },
+  sl9: {
+    fullname: 'D/1993 F2 (Shoemaker-Levy 9)',
+    kind: 'c',
+    orbitClass: 'Historic Jupiter-Impacting Comet (1994)',
+    epochJd: 2449550.5, // July 1994 impact epoch (historic Jupiter co-orbital fragment train)
+    elements: { a: 5.38, q: 4.91, e: 0.087, i: 6.0, om: 220.6, w: 354.9, ma: 12.0, per: 4558 },
+  },
+};
+
+const COMET_TAIL_VERT = /* glsl */ `
+  #include <common>
+  #include <logdepthbuf_pars_vertex>
+  varying vec2 vUv;
+  varying float vEdge;
+  void main() {
+    vUv = uv;
+    // Soft radial edge falloff from cylinder/cone normal
+    vec3 vNorm = normalize(normalMatrix * normal);
+    vec3 vView = normalize(-(modelViewMatrix * vec4(position, 1.0)).xyz);
+    vEdge = pow(abs(dot(vNorm, vView)), 1.35);
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    #include <logdepthbuf_vertex>
+  }
+`;
+
+const COMET_TAIL_FRAG = /* glsl */ `
+  #include <logdepthbuf_pars_fragment>
+  uniform vec3 uColorHead;
+  uniform vec3 uColorTail;
+  uniform float uOpacity;
+  varying vec2 vUv;
+  varying float vEdge;
+  void main() {
+    #include <logdepthbuf_fragment>
+    // vUv.y = 1 near nucleus, 0 at far tail tip
+    float along = pow(clamp(vUv.y, 0.0, 1.0), 1.65);
+    float headSoft = smoothstep(1.0, 0.92, vUv.y);
+    vec3 col = mix(uColorTail, uColorHead, clamp(vUv.y * 1.15, 0.0, 1.0));
+    float a = along * headSoft * vEdge * uOpacity;
+    if (a < 0.005) discard;
+    gl_FragColor = vec4(col, a);
+  }
+`;
 
 export function dateToJulianDate(date: Date): number {
   return date.getTime() / 86400000 + 2440587.5;
@@ -77,7 +165,7 @@ export function propagateKeplerToScene(
     if (M > Math.PI) M -= 2 * Math.PI;
 
     let E = M + e * Math.sin(M);
-    for (let iter = 0; iter < 6; iter++) {
+    for (let iter = 0; iter < 8; iter++) {
       const f = E - e * Math.sin(E) - M;
       const df = 1 - e * Math.cos(E);
       const step = f / Math.max(df, 1e-6);
@@ -134,6 +222,174 @@ export function propagateKeplerToScene(
   return Number.isFinite(out.x) && Number.isFinite(out.y) && Number.isFinite(out.z);
 }
 
+/**
+ * Sculpts authentic procedural 3D shape models matching NASA/ESA spacecraft observations:
+ * - 67P: Rosetta "rubber duck" bilobed contact-binary comet
+ * - Bennu / Ryugu / Didymos: diamond-shaped oblate spinning-top rubble piles
+ * - Itokawa / Eros / Ida: elongated peanut/potato asteroids
+ * - Psyche: heavily cratered metallic M-type world
+ * - 1I/'Oumuamua: extreme elongated tumbling cigar/pancake
+ */
+function buildIconicShapeGeometry(id: string, baseRadius = 0.16): THREE.BufferGeometry {
+  const key = id.toLowerCase();
+  const geo = new THREE.IcosahedronGeometry(baseRadius, 4);
+  const pos = geo.attributes.position as THREE.BufferAttribute;
+
+  for (let i = 0; i < pos.count; i++) {
+    const ux = pos.getX(i) / baseRadius;
+    const uy = pos.getY(i) / baseRadius;
+    const uz = pos.getZ(i) / baseRadius;
+
+    let sx = ux;
+    let sy = uy;
+    let sz = uz;
+
+    if (key.includes('67p') || key.includes('churyumov')) {
+      // Rosetta 67P "Rubber Duck": big body lobe + pinched neck + angled smaller head lobe
+      const isHead = ux > 0.18;
+      const waist = 1.0 - 0.68 * Math.exp(-Math.pow((ux - 0.18) / 0.22, 2));
+      const lobe = isHead ? 0.72 : 1.05;
+      const headLift = isHead ? 0.28 * Math.min(1, (ux - 0.18) / 0.4) : 0;
+      const crag =
+        1.0 +
+        0.09 * Math.sin(ux * 7.5 + uy * 6.2) * Math.cos(uz * 5.8) +
+        0.05 * Math.cos(ux * 13.0 - uy * 11.0);
+      sx = ux * 1.48;
+      sy = (uy * 0.82 * lobe * waist + headLift) * crag;
+      sz = uz * 0.78 * lobe * waist * crag;
+    } else if (key.includes('bennu') || key.includes('ryugu') || key.includes('didymos')) {
+      // Diamond spinning-top rubble pile with prominent equatorial ridge
+      const eqRidge = 1.0 + 0.22 * Math.exp(-Math.pow(uy / 0.26, 2));
+      const polarFlat = 1.0 - 0.14 * uy * uy;
+      const boulders =
+        1.0 +
+        0.06 * Math.sin(ux * 11.0 + uz * 9.0) * Math.cos(uy * 10.0) +
+        0.035 * Math.sin(ux * 19.0 - uy * 17.0);
+      sx = ux * eqRidge * boulders;
+      sy = uy * 0.88 * polarFlat * boulders;
+      sz = uz * eqRidge * boulders;
+    } else if (key.includes('itokawa') || key.includes('eros') || key.includes('ida')) {
+      // Elongated peanut / banana asteroid
+      const bend = key.includes('eros') ? 0.22 * (ux * ux - 0.3) : 0.08 * ux * ux;
+      const pinch = key.includes('itokawa')
+        ? 1.0 - 0.34 * Math.exp(-Math.pow((ux - 0.25) / 0.24, 2))
+        : 1.0 - 0.18 * Math.exp(-Math.pow(ux / 0.32, 2));
+      const rough = 1.0 + 0.08 * Math.sin(ux * 8.0 + uy * 7.0) * Math.cos(uz * 6.0);
+      sx = ux * 1.75;
+      sy = (uy * 0.62 * pinch + bend) * rough;
+      sz = uz * 0.56 * pinch * rough;
+    } else if (key.includes('oumuamua') || key.includes('1i')) {
+      // Extreme elongated interstellar tumbling cigar
+      const rough = 1.0 + 0.05 * Math.sin(ux * 10.0 + uz * 6.0);
+      sx = ux * 2.6;
+      sy = uy * 0.38 * rough;
+      sz = uz * 0.44 * rough;
+    } else if (key.includes('psyche')) {
+      // Metallic potato with two giant impact basins
+      const d1 = Math.hypot(ux - 0.4, uy - 0.3, uz - 0.5);
+      const d2 = Math.hypot(ux + 0.5, uy + 0.2, uz + 0.4);
+      const basin = 1.0 - 0.18 * Math.exp(-d1 * d1 * 6.0) - 0.14 * Math.exp(-d2 * d2 * 7.0);
+      const rough = 1.0 + 0.06 * Math.sin(ux * 7.0) * Math.cos(uy * 8.0 + uz * 6.0);
+      sx = ux * 1.24 * basin * rough;
+      sy = uy * 0.92 * basin * rough;
+      sz = uz * 1.06 * basin * rough;
+    } else {
+      // Irregular rocky/icy small body
+      const rough =
+        1.0 +
+        0.12 * Math.sin(ux * 5.2 + uy * 4.3) * Math.cos(uz * 4.8) +
+        0.05 * Math.cos(ux * 11.4 - uz * 9.7);
+      sx = ux * 1.18 * rough;
+      sy = uy * 0.88 * rough;
+      sz = uz * 0.96 * rough;
+    }
+
+    pos.setXYZ(i, sx * baseRadius, sy * baseRadius, sz * baseRadius);
+  }
+  geo.computeVertexNormals();
+  return geo;
+}
+
+function createCometTailVisuals(baseRadius: number): {
+  group: THREE.Group;
+  ionMat: THREE.ShaderMaterial;
+  dustMat: THREE.ShaderMaterial;
+  comaMat: THREE.SpriteMaterial;
+} {
+  const group = new THREE.Group();
+  group.name = 'CometDualTail';
+
+  // Straight electric-blue ion/plasma tail pointing directly along +Z (aligned anti-solar in update)
+  const ionGeo = new THREE.ConeGeometry(baseRadius * 2.2, baseRadius * 28, 18, 1, true);
+  ionGeo.translate(0, -baseRadius * 14, 0);
+  ionGeo.rotateX(Math.PI / 2); // Tip at origin (vUv.y = 1), flares along +Z (vUv.y = 0)
+  const ionMat = new THREE.ShaderMaterial({
+    vertexShader: COMET_TAIL_VERT,
+    fragmentShader: COMET_TAIL_FRAG,
+    uniforms: {
+      uColorHead: { value: new THREE.Color(0x9beeff) },
+      uColorTail: { value: new THREE.Color(0x2874ff) },
+      uOpacity: { value: 0.65 },
+    },
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+  });
+  const ionMesh = new THREE.Mesh(ionGeo, ionMat);
+  ionMesh.frustumCulled = false;
+  group.add(ionMesh);
+
+  // Wider, gently angled warm golden dust tail
+  const dustGeo = new THREE.ConeGeometry(baseRadius * 4.4, baseRadius * 20, 18, 1, true);
+  dustGeo.translate(0, -baseRadius * 10, 0);
+  dustGeo.rotateX(Math.PI / 2);
+  const dustMat = new THREE.ShaderMaterial({
+    vertexShader: COMET_TAIL_VERT,
+    fragmentShader: COMET_TAIL_FRAG,
+    uniforms: {
+      uColorHead: { value: new THREE.Color(0xfff4d4) },
+      uColorTail: { value: new THREE.Color(0xffb85c) },
+      uOpacity: { value: 0.48 },
+    },
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+  });
+  const dustMesh = new THREE.Mesh(dustGeo, dustMat);
+  dustMesh.rotation.y = 0.22; // Slight orbital lag angle relative to straight plasma tail
+  dustMesh.frustumCulled = false;
+  group.add(dustMesh);
+
+  // Soft glowing coma halo around nucleus
+  const canvas = document.createElement('canvas');
+  canvas.width = 64;
+  canvas.height = 64;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    const g = ctx.createRadialGradient(32, 32, 2, 32, 32, 30);
+    g.addColorStop(0.0, 'rgba(220, 250, 255, 0.95)');
+    g.addColorStop(0.35, 'rgba(130, 225, 255, 0.45)');
+    g.addColorStop(1.0, 'rgba(60, 140, 255, 0.0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 64, 64);
+  }
+  const comaTex = new THREE.CanvasTexture(canvas);
+  const comaMat = new THREE.SpriteMaterial({
+    map: comaTex,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    opacity: 0.85,
+  });
+  const comaSprite = new THREE.Sprite(comaMat);
+  comaSprite.scale.setScalar(baseRadius * 7.5);
+  group.add(comaSprite);
+
+  return { group, ionMat, dustMat, comaMat };
+}
+
 interface CompactSwarmData {
   count: number;
   a: Float32Array;
@@ -145,6 +401,19 @@ interface CompactSwarmData {
   epochJd: Float32Array;
 }
 
+interface CometTailEntry {
+  group: THREE.Group;
+  ionMat: THREE.ShaderMaterial;
+  dustMat: THREE.ShaderMaterial;
+  comaMat: THREE.SpriteMaterial;
+}
+
+interface BinaryMoonletEntry {
+  mesh: THREE.Mesh;
+  orbitRadius: number;
+  periodDays: number;
+}
+
 export class SmallBodiesController {
   public readonly group: THREE.Group;
   private loaded = false;
@@ -153,9 +422,13 @@ export class SmallBodiesController {
   private swarmPoints: THREE.Points | null = null;
   private iconicBodies: IconicSmallBody[] = [];
   private iconicMeshes = new Map<string, THREE.Mesh>();
+  private cometTails = new Map<string, CometTailEntry>();
+  private binaryMoonlets = new Map<string, BinaryMoonletEntry>();
   private iconicGroup: THREE.Group;
   private lastPropagatedJd = Number.NaN;
   private readonly tmpPos = new THREE.Vector3();
+  private readonly tmpAntiSun = new THREE.Vector3();
+  private readonly tmpLookTarget = new THREE.Vector3();
 
   constructor(universeGroup: THREE.Group) {
     this.group = new THREE.Group();
@@ -266,32 +539,98 @@ export class SmallBodiesController {
   }
 
   private buildIconic(json: SmallBodiesJson): void {
-    const entries = Object.entries(json.iconic ?? {});
-    const markerGeo = new THREE.SphereGeometry(0.14, 12, 12);
+    const merged: Record<string, Omit<IconicSmallBody, 'id'>> = {
+      ...(json.iconic ?? {}),
+      ...EXTRA_ICONIC_BODIES,
+    };
+    const entries = Object.entries(merged);
 
     for (const [id, raw] of entries) {
       const info: IconicSmallBody = { id, ...raw };
       this.iconicBodies.push(info);
 
+      const lowerId = id.toLowerCase();
       const isComet = info.kind.startsWith('c') || info.orbitClass.toLowerCase().includes('comet');
       const isInterstellar = info.elements.e > 1.0;
-      const colorHex = isInterstellar ? 0xff70d9 : isComet ? 0x62e8ff : 0xffc65c;
+      const isMetallic = lowerId.includes('psyche');
+      const isDarkCarbon =
+        lowerId.includes('bennu') || lowerId.includes('ryugu') || lowerId.includes('67p');
 
-      const mesh = new THREE.Mesh(
-        markerGeo,
-        new THREE.MeshBasicMaterial({ color: colorHex })
-      );
+      const orbitColorHex = isInterstellar ? 0xff70d9 : isComet ? 0x62e8ff : 0xffc65c;
+      const rockColorHex = isMetallic
+        ? 0xb8bcc4
+        : isDarkCarbon
+          ? 0x605d5a
+          : lowerId.includes('oumuamua')
+            ? 0xb85842
+            : isComet
+              ? 0xaad4e6
+              : 0xb9a890;
+
+      const baseRadius = isComet ? 0.16 : 0.17;
+      const shapeGeo = buildIconicShapeGeometry(id, baseRadius);
+      const shapeMat = new THREE.MeshStandardMaterial({
+        color: rockColorHex,
+        roughness: isMetallic ? 0.36 : 0.92,
+        metalness: isMetallic ? 0.68 : 0.05,
+        emissive: isComet ? 0x1a3f54 : 0x14110e,
+        emissiveIntensity: isComet ? 0.45 : 0.22,
+      });
+
+      const mesh = new THREE.Mesh(shapeGeo, shapeMat);
       mesh.name = `SmallBody_${id}`;
       mesh.userData = { smallBody: info };
       this.iconicGroup.add(mesh);
       this.iconicMeshes.set(id, mesh);
+
+      // Attach orbiting binary moonlets for Didymos (Dimorphos) & Ida (Dactyl)
+      if (lowerId === 'didymos' || lowerId === 'ida') {
+        const moonRadius = lowerId === 'didymos' ? baseRadius * 0.28 : baseRadius * 0.18;
+        const moonGeo = buildIconicShapeGeometry(`${id}_moon`, moonRadius);
+        const moonMesh = new THREE.Mesh(
+          moonGeo,
+          new THREE.MeshStandardMaterial({
+            color: 0xcfc2ae,
+            roughness: 0.92,
+            metalness: 0.04,
+            emissive: 0x1a1610,
+            emissiveIntensity: 0.25,
+          })
+        );
+        moonMesh.name = lowerId === 'didymos' ? 'Dimorphos' : 'Dactyl';
+        this.iconicGroup.add(moonMesh);
+        this.binaryMoonlets.set(id, {
+          mesh: moonMesh,
+          orbitRadius: lowerId === 'didymos' ? baseRadius * 3.4 : baseRadius * 4.8,
+          periodDays: lowerId === 'didymos' ? 0.4967 : 1.54,
+        });
+      }
+
+      // Pearl-necklace fragment train for historic Comet Shoemaker-Levy 9
+      if (lowerId === 'sl9') {
+        const fragGeo = new THREE.SphereGeometry(baseRadius * 0.32, 8, 8);
+        const fragMat = new THREE.MeshBasicMaterial({ color: 0xb8f0ff });
+        for (let f = -5; f <= 5; f++) {
+          if (f === 0) continue;
+          const frag = new THREE.Mesh(fragGeo, fragMat);
+          frag.position.set(f * baseRadius * 1.35, f * baseRadius * 0.14, f * baseRadius * 0.35);
+          mesh.add(frag);
+        }
+      }
+
+      // Attach dynamic sun-opposed dual comet tails (blue ion tail + curved warm dust tail + coma)
+      if (isComet) {
+        const tailEntry = createCometTailVisuals(baseRadius);
+        this.iconicGroup.add(tailEntry.group);
+        this.cometTails.set(id, tailEntry);
+      }
 
       // Build crisp 3D orbit curve (elliptical loop or hyperbolic pass arc)
       const pts: THREE.Vector3[] = [];
       const el = info.elements;
       if (el.e < 0.9999 && el.a > 0) {
         const periodDays = el.per ?? 365.25 * Math.pow(el.a, 1.5);
-        const steps = 160;
+        const steps = el.e > 0.9 ? 240 : 160;
         for (let s = 0; s <= steps; s++) {
           const jd = info.epochJd + (s / steps) * periodDays;
           const p = new THREE.Vector3();
@@ -314,9 +653,9 @@ export class SmallBodiesController {
       if (pts.length > 2) {
         const lineGeo = new THREE.BufferGeometry().setFromPoints(pts);
         const lineMat = new THREE.LineBasicMaterial({
-          color: colorHex,
+          color: orbitColorHex,
           transparent: true,
-          opacity: isInterstellar ? 0.55 : 0.32,
+          opacity: isInterstellar ? 0.55 : 0.34,
           depthWrite: false,
         });
         const line = new THREE.Line(lineGeo, lineMat);
@@ -385,6 +724,44 @@ export class SmallBodiesController {
         )
       ) {
         mesh.position.copy(this.tmpPos);
+        // Gentle physical spin of 3D sculpted small bodies
+        mesh.rotation.y = (jd * 3.1) % (Math.PI * 2);
+        mesh.rotation.x = (jd * 0.7) % (Math.PI * 2);
+
+        // Update binary moonlet orbit (Dimorphos around Didymos, Dactyl around Ida)
+        const moonlet = this.binaryMoonlets.get(info.id);
+        if (moonlet) {
+          const ang = ((jd - info.epochJd) / moonlet.periodDays) * Math.PI * 2;
+          moonlet.mesh.position.set(
+            this.tmpPos.x + Math.cos(ang) * moonlet.orbitRadius,
+            this.tmpPos.y + Math.sin(ang * 0.5) * moonlet.orbitRadius * 0.12,
+            this.tmpPos.z + Math.sin(ang) * moonlet.orbitRadius
+          );
+          moonlet.mesh.rotation.y = -ang;
+        }
+
+        // Orient & scale dynamic sun-opposed comet tails (always point directly away from Sun!)
+        const tail = this.cometTails.get(info.id);
+        if (tail) {
+          const distScene = this.tmpPos.length();
+          const distAu = Math.max(0.15, distScene / AU_TO_SCENE);
+          // Outgassing activity rises dramatically inside ~5 AU
+          const activity = Math.max(0.15, Math.min(2.8, 3.2 / Math.pow(distAu, 1.15)));
+          tail.group.position.copy(this.tmpPos);
+          if (distScene > 1e-4) {
+            this.tmpAntiSun.copy(this.tmpPos).divideScalar(distScene);
+            this.tmpLookTarget.copy(this.tmpPos).add(this.tmpAntiSun);
+            tail.group.lookAt(this.tmpLookTarget);
+          }
+          tail.group.scale.set(
+            Math.max(0.5, activity * 0.75),
+            Math.max(0.5, activity * 0.75),
+            Math.max(0.35, activity * 1.4)
+          );
+          tail.ionMat.uniforms.uOpacity.value = Math.min(0.85, 0.25 + activity * 0.35);
+          tail.dustMat.uniforms.uOpacity.value = Math.min(0.75, 0.18 + activity * 0.28);
+          tail.comaMat.opacity = Math.min(0.95, 0.35 + activity * 0.35);
+        }
       }
     }
   }

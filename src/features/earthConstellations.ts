@@ -129,6 +129,8 @@ export class EarthConstellationsController {
   private points: THREE.Points | null = null;
   private trailSegments: THREE.LineSegments | null = null;
   private geoRing: THREE.LineLoop | null = null;
+  private debrisPoints: THREE.Points | null = null;
+  private debrisOrbits: Float32Array | null = null; // [r, inc, raan, phase, omega] x N
   private readonly tmpPos = new THREE.Vector3();
   private readonly tmpPrev = new THREE.Vector3();
 
@@ -138,16 +140,136 @@ export class EarthConstellationsController {
 
     this.group = new THREE.Group();
     this.group.name = 'EarthConstellationsGroup';
-    this.group.visible = config.showEarthConstellations;
+    this.group.visible = config.showEarthConstellations || config.showEarthDebris;
     universeGroup.add(this.group);
   }
 
   public setVisible(visible: boolean): void {
     config.showEarthConstellations = visible;
-    this.group.visible = visible;
-    if (visible && !this.loaded && !this.loading) {
+    this.syncVisibility();
+  }
+
+  public setDebrisVisible(visible: boolean): void {
+    config.showEarthDebris = visible;
+    if (visible && !this.debrisPoints) {
+      this.buildDebrisBelt();
+    }
+    this.syncVisibility();
+  }
+
+  private syncVisibility(): void {
+    const showSats = config.showEarthConstellations;
+    const showDebris = config.showEarthDebris;
+    this.group.visible = showSats || showDebris;
+    if (this.points) this.points.visible = showSats;
+    if (this.geoRing) this.geoRing.visible = showSats;
+    if (this.trailSegments) this.trailSegments.visible = showSats && config.showSpacecraftTrails;
+    if (this.debrisPoints) this.debrisPoints.visible = showDebris;
+    if (showSats && !this.loaded && !this.loading) {
       void this.load();
     }
+  }
+
+  private buildDebrisBelt(): void {
+    const count = 2400;
+    const orbits = new Float32Array(count * 5);
+    const positions = new Float32Array(count * 3);
+    const colors = new Float32Array(count * 3);
+    const sizes = new Float32Array(count);
+
+    // Deterministic LCG for reproducible LEO/MEO/GEO Kessler-belt shells
+    let s = 133791;
+    const rand = () => {
+      s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
+      return s / 4294967296;
+    };
+
+    for (let i = 0; i < count; i++) {
+      const p = rand();
+      let altKm: number;
+      let incDeg: number;
+      let rCol: number;
+      let gCol: number;
+      let bCol: number;
+      if (p < 0.62) {
+        // Dense LEO sun-synchronous & breakup shells (450–1,100 km)
+        altKm = 450 + Math.pow(rand(), 0.75) * 750;
+        incDeg = p < 0.36 ? 96 + (rand() - 0.5) * 8 : 51 + (rand() - 0.5) * 32;
+        rCol = 1.0;
+        gCol = 0.42 + rand() * 0.25;
+        bCol = 0.28 + rand() * 0.18;
+      } else if (p < 0.84) {
+        // Upper LEO / MEO transfer debris (1,200–20,000 km)
+        altKm = 1200 + rand() * 19000;
+        incDeg = 20 + rand() * 65;
+        rCol = 1.0;
+        gCol = 0.68;
+        bCol = 0.35;
+      } else {
+        // GEO graveyard belt (~35,800–36,400 km)
+        altKm = 35750 + rand() * 650;
+        incDeg = (rand() - 0.5) * 14;
+        rCol = 1.0;
+        gCol = 0.85;
+        bCol = 0.45;
+      }
+      const rEarth = (EARTH_RADIUS_KM + altKm) / EARTH_RADIUS_KM;
+      const aKm = EARTH_RADIUS_KM + altKm;
+      const omega = Math.sqrt(MU_EARTH_KM3_S2 / (aKm * aKm * aKm));
+      orbits[i * 5] = rEarth;
+      orbits[i * 5 + 1] = incDeg * DEG2RAD;
+      orbits[i * 5 + 2] = rand() * Math.PI * 2;
+      orbits[i * 5 + 3] = rand() * Math.PI * 2;
+      orbits[i * 5 + 4] = omega;
+
+      colors[i * 3] = rCol;
+      colors[i * 3 + 1] = gCol;
+      colors[i * 3 + 2] = bCol;
+      sizes[i] = altKm < 1200 ? 2.6 + rand() * 1.4 : 2.1 + rand() * 1.0;
+    }
+
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    geo.setAttribute('aSize', new THREE.BufferAttribute(sizes, 1));
+
+    const mat = new THREE.ShaderMaterial({
+      vertexShader: /* glsl */ `
+        #include <common>
+        #include <logdepthbuf_pars_vertex>
+        attribute vec3 color;
+        attribute float aSize;
+        varying vec3 vColor;
+        void main() {
+          vColor = color;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          gl_PointSize = aSize;
+          #include <logdepthbuf_vertex>
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        #include <common>
+        #include <logdepthbuf_pars_fragment>
+        varying vec3 vColor;
+        void main() {
+          #include <logdepthbuf_fragment>
+          vec2 p = gl_PointCoord - vec2(0.5);
+          float r = length(p) * 2.0;
+          if (r > 1.0) discard;
+          float a = exp(-r * r * 5.0) * 0.72;
+          gl_FragColor = vec4(vColor, a);
+        }
+      `,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+
+    this.debrisOrbits = orbits;
+    this.debrisPoints = new THREE.Points(geo, mat);
+    this.debrisPoints.frustumCulled = false;
+    this.debrisPoints.visible = config.showEarthDebris;
+    this.group.add(this.debrisPoints);
   }
 
   public async load(): Promise<void> {
@@ -330,15 +452,75 @@ export class EarthConstellationsController {
       return;
     }
 
+    if (!config.showEarthConstellations && !config.showEarthDebris) {
+      this.group.visible = false;
+      return;
+    }
+    this.group.visible = true;
+    if (config.showEarthDebris && !this.debrisPoints) {
+      this.buildDebrisBelt();
+    }
+    if (this.debrisPoints) this.debrisPoints.visible = config.showEarthDebris;
+
     // Attach cleanly to Earth's live heliocentric position & visual scale (1.0 unit = Earth visual radius)
     this.group.position.copy(this.earthMesh.position);
     const earthVisualR = this.earthBaseRadius * config.planetScale;
     this.group.scale.setScalar(earthVisualR);
 
+    // Rotate equatorial coordinates into Earth's 23.44° tilted frame
+    const obliq = -23.439 * DEG2RAD;
+    const cosO = Math.cos(obliq);
+    const sinO = Math.sin(obliq);
+    const dateMs = date.getTime();
+
+    // Update LEO/MEO/GEO Space Debris Belt when visible
+    if (config.showEarthDebris && this.debrisPoints && this.debrisOrbits) {
+      const posAttr = this.debrisPoints.geometry.getAttribute('position') as THREE.BufferAttribute;
+      const arr = posAttr.array as Float32Array;
+      const orb = this.debrisOrbits;
+      const tSec = dateMs * 0.001;
+      const count = orb.length / 5;
+      for (let i = 0; i < count; i++) {
+        const r = orb[i * 5];
+        const inc = orb[i * 5 + 1];
+        const raan = orb[i * 5 + 2];
+        const u = orb[i * 5 + 3] + orb[i * 5 + 4] * tSec;
+        const cosU = Math.cos(u);
+        const sinU = Math.sin(u);
+        const cosR = Math.cos(raan);
+        const sinR = Math.sin(raan);
+        const cosI = Math.cos(inc);
+        const sinI = Math.sin(inc);
+        const xe = r * (cosR * cosU - sinR * sinU * cosI);
+        const ye = r * (sinR * cosU + cosR * sinU * cosI);
+        const ze = r * (sinU * sinI);
+        // Equatorial -> Ecliptic Y-up
+        const sx = xe;
+        const sy = ze;
+        const sz = -ye;
+        arr[i * 3] = sx * cosO - sy * sinO;
+        arr[i * 3 + 1] = sx * sinO + sy * cosO;
+        arr[i * 3 + 2] = sz;
+      }
+      posAttr.needsUpdate = true;
+    }
+
+    if (!config.showEarthConstellations) {
+      if (this.points) this.points.visible = false;
+      if (this.geoRing) this.geoRing.visible = false;
+      if (this.trailSegments) this.trailSegments.visible = false;
+      return;
+    }
+    if (!this.loaded) {
+      if (!this.loading) void this.load();
+      return;
+    }
     if (!this.points) return;
+    this.points.visible = true;
+    if (this.geoRing) this.geoRing.visible = true;
+
     const posAttr = this.points.geometry.getAttribute('position') as THREE.BufferAttribute;
     const arr = posAttr.array as Float32Array;
-    const dateMs = date.getTime();
 
     const showTrails = config.showSpacecraftTrails && !!this.trailSegments;
     let trailArr: Float32Array | null = null;
@@ -350,10 +532,6 @@ export class EarthConstellationsController {
       }
     }
 
-    // Rotate equatorial satellite coordinates into Earth's 23.44° tilted frame
-    const obliq = -23.439 * DEG2RAD;
-    const cosO = Math.cos(obliq);
-    const sinO = Math.sin(obliq);
     const vertsPerSat = SAT_TRAIL_SEGMENTS * 2;
 
     for (let i = 0; i < this.sats.length; i++) {

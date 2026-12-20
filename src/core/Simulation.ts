@@ -42,6 +42,7 @@ import { GalacticDeepSky3DController } from '../features/galacticDeepSky3D';
 import { getFocusedObject, setupFocusMode, updateFocusMode } from '../features/focusMode';
 import { PlanetaryNomenclatureController } from '../features/planetaryNomenclature';
 import { SmallBodiesController } from '../features/smallBodies';
+import { SolarBoundariesController } from '../features/solarBoundaries';
 import { SpacecraftFleetsController } from '../features/spacecraftFleets';
 import { TourEngine } from '../features/tourEngine';
 import { VRModeController } from '../features/vrMode';
@@ -133,6 +134,7 @@ export class Simulation {
   cameraNavigation: CameraNavigationController | null;
   nomenclature: PlanetaryNomenclatureController | null;
   smallBodies: SmallBodiesController | null;
+  solarBoundaries: SolarBoundariesController | null;
   earthConstellations: EarthConstellationsController | null;
   earthGeoLayers: EarthGeoLayersController | null;
   earthPcGlobe: EarthPcGlobeController | null;
@@ -199,6 +201,7 @@ export class Simulation {
     this.cameraNavigation = null;
     this.nomenclature = null;
     this.smallBodies = null;
+    this.solarBoundaries = null;
     this.earthConstellations = null;
     this.earthGeoLayers = null;
     this.earthPcGlobe = null;
@@ -508,6 +511,7 @@ export class Simulation {
             );
           }
           this.spacecraftFleets = new SpacecraftFleetsController(this.universeGroup, planets, sun);
+          this.solarBoundaries = new SolarBoundariesController(this.universeGroup);
           this.earthGeoLayers = new EarthGeoLayersController(planets, this.controls);
           this.earthPcGlobe = new EarthPcGlobeController(planets, this.controls);
           this.earthScienceLayers = new EarthScienceLayersController(planets, this.controls);
@@ -555,6 +559,12 @@ export class Simulation {
           if (detail.key === 'showSmallBodies') this.smallBodies?.setVisible(detail.visible);
           else if (detail.key === 'showEarthConstellations')
             this.earthConstellations?.setVisible(detail.visible);
+          else if (detail.key === 'showEarthDebris')
+            this.earthConstellations?.setDebrisVisible(detail.visible);
+          else if (detail.key === 'showHeliosphere')
+            this.solarBoundaries?.setHeliosphereVisible(detail.visible);
+          else if (detail.key === 'showOortCloud')
+            this.solarBoundaries?.setOortCloudVisible(detail.visible);
           else if (detail.key === 'showSpacecraftFleets')
             this.spacecraftFleets?.setVisible(detail.visible);
           else if (detail.key === 'showExoplanets') this.exoplanets?.setVisible(detail.visible);
@@ -929,6 +939,7 @@ export class Simulation {
       this.earthMapOverlay?.update(this.camera, this.sun, this.ambientLight);
       this.planetaryCutaways?.update(this.camera, this.sun, this.config.date);
       this.smallBodies?.update(this.config.date);
+      this.solarBoundaries?.update(delta);
       this.earthConstellations?.update(this.config.date);
       this.spacecraftFleets?.update(this.config.date, this.camera);
       this.exoplanets?.update(this.config.date, this.controls?.getVirtualPosition());

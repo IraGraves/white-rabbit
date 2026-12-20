@@ -428,6 +428,12 @@ const ja: Record<string, string> = {
   'Show selected HD satellite across full globe': '選択したHD衛星ソースを地球全体に表示',
   'Auto HD Satellite on close-up (< 180 km)': '近接時に自動でHD衛星に切替（< 180 km）',
   'Showing native White Rabbit HD S2 satellite globe.': 'White Rabbit 標準 HD S2 地球を表示中。',
+  'Planet Nine (Hyp.)': 'プラネット・ナイン（仮説）',
+  'Heliosphere (~120 AU)': '太陽圏（~120 AU）',
+  'Oort Cloud': 'オールトの雲',
+  'LEO Space Debris': 'LEO 宇宙ゴミ',
+  '☄️ Major Impact Craters (18)': '☄️ 主要な衝突クレーター（18）',
+  '🛰️ LEO Space Debris Belt': '🛰️ LEO スペースデブリ帯',
   ...jaContent,
 };
 

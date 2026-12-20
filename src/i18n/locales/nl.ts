@@ -428,6 +428,12 @@ const nl: Record<string, string> = {
   'Show selected HD satellite across full globe': 'Geselecteerde HD-satellietbron op de hele wereldbol tonen',
   'Auto HD Satellite on close-up (< 180 km)': 'Auto-HD-satelliet van dichtbij (< 180 km)',
   'Showing native White Rabbit HD S2 satellite globe.': 'Standaard White Rabbit HD S2-satellietbol actief.',
+  'Planet Nine (Hyp.)': 'Planeet Negen (Hyp.)',
+  'Heliosphere (~120 AU)': 'Heliosfeer (~120 AE)',
+  'Oort Cloud': 'Oortwolk',
+  'LEO Space Debris': 'LEO-Ruimtepuin',
+  '☄️ Major Impact Craters (18)': '☄️ Grote Inslagkraters (18)',
+  '🛰️ LEO Space Debris Belt': '🛰️ LEO-Ruimtepuingordel',
   ...nlContent,
 };
 

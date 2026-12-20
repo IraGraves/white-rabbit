@@ -428,6 +428,12 @@ const es: Record<string, string> = {
   'Show selected HD satellite across full globe': 'Mostrar la fuente satelital HD seleccionada en todo el globo',
   'Auto HD Satellite on close-up (< 180 km)': 'Satélite HD automático de cerca (< 180 km)',
   'Showing native White Rabbit HD S2 satellite globe.': 'Mostrando globo satelital nativo White Rabbit HD S2.',
+  'Planet Nine (Hyp.)': 'Planeta Nueve (Hip.)',
+  'Heliosphere (~120 AU)': 'Heliosfera (~120 UA)',
+  'Oort Cloud': 'Nube de Oort',
+  'LEO Space Debris': 'Basura espacial LEO',
+  '☄️ Major Impact Craters (18)': '☄️ Grandes Cráteres de Impacto (18)',
+  '🛰️ LEO Space Debris Belt': '🛰️ Cinturón de Basura Espacial LEO',
   ...esContent,
 };
 

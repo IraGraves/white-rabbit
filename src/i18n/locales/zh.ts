@@ -428,6 +428,12 @@ const zh: Record<string, string> = {
   'Show selected HD satellite across full globe': '在全球范围显示所选高清卫星源',
   'Auto HD Satellite on close-up (< 180 km)': '拉近自动切换高清卫星（< 180 公里）',
   'Showing native White Rabbit HD S2 satellite globe.': '当前显示 White Rabbit 原生高清 S2 地球。',
+  'Planet Nine (Hyp.)': '第九行星（假想）',
+  'Heliosphere (~120 AU)': '日球层（~120 天文单位）',
+  'Oort Cloud': '奥尔特云',
+  'LEO Space Debris': '近地轨道太空垃圾',
+  '☄️ Major Impact Craters (18)': '☄️ 著名陨石坑（18）',
+  '🛰️ LEO Space Debris Belt': '🛰️ 近地太空垃圾带',
   ...zhContent,
 };
 

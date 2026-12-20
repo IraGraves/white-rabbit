@@ -428,6 +428,12 @@ const ru: Record<string, string> = {
   'Show selected HD satellite across full globe': 'Показать выбранный HD-спутник по всему глобусу',
   'Auto HD Satellite on close-up (< 180 km)': 'Авто-HD спутник при приближении (< 180 км)',
   'Showing native White Rabbit HD S2 satellite globe.': 'Отображается базовый HD S2-глобус White Rabbit.',
+  'Planet Nine (Hyp.)': 'Девятая планета (гип.)',
+  'Heliosphere (~120 AU)': 'Гелиосфера (~120 а.е.)',
+  'Oort Cloud': 'Облако Оорта',
+  'LEO Space Debris': 'Космический мусор LEO',
+  '☄️ Major Impact Craters (18)': '☄️ Крупные ударные кратеры (18)',
+  '🛰️ LEO Space Debris Belt': '🛰️ Пояс космического мусора LEO',
   ...ruContent,
 };
 
