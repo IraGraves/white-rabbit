@@ -22,7 +22,7 @@
 import * as THREE from 'three';
 import { config } from '../config';
 import type { OriginAwareControls, PlanetWrapper } from '../types';
-import { applyScalePreset, ensureAutoRealScale } from './autoScale';
+import { applyScalePreset } from './autoScale';
 import {
   CAMERA_MODE_CHANGE_EVENT,
   getCameraMode,
@@ -44,14 +44,15 @@ interface SkyPreset {
   jumpDate?: string;
   simSpeed?: number;
   pointAtSun?: boolean;
+  pointAtBody?: string; // Auto-land on the side facing this body (e.g. Jupiter from Io, Saturn from Enceladus, Earth from Moon!)
   snapToUmbra?: boolean;
-  localSolarHour?: number; // Jump to exact local solar hour (e.g. 23 = night, 19.5 = sunset)
+  localSolarHour?: number;
 }
 
 export const STELLARIUM_PRESETS: readonly SkyPreset[] = [
   {
     id: 'berlin',
-    label: '🇩🇪 Berlin (Night Sky)',
+    label: '🇩🇪 Earth · Berlin (Night Sky)',
     body: 'Earth',
     lat: 52.52,
     lon: 13.4,
@@ -61,7 +62,7 @@ export const STELLARIUM_PRESETS: readonly SkyPreset[] = [
   },
   {
     id: 'atacama',
-    label: '🇨🇱 Atacama / ALMA (Milky Way)',
+    label: '🇨🇱 Earth · Atacama / ALMA (Milky Way)',
     body: 'Earth',
     lat: -23.02,
     lon: -67.75,
@@ -71,7 +72,7 @@ export const STELLARIUM_PRESETS: readonly SkyPreset[] = [
   },
   {
     id: 'maunakea',
-    label: '🇺🇸 Mauna Kea Observatory',
+    label: '🇺🇸 Earth · Mauna Kea Observatory',
     body: 'Earth',
     lat: 19.82,
     lon: -155.47,
@@ -81,7 +82,7 @@ export const STELLARIUM_PRESETS: readonly SkyPreset[] = [
   },
   {
     id: 'tromso',
-    label: '🇳🇴 Tromsø (Arctic Sky)',
+    label: '🇳🇴 Earth · Tromsø (Arctic Sky)',
     body: 'Earth',
     lat: 69.65,
     lon: 18.96,
@@ -91,7 +92,7 @@ export const STELLARIUM_PRESETS: readonly SkyPreset[] = [
   },
   {
     id: 'eclipse_2026_spain',
-    label: '🌑 2026 Total Eclipse · Burgos, Spain',
+    label: '🌑 Earth · 2026 Total Eclipse (Spain)',
     body: 'Earth',
     lat: 42.34,
     lon: -3.7,
@@ -104,7 +105,7 @@ export const STELLARIUM_PRESETS: readonly SkyPreset[] = [
   },
   {
     id: 'eclipse_2027_luxor',
-    label: '🌑 2027 Great Eclipse · Luxor, Egypt',
+    label: '🌑 Earth · 2027 Great Eclipse (Luxor)',
     body: 'Earth',
     lat: 25.69,
     lon: 32.64,
@@ -116,14 +117,36 @@ export const STELLARIUM_PRESETS: readonly SkyPreset[] = [
     snapToUmbra: true,
   },
   {
+    id: 'mercury_caloris',
+    label: '☿ Mercury · Caloris Basin (Giant Sun)',
+    body: 'Mercury',
+    lat: 30.5,
+    lon: -170.2,
+    azDeg: 180,
+    pitchDeg: 18,
+    altMeters: 120,
+    pointAtSun: true,
+  },
+  {
+    id: 'venus_maxwell',
+    label: '♀ Venus · Maxwell Montes (Sulfur Sky)',
+    body: 'Venus',
+    lat: 65.2,
+    lon: 3.3,
+    azDeg: 180,
+    pitchDeg: 18,
+    altMeters: 250,
+  },
+  {
     id: 'moon_apollo11',
-    label: '🌙 Moon · Tranquility Base (Earth in Sky)',
+    label: '🌙 Moon · Tranquility Base (Earthrise)',
     body: 'Moon',
     lat: 0.674,
     lon: 23.473,
     azDeg: 245,
-    pitchDeg: 42,
-    altMeters: 45,
+    pitchDeg: 36,
+    altMeters: 50,
+    pointAtBody: 'Earth',
   },
   {
     id: 'mars_jezero',
@@ -135,6 +158,115 @@ export const STELLARIUM_PRESETS: readonly SkyPreset[] = [
     pitchDeg: 14,
     altMeters: 120,
     localSolarHour: 18.1,
+  },
+  {
+    id: 'mars_olympus',
+    label: '🌋 Mars · Olympus Mons Summit',
+    body: 'Mars',
+    lat: 18.65,
+    lon: -133.8,
+    azDeg: 250,
+    pitchDeg: 18,
+    altMeters: 300,
+    localSolarHour: 18.4,
+  },
+  {
+    id: 'ceres_occator',
+    label: '☄️ Ceres · Occator Crater (Belt Sky)',
+    body: 'Ceres',
+    lat: 19.8,
+    lon: 239.3,
+    azDeg: 180,
+    pitchDeg: 26,
+    altMeters: 80,
+  },
+  {
+    id: 'io_jupiter',
+    label: '🌋 Io · Loki Patera (Giant Jupiter)',
+    body: 'Io',
+    lat: 13.0,
+    lon: 309.0,
+    azDeg: 180,
+    pitchDeg: 28,
+    altMeters: 90,
+    pointAtBody: 'Jupiter',
+  },
+  {
+    id: 'europa_jupiter',
+    label: '🧊 Europa · Conamara Chaos (Jupiter Sky)',
+    body: 'Europa',
+    lat: 9.7,
+    lon: -87.3,
+    azDeg: 180,
+    pitchDeg: 26,
+    altMeters: 80,
+    pointAtBody: 'Jupiter',
+  },
+  {
+    id: 'ganymede_jupiter',
+    label: '🟤 Ganymede · Galileo Regio (Jupiter)',
+    body: 'Ganymede',
+    lat: 47.0,
+    lon: -129.0,
+    azDeg: 180,
+    pitchDeg: 26,
+    altMeters: 100,
+    pointAtBody: 'Jupiter',
+  },
+  {
+    id: 'enceladus_saturn',
+    label: '🪐 Enceladus · Tiger Stripes (Saturn Rings!)',
+    body: 'Enceladus',
+    lat: -72.0,
+    lon: 0.0,
+    azDeg: 0,
+    pitchDeg: 26,
+    altMeters: 45,
+    pointAtBody: 'Saturn',
+  },
+  {
+    id: 'titan_huygens',
+    label: '🟠 Titan · Huygens Site (Golden Haze)',
+    body: 'Titan',
+    lat: -10.2,
+    lon: -167.6,
+    azDeg: 180,
+    pitchDeg: 24,
+    altMeters: 150,
+    pointAtBody: 'Saturn',
+  },
+  {
+    id: 'mimas_saturn',
+    label: '🪐 Mimas · Herschel Crater (Saturn Rings!)',
+    body: 'Mimas',
+    lat: -1.4,
+    lon: -111.8,
+    azDeg: 180,
+    pitchDeg: 26,
+    altMeters: 40,
+    pointAtBody: 'Saturn',
+  },
+  {
+    id: 'triton_neptune',
+    label: '❄️ Triton · South Polar Cap (Neptune Sky)',
+    body: 'Triton',
+    lat: -45.0,
+    lon: 20.0,
+    azDeg: 0,
+    pitchDeg: 26,
+    altMeters: 70,
+    pointAtBody: 'Neptune',
+  },
+  {
+    id: 'pluto_sputnik',
+    label: '🤍 Pluto · Sputnik Planitia (Blue Haze & Charon)',
+    body: 'Pluto',
+    lat: 25.0,
+    lon: 175.0,
+    azDeg: 180,
+    pitchDeg: 24,
+    altMeters: 70,
+    pointAtBody: 'Charon',
   },
 ];
 
@@ -150,7 +282,7 @@ const SKY_DOME_FRAG = /* glsl */ `
   uniform vec3 uZenithDir;
   uniform vec3 uSunDir;
   uniform float uSunElev;      // sin(sunAltitude) in [-1, +1]
-  uniform float uAtmoType;     // 0 = airless, 1 = Earth, 2 = Mars, 3 = Titan
+  uniform float uAtmoType;     // 0 = airless, 1 = Earth, 2 = Mars, 3 = Titan, 4 = Venus, 5 = Pluto/Triton tenuous blue haze
   uniform float uTotality;     // 0..1 Total Solar Eclipse darkness & corona factor
   uniform float uDiamondRing;  // 0..1 crisp 2nd/3rd contact diamond flash
   uniform float uEnabled;      // 0..1 atmosphere toggle
@@ -261,12 +393,24 @@ const SKY_DOME_FRAG = /* glsl */ `
       vec3 marsTwi = mix(vec3(0.42, 0.24, 0.16), vec3(0.06, 0.07, 0.12), pow(h, 0.45)) + blueSunset;
       skyCol = marsDay * dayFactor + marsTwi * twilight;
       skyAlpha = clamp(dayFactor * 0.78 + twilight * 0.55, 0.0, 0.84);
-    } else {
+    } else if (uAtmoType < 3.5) {
       // === TITAN: Thick Golden-Amber Methane/Nitrogen Haze ===
       vec3 titZen = vec3(0.48, 0.30, 0.08);
       vec3 titHor = vec3(0.78, 0.52, 0.16);
       skyCol = mix(titHor, titZen, pow(h, 0.5)) * (0.25 + 0.75 * dayFactor);
-      skyAlpha = clamp(0.45 + 0.42 * dayFactor, 0.0, 0.90);
+      skyAlpha = clamp(0.42 + 0.40 * dayFactor, 0.0, 0.88);
+    } else if (uAtmoType < 4.5) {
+      // === VENUS: Dense Sulfuric Golden-Cream High-Pressure Cloud Sky ===
+      vec3 venZen = vec3(0.68, 0.50, 0.18);
+      vec3 venHor = vec3(0.92, 0.72, 0.32);
+      skyCol = mix(venHor, venZen, pow(h, 0.48)) * (0.22 + 0.78 * dayFactor);
+      skyAlpha = clamp(0.55 + 0.38 * dayFactor, 0.0, 0.94);
+    } else {
+      // === PLUTO & TRITON: Delicate Ice-Blue Tenuous Nitrogen Horizon Haze (New Horizons style!) ===
+      float rim = pow(1.0 - h, 5.2);
+      vec3 iceBlue = vec3(0.26, 0.62, 0.96);
+      skyCol = iceBlue * rim * (0.45 + 0.55 * max(0.0, dayFactor + twilight));
+      skyAlpha = clamp(rim * 0.62, 0.0, 0.65);
     }
 
     gl_FragColor = vec4(skyCol, skyAlpha * aboveHorizon);
@@ -290,6 +434,7 @@ export interface StellariumSkyDeps {
   controls: OriginAwareControls;
   planets: PlanetWrapper[];
   sun: THREE.Mesh;
+  onSceneSync?: () => void;
 }
 
 let activeStellariumController: StellariumSkyController | null = null;
@@ -299,23 +444,9 @@ export function launchStellariumSkyView(presetId: string = 'berlin'): void {
   activeStellariumController?.applyPreset(presetId);
 }
 
-/** Enters Stellarium Sky View on the currently focused (or named) body at a scenic night spot. */
+/** Enters Stellarium Sky View on any solid planet, dwarf planet, or moon (auto-framing parent planet if moon!). */
 export function enterSkyViewOnBody(bodyName: string): void {
-  const low = bodyName.trim().toLowerCase();
-  if (low === 'earth') {
-    launchStellariumSkyView('berlin');
-    return;
-  }
-  if (low === 'moon') {
-    launchStellariumSkyView('moon_apollo11');
-    return;
-  }
-  if (low === 'mars') {
-    launchStellariumSkyView('mars_jezero');
-    return;
-  }
-  ensureAutoRealScale('Sky View');
-  landOnBodyLatLon(bodyName, 20, 0, { azimuthDeg: 180, pitchDeg: 28, skyView: true, label: `${bodyName} · Sky View` });
+  activeStellariumController?.enterForBody(bodyName);
 }
 
 const ECLIPSE_CORONA_VERT = /* glsl */ `
@@ -633,16 +764,163 @@ export class StellariumSkyController {
     config.date.setTime(d.getTime());
   }
 
+  /** Finds any planet or moon wrapper by case-insensitive name, along with its parent planet name if it is a moon. */
+  private findBodyWithParent(bodyName: string): {
+    mesh: THREE.Object3D;
+    name: string;
+    parentName: string | null;
+  } | null {
+    const low = bodyName.trim().toLowerCase();
+    for (const p of this.deps.planets) {
+      if (p.data.name.toLowerCase() === low) {
+        return { mesh: p.mesh, name: p.data.name, parentName: null };
+      }
+      for (const m of p.moons ?? []) {
+        if (m.data.name.toLowerCase() === low) {
+          return { mesh: m.mesh, name: m.data.name, parentName: p.data.name };
+        }
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Lands on the side of `bodyName` facing `lookTargetName` (offset slightly in latitude/longitude so the
+   * target hangs majestically ~26-34 deg above the terrain horizon!) and points the Sky View camera right at it.
+   */
+  private landFacingBody(
+    bodyName: string,
+    lookTargetName: string,
+    altMeters: number,
+    label: string
+  ): void {
+    const selfInfo = this.findBodyWithParent(bodyName);
+    const targetInfo =
+      lookTargetName.toLowerCase() === 'sun'
+        ? { mesh: this.deps.sun, name: 'Sun', parentName: null }
+        : this.findBodyWithParent(lookTargetName);
+    if (!selfInfo || !targetInfo) {
+      landOnBodyLatLon(bodyName, 18, 0, { azimuthDeg: 180, pitchDeg: 26, altMeters, skyView: true, label });
+      return;
+    }
+
+    selfInfo.mesh.updateWorldMatrix(true, false);
+    targetInfo.mesh.updateWorldMatrix(true, false);
+    const selfPos = new THREE.Vector3();
+    const tgtPos = new THREE.Vector3();
+    selfInfo.mesh.getWorldPosition(selfPos);
+    targetInfo.mesh.getWorldPosition(tgtPos);
+
+    // Sub-target direction in self's local coordinates
+    const toTgtWorld = tgtPos.clone().sub(selfPos).normalize();
+    const selfQuat = new THREE.Quaternion();
+    selfInfo.mesh.getWorldQuaternion(selfQuat);
+    const subTgtLocal = toTgtWorld.clone().applyQuaternion(selfQuat.clone().invert()).normalize();
+
+    const subLat = THREE.MathUtils.radToDeg(Math.asin(Math.max(-1, Math.min(1, subTgtLocal.y))));
+    const subLon = THREE.MathUtils.radToDeg(Math.atan2(-subTgtLocal.z, subTgtLocal.x));
+
+    // Offset observer ~56 deg away from sub-target point so target hovers majestically ~34 deg above the horizon!
+    const obsLat = Math.max(-72, Math.min(72, subLat + (subLat > 20 ? -38 : 38)));
+    const obsLon = (((subLon + 36 + 180) % 360) + 360) % 360 - 180;
+
+    landOnBodyLatLon(bodyName, obsLat, obsLon, {
+      altMeters,
+      pitchDeg: 28,
+      skyView: true,
+      label,
+    });
+
+    window.setTimeout(() => {
+      targetInfo.mesh.updateWorldMatrix(true, false);
+      const tPos2 = new THREE.Vector3();
+      targetInfo.mesh.getWorldPosition(tPos2);
+      const dir = tPos2.sub(this.deps.camera.position).normalize();
+      pointSurfaceCameraToward(dir);
+    }, 80);
+  }
+
+  /** Ensures the target solid world (dwarf planet, major moon, small moon, etc.) is visible before landing on it. */
+  private ensureBodyVisible(bodyName: string): void {
+    const low = bodyName.trim().toLowerCase();
+    let changed = false;
+    for (const p of this.deps.planets) {
+      if (p.data.name.toLowerCase() === low) {
+        if (p.data.type === 'dwarf' && !config.showDwarfPlanets) {
+          config.showDwarfPlanets = true;
+          changed = true;
+        }
+        p.mesh.visible = true;
+        if (p.group) p.group.visible = true;
+        break;
+      }
+      for (const m of p.moons ?? []) {
+        if (m.data.name.toLowerCase() === low) {
+          if (!config.showMajorMoons) {
+            config.showMajorMoons = true;
+            changed = true;
+          }
+          if (!config.showSmallMoons) {
+            config.showSmallMoons = true;
+            changed = true;
+          }
+          if (p.data.type === 'dwarf' && !config.showDwarfPlanets) {
+            config.showDwarfPlanets = true;
+            changed = true;
+          }
+          m.mesh.visible = true;
+          if (m.group) (m.group as THREE.Object3D).visible = true;
+          p.mesh.visible = true;
+          if (p.group) p.group.visible = true;
+          break;
+        }
+      }
+    }
+    if (changed) {
+      this.deps.onSceneSync?.();
+      window.dispatchEvent(new CustomEvent('whiterabbit:display-sync'));
+    }
+  }
+
+  public enterForBody(bodyName: string): void {
+    this.ensureBodyVisible(bodyName);
+    const low = bodyName.trim().toLowerCase();
+    // Match curated preset first if one exists for this world
+    const presetMatch = STELLARIUM_PRESETS.find(
+      (p) => p.body.toLowerCase() === low && !p.snapToUmbra
+    );
+    if (presetMatch) {
+      this.applyPreset(presetMatch.id);
+      return;
+    }
+
+    // Always use 1:1 Realistic Scale in Sky View so apparent planet/ring/Sun sizes are 100% authentic!
+    applyScalePreset('Realistic');
+    const info = this.findBodyWithParent(bodyName);
+    if (info?.parentName) {
+      window.setTimeout(() => {
+        this.landFacingBody(info.name, info.parentName!, 65, `${info.name} · ${info.parentName} in Sky`);
+      }, 120);
+      return;
+    }
+    landOnBodyLatLon(bodyName, 20, 0, {
+      azimuthDeg: 180,
+      pitchDeg: 26,
+      skyView: true,
+      label: `${bodyName} · Sky View`,
+    });
+  }
+
   public applyPreset(presetId: string): void {
     const preset = STELLARIUM_PRESETS.find((p) => p.id === presetId);
     if (!preset) return;
 
-    // Ensure 1:1 Realistic Scale so Sun (0.53°), Moon (0.52°), and eclipses match exact real-sky geometry!
-    if (preset.snapToUmbra) {
-      applyScalePreset('Realistic');
-    } else {
-      ensureAutoRealScale('Sky View');
-    }
+    // Ensure the target moon / dwarf planet is visible even if Major/Small Moons or Dwarf Planets were OFF!
+    this.ensureBodyVisible(preset.body);
+    if (preset.pointAtBody) this.ensureBodyVisible(preset.pointAtBody);
+
+    // Always use 1:1 Realistic Scale in Sky View so Sun (0.53°), Moon, Saturn rings, Jupiter & eclipses have exact real angular size!
+    applyScalePreset('Realistic');
 
     if (preset.jumpDate) {
       const dt = new Date(preset.jumpDate);
@@ -653,6 +931,14 @@ export class StellariumSkyController {
     }
     if (typeof preset.simSpeed === 'number') {
       config.simulationSpeed = preset.simSpeed;
+    }
+
+    if (preset.pointAtBody) {
+      // Wait 2 frames for 1:1 Realistic Scale to settle, then land on the dramatic hemisphere facing the parent planet!
+      window.setTimeout(() => {
+        this.landFacingBody(preset.body, preset.pointAtBody!, preset.altMeters ?? 70, preset.label);
+      }, 140);
+      return;
     }
 
     landOnBodyLatLon(preset.body, preset.lat, preset.lon, {
@@ -683,7 +969,6 @@ export class StellariumSkyController {
         earthW.mesh.getWorldScale(eScale);
         const eRad = (earthW.data.radius || 1) * Math.max(eScale.x, eScale.y, eScale.z);
 
-        // Intersect ray (origin = sPos, dir = normalize(mPos - sPos)) with Earth sphere (ePos, eRad)
         const dir = mPos.clone().sub(sPos).normalize();
         const oc = sPos.clone().sub(ePos);
         const b = oc.dot(dir);
@@ -701,25 +986,19 @@ export class StellariumSkyController {
             skyView: true,
             label: preset.label,
           });
-          // Aim directly at the eclipsed Sun from the umbra spot
           window.setTimeout(() => {
             this.deps.sun.updateWorldMatrix(true, false);
             const sp2 = new THREE.Vector3();
             this.deps.sun.getWorldPosition(sp2);
             pointSurfaceCameraToward(sp2.sub(this.deps.camera.position).normalize());
-          }, 50);
+          }, 60);
           return;
         }
-        // Fallback: aim at Sun from preset lat/lon
         pointSurfaceCameraToward(sPos.sub(this.deps.camera.position).normalize());
-      }, 180);
+      }, 200);
     } else if (preset.pointAtSun) {
       window.setTimeout(() => {
-        this.deps.sun.updateWorldMatrix(true, false);
-        const sunPos = new THREE.Vector3();
-        this.deps.sun.getWorldPosition(sunPos);
-        const sunDir = sunPos.sub(this.deps.camera.position).normalize();
-        pointSurfaceCameraToward(sunDir);
+        this.landFacingBody(preset.body, 'Sun', preset.altMeters ?? 120, preset.label);
       }, 140);
     }
   }
@@ -739,7 +1018,9 @@ export class StellariumSkyController {
     const low = bodyName.toLowerCase();
     if (low === 'earth') return 1.0;
     if (low === 'mars') return 2.0;
-    if (low === 'titan' || low === 'venus') return 3.0;
+    if (low === 'titan') return 3.0;
+    if (low === 'venus') return 4.0;
+    if (low === 'pluto' || low === 'triton') return 5.0;
     return 0.0;
   }
 
@@ -884,15 +1165,25 @@ export class StellariumSkyController {
         { name: 'Sun', mesh: this.deps.sun, icon: '☀️' },
       ];
       for (const p of this.deps.planets) {
-        if (p.mesh === focused.mesh) {
+        const standingOnItsMoon = (p.moons ?? []).some((m) => m.mesh === focused.mesh);
+        if (p.mesh === focused.mesh || standingOnItsMoon) {
+          // Show parent planet (when standing on one of its moons!) + major sibling moons in the sky
+          if (standingOnItsMoon) {
+            skyTargets.push({ name: p.data.name, mesh: p.mesh, icon: '🪐' });
+          }
           for (const m of p.moons ?? []) {
-            if (m.data.name === 'Moon' || m.data.name === 'Titan' || m.data.name === 'Europa' || m.data.name === 'Io') {
+            if (m.mesh === focused.mesh) continue;
+            if (
+              ['Moon', 'Phobos', 'Deimos', 'Io', 'Europa', 'Ganymede', 'Callisto', 'Titan', 'Enceladus', 'Rhea', 'Dione', 'Tethys', 'Mimas', 'Iapetus', 'Triton', 'Charon'].includes(
+                m.data.name
+              )
+            ) {
               skyTargets.push({ name: m.data.name, mesh: m.mesh, icon: '🌙' });
             }
           }
           continue;
         }
-        if (['Mercury', 'Venus', 'Earth', 'Mars', 'Jupiter', 'Saturn'].includes(p.data.name)) {
+        if (['Mercury', 'Venus', 'Earth', 'Mars', 'Jupiter', 'Saturn', 'Uranus', 'Neptune'].includes(p.data.name)) {
           skyTargets.push({ name: p.data.name, mesh: p.mesh, icon: '🪐' });
         }
       }

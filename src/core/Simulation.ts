@@ -530,6 +530,7 @@ export class Simulation {
             controls: this.controls,
             planets,
             sun,
+            onSceneSync: syncFullSceneFromConfig,
           });
         }
         if (this.universeGroup && this.orbitGroup && this.relativeOrbitGroup) {

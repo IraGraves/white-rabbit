@@ -44,9 +44,7 @@ export function updateAsterismsVisibility(
     zodiacGroup.children.forEach((child: THREE.Object3D) => {
       const mesh = child as THREE.Mesh;
       if (mesh.material) {
-        (mesh.material as THREE.MeshBasicMaterial).color.setHex(color);
-        // Lower opacity for ethereal halo look
-        (mesh.material as THREE.Material).opacity = showZ ? 0.45 : 0.35;
+        setLineMaterialColor(mesh.material, color, showZ ? 0.45 : 0.35);
       }
     });
   }

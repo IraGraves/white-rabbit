@@ -1589,9 +1589,10 @@ export function setupFindControlsCustom(
     const surfaceBtnHtml = supportsSurface
       ? `<button type="button" id="btn-surface" class="finder-btn finder-btn-surface" title="${escapeHtml(surfaceTitle)}">${surfaceLabel}</button>`
       : '';
-    const skyViewBtnHtml = supportsSurface
-      ? `<button type="button" id="btn-sky-view" class="finder-btn" title="Stellarium Sky View: stand on ${escapeHtml(entry.name)} and look up at the real starry sky, horizon compass & eclipses">🔭 Sky View</button>`
-      : '';
+    const skyViewBtnHtml =
+      supportsSurface && !isGasOrIceGiant
+        ? `<button type="button" id="btn-sky-view" class="finder-btn" title="Stellarium Sky View: stand on ${escapeHtml(entry.name)} and look up at the real starry sky, horizon compass & eclipses">🔭 Sky View</button>`
+        : '';
 
     detailEl.innerHTML = `
       <div class="finder-detail-topbar">
