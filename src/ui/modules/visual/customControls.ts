@@ -1,11 +1,4 @@
 import type * as THREE from 'three';
-import {
-  COCKPIT_CHANGE_EVENT,
-  isAliceCockpitActive,
-  isAliceHeadlampActive,
-  toggleAliceCockpit,
-  toggleAliceHeadlamp,
-} from '../../../features/aliceCockpit';
 import { config } from '../../../config';
 import { clearSurfaceLabelOverrides } from '../../../features/planetaryNomenclature';
 import { setOrbitTrailLength } from '../../../materials/OrbitLineMaterial';
@@ -630,25 +623,25 @@ export function setupGuidesControlsCustom(
     }
   });
 
-  // ALICE Cockpit & Headlamp quick toggles
+  // ALICE Cockpit & Headlamp quick toggles (lazy-loaded on first activation by Simulation)
   const cockpitEl = document.createElement('div');
   cockpitEl.className = 'object-item';
   cockpitEl.innerHTML = `<div class="object-icon">🛸</div><div class="object-label">ALICE Cockpit (K)</div>`;
-  cockpitEl.onclick = () => toggleAliceCockpit();
+  cockpitEl.onclick = () => window.dispatchEvent(new CustomEvent('whiterabbit:toggle-cockpit'));
   list.appendChild(cockpitEl);
 
   const lampEl = document.createElement('div');
   lampEl.className = 'object-item';
   lampEl.innerHTML = `<div class="object-icon">🔦</div><div class="object-label">Ship Headlamp (L)</div>`;
-  lampEl.onclick = () => toggleAliceHeadlamp();
+  lampEl.onclick = () => window.dispatchEvent(new CustomEvent('whiterabbit:toggle-headlamp'));
   list.appendChild(lampEl);
 
-  const syncAlice = () => {
-    cockpitEl.classList.toggle('active', isAliceCockpitActive());
-    lampEl.classList.toggle('active', isAliceHeadlampActive());
-  };
-  syncAlice();
-  window.addEventListener(COCKPIT_CHANGE_EVENT, syncAlice);
+  window.addEventListener('whiterabbit:cockpit-changed', (ev: Event) => {
+    const detail = (ev as CustomEvent<{ active?: boolean; headlamp?: boolean }>).detail;
+    if (!detail) return;
+    cockpitEl.classList.toggle('active', Boolean(detail.active));
+    lampEl.classList.toggle('active', Boolean(detail.headlamp));
+  });
 
   container.appendChild(list);
 }

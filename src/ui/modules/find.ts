@@ -18,7 +18,6 @@ import {
   getActiveEarthAtlasLayerCount,
 } from '../../features/earthAtlasState';
 import { openEarthAtlasWindow } from './earthAtlasWindow';
-import { enterSkyViewOnBody } from '../../features/stellariumSky';
 import {
   CAMERA_MODE_CHANGE_EVENT,
   enterSurfaceModeForObject,
@@ -1713,7 +1712,9 @@ export function setupFindControlsCustom(
     if (skyViewBtn) {
       skyViewBtn.onclick = () => {
         ensureEntryVisible(entry);
-        enterSkyViewOnBody(entry.name);
+        window.dispatchEvent(
+          new CustomEvent('whiterabbit:enter-sky-view', { detail: { bodyName: entry.name } })
+        );
       };
     }
 

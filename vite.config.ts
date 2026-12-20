@@ -37,9 +37,38 @@ export default defineConfig({
       output: {
         codeSplitting: {
           groups: [
-            { name: 'vendor-three', test: /node_modules[\\/]three[\\/]/ },
-            { name: 'vendor-astronomy', test: /node_modules[\\/]astronomy-engine[\\/]/ },
-            { name: 'vendor-ui', test: /node_modules[\\/](lil-gui|stats\.js)[\\/]/ },
+            {
+              name: 'vendor-three-core',
+              test: /node_modules[\\/]three[\\/]build[\\/]/,
+              priority: 20,
+            },
+            {
+              name: 'vendor-three-addons',
+              test: /node_modules[\\/]three[\\/]examples[\\/]/,
+              priority: 15,
+            },
+            { name: 'vendor-astronomy', test: /node_modules[\\/]astronomy-engine[\\/]/, priority: 15 },
+            { name: 'vendor-ui', test: /node_modules[\\/](lil-gui|stats\.js)[\\/]/, priority: 15 },
+            {
+              name: 'feature-earth-atlas',
+              test: /src[\\/](features[\\/]earth(PcGlobe|ScienceLayers|AtmosphereFlow|GeoLayers|MapOverlay)|ui[\\/]modules[\\/]earthAtlasWindow)/,
+              priority: 10,
+            },
+            {
+              name: 'feature-deepspace',
+              test: /src[\\/]features[\\/](galacticDeepSky3D|extragalacticUniverse|exoplanets)/,
+              priority: 10,
+            },
+            {
+              name: 'feature-orrery',
+              test: /src[\\/]ui[\\/](components[\\/]MiniOrrery|modules[\\/]miniOrreryTab)/,
+              priority: 10,
+            },
+            {
+              name: 'feature-tours',
+              test: /src[\\/](features[\\/]tourEngine|ui[\\/]modules[\\/]toursTab)/,
+              priority: 10,
+            },
           ],
         },
       },

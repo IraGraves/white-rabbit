@@ -111,7 +111,11 @@ export class AliceCockpitController {
     this.cockpitActive = !this.cockpitActive;
     this.overlayEl.classList.toggle('visible', this.cockpitActive);
     showFocusNotification(this.cockpitActive ? 'ALICE Cockpit ON (K · L = Headlamp)' : 'ALICE Cockpit OFF');
-    window.dispatchEvent(new CustomEvent(COCKPIT_CHANGE_EVENT));
+    window.dispatchEvent(
+      new CustomEvent(COCKPIT_CHANGE_EVENT, {
+        detail: { active: this.cockpitActive, headlamp: this.headlampActive },
+      })
+    );
     return this.cockpitActive;
   }
 
@@ -120,7 +124,11 @@ export class AliceCockpitController {
     this.headlampLight.visible = this.headlampActive;
     this.headlampLight.intensity = this.headlampActive ? 2.6 : 0;
     showFocusNotification(this.headlampActive ? 'ALICE Headlamp ON (L)' : 'ALICE Headlamp OFF');
-    window.dispatchEvent(new CustomEvent(COCKPIT_CHANGE_EVENT));
+    window.dispatchEvent(
+      new CustomEvent(COCKPIT_CHANGE_EVENT, {
+        detail: { active: this.cockpitActive, headlamp: this.headlampActive },
+      })
+    );
     return this.headlampActive;
   }
 
