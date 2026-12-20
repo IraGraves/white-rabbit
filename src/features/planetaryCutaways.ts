@@ -327,6 +327,23 @@ export function setInteriorLabelsVisibleForBody(bodyName: string, visible: boole
   window.dispatchEvent(new CustomEvent('whiterabbit:display-sync'));
 }
 
+export function getActiveCutawayBodies(): string[] {
+  const out = new Set<string>(activeCutawayBodies);
+  if (config.earthCutaway) out.add('earth');
+  else out.delete('earth');
+  return Array.from(out).sort();
+}
+
+export function getActiveInteriorLabelBodies(): string[] {
+  return Array.from(customLayerLabelBodies).sort();
+}
+
+export function clearAllCutaways(): void {
+  config.earthCutaway = false;
+  activeCutawayBodies.clear();
+  customLayerLabelBodies.clear();
+}
+
 /**
  * Builds an exact 7/8 SphereGeometry with the (+X, +Y, +Z) octant removed cleanly,
  * preserving pixel-exact full-sphere UVs (0..1 without seam wrap/clamp distortion) and normals!

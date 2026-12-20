@@ -17,6 +17,7 @@ import type {
   OriginAwareControls,
   PlanetWrapper,
 } from '../types';
+import { applyScalePreset, getScalePreset } from './autoScale';
 import {
   cancelFocusAnimation,
   FOCUS_CHANGE_EVENT,
@@ -29,6 +30,62 @@ import {
   setStationaryFocus,
   showFocusNotification,
 } from './focusMode';
+import {
+  clearAllCutaways,
+  getActiveCutawayBodies,
+  getActiveInteriorLabelBodies,
+  setCutawayActiveForBody,
+  setInteriorLabelsVisibleForBody,
+} from './planetaryCutaways';
+import {
+  clearSurfaceLabelOverrides,
+  getActiveSurfaceLabelBodies,
+  setSurfaceLabelsVisibleForBody,
+} from './planetaryNomenclature';
+import {
+  getActiveSpacecraftBodies,
+  setSpacecraftVisibleForBody,
+} from './spacecraftFleets';
+import { updateEarthDisplay } from '../ui/modules/visual/sceneUpdates';
+
+const SHARE_API_BASE = 'https://whiterabbit-share-links.live-clouds-mirror.workers.dev';
+const SHARE_CDN_BASE = 'https://tiles.whiterabbit.vision/shares';
+
+interface ShareableViewPayload {
+  v?: number;
+  m?: CameraMode;
+  f?: string;
+  p?: [number, number, number];
+  q?: [number, number, number, number];
+  st?: boolean;
+  d?: string;
+  s?: number;
+  pa?: boolean;
+  sc?: 'Artistic' | 'Realistic';
+  mg?: number;
+  earth?: {
+    cl?: boolean;
+    cs?: boolean;
+    lc?: boolean;
+    se?: boolean;
+    nl?: boolean;
+    at?: boolean;
+    bo?: boolean;
+    sn?: boolean;
+    di?: boolean;
+    fl?: boolean;
+  };
+  cut?: string[];
+  ilbl?: string[];
+  slbl?: string[];
+  sat?: string[];
+  tr?: boolean;
+  ec?: boolean;
+  dso?: boolean;
+  exo?: boolean;
+  orb?: boolean;
+  ecl?: 'off' | 'realistic' | 'highlight';
+}
 
 export type CameraMode = 'orbit' | 'freefly' | 'surface';
 export const CAMERA_MODE_CHANGE_EVENT = 'whiterabbit:camera-mode-changed';
@@ -247,9 +304,16 @@ export class CameraNavigationController {
     this.bindEvents();
     this.syncHudState();
 
-    // Restore shareable #view=... bookmark hash on boot once scene finishes first frame
-    if (typeof window !== 'undefined' && window.location.hash.startsWith('#view=')) {
-      window.setTimeout(() => this.applyUrlHashBookmark(window.location.hash), 600);
+    // Restore shareable #s=<id> (R2 short link) or #view=<base64> bookmark hash on boot & hashchange
+    if (typeof window !== 'undefined') {
+      if (window.location.hash.startsWith('#s=') || window.location.hash.startsWith('#view=')) {
+        window.setTimeout(() => void this.applyUrlHashBookmark(window.location.hash), 600);
+      }
+      window.addEventListener('hashchange', () => {
+        if (window.location.hash.startsWith('#s=') || window.location.hash.startsWith('#view=')) {
+          void this.applyUrlHashBookmark(window.location.hash);
+        }
+      });
     }
   }
 
@@ -605,11 +669,7 @@ export class CameraNavigationController {
     showFocusNotification(this.turntableNorth ? 'North-Locked Turntable ON' : 'Free Arcball Orbit');
   }
 
-  /**
-   * Serializes the current camera pose, focus target, camera mode, simulation date & speed
-   * into a compact shareable URL hash (#view=...) and copies it to clipboard.
-   */
-  copyShareableViewLink(): string {
+  private buildSharePayload(): ShareableViewPayload {
     const focused = getFocusedObject();
     const focusName = focused ? (focused.data as Partial<CelestialBodyData>).name || '' : '';
     const camPos = this.getCamPos();
@@ -618,10 +678,16 @@ export class CameraNavigationController {
 
     // Store position relative to focused body center if focused (so link works at any epoch!)
     const relPos = metrics ? camPos.clone().sub(metrics.bodyCenter) : camPos;
-    const payload = {
+
+    const payload: ShareableViewPayload = {
+      v: 1,
       m: this.mode,
       f: focusName,
-      p: [Number(relPos.x.toPrecision(6)), Number(relPos.y.toPrecision(6)), Number(relPos.z.toPrecision(6))],
+      p: [
+        Number(relPos.x.toPrecision(6)),
+        Number(relPos.y.toPrecision(6)),
+        Number(relPos.z.toPrecision(6)),
+      ],
       q: [
         Number(camQuat.x.toFixed(5)),
         Number(camQuat.y.toFixed(5)),
@@ -630,37 +696,124 @@ export class CameraNavigationController {
       ],
       d: config.date.toISOString(),
       s: config.simulationSpeed,
+      pa: config.stop,
+      sc: getScalePreset() === 'Realistic' ? 'Realistic' : 'Artistic',
       mg: Number(config.magnitudeLimit.toFixed(1)),
+      earth: {
+        cl: config.earthClouds,
+        cs: config.earthCloudShadows,
+        lc: config.earthLiveClouds,
+        se: config.earthSeasons,
+        nl: config.earthNightLights,
+        at: config.earthAtmosphere,
+        bo: config.earthBorders,
+        sn: config.earthSubNations,
+        di: config.earthDistricts,
+        fl: config.earthCapitalFlags,
+      },
+      cut: getActiveCutawayBodies(),
+      ilbl: getActiveInteriorLabelBodies(),
+      slbl: getActiveSurfaceLabelBodies(),
+      sat: getActiveSpacecraftBodies(),
+      tr: config.showSpacecraftTrails,
+      ec: config.showEarthConstellations,
+      dso: config.showDeepSky,
+      exo: config.showExoplanets,
+      orb: config.showOrbits,
+      ecl: config.eclipseShadowMode,
     };
 
-    const encoded = btoa(JSON.stringify(payload)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-    const hash = `#view=${encoded}`;
+    if (focused && isStationaryFocusActive(focused.mesh)) {
+      payload.st = true;
+    }
+    return payload;
+  }
+
+  /**
+   * Serializes the full current scene state (camera pose, focus, mode, time/pause, scale preset,
+   * all Earth layers, active 17-world cutaways, labels, satellites & deep sky) into a compact
+   * short link (#s=<id>) stored in Cloudflare R2, with automatic #view=<base64> offline fallback.
+   */
+  async copyShareableViewLink(): Promise<string> {
+    const payload = this.buildSharePayload();
+    const baseHref = `${window.location.origin}${window.location.pathname}`;
+
+    let hash = '';
+    let isShort = false;
+    try {
+      const controller = new AbortController();
+      const timer = window.setTimeout(() => controller.abort(), 4500);
+      const res = await fetch(`${SHARE_API_BASE}/share`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+        signal: controller.signal,
+      });
+      window.clearTimeout(timer);
+      if (res.ok) {
+        const data = (await res.json()) as { id?: string };
+        if (data.id && /^[a-z0-9]{6,12}$/i.test(data.id)) {
+          hash = `#s=${data.id}`;
+          isShort = true;
+        }
+      }
+    } catch {
+      // Offline or Worker unreachable -> fall back cleanly to inline #view= hash
+    }
+
+    if (!hash) {
+      const encoded = btoa(JSON.stringify(payload))
+        .replace(/\+/g, '-')
+        .replace(/\//g, '_')
+        .replace(/=+$/, '');
+      hash = `#view=${encoded}`;
+    }
+
     try {
       window.history.replaceState(null, '', hash);
     } catch {
       // ignore in sandboxed contexts
     }
-    const fullUrl = `${window.location.origin}${window.location.pathname}${hash}`;
+    const fullUrl = `${baseHref}${hash}`;
     if (navigator.clipboard?.writeText) {
       void navigator.clipboard.writeText(fullUrl).catch(() => {});
     }
-    showFocusNotification('Shareable View Link copied to clipboard!');
+    showFocusNotification(
+      isShort ? `Short Share Link copied! (${hash})` : 'Shareable View Link copied to clipboard!'
+    );
     return fullUrl;
   }
 
-  private applyUrlHashBookmark(hash: string): void {
+  private async fetchShortSharePayload(id: string): Promise<ShareableViewPayload | null> {
+    if (!/^[a-z0-9]{6,12}$/i.test(id)) return null;
+    const cleanId = id.toLowerCase();
+    // Primary: zero-egress R2 CDN edge hit; Fallback: CORS-enabled Worker reader
+    const urls = [`${SHARE_CDN_BASE}/${cleanId}.json`, `${SHARE_API_BASE}/share/${cleanId}`];
+    for (const url of urls) {
+      try {
+        const res = await fetch(url);
+        if (res.ok) {
+          return (await res.json()) as ShareableViewPayload;
+        }
+      } catch {
+        // Try next endpoint
+      }
+    }
+    return null;
+  }
+
+  private async applyUrlHashBookmark(hash: string): Promise<void> {
     try {
-      const b64 = hash.replace(/^#view=/, '').replace(/-/g, '+').replace(/_/g, '/');
-      const pad = b64.length % 4 === 0 ? '' : '='.repeat(4 - (b64.length % 4));
-      const parsed = JSON.parse(atob(b64 + pad)) as {
-        m?: CameraMode;
-        f?: string;
-        p?: [number, number, number];
-        q?: [number, number, number, number];
-        d?: string;
-        s?: number;
-        mg?: number;
-      };
+      let parsed: ShareableViewPayload | null = null;
+      if (hash.startsWith('#s=')) {
+        const id = hash.slice(3).split('&')[0].trim();
+        parsed = await this.fetchShortSharePayload(id);
+      } else if (hash.startsWith('#view=')) {
+        const b64 = hash.replace(/^#view=/, '').replace(/-/g, '+').replace(/_/g, '/');
+        const pad = b64.length % 4 === 0 ? '' : '='.repeat(4 - (b64.length % 4));
+        parsed = JSON.parse(atob(b64 + pad)) as ShareableViewPayload;
+      }
+      if (!parsed) return;
 
       if (parsed.d) {
         const dt = new Date(parsed.d);
@@ -669,15 +822,94 @@ export class CameraNavigationController {
       if (typeof parsed.s === 'number' && Number.isFinite(parsed.s)) {
         config.simulationSpeed = parsed.s;
       }
+      if (typeof parsed.pa === 'boolean') {
+        config.stop = parsed.pa;
+      }
+      if (parsed.sc === 'Artistic' || parsed.sc === 'Realistic') {
+        applyScalePreset(parsed.sc);
+      }
       if (typeof parsed.mg === 'number' && Number.isFinite(parsed.mg)) {
         config.magnitudeLimit = parsed.mg;
       }
+
+      // Restore Earth layers
+      if (parsed.earth) {
+        const e = parsed.earth;
+        if (typeof e.cl === 'boolean') config.earthClouds = e.cl;
+        if (typeof e.cs === 'boolean') config.earthCloudShadows = e.cs;
+        if (typeof e.lc === 'boolean') config.earthLiveClouds = e.lc;
+        if (typeof e.se === 'boolean') config.earthSeasons = e.se;
+        if (typeof e.nl === 'boolean') config.earthNightLights = e.nl;
+        if (typeof e.at === 'boolean') config.earthAtmosphere = e.at;
+        if (typeof e.bo === 'boolean') config.earthBorders = e.bo;
+        if (typeof e.sn === 'boolean') config.earthSubNations = e.sn;
+        if (typeof e.di === 'boolean') config.earthDistricts = e.di;
+        if (typeof e.fl === 'boolean') config.earthCapitalFlags = e.fl;
+      }
+
+      // Restore 17-world interior cutaways & layer labels
+      if (Array.isArray(parsed.cut)) {
+        clearAllCutaways();
+        for (const bodyKey of parsed.cut) {
+          if (typeof bodyKey === 'string') setCutawayActiveForBody(bodyKey, true);
+        }
+      }
+      if (Array.isArray(parsed.ilbl)) {
+        for (const bodyKey of parsed.ilbl) {
+          if (typeof bodyKey === 'string') setInteriorLabelsVisibleForBody(bodyKey, true);
+        }
+      }
+
+      // Restore per-body Surface Labels
+      if (Array.isArray(parsed.slbl)) {
+        config.showNomenclature = false;
+        clearSurfaceLabelOverrides();
+        for (const bodyKey of parsed.slbl) {
+          if (typeof bodyKey === 'string') setSurfaceLabelsVisibleForBody(bodyKey, true);
+        }
+      }
+
+      // Restore satellites, trails, constellations & global visual layers
+      if (Array.isArray(parsed.sat)) {
+        const activeSet = new Set(parsed.sat.map((b) => b.toLowerCase()));
+        for (const bodyKey of ['earth', 'moon', 'mars', 'mercury', 'venus', 'ceres']) {
+          setSpacecraftVisibleForBody(bodyKey, activeSet.has(bodyKey));
+        }
+      }
+      if (typeof parsed.tr === 'boolean') config.showSpacecraftTrails = parsed.tr;
+      if (typeof parsed.ec === 'boolean') {
+        config.showEarthConstellations = parsed.ec;
+        window.dispatchEvent(
+          new CustomEvent('whiterabbit:layer-toggle', {
+            detail: { key: 'showEarthConstellations', visible: parsed.ec },
+          })
+        );
+      }
+      if (typeof parsed.dso === 'boolean') config.showDeepSky = parsed.dso;
+      if (typeof parsed.exo === 'boolean') {
+        config.showExoplanets = parsed.exo;
+        window.dispatchEvent(
+          new CustomEvent('whiterabbit:layer-toggle', {
+            detail: { key: 'showExoplanets', visible: parsed.exo },
+          })
+        );
+      }
+      if (typeof parsed.orb === 'boolean') config.showOrbits = parsed.orb;
+      if (parsed.ecl === 'off' || parsed.ecl === 'realistic' || parsed.ecl === 'highlight') {
+        config.eclipseShadowMode = parsed.ecl;
+      }
+
+      updateEarthDisplay(this.deps.planets);
+      window.dispatchEvent(new CustomEvent('whiterabbit:display-sync'));
 
       if (parsed.f) {
         const target = this.findBodyByName(parsed.f);
         if (target) {
           focusOnObject(target, this.deps.camera, this.deps.controls);
           cancelFocusAnimation(this.deps.controls);
+          if (parsed.st) {
+            setStationaryFocus(true);
+          }
         }
       }
 
@@ -685,7 +917,12 @@ export class CameraNavigationController {
         const metrics = getFocusedSurfaceMetrics(this.deps.camera, this.deps.controls);
         const rel = new THREE.Vector3(parsed.p[0], parsed.p[1], parsed.p[2]);
         const pos = metrics ? metrics.bodyCenter.clone().add(rel) : rel;
-        const quat = new THREE.Quaternion(parsed.q[0], parsed.q[1], parsed.q[2], parsed.q[3]).normalize();
+        const quat = new THREE.Quaternion(
+          parsed.q[0],
+          parsed.q[1],
+          parsed.q[2],
+          parsed.q[3]
+        ).normalize();
         const target = metrics
           ? metrics.bodyCenter
           : pos.clone().add(new THREE.Vector3(0, 0, -10).applyQuaternion(quat));

@@ -94,6 +94,17 @@ export function clearSurfaceLabelOverrides(): void {
   bodyLabelOverrides.clear();
 }
 
+export function getActiveSurfaceLabelBodies(): string[] {
+  const out = new Set<string>();
+  const uniqueCanonical = new Set<string>(Object.values(BODY_KEY_ALIASES));
+  for (const key of uniqueCanonical) {
+    const ov = bodyLabelOverrides.get(key);
+    const active = ov !== undefined ? ov : config.showNomenclature;
+    if (active) out.add(key);
+  }
+  return Array.from(out).sort();
+}
+
 const ICONIC_SURFACE_EXTRAS: Record<string, SurfaceFeature[]> = {
   moon: [
     { n: 'Tycho', t: 'Crater', lat: -43.31, lon: -11.36, d: 85.3 },

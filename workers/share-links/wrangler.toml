@@ -1,0 +1,7 @@
+name = "whiterabbit-share-links"
+main = "src/index.ts"
+compatibility_date = "2026-01-01"
+
+[[r2_buckets]]
+binding = "TILES_BUCKET"
+bucket_name = "white-rabbit-tiles"

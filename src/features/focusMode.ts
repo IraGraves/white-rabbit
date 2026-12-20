@@ -958,7 +958,32 @@ function findObjectAtPosition(
 
   const intersects = raycaster.intersectObjects(interactableObjects, false);
   if (intersects.length > 0) {
-    return objectMap.get(intersects[0].object.uuid) || null;
+    // Prefer small front-facing spacecraft / DSN stations / spaceports sitting on or above
+    // a planet's surface when the user clicks right on their visual beacon or target ring.
+    const primaryDist = intersects[0].distance;
+    const primaryHit = objectMap.get(intersects[0].object.uuid) || null;
+    if (primaryHit && !extraTargets.includes(primaryHit) && extraTargets.length > 0) {
+      let bestExtra: FocusableObject | null = null;
+      let bestPx = 18;
+      const wp = new THREE.Vector3();
+      const proj = new THREE.Vector3();
+      for (const extra of extraTargets) {
+        extra.mesh.getWorldPosition(wp);
+        const distToCam = wp.distanceTo(camera.position);
+        if (distToCam > primaryDist * 1.035) continue; // Occluded behind planet
+        proj.copy(wp).project(camera);
+        if (proj.z < -1 || proj.z > 1) continue;
+        const sx = (proj.x * 0.5 + 0.5) * window.innerWidth;
+        const sy = (-proj.y * 0.5 + 0.5) * window.innerHeight;
+        const pxDist = Math.hypot(mouseX - sx, mouseY - sy);
+        if (pxDist < bestPx) {
+          bestPx = pxDist;
+          bestExtra = extra;
+        }
+      }
+      if (bestExtra) return bestExtra;
+    }
+    return primaryHit;
   }
 
   // Fallback: Proximity (Screen Space)

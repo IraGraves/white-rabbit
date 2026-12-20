@@ -364,6 +364,14 @@ export function setSpacecraftVisibleForBody(bodyName: string, visible: boolean):
   window.dispatchEvent(new CustomEvent('whiterabbit:display-sync'));
 }
 
+export function getActiveSpacecraftBodies(): string[] {
+  const out: string[] = [];
+  for (const key of KNOWN_FLEET_BODIES) {
+    if (isSpacecraftVisibleForBody(key)) out.push(key);
+  }
+  return out.sort();
+}
+
 interface ParentBodyRef {
   mesh: THREE.Mesh;
   radius: number;
