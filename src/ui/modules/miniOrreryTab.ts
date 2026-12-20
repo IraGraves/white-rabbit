@@ -4,7 +4,9 @@ import {
   getGalacticCenterLocalPos,
   getNorthGalacticPoleLocalDir,
 } from '../../core/milkyWay3D';
-import type { PlanetWrapper } from '../../types';
+import { flyToExtragalacticLandmark } from '../../features/extragalacticUniverse';
+import { exitFocusMode, isFocusModeActive } from '../../features/focusMode';
+import type { OriginAwareControls, PlanetWrapper } from '../../types';
 import { MiniOrrery, type MiniOrreryScale } from '../components/MiniOrrery';
 
 // Interface for controls that provide virtual position and target (with optional jump support)
@@ -22,6 +24,7 @@ const SCALE_STAGES: Array<{
   label: string;
   range: string;
   jumpAU: number;
+  jumpMly?: number;
 }> = [
   { id: 'terrestrial', label: 'Earth Orbit', range: '0 – 1 AU', jumpAU: 0.65 },
   { id: 'planetary', label: 'Planetary System', range: '1 – 50 AU', jumpAU: 14 },
@@ -30,6 +33,21 @@ const SCALE_STAGES: Array<{
   { id: 'neighborhood', label: 'Solar Neighborhood', range: '1.6 – 80 ly', jumpAU: 950000 },
   { id: 'orionArm', label: 'Orion Arm', range: '80 – 4,000 ly', jumpAU: 42000000 },
   { id: 'milkyWay', label: 'Milky Way Galaxy', range: 'Sgr A* • 200 kly', jumpAU: 10500000000 },
+  { id: 'localGroup', label: 'Local Group', range: '0.5 – 15 Mly', jumpAU: 0, jumpMly: 4.5 },
+  {
+    id: 'virgoSupercluster',
+    label: 'Virgo Supercluster',
+    range: '15 – 120 Mly',
+    jumpAU: 0,
+    jumpMly: 58,
+  },
+  {
+    id: 'laniakea',
+    label: 'Laniakea & Cosmic Web',
+    range: '120 – 750 Mly',
+    jumpAU: 0,
+    jumpMly: 340,
+  },
 ];
 
 export function setupMiniOrreryTab(
@@ -114,6 +132,9 @@ export function setupMiniOrreryTab(
     dot.addEventListener('click', (e) => {
       e.stopPropagation();
       if (!controls.setVirtualPosition) return;
+      if (isFocusModeActive()) {
+        exitFocusMode(controls as unknown as OriginAwareControls);
+      }
       controls.resetMomentum?.();
 
       if (stage.id === 'milkyWay') {
@@ -129,6 +150,23 @@ export function setupMiniOrreryTab(
         controls.setVirtualTarget?.(sgrA);
         controls.syncGalacticPivot?.(sgrA);
         controls.setVirtualPosition(sgrA.clone().addScaledVector(viewDir, distScene));
+        return;
+      }
+
+      if (stage.jumpMly && stage.jumpMly > 0) {
+        // Extragalactic cosmic scale jump (Local Group / Virgo Supercluster / Laniakea & Cosmic Web)
+        config.showExtragalactic = true;
+        const distScene = (stage.jumpMly * 1_000_000 / 3.261563777) * PARSEC_TO_SCENE;
+        const viewDir =
+          stage.id === 'localGroup'
+            ? new THREE.Vector3(-0.35, 0.55, 0.76).normalize()
+            : stage.id === 'virgoSupercluster'
+              ? new THREE.Vector3(0.42, 0.58, 0.70).normalize()
+              : new THREE.Vector3(0.28, 0.62, 0.73).normalize();
+        const origin = new THREE.Vector3(0, 0, 0);
+        controls.setVirtualTarget?.(origin);
+        controls.syncGalacticPivot?.(origin);
+        controls.setVirtualPosition(viewDir.multiplyScalar(distScene));
         return;
       }
 
@@ -223,13 +261,21 @@ export function setupMiniOrreryTab(
   // 4. Sync HUD label + 7-dot bar when MiniOrrery switches scales
   miniOrrery.setOnScaleChange(updateActiveScale);
 
-  // 5. Clicking the Solar System beacon in Stage 7 (Sgr A*-centered) flies straight home to Orion Arm / Sun
+  // 5. Clicking the Solar System / Milky Way beacon in Stage 7+ flies straight home to the Planetary System
   miniOrrery.setOnSelectSolarSystem(() => {
     if (!controls.setVirtualPosition) return;
+    if (isFocusModeActive()) {
+      exitFocusMode(controls as unknown as OriginAwareControls);
+    }
     controls.resetMomentum?.();
     controls.setVirtualTarget?.(new THREE.Vector3(0, 0, 0));
     const homeDir = new THREE.Vector3(0, 0.45, 0.89).normalize();
     controls.setVirtualPosition(homeDir.multiplyScalar(14 * AU_TO_SCENE));
+  });
+
+  // 6. Clicking any galaxy / cluster beacon inside Stages 8-10 flies straight to that landmark in 3D space!
+  miniOrrery.setOnSelectExtragalacticLandmark((landmarkId) => {
+    flyToExtragalacticLandmark(landmarkId, controls as unknown as OriginAwareControls);
   });
 
   return {

@@ -1,7 +1,12 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import { AU_TO_SCENE, config } from '../../config';
+import { AU_TO_SCENE, config, PARSEC_TO_SCENE } from '../../config';
 import { worldScenePosToGalacticCenterLy } from '../../core/milkyWay3D';
+import {
+  EXTRAGALACTIC_LANDMARKS,
+  type ExtragalacticLandmark,
+  raDecDistMlyToEqMpc,
+} from '../../features/extragalacticUniverse';
 import type { PlanetWrapper } from '../../types';
 
 export type MiniOrreryScale =
@@ -11,7 +16,10 @@ export type MiniOrreryScale =
   | 'interstellar'
   | 'neighborhood'
   | 'orionArm'
-  | 'milkyWay';
+  | 'milkyWay'
+  | 'localGroup'
+  | 'virgoSupercluster'
+  | 'laniakea';
 
 /**
  * MiniOrrery
@@ -40,15 +48,19 @@ export class MiniOrrery {
   private shipMesh: THREE.Mesh | null = null;
   private shipStalk: THREE.Line | null = null;
 
-  // Multi-scale support (7 stages, 50x ladder):
+  // Multi-scale support (10 stages, Powers-of-Ten cosmic ladder):
   // terrestrial (0-1 AU) -> planetary (1-50 AU) -> solar (50-2500 AU) -> interstellar (2500-100k AU)
-  // -> neighborhood (1.6-80 ly) -> orionArm (80-4000 ly) -> milkyWay (4-200 kly)
+  // -> neighborhood (1.6-80 ly) -> orionArm (80-4000 ly) -> milkyWay (4-500 kly)
+  // -> localGroup (0.5-15 Mly) -> virgoSupercluster (15-120 Mly) -> laniakea (120-750 Mly)
   private currentScale: MiniOrreryScale = 'planetary';
   private terrestrialGroup: THREE.Group | null = null;
   private heliosphereGroup: THREE.Group | null = null;
   private neighborhoodGroup: THREE.Group | null = null;
   private orionArmGroup: THREE.Group | null = null;
   private milkyWayGroup: THREE.Group | null = null;
+  private localGroupGroup: THREE.Group | null = null;
+  private virgoGroup: THREE.Group | null = null;
+  private laniakeaGroup: THREE.Group | null = null;
   private heliosphereBoundaries: Array<{
     circle: THREE.Line;
     radius: number;
@@ -68,6 +80,7 @@ export class MiniOrrery {
   private solarKuiperBelt: THREE.Points | null = null;
   private onScaleChange: ((scale: MiniOrreryScale) => void) | null = null;
   private onSelectSolarSystem: (() => void) | null = null;
+  private onSelectExtragalacticLandmark: ((landmarkId: string) => void) | null = null;
   private mwSunBeacon: THREE.Mesh | null = null;
   private gridLabels: HTMLElement[] = [];
   private labelContainer: HTMLElement | null = null;
@@ -77,6 +90,15 @@ export class MiniOrrery {
   // Rings: 8u = 14 kly | 16u = 42 kly | 24u = 96 kly | 32u = 200 kly (Sun @ 26.7 kly -> 12.2u)
   private readonly MW_LOG_K = 1 / 15;
   private readonly MW_LOG_S = 27.6;
+
+  // Stages 8-10 (Extragalactic Mly logarithmic radial scales):
+  // Ring 4 (32u): localGroup = 15 Mly | virgoSupercluster = 120 Mly | laniakea = 750 Mly
+  private readonly LG_LOG_K = 0.85;
+  private readonly LG_LOG_S = 28.1;
+  private readonly VS_LOG_K = 0.12;
+  private readonly VS_LOG_S = 26.9;
+  private readonly LK_LOG_K = 0.02;
+  private readonly LK_LOG_S = 26.6;
 
   // Heliosphere distances in AU
   private readonly HELIO_DISTANCES = {
@@ -208,6 +230,7 @@ export class MiniOrrery {
     this.createNeighborhoodView();
     this.createOrionArmView();
     this.createMilkyWayView();
+    this.createExtragalacticViews();
   }
 
   private systemGroup: THREE.Group;
@@ -312,6 +335,18 @@ export class MiniOrrery {
         for (const child of this.milkyWayGroup.children) {
           interactables.push(child);
         }
+      } else if (this.currentScale === 'localGroup' && this.localGroupGroup) {
+        for (const child of this.localGroupGroup.children) {
+          interactables.push(child);
+        }
+      } else if (this.currentScale === 'virgoSupercluster' && this.virgoGroup) {
+        for (const child of this.virgoGroup.children) {
+          interactables.push(child);
+        }
+      } else if (this.currentScale === 'laniakea' && this.laniakeaGroup) {
+        for (const child of this.laniakeaGroup.children) {
+          interactables.push(child);
+        }
       }
 
       // Add terrestrial asteroid belts when in Earth Orbit view
@@ -389,13 +424,37 @@ export class MiniOrrery {
     });
     this.renderer.domElement.addEventListener('click', (e) => {
       if (Math.hypot(e.clientX - downX, e.clientY - downY) > 5) return;
-      if (this.currentScale !== 'milkyWay' || !this.mwSunBeacon || !this.onSelectSolarSystem) return;
       const rect = this.renderer.domElement.getBoundingClientRect();
       mouse.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
       mouse.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
       raycaster.setFromCamera(mouse, this.camera);
-      if (raycaster.intersectObject(this.mwSunBeacon, true).length > 0) {
-        this.onSelectSolarSystem();
+
+      if (this.currentScale === 'milkyWay' && this.mwSunBeacon && this.onSelectSolarSystem) {
+        if (raycaster.intersectObject(this.mwSunBeacon, true).length > 0) {
+          this.onSelectSolarSystem();
+        }
+        return;
+      }
+
+      const activeExtraGroup =
+        this.currentScale === 'localGroup'
+          ? this.localGroupGroup
+          : this.currentScale === 'virgoSupercluster'
+            ? this.virgoGroup
+            : this.currentScale === 'laniakea'
+              ? this.laniakeaGroup
+              : null;
+
+      if (activeExtraGroup) {
+        const hits = raycaster.intersectObjects(activeExtraGroup.children, true);
+        if (hits.length > 0) {
+          const ud = hits[0].object.userData;
+          if (ud?.landmarkId && this.onSelectExtragalacticLandmark) {
+            this.onSelectExtragalacticLandmark(String(ud.landmarkId));
+          } else if (ud?.goHome && this.onSelectSolarSystem) {
+            this.onSelectSolarSystem();
+          }
+        }
       }
     });
   }
@@ -1563,6 +1622,286 @@ export class MiniOrrery {
     this.milkyWayGroup.add(galPoints);
   }
 
+  /**
+   * Maps a J2000 equatorial Mly vector (White Rabbit swizzle: x, y, z) to Mini-Orrery 3D radar space
+   * for Stages 8-10 (localGroup, virgoSupercluster, laniakea).
+   */
+  private extragalacticMlyToRadar(
+    xMly: number,
+    yMly: number,
+    zMly: number,
+    scale: 'localGroup' | 'virgoSupercluster' | 'laniakea'
+  ): [number, number, number] {
+    const dist = Math.hypot(xMly, yMly, zMly);
+    if (dist < 1e-6) return [0, 0, 0];
+    const k =
+      scale === 'localGroup'
+        ? this.LG_LOG_K
+        : scale === 'virgoSupercluster'
+          ? this.VS_LOG_K
+          : this.LK_LOG_K;
+    const s =
+      scale === 'localGroup'
+        ? this.LG_LOG_S
+        : scale === 'virgoSupercluster'
+          ? this.VS_LOG_S
+          : this.LK_LOG_S;
+    const visR = Math.min(Math.log10(dist * k + 1) * s, 32.5);
+    const f = visR / dist;
+    return [xMly * f, yMly * f, zMly * f];
+  }
+
+  /**
+   * Builds Stages 8-10 of the Mini-Orrery cosmic radar:
+   *  - Stage 8: Local Group (0.5 - 15 Mly: Milky Way, M31 Andromeda, M33, LMC/SMC, M81/M82, Cen A, NGC 253)
+   *  - Stage 9: Virgo Supercluster (15 - 120 Mly: Local Group, M51, M101, M104, M87, Virgo & Fornax Clusters)
+   *  - Stage 10: Laniakea & Cosmic Web (120 - 750 Mly: Virgo, Hydra-Centaurus, Great Attractor, Perseus-Pisces, Coma, Shapley)
+   */
+  private createExtragalacticViews() {
+    const makeStageGroup = (
+      scale: 'localGroup' | 'virgoSupercluster' | 'laniakea',
+      centerName: string,
+      centerDesc: string,
+      landmarks: ExtragalacticLandmark[],
+      filamentPairs: Array<[string, string]>
+    ): THREE.Group => {
+      const grp = new THREE.Group();
+      grp.visible = false;
+      this.scene.add(grp);
+
+      // Center beacon: Milky Way / Local Group (clickable to jump home)
+      const mwCore = new THREE.Mesh(
+        new THREE.SphereGeometry(scale === 'localGroup' ? 1.05 : 0.85, 16, 16),
+        new THREE.MeshBasicMaterial({ color: 0x00ffff })
+      );
+      mwCore.userData = {
+        type: 'heliosphere',
+        name: centerName,
+        description: `${centerDesc} (click to return home)`,
+        goHome: true,
+      };
+      grp.add(mwCore);
+
+      const mwRingGeo = new THREE.BufferGeometry().setFromPoints(
+        new THREE.EllipseCurve(0, 0, 2.2, 2.2, 0, 2 * Math.PI, false, 0).getPoints(32)
+      );
+      mwRingGeo.rotateX(-Math.PI / 2);
+      const mwRing = new THREE.LineLoop(
+        mwRingGeo,
+        new THREE.LineBasicMaterial({
+          color: 0x00ffff,
+          transparent: true,
+          opacity: 0.65,
+          blending: THREE.AdditiveBlending,
+        })
+      );
+      mwRing.raycast = () => {};
+      grp.add(mwRing);
+
+      // Local Group zero-velocity boundary (~3.2 Mly) in Stage 8
+      if (scale === 'localGroup') {
+        const lgBoundR = Math.log10(3.2 * this.LG_LOG_K + 1) * this.LG_LOG_S;
+        const boundGeo = new THREE.BufferGeometry().setFromPoints(
+          new THREE.EllipseCurve(0, 0, lgBoundR, lgBoundR, 0, 2 * Math.PI, false, 0).getPoints(64)
+        );
+        boundGeo.rotateX(-Math.PI / 2);
+        const boundLine = new THREE.LineLoop(
+          boundGeo,
+          new THREE.LineBasicMaterial({
+            color: 0x4de0a8,
+            transparent: true,
+            opacity: 0.34,
+            blending: THREE.AdditiveBlending,
+          })
+        );
+        boundLine.raycast = () => {};
+        grp.add(boundLine);
+      }
+
+      // Plot each real 3D galaxy / cluster landmark
+      const posById = new Map<string, THREE.Vector3>();
+      posById.set('mw', new THREE.Vector3(0, 0, 0));
+
+      for (const lm of landmarks) {
+        const [xMpc, yMpc, zMpc] = raDecDistMlyToEqMpc(lm.raDeg, lm.decDeg, lm.distMly);
+        const xMly = xMpc * 3.261563777;
+        const yMly = yMpc * 3.261563777;
+        const zMly = zMpc * 3.261563777;
+        const [rx, ry, rz] = this.extragalacticMlyToRadar(xMly, yMly, zMly, scale);
+        const vPos = new THREE.Vector3(rx, ry, rz);
+        posById.set(lm.id, vPos);
+
+        const isCluster = lm.kind === 'cluster' || lm.kind === 'supercluster';
+        const isMajorSpiral = lm.id === 'm31' || lm.id === 'm87' || lm.id === 'm101' || lm.id === 'm81';
+        const dotR = isCluster ? 1.45 : isMajorSpiral ? 1.05 : lm.kind === 'dwarf' ? 0.55 : 0.78;
+
+        const mesh = new THREE.Mesh(
+          new THREE.SphereGeometry(dotR, 14, 14),
+          new THREE.MeshBasicMaterial({ color: lm.color })
+        );
+        mesh.position.copy(vPos);
+        const distLabel =
+          lm.distMly >= 1
+            ? `${lm.distMly.toFixed(lm.distMly >= 10 ? 0 : 2)} Mly`
+            : `${Math.round(lm.distMly * 1000)} kly`;
+        mesh.userData = {
+          type: 'heliosphere',
+          name: lm.name,
+          description: `${distLabel} • Click to fly there`,
+          landmarkId: lm.id,
+        };
+        grp.add(mesh);
+
+        // Soft outer halo for major spirals & superclusters
+        if (isCluster || lm.id === 'm31') {
+          const halo = new THREE.Mesh(
+            new THREE.SphereGeometry(dotR * 2.1, 14, 14),
+            new THREE.MeshBasicMaterial({
+              color: lm.color,
+              transparent: true,
+              opacity: isCluster ? 0.22 : 0.28,
+              blending: THREE.AdditiveBlending,
+              depthWrite: false,
+            })
+          );
+          halo.position.copy(vPos);
+          halo.raycast = () => {};
+          grp.add(halo);
+        }
+
+        // Clean elevation stalk to radar midplane (y = 0)
+        if (Math.abs(ry) > 0.35) {
+          const stalk = new THREE.Line(
+            new THREE.BufferGeometry().setFromPoints([vPos, new THREE.Vector3(rx, 0, rz)]),
+            new THREE.LineBasicMaterial({
+              color: lm.color,
+              transparent: true,
+              opacity: 0.28,
+            })
+          );
+          stalk.raycast = () => {};
+          grp.add(stalk);
+        }
+      }
+
+      // Cosmic-web filament bridges & scattered field galaxies
+      const webPts: number[] = [];
+      const webCols: number[] = [];
+      const tmpC = new THREE.Color();
+      let seed = scale === 'localGroup' ? 101 : scale === 'virgoSupercluster' ? 202 : 303;
+      const rand = () => {
+        seed = (seed * 1664525 + 1013904223) >>> 0;
+        return seed / 4294967296;
+      };
+
+      for (const [idA, idB] of filamentPairs) {
+        const a = posById.get(idA);
+        const b = posById.get(idB);
+        if (!a || !b) continue;
+        // Subtle filament guide line
+        const line = new THREE.Line(
+          new THREE.BufferGeometry().setFromPoints([a, b]),
+          new THREE.LineBasicMaterial({
+            color: scale === 'laniakea' ? 0x88bbff : 0x55aadd,
+            transparent: true,
+            opacity: 0.24,
+            blending: THREE.AdditiveBlending,
+          })
+        );
+        line.raycast = () => {};
+        grp.add(line);
+
+        // Luminous galaxy stream along the filament
+        const count = scale === 'laniakea' ? 120 : 65;
+        for (let i = 0; i < count; i++) {
+          const t = rand();
+          const spread = scale === 'laniakea' ? 2.4 : 1.5;
+          const px = a.x + (b.x - a.x) * t + (rand() - 0.5) * spread;
+          const py = a.y + (b.y - a.y) * t + (rand() - 0.5) * spread;
+          const pz = a.z + (b.z - a.z) * t + (rand() - 0.5) * spread;
+          if (Math.hypot(px, py, pz) > 33) continue;
+          webPts.push(px, py, pz);
+          tmpC.setHSL(0.56 + rand() * 0.14, 0.72, 0.58 + rand() * 0.25);
+          webCols.push(tmpC.r, tmpC.g, tmpC.b);
+        }
+      }
+
+      if (webPts.length > 0) {
+        const webGeo = new THREE.BufferGeometry();
+        webGeo.setAttribute('position', new THREE.Float32BufferAttribute(webPts, 3));
+        webGeo.setAttribute('color', new THREE.Float32BufferAttribute(webCols, 3));
+        const webPoints = new THREE.Points(
+          webGeo,
+          new THREE.PointsMaterial({
+            size: 0.48,
+            vertexColors: true,
+            transparent: true,
+            opacity: 0.48,
+            blending: THREE.AdditiveBlending,
+            depthWrite: false,
+          })
+        );
+        webPoints.raycast = () => {};
+        grp.add(webPoints);
+      }
+
+      return grp;
+    };
+
+    const localGroupLandmarks = EXTRAGALACTIC_LANDMARKS.filter(
+      (lm) => lm.distMly >= 0.15 && lm.distMly <= 15.0
+    );
+    this.localGroupGroup = makeStageGroup(
+      'localGroup',
+      'Milky Way Galaxy',
+      'Home Spiral Galaxy • Local Group Core',
+      localGroupLandmarks,
+      [
+        ['mw', 'm31'],
+        ['m31', 'm33'],
+        ['mw', 'ngc253'],
+        ['mw', 'cen_a'],
+        ['mw', 'm81'],
+      ]
+    );
+
+    const virgoLandmarks = EXTRAGALACTIC_LANDMARKS.filter(
+      (lm) => lm.distMly >= 2.0 && lm.distMly <= 120.0
+    );
+    this.virgoGroup = makeStageGroup(
+      'virgoSupercluster',
+      'Local Group (MW & M31)',
+      'Outskirts of the Virgo Supercluster',
+      virgoLandmarks,
+      [
+        ['mw', 'm81'],
+        ['mw', 'm101'],
+        ['mw', 'm51'],
+        ['mw', 'm104'],
+        ['mw', 'virgo_cluster'],
+        ['m104', 'virgo_cluster'],
+        ['mw', 'fornax_cluster'],
+      ]
+    );
+
+    const laniakeaLandmarks = EXTRAGALACTIC_LANDMARKS.filter((lm) => lm.distMly >= 20.0);
+    this.laniakeaGroup = makeStageGroup(
+      'laniakea',
+      'Local Group / Milky Way',
+      'Laniakea Supercluster Wing',
+      laniakeaLandmarks,
+      [
+        ['mw', 'virgo_cluster'],
+        ['mw', 'fornax_cluster'],
+        ['virgo_cluster', 'hydra_centaurus'],
+        ['hydra_centaurus', 'great_attractor'],
+        ['great_attractor', 'shapley'],
+        ['virgo_cluster', 'coma_cluster'],
+        ['mw', 'perseus_pisces'],
+      ]
+    );
+  }
+
   private getLogPosition(x: number, z: number, zoom = 1): { x: number; z: number } {
     const dist = Math.sqrt(x * x + z * z);
     const distAU = dist / AU_TO_SCENE; // Normalize to AU
@@ -1593,10 +1932,17 @@ export class MiniOrrery {
   }
 
   /**
-   * Set callback when the user clicks the Solar System beacon in Stage 7 (Milky Way view)
+   * Set callback when the user clicks the Solar System beacon in Stage 7+ views
    */
   public setOnSelectSolarSystem(callback: () => void) {
     this.onSelectSolarSystem = callback;
+  }
+
+  /**
+   * Set callback when the user clicks a galaxy/supercluster beacon in Stages 8-10
+   */
+  public setOnSelectExtragalacticLandmark(callback: (landmarkId: string) => void) {
+    this.onSelectExtragalacticLandmark = callback;
   }
 
   /**
@@ -1695,9 +2041,10 @@ export class MiniOrrery {
         this.shipStalk.visible = false;
       }
 
-      // Check for scale switch based on full 3D ship distance from origin (7-stage 50x ladder)
+      // Check for scale switch based on full 3D ship distance from origin (10-stage cosmic ladder)
       const shipDistFromSun = Math.hypot(camPos.x, camPos.y, camPos.z);
       const distAU = shipDistFromSun / AU_TO_SCENE; // Normalize to AU
+      const distMly = ((shipDistFromSun / PARSEC_TO_SCENE) * 3.261563777) / 1_000_000;
 
       const TERRESTRIAL_THRESHOLD = 1.0; // AU (Earth Orbit)
       const PLANETARY_THRESHOLD = 50; // AU (Planetary System)
@@ -1705,6 +2052,9 @@ export class MiniOrrery {
       const OORT_THRESHOLD = 100000; // AU (~1.58 ly, Outer Solar System / Oort Cloud)
       const NEIGHBORHOOD_THRESHOLD = 5000000; // AU (~79 ly, Solar Neighborhood)
       const ORION_ARM_THRESHOLD = 250000000; // AU (~3,950 ly, Orion Arm & Local Bubble)
+      const MILKY_WAY_THRESHOLD_MLY = 0.5; // 500 kly (Milky Way Galaxy & Halo)
+      const LOCAL_GROUP_THRESHOLD_MLY = 15.0; // 15 Mly (Local Group & Nearby Galaxies)
+      const VIRGO_THRESHOLD_MLY = 120.0; // 120 Mly (Virgo Supercluster)
 
       let targetScale: MiniOrreryScale;
       if (distAU <= TERRESTRIAL_THRESHOLD) {
@@ -1719,8 +2069,14 @@ export class MiniOrrery {
         targetScale = 'neighborhood';
       } else if (distAU <= ORION_ARM_THRESHOLD) {
         targetScale = 'orionArm';
-      } else {
+      } else if (distMly <= MILKY_WAY_THRESHOLD_MLY) {
         targetScale = 'milkyWay';
+      } else if (distMly <= LOCAL_GROUP_THRESHOLD_MLY) {
+        targetScale = 'localGroup';
+      } else if (distMly <= VIRGO_THRESHOLD_MLY) {
+        targetScale = 'virgoSupercluster';
+      } else {
+        targetScale = 'laniakea';
       }
 
       // Update Sun scaling logic
@@ -1729,7 +2085,10 @@ export class MiniOrrery {
         targetScale === 'interstellar' ||
         targetScale === 'neighborhood' ||
         targetScale === 'orionArm' ||
-        targetScale === 'milkyWay';
+        targetScale === 'milkyWay' ||
+        targetScale === 'localGroup' ||
+        targetScale === 'virgoSupercluster' ||
+        targetScale === 'laniakea';
       let sunScale = 1.2;
       if (targetScale === 'terrestrial') sunScale = 2.5;
       else if (isDeepScale) sunScale = 0.1;
@@ -1763,6 +2122,15 @@ export class MiniOrrery {
         if (this.milkyWayGroup) {
           this.milkyWayGroup.visible = targetScale === 'milkyWay';
         }
+        if (this.localGroupGroup) {
+          this.localGroupGroup.visible = targetScale === 'localGroup';
+        }
+        if (this.virgoGroup) {
+          this.virgoGroup.visible = targetScale === 'virgoSupercluster';
+        }
+        if (this.laniakeaGroup) {
+          this.laniakeaGroup.visible = targetScale === 'laniakea';
+        }
 
         if (this.mainAsteroidBelt) {
           this.mainAsteroidBelt.visible = targetScale === 'planetary';
@@ -1786,7 +2154,34 @@ export class MiniOrrery {
         let viewY: number;
         let viewZ: number;
 
-        if (this.currentScale === 'milkyWay') {
+        if (
+          this.currentScale === 'localGroup' ||
+          this.currentScale === 'virgoSupercluster' ||
+          this.currentScale === 'laniakea'
+        ) {
+          // Stages 8-10: undo Ecliptic reference plane tilt so ship matches J2000 equatorial galaxy coordinates
+          const invTiltX =
+            config.referencePlane === 'Ecliptic' ? THREE.MathUtils.degToRad(23.44) : 0;
+          const sceneToMly = 3.261563777 / (PARSEC_TO_SCENE * 1_000_000);
+          const camEq = new THREE.Vector3(camPos.x, camPos.y, camPos.z).applyAxisAngle(
+            new THREE.Vector3(1, 0, 0),
+            invTiltX
+          );
+          const tgtEq = new THREE.Vector3(targetPos.x, targetPos.y, targetPos.z).applyAxisAngle(
+            new THREE.Vector3(1, 0, 0),
+            invTiltX
+          );
+          const [rx, ry, rz] = this.extragalacticMlyToRadar(
+            camEq.x * sceneToMly,
+            camEq.y * sceneToMly,
+            camEq.z * sceneToMly,
+            this.currentScale
+          );
+          viewX = rx;
+          viewY = ry;
+          viewZ = rz;
+          this.shipMesh.rotation.y = Math.atan2(tgtEq.x - camEq.x, tgtEq.z - camEq.z);
+        } else if (this.currentScale === 'milkyWay') {
           // Stage 7 is centered on Sagittarius A* in Galactic coordinates inside the 3D sphere!
           const eclipticTiltX =
             config.referencePlane === 'Ecliptic' ? THREE.MathUtils.degToRad(-23.44) : 0;
@@ -2184,7 +2579,26 @@ export class MiniOrrery {
 
       // Formatting
       let text = '';
-      if (this.currentScale === 'milkyWay') {
+      if (
+        this.currentScale === 'localGroup' ||
+        this.currentScale === 'virgoSupercluster' ||
+        this.currentScale === 'laniakea'
+      ) {
+        const k =
+          this.currentScale === 'localGroup'
+            ? this.LG_LOG_K
+            : this.currentScale === 'virgoSupercluster'
+              ? this.VS_LOG_K
+              : this.LK_LOG_K;
+        const s =
+          this.currentScale === 'localGroup'
+            ? this.LG_LOG_S
+            : this.currentScale === 'virgoSupercluster'
+              ? this.VS_LOG_S
+              : this.LK_LOG_S;
+        const mly = (10 ** (radius / s) - 1) / k;
+        text = mly >= 10 ? `${Math.round(mly).toLocaleString()} Mly` : `${mly.toFixed(1)} Mly`;
+      } else if (this.currentScale === 'milkyWay') {
         const kly = (10 ** (radius / this.MW_LOG_S) - 1) / this.MW_LOG_K;
         const snapped = Math.abs(kly - 200) < 4 ? 200 : Math.round(kly);
         text = `${snapped.toLocaleString()} kly`;
