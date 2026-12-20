@@ -33,9 +33,46 @@ const WIKI_OVERRIDES: Record<string, string> = {
   Moon: 'Moon',
   'Tesla Roadster': "Elon Musk's Tesla Roadster",
   'Sgr A*': 'Sagittarius A*',
+  'Sagittarius A* (Galactic Center)': 'Sagittarius A*',
   LMC: 'Large Magellanic Cloud',
   SMC: 'Small Magellanic Cloud',
   'NGC 5139': 'Omega Centauri',
+  'ω Centauri (NGC 5139)': 'Omega Centauri',
+  'M13 Hercules Cluster': 'Messier 13',
+  'M13 — Great Hercules Cluster': 'Messier 13',
+  'Andromeda Galaxy (M31)': 'Andromeda Galaxy',
+  'Triangulum Galaxy (M33)': 'Triangulum Galaxy',
+  "Bode's Galaxy (M81)": 'Messier 81',
+  'Cigar Galaxy (M82)': 'Messier 82',
+  'Centaurus A (NGC 5128)': 'Centaurus A',
+  'Sculptor Galaxy (NGC 253)': 'Sculptor Galaxy',
+  'Pinwheel Galaxy (M101)': 'Pinwheel Galaxy',
+  'Whirlpool Galaxy (M51)': 'Whirlpool Galaxy',
+  'Sombrero Galaxy (M104)': 'Sombrero Galaxy',
+  'Virgo A (M87)': 'Messier 87',
+  'Coma Cluster (Abell 1656)': 'Coma Cluster',
+  'Great Attractor / Norma Cluster': 'Great Attractor',
+  'NGC 7293 — Helix Nebula': 'Helix Nebula',
+  'NGC 3372 — Carina Nebula': 'Carina Nebula',
+  'Double Cluster (h & χ Persei)': 'Double Cluster',
+  'Starbase (Boca Chica)': 'SpaceX Starbase',
+  'Guiana Space Centre (Kourou)': 'Guiana Space Centre',
+  'Goldstone (DSN)': 'Goldstone Deep Space Communications Complex',
+  'Madrid (DSN)': 'Madrid Deep Space Communications Complex',
+  'Canberra (DSN)': 'Canberra Deep Space Communication Complex',
+  'Apollo 11 (Tranquility Base)': 'Apollo 11',
+  'Apollo 17 (Taurus-Littrow)': 'Apollo 17',
+  'Perseverance Rover (Jezero Crater)': 'Perseverance (rover)',
+  'Ingenuity Helicopter (Jezero Crater)': 'Ingenuity (helicopter)',
+  'Viking 1 Lander (Chryse Planitia)': 'Viking 1',
+  'International Space Station (ISS)': 'International Space Station',
+  'James Webb Space Telescope (JWST)': 'James Webb Space Telescope',
+  'Tiangong Space Station (CSS)': 'Tiangong space station',
+  'DSCOVR (Deep Space Climate Observatory)': 'Deep Space Climate Observatory',
+  'MESSENGER (Mercury Orbiter)': 'MESSENGER',
+  'Magellan (Venus Radar Mapper)': 'Magellan (spacecraft)',
+  'Lunar Reconnaissance Orbiter (LRO)': 'Lunar Reconnaissance Orbiter',
+  'Mars Reconnaissance Orbiter (MRO)': 'Mars Reconnaissance Orbiter',
   Pollux: 'Pollux (star)',
   Castor: 'Castor (star)',
   Atlas: 'Atlas (star)',
@@ -180,6 +217,15 @@ export function resolveWikiTitle(
     const mMatch = /^M(\d{1,3})$/i.exec(id.trim());
     if (mMatch) {
       return { primary: `Messier ${mMatch[1]}` };
+    }
+    // Strip trailing catalog/location parenthetical like "Andromeda Galaxy (M31)" or "M42 — Orion Nebula"
+    const dashParts = name.split(/\s+—\s+/);
+    if (dashParts.length > 1) {
+      return { primary: dashParts[1].trim(), fallback: dashParts[0].trim() };
+    }
+    const stripped = name.replace(/\s*\([^)]*\)\s*$/, '').trim();
+    if (stripped && stripped !== name) {
+      return { primary: stripped, fallback: name };
     }
     return { primary: name };
   }

@@ -29,6 +29,7 @@ import { CameraNavigationController } from '../features/cameraNavigation';
 import { EarthConstellationsController } from '../features/earthConstellations';
 import { ExoplanetsController, resizeExoplanetOrbits } from '../features/exoplanets';
 import { ExtragalacticUniverseController } from '../features/extragalacticUniverse';
+import { GalacticDeepSky3DController } from '../features/galacticDeepSky3D';
 import { getFocusedObject, setupFocusMode, updateFocusMode } from '../features/focusMode';
 import { PlanetaryNomenclatureController } from '../features/planetaryNomenclature';
 import { SmallBodiesController } from '../features/smallBodies';
@@ -110,6 +111,7 @@ export class Simulation {
   spacecraftFleets: SpacecraftFleetsController | null;
   exoplanets: ExoplanetsController | null;
   extragalactic: ExtragalacticUniverseController | null;
+  galacticDeepSky3D: GalacticDeepSky3DController | null;
   tourEngine: TourEngine | null;
   aliceCockpit: AliceCockpitController | null;
   clock: THREE.Clock;
@@ -164,6 +166,7 @@ export class Simulation {
     this.spacecraftFleets = null;
     this.exoplanets = null;
     this.extragalactic = null;
+    this.galacticDeepSky3D = null;
     this.tourEngine = null;
     this.aliceCockpit = null;
     this.clock = new THREE.Clock();
@@ -381,6 +384,7 @@ export class Simulation {
         }
         if (this.scene) {
           this.extragalactic = new ExtragalacticUniverseController(this.scene);
+          this.galacticDeepSky3D = new GalacticDeepSky3DController(this.scene);
           this.aliceCockpit = new AliceCockpitController(camera, this.controls, this.scene);
         }
         if (this.universeGroup && this.orbitGroup && this.relativeOrbitGroup) {
@@ -698,13 +702,19 @@ export class Simulation {
         const orbitDistLy = (orbitDistScene / PARSEC_TO_SCENE) * 3.261563777;
 
         if (this.universeGroup) {
-          const p = Math.max(0, Math.min(1, (orbitDistLy - 12000) / (75000 - 12000)));
-          const pivotBlend = p * p * (3 - 2 * p);
-          this.tempGalacticPivot
-            .copy(this.galacticCenterLocal)
-            .applyEuler(this.universeGroup.rotation)
-            .multiplyScalar(pivotBlend);
-          this.controls.applyGalacticPivot(this.tempGalacticPivot);
+          // Only smoothly shift the Milky Way overview pivot (Sun <-> Sgr A*) when orbiting
+          // the Milky Way itself, never when inspecting an extragalactic galaxy or 3D nebula/cluster!
+          const targetDistLy =
+            (this.controls.target.length() / PARSEC_TO_SCENE) * 3.261563777;
+          if (targetDistLy < 35000 && !this.galacticDeepSky3D?.isActive()) {
+            const p = Math.max(0, Math.min(1, (orbitDistLy - 12000) / (75000 - 12000)));
+            const pivotBlend = p * p * (3 - 2 * p);
+            this.tempGalacticPivot
+              .copy(this.galacticCenterLocal)
+              .applyEuler(this.universeGroup.rotation)
+              .multiplyScalar(pivotBlend);
+            this.controls.applyGalacticPivot(this.tempGalacticPivot);
+          }
         }
 
         const distAU = orbitDistScene / AU_TO_SCENE;
@@ -772,6 +782,11 @@ export class Simulation {
           this.camera,
           this.controls.getVirtualPosition(),
           this.universeGroup.rotation
+        );
+        this.galacticDeepSky3D?.update(
+          this.controls.getVirtualPosition(),
+          this.universeGroup.rotation,
+          delta
         );
       }
       this.aliceCockpit?.update();

@@ -1,12 +1,14 @@
 /**
  * @file extragalacticUniverse.ts
  * @description Real-scale 3D Galactic Halo, Local Group, Nearby Galaxies, and Cosmic Superclusters
- * (Stufe A: 10k-250k ly Milky Way globulars & dwarfs; Stufe B: 0.5-60 Mly Andromeda M31, M33,
- * M51, M81/M82, M104, Centaurus A, M87; Stufe C: 50-650 Mly Virgo, Great Attractor, Perseus-Pisces,
- * Coma, Laniakea, Shapley Supercluster).
+ * upgraded to true 3-Layer Hybrid Volumetric 3D Galaxies:
+ *   1. Lazy-loaded NASA/ESA/Hubble/ESO high-resolution WebP galaxy disk textures with grazing-angle fade
+ *   2. True 3D raymarched volumetric galactic bulge, stellar halo & dark equatorial dust lanes
+ *   3. 3D spiral-arm star clouds, M31 satellite galaxies (M32 & M110), M87/Cen-A relativistic jets,
+ *      and M82 bipolar H-alpha starburst outflows.
  *
- * Uses Float64 camera-relative Mpc positioning in a dedicated world-space group that stays hidden
- * (0 GPU/CPU cost) while inside the Solar System (< 8,000 ly) and fades in smoothly on deep zoom-out.
+ * Uses Float64 camera-relative Mpc positioning in a dedicated root-scene group (0 GPU/CPU cost
+ * while inside the Solar System < 8,000 ly; zero Float32 jitter up to 1,000+ Mly).
  */
 import * as THREE from 'three';
 import { config, PARSEC_TO_SCENE } from '../config';
@@ -29,40 +31,360 @@ export interface ExtragalacticLandmark {
   diameterMly: number; // Visual diameter in Mly
   color: number;
   summary: string;
+  /** Optional lazy-loaded NASA/ESA/ESO WebP in public/assets/dso/ */
+  textureFile?: string;
+  /** True physical tilt in 3D space */
+  inclinationDeg?: number;
+  paDeg?: number;
+  /** Edge-on photographs (M104, M82, Cen A, M87, NGC 253) render with crossed 3D volumetric planes */
+  edgeOnPhoto?: boolean;
+  hasDustLane?: boolean;
+  jetColor?: number;
+  bipolarJet?: boolean;
+  starburstOutflow?: boolean;
 }
 
 export const EXTRAGALACTIC_LANDMARKS: readonly ExtragalacticLandmark[] = [
   // --- Stufe A: Milky Way Halo (Globulars & Satellite Dwarfs) ---
-  { id: 'omega_cen', name: 'ω Centauri (NGC 5139)', tier: 'halo', kind: 'globular', raDeg: 201.697, decDeg: -47.48, distMly: 0.017, diameterMly: 0.0002, color: 0xffe4aa, summary: 'Largest globular cluster in the Milky Way (~10 million stars, 17,000 ly).' },
-  { id: 'm13', name: 'M13 Hercules Cluster', tier: 'halo', kind: 'globular', raDeg: 250.423, decDeg: 36.46, distMly: 0.025, diameterMly: 0.00015, color: 0xffdf9e, summary: 'Iconic northern globular cluster (~300,000 stars, 25,000 ly).' },
-  { id: 'lmc', name: 'Large Magellanic Cloud', tier: 'halo', kind: 'dwarf', raDeg: 80.894, decDeg: -69.756, distMly: 0.163, diameterMly: 0.032, color: 0x99ccff, summary: 'Largest satellite galaxy of the Milky Way (163,000 ly).' },
-  { id: 'smc', name: 'Small Magellanic Cloud', tier: 'halo', kind: 'dwarf', raDeg: 13.187, decDeg: -72.829, distMly: 0.203, diameterMly: 0.019, color: 0xaad4ff, summary: 'Dwarf irregular companion galaxy (203,000 ly).' },
-  { id: 'sgr_dsph', name: 'Sagittarius Dwarf Spheroidal', tier: 'halo', kind: 'dwarf', raDeg: 283.76, decDeg: -30.48, distMly: 0.065, diameterMly: 0.01, color: 0xffc88a, summary: 'Satellite galaxy actively merging with the Milky Way, forming the Sagittarius Stream.' },
-  { id: 'fornax_dsph', name: 'Fornax Dwarf Galaxy', tier: 'halo', kind: 'dwarf', raDeg: 39.997, decDeg: -34.449, distMly: 0.46, diameterMly: 0.008, color: 0xffd5a5, summary: 'Milky Way dwarf spheroidal galaxy hosting 6 globular clusters (460,000 ly).' },
+  {
+    id: 'omega_cen',
+    name: 'ω Centauri (NGC 5139)',
+    tier: 'halo',
+    kind: 'globular',
+    raDeg: 201.697,
+    decDeg: -47.48,
+    distMly: 0.017,
+    diameterMly: 0.0002,
+    color: 0xffe4aa,
+    summary: 'Largest globular cluster in the Milky Way (~10 million stars, 17,000 ly).',
+  },
+  {
+    id: 'm13',
+    name: 'M13 Hercules Cluster',
+    tier: 'halo',
+    kind: 'globular',
+    raDeg: 250.423,
+    decDeg: 36.46,
+    distMly: 0.025,
+    diameterMly: 0.00015,
+    color: 0xffdf9e,
+    summary: 'Iconic northern globular cluster (~300,000 stars, 25,000 ly).',
+  },
+  {
+    id: 'lmc',
+    name: 'Large Magellanic Cloud',
+    tier: 'halo',
+    kind: 'dwarf',
+    raDeg: 80.894,
+    decDeg: -69.756,
+    distMly: 0.163,
+    diameterMly: 0.032,
+    color: 0x99ccff,
+    textureFile: 'lmc.webp',
+    inclinationDeg: 35,
+    paDeg: 122,
+    summary: 'Largest satellite galaxy of the Milky Way (163,000 ly).',
+  },
+  {
+    id: 'smc',
+    name: 'Small Magellanic Cloud',
+    tier: 'halo',
+    kind: 'dwarf',
+    raDeg: 13.187,
+    decDeg: -72.829,
+    distMly: 0.203,
+    diameterMly: 0.019,
+    color: 0xaad4ff,
+    textureFile: 'smc.webp',
+    inclinationDeg: 64,
+    paDeg: 45,
+    summary: 'Dwarf irregular companion galaxy (203,000 ly).',
+  },
+  {
+    id: 'sgr_dsph',
+    name: 'Sagittarius Dwarf Spheroidal',
+    tier: 'halo',
+    kind: 'dwarf',
+    raDeg: 283.76,
+    decDeg: -30.48,
+    distMly: 0.065,
+    diameterMly: 0.01,
+    color: 0xffc88a,
+    summary: 'Satellite galaxy actively merging with the Milky Way, forming the Sagittarius Stream.',
+  },
+  {
+    id: 'fornax_dsph',
+    name: 'Fornax Dwarf Galaxy',
+    tier: 'halo',
+    kind: 'dwarf',
+    raDeg: 39.997,
+    decDeg: -34.449,
+    distMly: 0.46,
+    diameterMly: 0.008,
+    color: 0xffd5a5,
+    summary: 'Milky Way dwarf spheroidal galaxy hosting 6 globular clusters (460,000 ly).',
+  },
 
   // --- Stufe B: Local Group & Nearby Galaxies (0.5 - 65 Mly) ---
-  { id: 'm31', name: 'Andromeda Galaxy (M31)', tier: 'local', kind: 'spiral', raDeg: 10.685, decDeg: 41.269, distMly: 2.537, diameterMly: 0.22, color: 0xffe4b8, summary: 'Nearest major spiral galaxy (~1 trillion stars, 2.54 Mly).' },
-  { id: 'm33', name: 'Triangulum Galaxy (M33)', tier: 'local', kind: 'spiral', raDeg: 23.462, decDeg: 30.66, distMly: 2.73, diameterMly: 0.06, color: 0x9ed4ff, summary: 'Third-largest member of the Local Group (2.73 Mly).' },
-  { id: 'm81', name: 'Bode\'s Galaxy (M81)', tier: 'local', kind: 'spiral', raDeg: 148.888, decDeg: 69.065, distMly: 11.8, diameterMly: 0.095, color: 0xffdfa8, summary: 'Grand-design spiral galaxy in the M81 Group (11.8 Mly).' },
-  { id: 'm82', name: 'Cigar Galaxy (M82)', tier: 'local', kind: 'spiral', raDeg: 148.968, decDeg: 69.68, distMly: 11.9, diameterMly: 0.04, color: 0xff8c6e, summary: 'Starburst galaxy interacting strongly with M81 (11.9 Mly).' },
-  { id: 'cen_a', name: 'Centaurus A (NGC 5128)', tier: 'local', kind: 'elliptical', raDeg: 201.365, decDeg: -43.019, distMly: 12.4, diameterMly: 0.065, color: 0xffbe88, summary: 'Nearest active radio galaxy with relativistic supermassive black hole jets (12.4 Mly).' },
-  { id: 'ngc253', name: 'Sculptor Galaxy (NGC 253)', tier: 'local', kind: 'spiral', raDeg: 11.888, decDeg: -25.288, distMly: 11.4, diameterMly: 0.09, color: 0xffd9a0, summary: 'Bright starburst spiral anchoring the Sculptor Filament (11.4 Mly).' },
-  { id: 'm101', name: 'Pinwheel Galaxy (M101)', tier: 'local', kind: 'spiral', raDeg: 210.802, decDeg: 54.349, distMly: 21.0, diameterMly: 0.17, color: 0xb0d8ff, summary: 'Giant face-on spiral galaxy in Ursa Major (21 Mly).' },
-  { id: 'm51', name: 'Whirlpool Galaxy (M51)', tier: 'local', kind: 'spiral', raDeg: 202.47, decDeg: 47.195, distMly: 27.9, diameterMly: 0.077, color: 0xbadbff, summary: 'Classic interacting grand-design spiral galaxy (28 Mly).' },
-  { id: 'm104', name: 'Sombrero Galaxy (M104)', tier: 'local', kind: 'spiral', raDeg: 189.998, decDeg: -11.623, distMly: 31.1, diameterMly: 0.05, color: 0xffe2b5, summary: 'Edge-on luminous bulge spiral with prominent dust lane (31 Mly).' },
-  { id: 'm87', name: 'Virgo A (M87)', tier: 'local', kind: 'elliptical', raDeg: 187.706, decDeg: 12.391, distMly: 53.5, diameterMly: 0.24, color: 0xffcf88, summary: 'Supergiant elliptical at the heart of the Virgo Cluster hosting the 6.5B M☉ M87* black hole (53.5 Mly).' },
+  {
+    id: 'm31',
+    name: 'Andromeda Galaxy (M31)',
+    tier: 'local',
+    kind: 'spiral',
+    raDeg: 10.685,
+    decDeg: 41.269,
+    distMly: 2.537,
+    diameterMly: 0.22,
+    color: 0xffe4b8,
+    textureFile: 'm31.webp',
+    inclinationDeg: 77,
+    paDeg: 38,
+    hasDustLane: true,
+    summary: 'Nearest major spiral galaxy (~1 trillion stars, 2.54 Mly), accompanied by satellite galaxies M32 and M110.',
+  },
+  {
+    id: 'm33',
+    name: 'Triangulum Galaxy (M33)',
+    tier: 'local',
+    kind: 'spiral',
+    raDeg: 23.462,
+    decDeg: 30.66,
+    distMly: 2.73,
+    diameterMly: 0.06,
+    color: 0x9ed4ff,
+    textureFile: 'm33.webp',
+    inclinationDeg: 56,
+    paDeg: 23,
+    summary: 'Third-largest member of the Local Group (2.73 Mly).',
+  },
+  {
+    id: 'm81',
+    name: "Bode's Galaxy (M81)",
+    tier: 'local',
+    kind: 'spiral',
+    raDeg: 148.888,
+    decDeg: 69.065,
+    distMly: 11.8,
+    diameterMly: 0.095,
+    color: 0xffdfa8,
+    textureFile: 'm81.webp',
+    inclinationDeg: 58,
+    paDeg: 157,
+    hasDustLane: true,
+    summary: 'Grand-design spiral galaxy in the M81 Group (11.8 Mly).',
+  },
+  {
+    id: 'm82',
+    name: 'Cigar Galaxy (M82)',
+    tier: 'local',
+    kind: 'spiral',
+    raDeg: 148.968,
+    decDeg: 69.68,
+    distMly: 11.9,
+    diameterMly: 0.04,
+    color: 0xff8c6e,
+    textureFile: 'm82.webp',
+    inclinationDeg: 80,
+    paDeg: 65,
+    edgeOnPhoto: true,
+    hasDustLane: true,
+    starburstOutflow: true,
+    summary: 'Starburst galaxy interacting strongly with M81, driving colossal crimson H-alpha superwinds (11.9 Mly).',
+  },
+  {
+    id: 'cen_a',
+    name: 'Centaurus A (NGC 5128)',
+    tier: 'local',
+    kind: 'elliptical',
+    raDeg: 201.365,
+    decDeg: -43.019,
+    distMly: 12.4,
+    diameterMly: 0.065,
+    color: 0xffbe88,
+    textureFile: 'cen_a.webp',
+    inclinationDeg: 75,
+    paDeg: 120,
+    edgeOnPhoto: true,
+    hasDustLane: true,
+    jetColor: 0x8cc8ff,
+    bipolarJet: true,
+    summary: 'Nearest active radio galaxy with dark central dust lane and relativistic supermassive black hole jets (12.4 Mly).',
+  },
+  {
+    id: 'ngc253',
+    name: 'Sculptor Galaxy (NGC 253)',
+    tier: 'local',
+    kind: 'spiral',
+    raDeg: 11.888,
+    decDeg: -25.288,
+    distMly: 11.4,
+    diameterMly: 0.09,
+    color: 0xffd9a0,
+    textureFile: 'ngc253.webp',
+    inclinationDeg: 78,
+    paDeg: 52,
+    edgeOnPhoto: true,
+    hasDustLane: true,
+    summary: 'Bright starburst spiral anchoring the Sculptor Filament (11.4 Mly).',
+  },
+  {
+    id: 'm101',
+    name: 'Pinwheel Galaxy (M101)',
+    tier: 'local',
+    kind: 'spiral',
+    raDeg: 210.802,
+    decDeg: 54.349,
+    distMly: 21.0,
+    diameterMly: 0.17,
+    color: 0xb0d8ff,
+    textureFile: 'm101.webp',
+    inclinationDeg: 18,
+    paDeg: 39,
+    summary: 'Giant face-on grand-design spiral galaxy in Ursa Major (21 Mly).',
+  },
+  {
+    id: 'm51',
+    name: 'Whirlpool Galaxy (M51)',
+    tier: 'local',
+    kind: 'spiral',
+    raDeg: 202.47,
+    decDeg: 47.195,
+    distMly: 27.9,
+    diameterMly: 0.077,
+    color: 0xbadbff,
+    textureFile: 'm51.webp',
+    inclinationDeg: 20,
+    paDeg: 170,
+    summary: 'Classic interacting grand-design spiral galaxy bridged to companion NGC 5195 (28 Mly).',
+  },
+  {
+    id: 'm104',
+    name: 'Sombrero Galaxy (M104)',
+    tier: 'local',
+    kind: 'spiral',
+    raDeg: 189.998,
+    decDeg: -11.623,
+    distMly: 31.1,
+    diameterMly: 0.05,
+    color: 0xffe2b5,
+    textureFile: 'm104.webp',
+    inclinationDeg: 84,
+    paDeg: 90,
+    edgeOnPhoto: true,
+    hasDustLane: true,
+    summary: 'Edge-on luminous bulge spiral ringed by a razor-sharp dark equatorial dust lane (31 Mly).',
+  },
+  {
+    id: 'm87',
+    name: 'Virgo A (M87)',
+    tier: 'local',
+    kind: 'elliptical',
+    raDeg: 187.706,
+    decDeg: 12.391,
+    distMly: 53.5,
+    diameterMly: 0.24,
+    color: 0xffcf88,
+    textureFile: 'm87.webp',
+    inclinationDeg: 45,
+    paDeg: 110,
+    edgeOnPhoto: true,
+    jetColor: 0x6ecbff,
+    bipolarJet: false,
+    summary: 'Supergiant elliptical at the heart of the Virgo Cluster hosting the 6.5B M☉ M87* black hole and relativistic jet (53.5 Mly).',
+  },
 
   // --- Stufe C: Superclusters & Cosmic Web (50 - 650 Mly) ---
-  { id: 'virgo_cluster', name: 'Virgo Cluster', tier: 'supercluster', kind: 'cluster', raDeg: 186.63, decDeg: 12.72, distMly: 53.8, diameterMly: 15.0, color: 0xffd584, summary: 'Core galaxy cluster of the Local Supercluster (~1,500 galaxies, 54 Mly).' },
-  { id: 'fornax_cluster', name: 'Fornax Cluster', tier: 'supercluster', kind: 'cluster', raDeg: 54.62, decDeg: -35.45, distMly: 62.0, diameterMly: 10.0, color: 0xffc87a, summary: 'Second-richest galaxy cluster within 100 Mly (62 Mly).' },
-  { id: 'hydra_centaurus', name: 'Hydra-Centaurus Supercluster', tier: 'supercluster', kind: 'supercluster', raDeg: 192.0, decDeg: -41.0, distMly: 155.0, diameterMly: 45.0, color: 0xffa870, summary: 'Massive supercluster wing of Laniakea toward the Great Attractor (155 Mly).' },
-  { id: 'great_attractor', name: 'Great Attractor / Norma Cluster', tier: 'supercluster', kind: 'supercluster', raDeg: 243.8, decDeg: -60.9, distMly: 220.0, diameterMly: 50.0, color: 0xff7e60, summary: 'Gravitational focal basin of the Laniakea Supercluster (220 Mly).' },
-  { id: 'perseus_pisces', name: 'Perseus-Pisces Supercluster', tier: 'supercluster', kind: 'supercluster', raDeg: 49.9, decDeg: 41.5, distMly: 240.0, diameterMly: 80.0, color: 0x8cc8ff, summary: '300-Mly-long galactic wall opposite the Great Attractor (240 Mly).' },
-  { id: 'coma_cluster', name: 'Coma Cluster (Abell 1656)', tier: 'supercluster', kind: 'cluster', raDeg: 194.95, decDeg: 27.98, distMly: 321.0, diameterMly: 25.0, color: 0xffdc96, summary: 'Dense rich cluster of >1,000 galaxies in the Great Wall (321 Mly).' },
-  { id: 'shapley', name: 'Shapley Supercluster', tier: 'supercluster', kind: 'supercluster', raDeg: 202.0, decDeg: -31.5, distMly: 650.0, diameterMly: 110.0, color: 0xff92c2, summary: 'Largest concentration of galaxies in our nearby cosmic neighborhood (650 Mly).' },
+  {
+    id: 'virgo_cluster',
+    name: 'Virgo Cluster',
+    tier: 'supercluster',
+    kind: 'cluster',
+    raDeg: 186.63,
+    decDeg: 12.72,
+    distMly: 53.8,
+    diameterMly: 15.0,
+    color: 0xffd584,
+    summary: 'Core galaxy cluster of the Local Supercluster (~1,500 galaxies, 54 Mly).',
+  },
+  {
+    id: 'fornax_cluster',
+    name: 'Fornax Cluster',
+    tier: 'supercluster',
+    kind: 'cluster',
+    raDeg: 54.62,
+    decDeg: -35.45,
+    distMly: 62.0,
+    diameterMly: 10.0,
+    color: 0xffc87a,
+    summary: 'Second-richest galaxy cluster within 100 Mly (62 Mly).',
+  },
+  {
+    id: 'hydra_centaurus',
+    name: 'Hydra-Centaurus Supercluster',
+    tier: 'supercluster',
+    kind: 'supercluster',
+    raDeg: 192.0,
+    decDeg: -41.0,
+    distMly: 155.0,
+    diameterMly: 45.0,
+    color: 0xffa870,
+    summary: 'Massive supercluster wing of Laniakea toward the Great Attractor (155 Mly).',
+  },
+  {
+    id: 'great_attractor',
+    name: 'Great Attractor / Norma Cluster',
+    tier: 'supercluster',
+    kind: 'supercluster',
+    raDeg: 243.8,
+    decDeg: -60.9,
+    distMly: 220.0,
+    diameterMly: 50.0,
+    color: 0xff7e60,
+    summary: 'Gravitational focal basin of the Laniakea Supercluster (220 Mly).',
+  },
+  {
+    id: 'perseus_pisces',
+    name: 'Perseus-Pisces Supercluster',
+    tier: 'supercluster',
+    kind: 'supercluster',
+    raDeg: 49.9,
+    decDeg: 41.5,
+    distMly: 240.0,
+    diameterMly: 80.0,
+    color: 0x8cc8ff,
+    summary: '300-Mly-long galactic wall opposite the Great Attractor (240 Mly).',
+  },
+  {
+    id: 'coma_cluster',
+    name: 'Coma Cluster (Abell 1656)',
+    tier: 'supercluster',
+    kind: 'cluster',
+    raDeg: 194.95,
+    decDeg: 27.98,
+    distMly: 321.0,
+    diameterMly: 25.0,
+    color: 0xffdc96,
+    summary: 'Dense rich cluster of >1,000 galaxies in the Great Wall (321 Mly).',
+  },
+  {
+    id: 'shapley',
+    name: 'Shapley Supercluster',
+    tier: 'supercluster',
+    kind: 'supercluster',
+    raDeg: 202.0,
+    decDeg: -31.5,
+    distMly: 650.0,
+    diameterMly: 110.0,
+    color: 0xff92c2,
+    summary: 'Largest concentration of galaxies in our nearby cosmic neighborhood (650 Mly).',
+  },
 ];
 
-export function raDecDistMlyToEqMpc(raDeg: number, decDeg: number, distMly: number): [number, number, number] {
+export function raDecDistMlyToEqMpc(
+  raDeg: number,
+  decDeg: number,
+  distMly: number
+): [number, number, number] {
   const distMpc = distMly / 3.261563777;
   const ra = raDeg * DEG2RAD;
   const dec = decDeg * DEG2RAD;
@@ -75,6 +397,342 @@ export function raDecDistMlyToEqMpc(raDeg: number, decDeg: number, distMly: numb
   ];
 }
 
+function createStarPinpointTexture(): THREE.CanvasTexture | null {
+  if (typeof document === 'undefined') return null;
+  const size = 64;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+  const c = size / 2;
+  const g = ctx.createRadialGradient(c, c, 0, c, c, c);
+  g.addColorStop(0.0, 'rgba(255,255,255,1.0)');
+  g.addColorStop(0.18, 'rgba(255,255,255,0.88)');
+  g.addColorStop(0.48, 'rgba(210,235,255,0.24)');
+  g.addColorStop(1.0, 'rgba(0,0,0,0.0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, size, size);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/**
+ * Layer 1: Real Hubble/ESA/ESO WebP galactic disk shader with grazing-angle fade
+ * and graceful procedural spiral fallback while the texture streams in lazily.
+ */
+function createGalaxyPhotoDiskMaterial(
+  colorHex: number,
+  isSpiral: boolean,
+  opacityBoost = 1.0
+): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uMap: { value: null as THREE.Texture | null },
+      uHasMap: { value: 0.0 },
+      uColor: { value: new THREE.Color(colorHex) },
+      uSpiral: { value: isSpiral ? 1.0 : 0.0 },
+      uOpacity: { value: opacityBoost },
+    },
+    vertexShader: /* glsl */ `
+      #include <common>
+      #include <logdepthbuf_pars_vertex>
+      varying vec2 vUv;
+      varying float vFacing;
+      void main() {
+        vUv = uv;
+        vec3 worldNormal = normalize(mat3(modelMatrix) * normal);
+        vec4 worldPos = modelMatrix * vec4(position, 1.0);
+        vec3 viewDir = normalize(cameraPosition - worldPos.xyz);
+        vFacing = abs(dot(worldNormal, viewDir));
+        gl_Position = projectionMatrix * viewMatrix * worldPos;
+        #include <logdepthbuf_vertex>
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      #include <common>
+      #include <logdepthbuf_pars_fragment>
+      uniform sampler2D uMap;
+      uniform float uHasMap;
+      uniform vec3 uColor;
+      uniform float uSpiral;
+      uniform float uOpacity;
+      varying vec2 vUv;
+      varying float vFacing;
+      void main() {
+        vec2 p = (vUv - 0.5) * 2.0;
+        float r = length(p);
+        if (r > 1.0) discard;
+
+        // Smoothly fade the 2D photographic plane at extreme grazing edge-on angles
+        // so the true 3D volumetric bulge + dust lane takes over seamlessly!
+        float edgeFade = smoothstep(0.06, 0.36, vFacing);
+
+        if (uHasMap > 0.5) {
+          vec4 tex = texture2D(uMap, vUv);
+          float a = tex.a * edgeFade * uOpacity;
+          if (a < 0.004) discard;
+          gl_FragColor = vec4(tex.rgb * (0.95 + 0.15 * uOpacity), a);
+          #include <logdepthbuf_fragment>
+          return;
+        }
+
+        // Clean procedural spiral/halo fallback (clusters, superclusters, or while WebP loads)
+        float core = exp(-r * r * 14.0);
+        float halo = exp(-r * 3.4) * 0.55;
+        float arms = 1.0;
+        if (uSpiral > 0.5) {
+          float ang = atan(p.y, p.x);
+          float swirl = 0.5 + 0.5 * cos(ang * 2.0 - r * 7.5);
+          arms = mix(0.55, 1.25, swirl) * smoothstep(1.0, 0.25, r);
+        }
+        float a = clamp(core + halo * arms, 0.0, 1.0) * (0.35 + 0.65 * edgeFade) * uOpacity;
+        vec3 col = mix(uColor, vec3(1.0, 0.97, 0.92), core * 0.65);
+        gl_FragColor = vec4(col * a, a * 0.85);
+        #include <logdepthbuf_fragment>
+      }
+    `,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+  });
+}
+
+/**
+ * Layer 2: True 3D Volumetric Raymarched Galactic Bulge + Halo + Optional Dark Equatorial Dust Lane.
+ * Gives every galaxy genuine 3D thickness when orbited 360° from face-on to pure edge-on!
+ */
+function createGalaxyBulgeVolumeMaterial(
+  colorHex: number,
+  isElliptical: boolean,
+  hasDustLane: boolean
+): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uColor: { value: new THREE.Color(colorHex) },
+      uElliptical: { value: isElliptical ? 1.0 : 0.0 },
+      uDustLane: { value: hasDustLane ? 1.0 : 0.0 },
+    },
+    vertexShader: /* glsl */ `
+      #include <common>
+      #include <logdepthbuf_pars_vertex>
+      varying vec3 vLocalPos;
+      varying vec3 vLocalCam;
+      void main() {
+        vLocalPos = position;
+        vLocalCam = (inverse(modelMatrix) * vec4(cameraPosition, 1.0)).xyz;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        #include <logdepthbuf_vertex>
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      #include <common>
+      #include <logdepthbuf_pars_fragment>
+      uniform vec3 uColor;
+      uniform float uElliptical;
+      uniform float uDustLane;
+      varying vec3 vLocalPos;
+      varying vec3 vLocalCam;
+
+      void main() {
+        vec3 ro = vLocalCam;
+        vec3 rd = normalize(vLocalPos - vLocalCam);
+
+        float b = dot(ro, rd);
+        float c = dot(ro, ro) - 1.0;
+        float disc = b * b - c;
+        if (disc < 0.0) discard;
+        float sq = sqrt(disc);
+        float tNear = max(0.0, -b - sq);
+        float tFar = -b + sq;
+        if (tFar <= tNear) discard;
+
+        const int STEPS = 28;
+        float dt = (tFar - tNear) / float(STEPS);
+        vec3 accum = vec3(0.0);
+        float trans = 1.0;
+
+        for (int i = 0; i < STEPS; i++) {
+          float t = tNear + (float(i) + 0.5) * dt;
+          vec3 p = ro + rd * t;
+          float r = length(p);
+          if (r > 0.98) continue;
+
+          // Oblate 3D galactic bulge + thick disk profile
+          float flatten = mix(2.35, 1.25, uElliptical);
+          float rBulge = length(vec3(p.x, p.y * 1.45, p.z));
+          float rDisk = length(vec3(p.x, p.y * flatten, p.z));
+
+          float bulge = exp(-rBulge * rBulge * 14.0) * 1.15;
+          float halo = exp(-rDisk * 3.8) * 0.28 * smoothstep(0.96, 0.45, r);
+          float lum = bulge + halo;
+
+          // Realistic dark absorbing equatorial dust lane (M31, M104 Sombrero, Centaurus A, M82)
+          float dustAbsorb = 0.0;
+          if (uDustLane > 0.5) {
+            float rho = length(p.xz);
+            float dustBandY = exp(-pow(p.y / 0.055, 2.0));
+            float dustRingR = smoothstep(0.14, 0.34, rho) * smoothstep(0.92, 0.58, rho);
+            dustAbsorb = dustBandY * dustRingR * 2.6;
+          }
+
+          vec3 starCol = mix(uColor, vec3(1.0, 0.96, 0.86), clamp(bulge * 0.85, 0.0, 1.0));
+          accum += starCol * lum * dt * 1.45 * trans;
+          trans *= exp(-dustAbsorb * dt * 2.2);
+        }
+
+        float alpha = clamp(length(accum) * 0.85 + (1.0 - trans) * 0.72, 0.0, 0.92);
+        if (alpha < 0.005) discard;
+        vec3 outCol = 1.0 - exp(-accum * 1.15);
+        gl_FragColor = vec4(outCol, alpha);
+        #include <logdepthbuf_fragment>
+      }
+    `,
+    transparent: true,
+    depthWrite: false,
+    side: THREE.BackSide,
+  });
+}
+
+function buildGalaxyStarCloud(
+  lm: ExtragalacticLandmark,
+  seedInit: number,
+  sparkTex: THREE.CanvasTexture | null
+): THREE.Points {
+  let s = seedInit >>> 0;
+  const rand = () => {
+    s = (s * 1664525 + 1013904223) >>> 0;
+    return s / 4294967296;
+  };
+
+  const count = lm.id === 'm31' ? 750 : lm.tier === 'local' ? 420 : 220;
+  const pos = new Float32Array(count * 3);
+  const col = new Float32Array(count * 3);
+  const cBase = new THREE.Color(lm.color);
+  const cBlue = new THREE.Color(0x98ceff);
+  const cWarm = new THREE.Color(0xffe4b0);
+  const cH2 = new THREE.Color(0xff7ca8);
+  const tmpC = new THREE.Color();
+
+  for (let i = 0; i < count; i++) {
+    let x = 0,
+      y = 0,
+      z = 0;
+    if (lm.kind === 'spiral') {
+      const inHalo = i < count * 0.22;
+      if (inHalo) {
+        const u = rand() * 2 - 1;
+        const phi = rand() * Math.PI * 2;
+        const r = 0.06 + Math.pow(rand(), 1.6) * 0.42;
+        const st = Math.sqrt(Math.max(0, 1 - u * u));
+        x = r * st * Math.cos(phi);
+        y = r * u * 0.55;
+        z = r * st * Math.sin(phi);
+        tmpC.copy(cWarm);
+      } else {
+        // 2-arm logarithmic spiral distribution in the XZ disk plane
+        const arm = i % 2;
+        const r = 0.08 + Math.pow(rand(), 0.85) * 0.42;
+        const theta = arm * Math.PI + r * 7.8 + (rand() - 0.5) * (0.45 + r * 0.9);
+        const thick = (rand() - 0.5) * 0.055 * (1.2 - r);
+        x = Math.cos(theta) * r;
+        y = thick;
+        z = Math.sin(theta) * r;
+        const m = rand();
+        tmpC.copy(m < 0.12 ? cH2 : m < 0.58 ? cBlue : cBase);
+      }
+    } else {
+      // Elliptical / dwarf spheroidal 3D star cloud
+      const u = rand() * 2 - 1;
+      const phi = rand() * Math.PI * 2;
+      const r = Math.pow(rand(), 1.55) * 0.45;
+      const st = Math.sqrt(Math.max(0, 1 - u * u));
+      x = r * st * Math.cos(phi);
+      y = r * u * 0.72;
+      z = r * st * Math.sin(phi);
+      tmpC.copy(cWarm).lerp(cBase, rand());
+    }
+
+    pos[i * 3] = x;
+    pos[i * 3 + 1] = y;
+    pos[i * 3 + 2] = z;
+    const b = 0.35 + 0.65 * Math.pow(rand(), 1.3);
+    col[i * 3] = tmpC.r * b;
+    col[i * 3 + 1] = tmpC.g * b;
+    col[i * 3 + 2] = tmpC.b * b;
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  const mat = new THREE.PointsMaterial({
+    size: 2.6,
+    sizeAttenuation: false,
+    vertexColors: true,
+    map: sparkTex ?? undefined,
+    transparent: true,
+    opacity: 0.78,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+  });
+  const pts = new THREE.Points(geo, mat);
+  pts.frustumCulled = false;
+  return pts;
+}
+
+function buildRelativisticJet(colorHex: number, bipolar: boolean): THREE.Group {
+  const jetGroup = new THREE.Group();
+  const makeBeam = (dirSign: number) => {
+    const geo = new THREE.ConeGeometry(0.048, 0.72, 16, 1, true);
+    // Point apex at galactic core (0,0,0), expanding outward along +Y or -Y
+    geo.translate(0, 0.36, 0);
+    if (dirSign < 0) geo.rotateX(Math.PI);
+
+    const mat = new THREE.ShaderMaterial({
+      uniforms: {
+        uColor: { value: new THREE.Color(colorHex) },
+      },
+      vertexShader: /* glsl */ `
+        #include <common>
+        #include <logdepthbuf_pars_vertex>
+        varying vec2 vUv;
+        void main() {
+          vUv = uv;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          #include <logdepthbuf_vertex>
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        #include <common>
+        #include <logdepthbuf_pars_fragment>
+        uniform vec3 uColor;
+        varying vec2 vUv;
+        void main() {
+          // vUv.y = 1 near apex (core), 0 at far outer tip
+          float along = smoothstep(0.0, 0.45, vUv.y) * smoothstep(1.0, 0.85, vUv.y);
+          float knots = 0.65 + 0.35 * sin(vUv.y * 28.0);
+          float a = along * knots * 0.68;
+          vec3 col = mix(uColor, vec3(1.0, 0.98, 1.0), smoothstep(0.65, 0.95, vUv.y));
+          gl_FragColor = vec4(col * a, a);
+          #include <logdepthbuf_fragment>
+        }
+      `,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+    });
+    const m = new THREE.Mesh(geo, mat);
+    m.frustumCulled = false;
+    return m;
+  };
+  jetGroup.add(makeBeam(1));
+  if (bipolar) jetGroup.add(makeBeam(-1));
+  return jetGroup;
+}
+
 let activeExtragalactic: ExtragalacticUniverseController | null = null;
 
 export function flyToExtragalacticLandmark(
@@ -84,13 +742,24 @@ export function flyToExtragalacticLandmark(
   return activeExtragalactic?.flyToLandmark(landmarkId, controls) ?? false;
 }
 
+interface LandmarkRecord {
+  lm: ExtragalacticLandmark;
+  mpc: [number, number, number];
+  assembly: THREE.Group;
+  photoMaterials: THREE.ShaderMaterial[];
+  textureLoaded: boolean;
+}
+
 export class ExtragalacticUniverseController {
   public readonly group: THREE.Group;
   private labelOverlay: HTMLDivElement;
   private labelPool: HTMLDivElement[] = [];
-  private landmarkPositionsMpc: Array<{ lm: ExtragalacticLandmark; mpc: [number, number, number] }> = [];
+  private landmarkRecords: LandmarkRecord[] = [];
   private cosmicWebPoints: THREE.Points | null = null;
   private galaxyDiscs: THREE.Group;
+  private readonly texLoader = new THREE.TextureLoader();
+  private readonly sparkTex: THREE.CanvasTexture | null;
+  private texturesRequested = false;
   private readonly tmpProj = new THREE.Vector3();
   private readonly tmpWorld = new THREE.Vector3();
 
@@ -106,6 +775,7 @@ export class ExtragalacticUniverseController {
 
     this.galaxyDiscs = new THREE.Group();
     this.group.add(this.galaxyDiscs);
+    this.sparkTex = createStarPinpointTexture();
 
     this.labelOverlay = document.createElement('div');
     this.labelOverlay.className = 'nomenclature-overlay extragalactic-overlay';
@@ -122,78 +792,147 @@ export class ExtragalacticUniverseController {
     this.buildUniverseGeometry();
   }
 
-  private buildUniverseGeometry(): void {
-    // 1. Precompute exact Float64 Mpc coordinates for all landmarks
-    for (const lm of EXTRAGALACTIC_LANDMARKS) {
-      const mpc = raDecDistMlyToEqMpc(lm.raDeg, lm.decDeg, lm.distMly);
-      this.landmarkPositionsMpc.push({ lm, mpc });
-    }
+  private ensureTexturesLoaded(): void {
+    if (this.texturesRequested) return;
+    this.texturesRequested = true;
 
-    // 2. Build glowing volumetric disc/halo cards for major galaxies & clusters
-    const discGeo = new THREE.PlaneGeometry(1, 1);
-    const makeGlowMat = (colorHex: number, isSpiral: boolean) =>
-      new THREE.ShaderMaterial({
-        uniforms: {
-          uColor: { value: new THREE.Color(colorHex) },
-          uSpiral: { value: isSpiral ? 1.0 : 0.0 },
-        },
-        vertexShader: /* glsl */ `
-          varying vec2 vUv;
-          void main() {
-            vUv = uv;
-            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-          }
-        `,
-        fragmentShader: /* glsl */ `
-          uniform vec3 uColor;
-          uniform float uSpiral;
-          varying vec2 vUv;
-          void main() {
-            vec2 p = (vUv - 0.5) * 2.0;
-            float r = length(p);
-            if (r > 1.0) discard;
-            float core = exp(-r * r * 14.0);
-            float halo = exp(-r * 3.4) * 0.55;
-            float arms = 1.0;
-            if (uSpiral > 0.5) {
-              float ang = atan(p.y, p.x);
-              float swirl = 0.5 + 0.5 * cos(ang * 2.0 - r * 7.5);
-              arms = mix(0.55, 1.25, swirl) * smoothstep(1.0, 0.25, r);
-            }
-            float a = clamp(core + halo * arms, 0.0, 1.0);
-            vec3 col = mix(uColor, vec3(1.0, 0.97, 0.92), core * 0.65);
-            gl_FragColor = vec4(col * a, a * 0.85);
-          }
-        `,
-        transparent: true,
-        depthWrite: false,
-        blending: THREE.AdditiveBlending,
-        side: THREE.DoubleSide,
+    for (const rec of this.landmarkRecords) {
+      if (!rec.lm.textureFile || rec.textureLoaded) continue;
+      rec.textureLoaded = true;
+      const url = `${import.meta.env.BASE_URL}assets/dso/${rec.lm.textureFile}`;
+      this.texLoader.load(url, (tex) => {
+        tex.colorSpace = THREE.SRGBColorSpace;
+        tex.anisotropy = 4;
+        for (const mat of rec.photoMaterials) {
+          mat.uniforms.uMap.value = tex;
+          mat.uniforms.uHasMap.value = 1.0;
+        }
       });
+    }
+  }
 
-    for (let i = 0; i < this.landmarkPositionsMpc.length; i++) {
-      const { lm, mpc } = this.landmarkPositionsMpc[i];
-      const mesh = new THREE.Mesh(
-        discGeo,
-        makeGlowMat(lm.color, lm.kind === 'spiral')
+  private buildUniverseGeometry(): void {
+    const discGeo = new THREE.PlaneGeometry(1, 1);
+    const bulgeBoxGeo = new THREE.BoxGeometry(0.96, 0.96, 0.96);
+
+    for (let i = 0; i < EXTRAGALACTIC_LANDMARKS.length; i++) {
+      const lm = EXTRAGALACTIC_LANDMARKS[i];
+      const mpc = raDecDistMlyToEqMpc(lm.raDeg, lm.decDeg, lm.distMly);
+      const assembly = new THREE.Group();
+      assembly.position.set(mpc[0], mpc[1], mpc[2]);
+
+      const visualScaleMpc = Math.max(
+        0.015,
+        (lm.diameterMly / 3.261563777) * (lm.tier === 'supercluster' ? 1.4 : 2.35)
       );
-      mesh.position.set(mpc[0], mpc[1], mpc[2]);
-      const visualScaleMpc = Math.max(0.015, (lm.diameterMly / 3.261563777) * (lm.tier === 'supercluster' ? 1.4 : 2.2));
-      mesh.scale.setScalar(visualScaleMpc);
-      // Deterministic realistic galaxy inclination per object
-      mesh.rotation.set((i * 1.13) % Math.PI, (i * 0.77) % Math.PI, (i * 0.41) % Math.PI);
-      mesh.frustumCulled = false;
-      this.galaxyDiscs.add(mesh);
+      assembly.scale.setScalar(visualScaleMpc);
+
+      // Apply authentic 3D galactic inclination & position angle (or deterministic cluster tilt)
+      const incRad = ((lm.inclinationDeg ?? ((i * 53) % 80)) * Math.PI) / 180;
+      const paRad = ((lm.paDeg ?? ((i * 71) % 180)) * Math.PI) / 180;
+      assembly.rotation.set(incRad, paRad, 0);
+
+      const photoMaterials: THREE.ShaderMaterial[] = [];
+
+      if (lm.textureFile) {
+        // Layer 1: High-resolution NASA/ESA/ESO WebP galactic disk
+        if (lm.edgeOnPhoto) {
+          // Edge-on photographs (M104 Sombrero, M82, Cen A, M87, NGC 253):
+          // Crossed vertical planes around the polar axis so orbiting 360° around the galaxy stays crisp!
+          for (let k = 0; k < 3; k++) {
+            const mat = createGalaxyPhotoDiskMaterial(
+              lm.color,
+              lm.kind === 'spiral',
+              k === 0 ? 1.0 : 0.72
+            );
+            const plane = new THREE.Mesh(discGeo, mat);
+            plane.rotation.y = (k * Math.PI) / 3;
+            plane.frustumCulled = false;
+            assembly.add(plane);
+            photoMaterials.push(mat);
+          }
+        } else {
+          // Face-on / de-projected disk (M31, M33, M51, M101, M81, LMC, SMC):
+          // Lies directly in the galaxy's true XZ equatorial plane!
+          const diskMat = createGalaxyPhotoDiskMaterial(lm.color, lm.kind === 'spiral', 1.05);
+          const diskPlane = new THREE.Mesh(discGeo, diskMat);
+          diskPlane.rotation.x = -Math.PI / 2;
+          diskPlane.frustumCulled = false;
+          assembly.add(diskPlane);
+          photoMaterials.push(diskMat);
+        }
+
+        // Layer 2: True 3D Volumetric Raymarched Galactic Bulge + Halo + Equatorial Dust Lane
+        const bulgeMat = createGalaxyBulgeVolumeMaterial(
+          lm.color,
+          lm.kind === 'elliptical' || lm.kind === 'dwarf',
+          Boolean(lm.hasDustLane)
+        );
+        const bulgeMesh = new THREE.Mesh(bulgeBoxGeo, bulgeMat);
+        bulgeMesh.scale.setScalar(lm.kind === 'elliptical' ? 0.92 : 0.76);
+        bulgeMesh.frustumCulled = false;
+        assembly.add(bulgeMesh);
+
+        // Layer 3: 3D Spiral-Arm Star Cloud & Halo Globulars
+        assembly.add(buildGalaxyStarCloud(lm, 9001 + i * 7919, this.sparkTex));
+
+        // Signature astronomical features:
+        // - M31 real satellite galaxies M32 & M110 in true 3D positions!
+        if (lm.id === 'm31') {
+          const makeSat = (pos: [number, number, number], scale: number, col: number) => {
+            const satMat = createGalaxyBulgeVolumeMaterial(col, true, false);
+            const sat = new THREE.Mesh(bulgeBoxGeo, satMat);
+            sat.position.set(pos[0], pos[1], pos[2]);
+            sat.scale.setScalar(scale);
+            sat.frustumCulled = false;
+            assembly.add(sat);
+          };
+          makeSat([0.24, 0.14, 0.18], 0.16, 0xfff0cc); // M32 (compact bright elliptical)
+          makeSat([-0.34, -0.18, -0.26], 0.24, 0xffe4be); // M110 (luminous outer elliptical)
+        }
+
+        // - Relativistic jets on M87 & Centaurus A
+        if (lm.jetColor) {
+          const jet = buildRelativisticJet(lm.jetColor, Boolean(lm.bipolarJet));
+          assembly.add(jet);
+        }
+
+        // - Crimson H-alpha bipolar starburst superwind on M82
+        if (lm.starburstOutflow) {
+          const outflow = buildRelativisticJet(0xff4e6a, true);
+          outflow.scale.set(2.4, 0.85, 2.4);
+          assembly.add(outflow);
+        }
+      } else {
+        // Superclusters / halo globulars without a disk photo: clean volumetric glow card + halo
+        const glowMat = createGalaxyPhotoDiskMaterial(lm.color, lm.kind === 'spiral', 0.92);
+        const card = new THREE.Mesh(discGeo, glowMat);
+        card.frustumCulled = false;
+        assembly.add(card);
+        if (lm.tier === 'supercluster') {
+          const card2 = new THREE.Mesh(discGeo, glowMat);
+          card2.rotation.y = Math.PI / 2;
+          card2.frustumCulled = false;
+          assembly.add(card2);
+        }
+      }
+
+      this.galaxyDiscs.add(assembly);
+      this.landmarkRecords.push({
+        lm,
+        mpc,
+        assembly,
+        photoMaterials,
+        textureLoaded: false,
+      });
     }
 
-    // 3. Build Cosmic Web filament field anchored strictly to real supercluster axes
-    // (Local Supercluster, Virgo -> Hydra-Centaurus -> Great Attractor -> Shapley, Perseus-Pisces, Coma)
-    const anchors = this.landmarkPositionsMpc.filter((x) => x.lm.tier !== 'halo');
+    // Cosmic Web filament field anchored strictly to real supercluster axes
+    const anchors = this.landmarkRecords.filter((x) => x.lm.tier !== 'halo');
     const webCount = 1600;
     const pos = new Float32Array(webCount * 3);
     const col = new Float32Array(webCount * 3);
 
-    // Deterministic LCG PRNG so cosmic web is identical every run
     let seed = 421973;
     const rand = () => {
       seed = (seed * 1664525 + 1013904223) >>> 0;
@@ -240,33 +979,51 @@ export class ExtragalacticUniverseController {
   }
 
   public flyToLandmark(landmarkId: string, controls: OriginAwareControls): boolean {
-    const found = this.landmarkPositionsMpc.find((x) => x.lm.id === landmarkId);
+    const found = this.landmarkRecords.find((x) => x.lm.id === landmarkId);
     if (!found) return false;
 
     if (!config.showExtragalactic) {
       config.showExtragalactic = true;
     }
+    this.ensureTexturesLoaded();
     if (isFocusModeActive()) {
       exitFocusMode(controls, true);
     }
-    const { lm, mpc } = found;
+
+    const { lm, mpc, assembly } = found;
     const targetScene = new THREE.Vector3(
       mpc[0] * SCENE_PER_MPC,
       mpc[1] * SCENE_PER_MPC,
       mpc[2] * SCENE_PER_MPC
     );
-    // Match universeGroup's Ecliptic tilt (-23.44° around X) used in update()
+
+    // Choose a dramatic, photogenic 3D viewing direction aligned to each galaxy's real disk normal:
+    // - Spirals (M31, M51, M33, M101, M81): ~38° oblique above the galactic disk plane (shows arms + 3D bulge!)
+    // - Edge-on icons (M104 Sombrero, M82, Centaurus A, M87, NGC 253): ~16° above edge-on plane (shows dust lane & jets!)
+    const localViewDir = lm.edgeOnPhoto
+      ? new THREE.Vector3(0.28, 0.26, 0.92).normalize()
+      : new THREE.Vector3(0.35, 0.78, 0.52).normalize();
+    const offsetDir = localViewDir.clone().applyEuler(assembly.rotation).normalize();
+
     if (config.referencePlane === 'Ecliptic') {
-      targetScene.applyEuler(new THREE.Euler(THREE.MathUtils.degToRad(-23.44), 0, 0));
+      const eclipticTilt = new THREE.Euler(THREE.MathUtils.degToRad(-23.44), 0, 0);
+      targetScene.applyEuler(eclipticTilt);
+      offsetDir.applyEuler(eclipticTilt).normalize();
     }
-    const viewOffsetDist = Math.max(0.05, lm.diameterMly * 2.2) * 1_000_000 * SCENE_PER_LY;
-    const offsetDir = new THREE.Vector3(0.45, 0.38, 0.81).normalize();
+
+    const viewOffsetDist =
+      Math.max(0.04, lm.diameterMly * (lm.tier === 'supercluster' ? 1.85 : 2.15)) *
+      1_000_000 *
+      SCENE_PER_LY;
     const camPos = targetScene.clone().addScaledVector(offsetDir, viewOffsetDist);
 
     controls.resetMomentum?.();
+    controls.syncGalacticPivot?.(new THREE.Vector3(0, 0, 0));
     controls.setVirtualTarget?.(targetScene);
     controls.setVirtualPosition?.(camPos);
-    showFocusNotification(`${lm.name} (${lm.distMly < 1 ? `${Math.round(lm.distMly * 1000)}k ly` : `${lm.distMly.toFixed(1)} Mly`})`);
+    showFocusNotification(
+      `${lm.name} (${lm.distMly < 1 ? `${Math.round(lm.distMly * 1000)}k ly` : `${lm.distMly.toFixed(1)} Mly`})`
+    );
     return true;
   }
 
@@ -297,9 +1054,9 @@ export class ExtragalacticUniverseController {
     }
 
     this.group.visible = true;
+    this.ensureTexturesLoaded();
 
     // Position the Mpc group cleanly relative to camera in Float64!
-    // Scale 1 Mpc in group -> 1000 render-space units so everything sits safely inside camera near/far!
     const MPC_TO_RENDER = 1000;
     const camMpcX = virtualCamPos.x / SCENE_PER_MPC;
     const camMpcY = virtualCamPos.y / SCENE_PER_MPC;
@@ -308,7 +1065,6 @@ export class ExtragalacticUniverseController {
     this.group.rotation.copy(universeRotation);
     this.group.scale.setScalar(MPC_TO_RENDER);
 
-    // Apply inverse universeRotation to camera offset if Reference Plane is Equatorial vs Ecliptic
     const invQ = new THREE.Quaternion().setFromEuler(universeRotation).invert();
     const camLocalMpc = new THREE.Vector3(camMpcX, camMpcY, camMpcZ).applyQuaternion(invQ);
     this.group.position
@@ -322,28 +1078,30 @@ export class ExtragalacticUniverseController {
       return;
     }
 
-    // Project scale-appropriate labels (Halo -> Local Group -> Superclusters)
     const w = window.innerWidth;
     const h = window.innerHeight;
     let used = 0;
 
-    // Also include "Milky Way (Sun)" origin marker once zoomed > 150k ly
-    const items: Array<{ label: string; sub: string; mpc: [number, number, number]; tier: string }> = [];
+    const items: Array<{ label: string; sub: string; mpc: [number, number, number]; tier: string }> =
+      [];
     if (camDistLy > 120_000) {
       items.push({ label: 'Milky Way', sub: 'Home Galaxy', mpc: [0, 0, 0], tier: 'local' });
     }
-    for (const { lm, mpc } of this.landmarkPositionsMpc) {
+    for (const { lm, mpc } of this.landmarkRecords) {
       if (lm.tier === 'halo' && (camDistLy < 12_000 || camDistLy > 3_500_000)) continue;
       if (lm.tier === 'local' && camDistLy < 180_000) continue;
       if (lm.tier === 'supercluster' && camDistLy < 6_000_000) continue;
-      const distStr = lm.distMly < 1 ? `${Math.round(lm.distMly * 1000)}k ly` : `${lm.distMly.toFixed(1)} Mly`;
+      const distStr =
+        lm.distMly < 1 ? `${Math.round(lm.distMly * 1000)}k ly` : `${lm.distMly.toFixed(1)} Mly`;
       items.push({ label: lm.name, sub: distStr, mpc, tier: lm.tier });
     }
 
     const placed: Array<{ x: number; y: number }> = [];
     for (const item of items) {
       if (used >= this.labelPool.length) break;
-      this.tmpWorld.set(item.mpc[0], item.mpc[1], item.mpc[2]).applyMatrix4(this.group.matrixWorld);
+      this.tmpWorld
+        .set(item.mpc[0], item.mpc[1], item.mpc[2])
+        .applyMatrix4(this.group.matrixWorld);
       this.tmpProj.copy(this.tmpWorld).project(camera);
       if (this.tmpProj.z < -1 || this.tmpProj.z > 1) continue;
       const sx = (this.tmpProj.x * 0.5 + 0.5) * w;

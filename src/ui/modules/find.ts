@@ -33,6 +33,11 @@ import {
   raDecDistMlyToEqMpc,
 } from '../../features/extragalacticUniverse';
 import {
+  flyToGalacticDso3D,
+  GALACTIC_DSO_3D_CATALOG,
+  resolveGalacticDso3DId,
+} from '../../features/galacticDeepSky3D';
+import {
   exitFocusMode,
   FOCUS_CHANGE_EVENT,
   focusOnObject,
@@ -489,6 +494,7 @@ export function setupFindControlsCustom(
       d.distLy >= 1_000_000
         ? `${(d.distLy / 1_000_000).toFixed(1)} Mly`
         : `${d.distLy.toLocaleString('en-US')} ly`;
+    const galactic3DId = resolveGalacticDso3DId(d.id);
     const extragalId = DSO_TO_EXTRAGALACTIC_ID[d.id.toUpperCase()];
     const entry: FinderEntry = {
       id: `dso:${d.id}`,
@@ -496,7 +502,7 @@ export function setupFindControlsCustom(
       wikiName: d.name && d.name !== d.id ? d.name : d.id,
       catalogId: d.id,
       kind: 'dso',
-      badge: d.type || 'Deep Sky',
+      badge: galactic3DId ? `${d.type || 'Deep Sky'} · 3D` : d.type || 'Deep Sky',
       subtitle: `${d.type} · ${distStr} · mag ${d.mag.toFixed(1)}`,
       color: getDsoAccentColor(d.type),
       fallbackSummary: `${displayName} is a ${d.type.toLowerCase()} located approximately ${distStr} from Earth (apparent magnitude ${d.mag.toFixed(1)}).`,
@@ -515,6 +521,9 @@ export function setupFindControlsCustom(
       dsoType: d.type,
       customGoTo: () => {
         if (!controls) return;
+        if (galactic3DId && flyToGalacticDso3D(galactic3DId, controls)) {
+          return;
+        }
         if (extragalId && flyToExtragalacticLandmark(extragalId, controls)) {
           return;
         }
@@ -761,7 +770,11 @@ export function setupFindControlsCustom(
                   { label: 'Scale Tier', value: lm.tier },
                 ],
                 customGoTo: () => {
-                  if (controls) flyToExtragalacticLandmark(lm.id, controls);
+                  if (!controls) return;
+                  if (resolveGalacticDso3DId(lm.id) && flyToGalacticDso3D(lm.id, controls)) {
+                    return;
+                  }
+                  flyToExtragalacticLandmark(lm.id, controls);
                 },
                 customLookAt: () => {
                   if (!camera || !controls) return;
@@ -783,6 +796,42 @@ export function setupFindControlsCustom(
               rank: sc + 10,
             });
             egCount++;
+          }
+        }
+
+        // 7b. Hero 3D Galactic Nebulae, Clusters & Sagittarius A* (not already listed in Messier catalog, e.g. Helix, Carina, Double Cluster)
+        const existingMatchIds = new Set(matches.map((m) => m.entry.id.toUpperCase()));
+        for (const g3d of GALACTIC_DSO_3D_CATALOG) {
+          const alreadyListed = g3d.catalogAliases.some((al) => existingMatchIds.has(`DSO:${al.toUpperCase()}`));
+          if (alreadyListed) continue;
+          const sc = Math.max(
+            scoreText(g3d.name),
+            ...g3d.catalogAliases.map((al) => scoreText(al))
+          );
+          if (sc >= 35) {
+            matches.push({
+              entry: {
+                id: `gal3d:${g3d.id}`,
+                name: g3d.name,
+                wikiName: g3d.name,
+                kind: 'dso',
+                badge: '3D Deep Sky',
+                subtitle: `${g3d.distLy.toLocaleString('en-US')} ly · Ø ${g3d.diameterLy} ly`,
+                color: '#ff96c2',
+                fallbackSummary: g3d.summary,
+                object: { mesh: sun, data: { name: g3d.name, radius: 1 }, type: 'star' },
+                getFacts: () => [
+                  { label: 'Distance', value: `${g3d.distLy.toLocaleString('en-US')} ly` },
+                  { label: 'Diameter', value: `${g3d.diameterLy} ly` },
+                  { label: 'RA / Dec', value: `${g3d.raDeg.toFixed(1)}° / ${g3d.decDeg.toFixed(1)}°` },
+                  { label: 'Model', value: '3D Volumetric' },
+                ],
+                customGoTo: () => {
+                  if (controls) flyToGalacticDso3D(g3d.id, controls);
+                },
+              },
+              rank: sc + 14,
+            });
           }
         }
 

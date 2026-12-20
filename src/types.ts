@@ -368,6 +368,7 @@ export interface OriginAwareControls {
   setVirtualTarget?: (target: THREE.Vector3) => void;
   getVirtualPosition?: () => THREE.Vector3;
   setVirtualPosition?: (position: THREE.Vector3) => void;
+  syncGalacticPivot?: (pivot: THREE.Vector3) => void;
   getVirtualOrientation?: () => THREE.Quaternion;
   setVirtualPose?: (
     position: THREE.Vector3,
