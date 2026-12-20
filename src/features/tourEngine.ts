@@ -379,6 +379,7 @@ export class TourEngine {
     this.paused = false;
     this.pauseBtn.textContent = '⏸';
     this.barEl.classList.add('visible');
+    window.dispatchEvent(new CustomEvent('whiterabbit:tour-started', { detail: { id: tour.id } }));
     this.goToStep(0);
   }
 
@@ -388,9 +389,11 @@ export class TourEngine {
       this.stepTimer = null;
     }
     window.speechSynthesis?.cancel();
+    const wasActive = this.activeTour !== null;
     this.activeTour = null;
     this.barEl.classList.remove('visible');
-    if (!silent) {
+    if (wasActive && !silent) {
+      window.dispatchEvent(new CustomEvent('whiterabbit:tour-ended'));
       showFocusNotification('Tour ended');
     }
   }

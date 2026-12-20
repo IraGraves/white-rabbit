@@ -2869,8 +2869,16 @@ body.is-mobile .mobile-nav-bar {
 }
 
 body.is-mobile.cinema-mode .mobile-nav-bar,
-body.is-mobile.cinema-mode .mobile-sheet {
+body.is-mobile.cinema-mode .mobile-sheet,
+body.is-mobile.mobile-tour-active .mobile-nav-bar,
+body.is-mobile.mobile-tour-active .mobile-sheet,
+body.is-mobile.mobile-tour-active #lang-switcher,
+body.is-mobile.mobile-tour-active #settings-popover-root {
   display: none !important;
+}
+
+body.is-mobile.mobile-tour-active .tour-player-bar {
+  bottom: max(12px, env(safe-area-inset-bottom)) !important;
 }
 
 .mnav-btn {

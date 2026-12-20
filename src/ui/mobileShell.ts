@@ -347,13 +347,13 @@ export function setupMobileShell(options: MobileShellOptions): void {
     { passive: true }
   );
 
-  // Auto-collapse sheet on mobile when user clicks a fly-to / tour / eclipse jump button
+  // Auto-collapse sheet on mobile when user clicks a fly-to / tour / eclipse jump button or card
   sheetBody.addEventListener('click', (e: MouseEvent) => {
     if (!isMobile) return;
     const target = e.target as HTMLElement | null;
     if (!target) return;
     const actionBtn = target.closest(
-      '#btn-go-to-event, .tour-play-btn, .finder-btn-primary, .story-btn'
+      '#btn-go-to-event, .tour-play-btn, .tour-card, .finder-btn-primary, .story-btn'
     );
     if (actionBtn) {
       // Short delay so the button click handler fires first, then clear the screen for the fly-to!
@@ -361,8 +361,19 @@ export function setupMobileShell(options: MobileShellOptions): void {
         if (isMobile && activeTab === 'explore') {
           closeSheet();
         }
-      }, 120);
+      }, 80);
     }
+  });
+
+  // Hide mobile bottom sheet & nav bar cleanly during guided Planetarium Tours (only tour player stays visible)
+  window.addEventListener('whiterabbit:tour-started', () => {
+    if (!isMobile) return;
+    closeSheet();
+    document.body.classList.add('mobile-tour-active');
+  });
+
+  window.addEventListener('whiterabbit:tour-ended', () => {
+    document.body.classList.remove('mobile-tour-active');
   });
 
   const syncMobileMode = () => {
