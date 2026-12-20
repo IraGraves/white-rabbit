@@ -330,6 +330,13 @@ const zh: Record<string, string> = {
 
   'Toggle {body} orbital path': '显示/隐藏{body}的轨道',
   'Toggle 1/8 interior cutaway of {body}': '显示/隐藏{body}的 1/8 内部剖面',
+  // Settings Popover
+  'Settings': '设置',
+  'About': '关于',
+  'Ambient Light': '环境光',
+  'Gamma': '伽马值',
+  'HD Surface Tiles (S2)': '高清地表瓦片 (S2)',
+  'FPS Counter': 'FPS 帧率显示',
 };
 
 export default zh;

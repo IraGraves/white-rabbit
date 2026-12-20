@@ -330,6 +330,13 @@ const ja: Record<string, string> = {
 
   'Toggle {body} orbital path': '{body}の軌道を表示/非表示',
   'Toggle 1/8 interior cutaway of {body}': '{body}の1/8内部断面を表示/非表示',
+  // Settings Popover
+  'Settings': '設定',
+  'About': '概要',
+  'Ambient Light': '環境光',
+  'Gamma': 'ガンマ',
+  'HD Surface Tiles (S2)': '高精細地表タイル (S2)',
+  'FPS Counter': 'FPS カウンター',
 };
 
 export default ja;

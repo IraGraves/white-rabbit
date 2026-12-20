@@ -330,6 +330,13 @@ const ar: Record<string, string> = {
 
   'Toggle {body} orbital path': 'إظهار/إخفاء مدار {body}',
   'Toggle 1/8 interior cutaway of {body}': 'إظهار/إخفاء مقطع 1/8 الداخلي لـ {body}',
+  // Settings Popover
+  'Settings': 'الإعدادات',
+  'About': 'حول',
+  'Ambient Light': 'الإضاءة المحيطة',
+  'Gamma': 'غاما',
+  'HD Surface Tiles (S2)': 'تضاريس عالية الدقة (S2)',
+  'FPS Counter': 'عداد الإطارات FPS',
 };
 
 export default ar;

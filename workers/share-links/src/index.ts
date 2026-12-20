@@ -107,6 +107,20 @@ async function computeShortId(canonicalJson: string): Promise<string> {
   return id;
 }
 
+const COUNTRY_TO_LOCALE: Record<string, string> = {
+  DE: 'de', AT: 'de', CH: 'de', LI: 'de', LU: 'de',
+  NL: 'nl', SR: 'nl',
+  FR: 'fr', MC: 'fr', BE: 'fr',
+  ES: 'es', MX: 'es', AR: 'es', CO: 'es', CL: 'es', PE: 'es', VE: 'es', EC: 'es',
+  UY: 'es', PY: 'es', BO: 'es', CR: 'es', PA: 'es', DO: 'es', GT: 'es', HN: 'es', SV: 'es', NI: 'es', CU: 'es', PR: 'es',
+  PT: 'pt', BR: 'pt', AO: 'pt', MZ: 'pt', CV: 'pt',
+  RU: 'ru', BY: 'ru', KZ: 'ru', KG: 'ru',
+  SA: 'ar', AE: 'ar', EG: 'ar', MA: 'ar', DZ: 'ar', TN: 'ar', IQ: 'ar', JO: 'ar',
+  LB: 'ar', KW: 'ar', QA: 'ar', BH: 'ar', OM: 'ar', YE: 'ar', SY: 'ar', LY: 'ar', SD: 'ar', PS: 'ar',
+  CN: 'zh', TW: 'zh', HK: 'zh', MO: 'zh', SG: 'zh',
+  JP: 'ja',
+};
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
@@ -118,6 +132,19 @@ export default {
 
     if (request.method === 'GET' && path === '/health') {
       return jsonResponse({ ok: true, service: 'whiterabbit-share-links' }, 200, request);
+    }
+
+    // GET /geo -> zero-tracker Cloudflare edge IP country -> default locale fallback
+    if (request.method === 'GET' && path === '/geo') {
+      const cf = (request as Request & { cf?: { country?: string } }).cf;
+      const country = (cf?.country || '').toUpperCase();
+      const locale = COUNTRY_TO_LOCALE[country] || 'en';
+      return jsonResponse(
+        { country: country || null, locale },
+        200,
+        request,
+        { 'Cache-Control': 'no-store' }
+      );
     }
 
     // POST /share -> store validated scene state JSON in R2 under shares/<id>.json

@@ -330,6 +330,13 @@ const nl: Record<string, string> = {
 
   'Toggle {body} orbital path': 'Baan van {body} tonen/verbergen',
   'Toggle 1/8 interior cutaway of {body}': '1/8-doorsnede van {body} tonen/verbergen',
+  // Settings Popover
+  'Settings': 'Instellingen',
+  'About': 'Over',
+  'Ambient Light': 'Omgevingslicht',
+  'Gamma': 'Gamma',
+  'HD Surface Tiles (S2)': 'HD-oppervlaktetegels (S2)',
+  'FPS Counter': 'FPS-teller',
 };
 
 export default nl;

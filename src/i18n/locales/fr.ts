@@ -330,6 +330,13 @@ const fr: Record<string, string> = {
 
   'Toggle {body} orbital path': "Afficher/masquer l'orbite de {body}",
   'Toggle 1/8 interior cutaway of {body}': 'Afficher/masquer la coupe 1/8 de {body}',
+  // Settings Popover
+  'Settings': 'Paramètres',
+  'About': 'À propos',
+  'Ambient Light': 'Lumière ambiante',
+  'Gamma': 'Gamma',
+  'HD Surface Tiles (S2)': 'Tuiles de surface HD (S2)',
+  'FPS Counter': 'Compteur FPS',
 };
 
 export default fr;

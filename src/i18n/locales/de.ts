@@ -331,6 +331,13 @@ const de: Record<string, string> = {
   // Tooltips
   'Toggle {body} orbital path': 'Umlaufbahn von {body} ein-/ausblenden',
   'Toggle 1/8 interior cutaway of {body}': '1/8-Schnittansicht von {body} ein-/ausblenden',
+  // Settings Popover
+  'Settings': 'Einstellungen',
+  'About': 'Über',
+  'Ambient Light': 'Umgebungslicht',
+  'Gamma': 'Gamma',
+  'HD Surface Tiles (S2)': 'HD-Oberflächenkacheln (S2)',
+  'FPS Counter': 'FPS-Anzeige',
 };
 
 export default de;

@@ -330,6 +330,13 @@ const ru: Record<string, string> = {
 
   'Toggle {body} orbital path': 'Показать/скрыть орбиту {body}',
   'Toggle 1/8 interior cutaway of {body}': 'Показать/скрыть разрез 1/8 ({body})',
+  // Settings Popover
+  'Settings': 'Настройки',
+  'About': 'О проекте',
+  'Ambient Light': 'Фоновый свет',
+  'Gamma': 'Гамма',
+  'HD Surface Tiles (S2)': 'HD-поверхность (S2)',
+  'FPS Counter': 'Счётчик FPS',
 };
 
 export default ru;

@@ -12,7 +12,6 @@
  * - Managing UI state synchronization with the WindowManager
  * - Providing the updateUI() function for frame-by-frame UI updates
  */
-import GUI from 'lil-gui';
 import * as THREE from 'three';
 import { config, REAL_PLANET_SCALE_FACTOR, REAL_SUN_SCALE_FACTOR } from '../config';
 import type { OriginAwareArcballControls } from '../controls/OriginAwareArcballControls';
@@ -26,17 +25,13 @@ import {
 import { exitFocusMode, isFocusModeActive } from '../features/focusMode';
 import type { GUIControls, PlanetWrapper, UIState } from '../types';
 import { menuDock } from './MenuDock';
-import { setupAboutFolder } from './modules/about';
-import { setupCreditFolder } from './modules/credit';
 import { setupEventsControlsCustom } from './modules/events';
 import { setupFindControlsCustom } from './modules/find';
 import { setupMiniOrreryTab } from './modules/miniOrreryTab';
 import { setupMissionsTab, updateMissionTimeline } from './modules/missionsTab';
-import { setupNavigationFolder } from './modules/navigation';
+import { setupSettingsPopover } from './modules/settingsPopover';
 import { setupMusicWindow } from './modules/sound';
 import { setupStarsTab } from './modules/starsTab';
-import { setupStatsFolder } from './modules/stats';
-import { setupSystemUI } from './modules/system';
 import { setupSystemTab } from './modules/systemTab';
 import { TabbedWindow } from './modules/TabbedWindow';
 import { setupTimeFolder } from './modules/time';
@@ -48,7 +43,6 @@ import {
   setupMagneticFieldsControlsCustom,
   setupObjectsControlsCustom,
   setupOrbitsControlsCustom,
-  setupVisualFolder,
 } from './modules/visual';
 import { WINDOW_VISIBILITY_EVENT, windowManager } from './WindowManager';
 
@@ -82,10 +76,6 @@ export function setupGUI(
   constellationsGroup: THREE.Group,
   ambientLight: THREE.AmbientLight | null
 ): GUIControls {
-  const gui = new GUI({ title: '⚙️' });
-  gui.domElement.classList.add('main-gui');
-  gui.close();
-
   const uiState = {
     speedExponent: 0,
     date: '',
@@ -149,7 +139,7 @@ export function setupGUI(
   // setupFindFolder removed from here
 
   // --- TIME SECTION ---
-  const { dateCtrl, timeCtrl, stardateCtrl, speedDisplay } = setupTimeFolder(gui, uiState, config);
+  const { dateCtrl, timeCtrl, stardateCtrl, speedDisplay } = setupTimeFolder(null, uiState, config);
 
   // --- VISUAL TOOLS WINDOW (Tabbed) ---
   const visualWindow = new TabbedWindow('visual-tools', 'Visual Tools', {
@@ -444,48 +434,11 @@ export function setupGUI(
   // --- SCALE SECTION ---
   // Moved up
 
-  // --- VISUAL SECTION ---
-  setupVisualFolder(
-    gui,
-    starsRef,
-    renderer,
-    universeGroup,
-    planets,
-    sun,
-    orbitGroup,
-    relativeOrbitGroup,
-    uiState,
-    ambientLight
-  );
-
-  // --- MISSIONS SECTION ---
-  // setupMissionsFolder(gui, config); // Removed
-
-  // --- EVENTS SECTION ---
-  // setupEventsFolder(gui, camera, controls, planets, scaleCtrl.setScalePreset); // Removed
-
-  // --- NAVIGATION SECTION ---
-  setupNavigationFolder(gui, uiState);
-
-  // --- SOUND SECTION ---
-  // setupSoundUI(gui); // Removed, moved to window
+  // --- SOUND WINDOW ---
   setupMusicWindow();
 
-  // --- WINDOWS SECTION ---
-  // Removed as per request (Time & Speed, Object Info, Music handled via Dock)
-  // Dock toggle moved to Visual section.
-
-  // --- SYSTEM SECTION ---
-  setupSystemUI(gui, renderer);
-
-  // --- STATS SECTION ---
-  setupStatsFolder(gui, starsRef);
-
-  // --- CREDIT SECTION ---
-  setupCreditFolder(gui);
-
-  // --- ABOUT SECTION ---
-  setupAboutFolder(gui);
+  // --- SLEEK GLASS SETTINGS / SYSTEM / ABOUT POPOVER (replaces legacy lil-gui) ---
+  setupSettingsPopover({ renderer, ambientLight, starsRef });
 
   return { uiState, dateCtrl, timeCtrl, stardateCtrl, speedDisplay };
 }

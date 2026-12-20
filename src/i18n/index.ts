@@ -77,8 +77,10 @@ export function getLocaleMeta(code: LocaleCode = currentLocale): LocaleMeta {
   return SUPPORTED_LOCALES.find((l) => l.code === code) ?? SUPPORTED_LOCALES[0];
 }
 
-function detectInitialLocale(): LocaleCode {
-  if (typeof window === 'undefined') return 'en';
+const GEO_API_URL = 'https://whiterabbit-share-links.live-clouds-mirror.workers.dev/geo';
+
+function detectSavedLocale(): LocaleCode | null {
+  if (typeof window === 'undefined') return null;
   try {
     const saved = window.localStorage.getItem(STORAGE_KEY) as LocaleCode | null;
     if (saved && SUPPORTED_LOCALES.some((l) => l.code === saved)) {
@@ -87,15 +89,35 @@ function detectInitialLocale(): LocaleCode {
   } catch {
     // ignore storage errors
   }
-  const navLangs =
-    typeof navigator !== 'undefined'
-      ? [...(navigator.languages ?? []), navigator.language].filter(Boolean)
-      : [];
+  return null;
+}
+
+function detectBrowserLocale(): LocaleCode | null {
+  if (typeof navigator === 'undefined') return null;
+  const navLangs = [...(navigator.languages ?? []), navigator.language].filter(Boolean);
   for (const raw of navLangs) {
     const prefix = raw.toLowerCase().split('-')[0] as LocaleCode;
     if (SUPPORTED_LOCALES.some((l) => l.code === prefix)) {
       return prefix;
     }
+  }
+  return null;
+}
+
+async function detectGeoIpLocale(): Promise<LocaleCode> {
+  try {
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 2500);
+    const res = await fetch(GEO_API_URL, { signal: controller.signal });
+    window.clearTimeout(timer);
+    if (res.ok) {
+      const data = (await res.json()) as { locale?: string };
+      if (data.locale && SUPPORTED_LOCALES.some((l) => l.code === data.locale)) {
+        return data.locale as LocaleCode;
+      }
+    }
+  } catch {
+    // Offline or blocked -> default cleanly to English
   }
   return 'en';
 }
@@ -428,12 +450,14 @@ function mountLanguageSwitcher(): void {
 
 /**
  * Initializes the i18n subsystem once UI is mounted.
+ * Priority: 1. User's saved choice (localStorage) -> 2. Browser language preference (navigator.languages)
+ * -> 3. Edge IP geolocation fallback (Cloudflare Worker /geo) -> 4. English ('en').
  */
 export async function initI18n(): Promise<void> {
   if (typeof document === 'undefined') return;
   mountLanguageSwitcher();
   startDomObserver();
-  const initial = detectInitialLocale();
+  const initial = detectSavedLocale() ?? detectBrowserLocale() ?? (await detectGeoIpLocale());
   if (initial !== 'en') {
     await setLocale(initial, false);
   } else {
