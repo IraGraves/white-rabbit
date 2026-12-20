@@ -423,6 +423,11 @@ const ar: Record<string, string> = {
   'Quick Controls': 'تحكم سريع',
   'Reset View': 'إعادة العرض',
   'Expand / Collapse': 'توسيع / طي',
+  '🛰️ High-Res Satellite (Sub-Meter)': '🛰️ صور أقمار عالية الدقة (دون المتر)',
+  '🌍 Full Globe': '🌍 كامل الكوكب',
+  'Show selected HD satellite across full globe': 'عرض مصدر الأقمار عالي الدقة المحدد على كامل الكوكب',
+  'Auto HD Satellite on close-up (< 180 km)': 'أقمار عالية الدقة تلقائياً عند التقريب (< 180 كم)',
+  'Showing native White Rabbit HD S2 satellite globe.': 'عرض كرة White Rabbit HD S2 الأساسية.',
   ...arContent,
 };
 

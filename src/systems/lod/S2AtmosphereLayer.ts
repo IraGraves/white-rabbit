@@ -39,6 +39,15 @@ const ATMOSPHERE_PRESETS: Partial<Record<S2PlanetId, S2AtmospherePreset>> = {
     cloudOpacity: 0.0,
     cloudAltitudeScale: 1.006,
   },
+  titan: {
+    dayColor: [0.92, 0.66, 0.24], // Cassini golden-amber tholin & nitrogen haze
+    sunsetColor: [0.76, 0.36, 0.12],
+    intensity: 0.62,
+    haloScale: 1.045,
+    hasClouds: false,
+    cloudOpacity: 0.0,
+    cloudAltitudeScale: 1.01,
+  },
 };
 
 export function getS2AtmospherePreset(planetId: S2PlanetId): S2AtmospherePreset | null {

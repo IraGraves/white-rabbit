@@ -423,6 +423,11 @@ const nl: Record<string, string> = {
   'Quick Controls': 'Snelkoppelingen',
   'Reset View': 'Reset weergave',
   'Expand / Collapse': 'Uitklappen / Inklappen',
+  '🛰️ High-Res Satellite (Sub-Meter)': '🛰️ Hoge-resolutie Satelliet (Sub-meter)',
+  '🌍 Full Globe': '🌍 Hele Wereldbol',
+  'Show selected HD satellite across full globe': 'Geselecteerde HD-satellietbron op de hele wereldbol tonen',
+  'Auto HD Satellite on close-up (< 180 km)': 'Auto-HD-satelliet van dichtbij (< 180 km)',
+  'Showing native White Rabbit HD S2 satellite globe.': 'Standaard White Rabbit HD S2-satellietbol actief.',
   ...nlContent,
 };
 

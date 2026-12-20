@@ -423,6 +423,11 @@ const ru: Record<string, string> = {
   'Quick Controls': 'Быстрые действия',
   'Reset View': 'Сбросить вид',
   'Expand / Collapse': 'Развернуть / Свернуть',
+  '🛰️ High-Res Satellite (Sub-Meter)': '🛰️ Спутник высокого разрешения (субметр)',
+  '🌍 Full Globe': '🌍 Весь глобус',
+  'Show selected HD satellite across full globe': 'Показать выбранный HD-спутник по всему глобусу',
+  'Auto HD Satellite on close-up (< 180 km)': 'Авто-HD спутник при приближении (< 180 км)',
+  'Showing native White Rabbit HD S2 satellite globe.': 'Отображается базовый HD S2-глобус White Rabbit.',
   ...ruContent,
 };
 

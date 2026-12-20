@@ -10,13 +10,14 @@ import {
   earthAtlasState,
   updateEarthAtlasState,
   type EarthMapOverlayMode,
+  type HdSatelliteSourceId,
   type PcGlobeMetricId,
   type PcGlobePaletteId,
 } from '../../features/earthAtlasState';
 import {
   getLiveAuroraSummary,
 } from '../../features/earthAtmosphereFlow';
-import { EARTH_MAP_PROVIDERS } from '../../features/earthMapOverlay';
+import { EARTH_MAP_PROVIDERS, HD_SATELLITE_SOURCE_IDS } from '../../features/earthMapOverlay';
 import {
   flyToPcGlobeCountry,
   formatPcGlobeValue,
@@ -169,6 +170,11 @@ export function setupEarthAtlasWindow(planets: PlanetWrapper[]): void {
   // --- TAB 2: MAPS & SATELLITE OVERLAYS ---
   const mapsPanel = document.createElement('div');
   mapsPanel.className = 'ea-panel';
+  const hdOptionsHtml = HD_SATELLITE_SOURCE_IDS.map((id) => {
+    const p = EARTH_MAP_PROVIDERS[id];
+    const tag = [p.resolutionLabel, p.regionLabel].filter(Boolean).join(' · ');
+    return `<option value="${id}">${p.label}${tag ? ` (${tag})` : ''}</option>`;
+  }).join('');
   const mapButtonsHtml = [
     { id: 'off', label: '🛰️ Satellite Only' },
     { id: 'hybrid', label: '🛣️ Hybrid Roads & Labels' },
@@ -184,7 +190,19 @@ export function setupEarthAtlasWindow(planets: PlanetWrapper[]): void {
 
   mapsPanel.innerHTML = `
     <div class="ea-field">
-      <label class="ea-label">Map & NASA GIBS Overlay (Zoom up to Street Level)</label>
+      <div class="ea-row-between">
+        <label class="ea-label">🛰️ High-Res Satellite (Sub-Meter)</label>
+        <button type="button" id="ea-hd-preview" class="ea-mini-btn" title="Show selected HD satellite across full globe">🌍 Full Globe</button>
+      </div>
+      <select id="ea-hd-source" class="ea-select">${hdOptionsHtml}</select>
+      <label class="ea-check-row">
+        <input type="checkbox" id="ea-auto-hd">
+        <span>Auto HD Satellite on close-up (&lt; 180 km)</span>
+      </label>
+    </div>
+    <div class="ea-divider"></div>
+    <div class="ea-field">
+      <label class="ea-label">Map &amp; NASA GIBS Overlay (Zoom up to Street Level)</label>
       <div class="ea-grid" id="ea-map-grid">${mapButtonsHtml}</div>
     </div>
     <div class="ea-field">
@@ -463,11 +481,35 @@ export function setupEarthAtlasWindow(planets: PlanetWrapper[]): void {
   });
 
   // --- Wire Maps controls ---
+  const hdSourceSel = mapsPanel.querySelector('#ea-hd-source') as HTMLSelectElement;
+  const autoHdCb = mapsPanel.querySelector('#ea-auto-hd') as HTMLInputElement;
+  const hdPreviewBtn = mapsPanel.querySelector('#ea-hd-preview') as HTMLButtonElement;
   const mapOpSlider = mapsPanel.querySelector('#ea-map-op') as HTMLInputElement;
   const mapOpValEl = mapsPanel.querySelector('#ea-map-op-val') as HTMLElement;
   const mapAutoFadeCb = mapsPanel.querySelector('#ea-map-autofade') as HTMLInputElement;
   const mapAttrEl = mapsPanel.querySelector('#ea-map-attr') as HTMLElement;
   const baseGrid = mapsPanel.querySelector('#ea-base-grid') as HTMLDivElement;
+
+  hdSourceSel.addEventListener('change', () => {
+    const nextSrc = hdSourceSel.value as HdSatelliteSourceId;
+    const isCurrentlyHdOverlay = HD_SATELLITE_SOURCE_IDS.includes(
+      earthAtlasState.mapOverlay as HdSatelliteSourceId
+    );
+    updateEarthAtlasState(
+      isCurrentlyHdOverlay
+        ? { hdSatelliteSource: nextSrc, mapOverlay: nextSrc }
+        : { hdSatelliteSource: nextSrc }
+    );
+  });
+  autoHdCb.addEventListener('change', () => {
+    updateEarthAtlasState({ autoHdSatellite: autoHdCb.checked });
+  });
+  hdPreviewBtn.addEventListener('click', () => {
+    const isCurrentlyHdOverlay = earthAtlasState.mapOverlay === earthAtlasState.hdSatelliteSource;
+    updateEarthAtlasState({
+      mapOverlay: isCurrentlyHdOverlay ? 'off' : earthAtlasState.hdSatelliteSource,
+    });
+  });
 
   mapsPanel.querySelectorAll<HTMLButtonElement>('[data-map]').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -716,6 +758,10 @@ export function setupEarthAtlasWindow(planets: PlanetWrapper[]): void {
     renderInspector();
 
     // Maps
+    hdSourceSel.value = earthAtlasState.hdSatelliteSource;
+    autoHdCb.checked = earthAtlasState.autoHdSatellite;
+    const isPreviewingHd = earthAtlasState.mapOverlay === earthAtlasState.hdSatelliteSource;
+    hdPreviewBtn.classList.toggle('active', isPreviewingHd);
     mapsPanel.querySelectorAll<HTMLButtonElement>('[data-map]').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.map === earthAtlasState.mapOverlay);
     });
@@ -723,10 +769,14 @@ export function setupEarthAtlasWindow(planets: PlanetWrapper[]): void {
     mapOpSlider.value = String(mPct);
     mapOpValEl.textContent = `${mPct}%`;
     mapAutoFadeCb.checked = earthAtlasState.mapAutoFadeOnZoom;
-    mapAttrEl.textContent =
-      earthAtlasState.mapOverlay !== 'off'
-        ? `Source: ${EARTH_MAP_PROVIDERS[earthAtlasState.mapOverlay].attribution}`
-        : 'Showing native White Rabbit HD S2 satellite globe.';
+    if (earthAtlasState.mapOverlay !== 'off') {
+      mapAttrEl.textContent = `Source: ${EARTH_MAP_PROVIDERS[earthAtlasState.mapOverlay].attribution}`;
+    } else if (earthAtlasState.autoHdSatellite) {
+      const hdSpec = EARTH_MAP_PROVIDERS[earthAtlasState.hdSatelliteSource];
+      mapAttrEl.textContent = `Native S2 globe + Auto-HD (< 180 km): ${hdSpec.attribution}`;
+    } else {
+      mapAttrEl.textContent = 'Showing native White Rabbit HD S2 satellite globe.';
+    }
 
     for (const ref of baseBtnRefs) ref.btn.classList.toggle('active', ref.isActive());
 

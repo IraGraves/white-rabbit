@@ -423,6 +423,11 @@ const pt: Record<string, string> = {
   'Quick Controls': 'Controles rápidos',
   'Reset View': 'Redefinir vista',
   'Expand / Collapse': 'Expandir / Recolher',
+  '🛰️ High-Res Satellite (Sub-Meter)': '🛰️ Satélite de Alta Resolução (Submétrico)',
+  '🌍 Full Globe': '🌍 Globo inteiro',
+  'Show selected HD satellite across full globe': 'Mostrar a fonte de satélite HD selecionada em todo o globo',
+  'Auto HD Satellite on close-up (< 180 km)': 'Satélite HD automático ao aproximar (< 180 km)',
+  'Showing native White Rabbit HD S2 satellite globe.': 'Mostrando globo satelital nativo White Rabbit HD S2.',
   ...ptContent,
 };
 

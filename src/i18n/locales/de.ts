@@ -444,6 +444,11 @@ const de: Record<string, string> = {
   'Quick Controls': 'Schnellsteuerung',
   'Reset View': 'Ansicht zurück',
   'Expand / Collapse': 'Vergrößern / Verkleinern',
+  '🛰️ High-Res Satellite (Sub-Meter)': '🛰️ Hochauflösende Satellitenbilder (Sub-Meter)',
+  '🌍 Full Globe': '🌍 Ganzer Globus',
+  'Show selected HD satellite across full globe': 'Gewählte HD-Satellitenquelle auf dem gesamten Globus zeigen',
+  'Auto HD Satellite on close-up (< 180 km)': 'Auto-HD-Satellit im Nahbereich (< 180 km)',
+  'Showing native White Rabbit HD S2 satellite globe.': 'Nativer White-Rabbit-HD-S2-Satellitenglobus aktiv.',
   ...deContent,
 };
 

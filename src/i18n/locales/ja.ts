@@ -423,6 +423,11 @@ const ja: Record<string, string> = {
   'Quick Controls': 'クイック操作',
   'Reset View': '視点リセット',
   'Expand / Collapse': '拡大 / 縮小',
+  '🛰️ High-Res Satellite (Sub-Meter)': '🛰️ 高解像度衛星画像（サブメートル）',
+  '🌍 Full Globe': '🌍 地球全体',
+  'Show selected HD satellite across full globe': '選択したHD衛星ソースを地球全体に表示',
+  'Auto HD Satellite on close-up (< 180 km)': '近接時に自動でHD衛星に切替（< 180 km）',
+  'Showing native White Rabbit HD S2 satellite globe.': 'White Rabbit 標準 HD S2 地球を表示中。',
   ...jaContent,
 };
 

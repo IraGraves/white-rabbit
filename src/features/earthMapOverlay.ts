@@ -1,41 +1,139 @@
 /**
  * @file earthMapOverlay.ts
- * @description Dynamic 3D Spherical Web-Mercator Slippy-Tile Map & NASA GIBS Satellite Overlay.
+ * @description Dynamic 3D Spherical Web-Mercator Slippy-Tile Map, NASA GIBS & Sub-Meter HD Satellite Overlay.
  *
- * Streams live CORS-clean map tiles (zoom 2..15, down to street level!) onto exact curved
- * spherical patches hugging Earth's 3D globe (0.00 deg alignment with S2 tiles, logdepthbuf
- * compatible, and 1/8 Earth cutaway clipped):
- *  - `hybrid`:    CARTO Voyager Labels & Roads Only (transparent over HD S2 satellite!)
- *  - `streets`:   CARTO Voyager Full Street Map (roads, parks, cities, buildings)
- *  - `dark`:      CARTO Dark Matter (sleek dark atlas matching White Rabbit space UI)
- *  - `topo`:      OpenTopoMap (elevation contours & topographic map)
- *  - `nasa_sst`:  NASA GIBS Sea Surface Temperature (daily global thermal satellite mosaic)
- *  - `nasa_ndvi`: NASA GIBS Vegetation Index (MODIS Terra 8-day NDVI)
- *  - `nasa_snow`: NASA GIBS Snow & Sea Ice Cover (MODIS Terra NDSI)
+ * Streams live CORS-clean tiles (zoom 2..18, down to 10–50 cm aerial/satellite resolution!) onto
+ * WGS84 + S2 DEM-draped curved patches hugging Earth's 3D globe (0.00 deg alignment with S2 tiles,
+ * logdepthbuf compatible, solar-lit in Auto-HD mode, and 1/8 Earth cutaway clipped):
+ *
+ *  Auto-HD / Selectable Satellite Sources (zero API key, CORS=*):
+ *  - `sat_esri`:      Esri World Imagery (30–50 cm Global, Z2..18) — default seamless Auto-HD source
+ *  - `sat_sentinel2`: EOX Sentinel-2 Cloudless 2024 (10 m Global, Z2..14)
+ *  - `sat_swisstopo`: Swisstopo SwissImage (10 cm Switzerland/Alps, Z7..18, Esri fallback outside CH)
+ *  - `sat_ign_fr`:    IGN France Orthophotos (20 cm France, Z6..18, Esri fallback outside FR)
+ *  - `sat_usgs`:      USGS National Map ImageryOnly (30–60 cm USA, Z4..16, Esri fallback outside US)
+ *
+ *  Cartographic & NASA GIBS Overlays:
+ *  - `hybrid`:    Esri World Transportation (transparent roads & labels)
+ *  - `streets`:   Esri World Street Map
+ *  - `dark`:      Esri Dark Gray Canvas
+ *  - `topo`:      Esri World Topographic Map
+ *  - `nasa_sst`:  NASA GIBS Sea Surface Temperature
+ *  - `nasa_ndvi`: NASA GIBS Vegetation Index (MODIS Terra NDVI)
+ *  - `nasa_snow`: NASA GIBS Snow & Sea Ice Cover
  */
 import * as THREE from 'three';
 import { config } from '../config';
+import type { S2Tileset } from '../core/tiles/S2Tileset';
+import { getS2GlobeForMesh } from '../systems/lod/S2BodyGlobe';
 import type { PlanetWrapper } from '../types';
 import {
   EARTH_ATLAS_CHANGE_EVENT,
   earthAtlasState,
   type EarthMapOverlayMode,
+  type HdSatelliteSourceId,
 } from './earthAtlasState';
 import { latLonToPlanetLocalUnit } from './planetaryNomenclature';
 
-interface MapProviderSpec {
+export interface GeoBounds {
+  minLat: number;
+  maxLat: number;
+  minLon: number;
+  maxLon: number;
+}
+
+export interface MapProviderSpec {
   id: Exclude<EarthMapOverlayMode, 'off'>;
   label: string;
   minZoom: number;
   maxZoom: number;
   attribution: string;
+  isSatellite?: boolean;
+  resolutionLabel?: string;
+  regionLabel?: string;
+  bounds?: GeoBounds;
+  fallbackId?: Exclude<EarthMapOverlayMode, 'off'>;
   tileUrl: (z: number, x: number, y: number) => string;
 }
 
 const GIBS_DATE = '2025-11-15';
 const GIBS_NDVI_DATE = '2025-07-04';
 
+export const HD_SATELLITE_SOURCE_IDS: readonly HdSatelliteSourceId[] = [
+  'sat_esri',
+  'sat_sentinel2',
+  'sat_swisstopo',
+  'sat_ign_fr',
+  'sat_usgs',
+] as const;
+
 export const EARTH_MAP_PROVIDERS: Record<Exclude<EarthMapOverlayMode, 'off'>, MapProviderSpec> = {
+  sat_esri: {
+    id: 'sat_esri',
+    label: 'Esri World Imagery',
+    minZoom: 2,
+    maxZoom: 18,
+    isSatellite: true,
+    resolutionLabel: '30–50 cm',
+    regionLabel: 'Global',
+    attribution: '© Esri, Maxar, Earthstar Geographics, USDA, USGS, AeroGRID, IGN',
+    tileUrl: (z, x, y) =>
+      `https://services.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/${z}/${y}/${x}`,
+  },
+  sat_sentinel2: {
+    id: 'sat_sentinel2',
+    label: 'EOX Sentinel-2 Cloudless',
+    minZoom: 2,
+    maxZoom: 14,
+    isSatellite: true,
+    resolutionLabel: '10 m',
+    regionLabel: 'Global',
+    attribution: 'Sentinel-2 cloudless 2024 by EOX IT Services GmbH (Copernicus)',
+    tileUrl: (z, x, y) =>
+      `https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless-2024_3857/default/GoogleMapsCompatible/${z}/${y}/${x}.jpg`,
+  },
+  sat_swisstopo: {
+    id: 'sat_swisstopo',
+    label: 'Swisstopo SwissImage',
+    minZoom: 7,
+    maxZoom: 18,
+    isSatellite: true,
+    resolutionLabel: '10 cm',
+    regionLabel: 'CH',
+    bounds: { minLat: 45.78, maxLat: 47.82, minLon: 5.92, maxLon: 10.5 },
+    fallbackId: 'sat_esri',
+    attribution: '© swisstopo SwissImage 10 cm (Esri fallback outside CH)',
+    tileUrl: (z, x, y) =>
+      `https://wmts.geo.admin.ch/1.0.0/ch.swisstopo.swissimage/default/current/3857/${z}/${x}/${y}.jpeg`,
+  },
+  sat_ign_fr: {
+    id: 'sat_ign_fr',
+    label: 'IGN France Orthophotos',
+    minZoom: 6,
+    maxZoom: 18,
+    isSatellite: true,
+    resolutionLabel: '20 cm',
+    regionLabel: 'FR',
+    bounds: { minLat: 41.3, maxLat: 51.1, minLon: -5.2, maxLon: 9.6 },
+    fallbackId: 'sat_esri',
+    attribution: '© IGN-F / Géoportail BD ORTHO 20 cm (Esri fallback outside FR)',
+    tileUrl: (z, x, y) =>
+      `https://data.geopf.fr/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=ORTHOIMAGERY.ORTHOPHOTOS&STYLE=normal&FORMAT=image/jpeg&TILEMATRIXSET=PM&TILEMATRIX=${z}&TILEROW=${y}&TILECOL=${x}`,
+  },
+  sat_usgs: {
+    id: 'sat_usgs',
+    label: 'USGS National Map',
+    minZoom: 4,
+    maxZoom: 16,
+    isSatellite: true,
+    resolutionLabel: '30–60 cm',
+    regionLabel: 'US',
+    bounds: { minLat: 24.3, maxLat: 49.5, minLon: -125.0, maxLon: -66.5 },
+    fallbackId: 'sat_esri',
+    attribution: 'USGS The National Map: Orthoimagery (Esri fallback outside US)',
+    tileUrl: (z, x, y) =>
+      `https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer/tile/${z}/${y}/${x}`,
+  },
   hybrid: {
     id: 'hybrid',
     label: 'Hybrid Roads & Labels',
@@ -119,6 +217,10 @@ const TILE_FRAG = /* glsl */ `
   uniform sampler2D uMap;
   uniform float uOpacity;
   uniform float uCutawayEnabled;
+  uniform float uUseLighting;
+  uniform float uFadeNight;
+  uniform float uAmbientIntensity;
+  uniform vec3 uSunDirLocal;
   varying vec2 vUv;
   varying vec3 vUnitPos;
   void main() {
@@ -127,9 +229,23 @@ const TILE_FRAG = /* glsl */ `
       discard;
     }
     vec4 tex = texture2D(uMap, vUv);
+    vec3 rgb = tex.rgb;
     float a = tex.a * uOpacity;
+    if (uUseLighting > 0.5) {
+      float ndotl = dot(normalize(vUnitPos), normalize(uSunDirLocal));
+      float sunDiff = clamp(ndotl * 1.12 + 0.06, 0.0, 1.0);
+      float lit = max(uAmbientIntensity, pow(sunDiff, 0.72));
+      rgb *= lit;
+      if (uFadeNight > 0.5) {
+        float dayMask = smoothstep(-0.14, 0.06, ndotl);
+        float ambOverride = smoothstep(0.28, 0.70, uAmbientIntensity);
+        a *= max(dayMask, ambOverride);
+      }
+    }
     if (a < 0.015) discard;
-    gl_FragColor = vec4(tex.rgb, a);
+    gl_FragColor = vec4(rgb, a);
+    #include <tonemapping_fragment>
+    #include <colorspace_fragment>
   }
 `;
 
@@ -152,15 +268,53 @@ function lonDegToTileX(lonDeg: number, z: number): number {
   return ((x % n) + n) % n;
 }
 
-function buildSphericalTileGeometry(z: number, x: number, y: number, radius: number): THREE.BufferGeometry {
+function tileCenterLatLon(z: number, x: number, y: number): { lat: number; lon: number } {
   const n = 1 << z;
-  const segs = z <= 3 ? 28 : z <= 5 ? 16 : z <= 8 ? 8 : 4;
+  return {
+    lat: tileYToLatDeg((y + 0.5) / n),
+    lon: ((x + 0.5) / n) * 360 - 180,
+  };
+}
+
+function isTileInsideProviderBounds(
+  provider: MapProviderSpec,
+  z: number,
+  x: number,
+  y: number
+): boolean {
+  if (z < provider.minZoom || z > provider.maxZoom) return false;
+  if (!provider.bounds) return true;
+  const { lat, lon } = tileCenterLatLon(z, x, y);
+  const b = provider.bounds;
+  return lat >= b.minLat && lat <= b.maxLat && lon >= b.minLon && lon <= b.maxLon;
+}
+
+function buildSphericalTileGeometry(
+  z: number,
+  x: number,
+  y: number,
+  earthRadius: number,
+  s2Tileset: S2Tileset | null,
+  drapeOnTerrain: boolean
+): THREE.BufferGeometry {
+  const n = 1 << z;
+  const segs = z <= 3 ? 28 : z <= 5 ? 16 : z <= 8 ? 10 : 12;
   const vertCount = (segs + 1) * (segs + 1);
   const positions = new Float32Array(vertCount * 3);
   const uvs = new Float32Array(vertCount * 2);
   const indices: number[] = [];
 
   const vTmp = new THREE.Vector3();
+  const hasS2 = Boolean(s2Tileset && s2Tileset.meanRadius > 1000);
+  const scaleToLocal = hasS2 && s2Tileset ? earthRadius / s2Tileset.meanRadius : 1;
+  const rx = hasS2 && s2Tileset ? s2Tileset.ellipsoidRadii.x : 6378137;
+  const ry = hasS2 && s2Tileset ? s2Tileset.ellipsoidRadii.y : 6356752.3;
+  const rz = hasS2 && s2Tileset ? s2Tileset.ellipsoidRadii.z : 6378137;
+
+  // Tapered clearance above DEM so high-zoom tiles hug 3D terrain cleanly without Z-fighting
+  const terrainClearanceMeters =
+    z >= 9 ? Math.max(22, 1100 / Math.pow(1.65, z - 9)) : 0;
+
   let ptr = 0;
   let uvPtr = 0;
 
@@ -170,10 +324,30 @@ function buildSphericalTileGeometry(z: number, x: number, y: number, radius: num
     for (let ix = 0; ix <= segs; ix++) {
       const tx = ix / segs; // 0 = left (West), 1 = right (East)
       const lonDeg = ((x + tx) / n) * 360 - 180;
-      latLonToPlanetLocalUnit(latDeg, lonDeg, vTmp).multiplyScalar(radius);
-      positions[ptr++] = vTmp.x;
-      positions[ptr++] = vTmp.y;
-      positions[ptr++] = vTmp.z;
+      latLonToPlanetLocalUnit(latDeg, lonDeg, vTmp);
+
+      let rLocal: number;
+      if (hasS2 && s2Tileset) {
+        const rEllip = Math.hypot(vTmp.x * rx, vTmp.y * ry, vTmp.z * rz);
+        if (drapeOnTerrain || z >= 9) {
+          // Sample exact S2 DEM height (80 km dist skips procedural landing noise, returning pure DEM)
+          const demH = s2Tileset.sampleSurfaceHeightMeters(vTmp, 80000) ?? 0;
+          rLocal = (rEllip + Math.max(0, demH) + terrainClearanceMeters) * scaleToLocal;
+        } else {
+          // Low-zoom global map overlay: float cleanly above S2 cloud deck (1.0032R)
+          rLocal = (rEllip * 1.0039 + z * 200) * scaleToLocal;
+        }
+      } else {
+        // Proxy sphere fallback when S2 is inactive
+        rLocal =
+          drapeOnTerrain || z >= 9
+            ? earthRadius * (1.0012 + Math.max(0, z - 9) * 0.00002)
+            : earthRadius * (1.0105 + z * 0.00004);
+      }
+
+      positions[ptr++] = vTmp.x * rLocal;
+      positions[ptr++] = vTmp.y * rLocal;
+      positions[ptr++] = vTmp.z * rLocal;
       uvs[uvPtr++] = tx;
       uvs[uvPtr++] = 1 - ty;
     }
@@ -210,17 +384,27 @@ interface CachedMapTile {
   lastUsed: number;
 }
 
-const MAX_CACHE_TILES = 96;
-const MAX_CONCURRENT_LOADS = 6;
+const MAX_CACHE_TILES = 160;
+const MAX_CONCURRENT_LOADS = 10;
+const AUTO_HD_START_ALT_RATIO = 0.030; // ~191 km above Earth
+const AUTO_HD_FULL_ALT_RATIO = 0.012; // ~76 km above Earth
+
 const tmpCamLocal = new THREE.Vector3();
 const tmpWorldScale = new THREE.Vector3();
+const tmpSunWorld = new THREE.Vector3();
+const tmpSunLocal = new THREE.Vector3(1, 0, 0);
+const tmpCamForwardWorld = new THREE.Vector3();
+const tmpLookTargetWorld = new THREE.Vector3();
+const tmpLookTargetLocal = new THREE.Vector3();
+const tmpRayDirLocal = new THREE.Vector3();
+const tmpTargetDir = new THREE.Vector3();
 
 export class EarthMapOverlayController {
   private earthMesh: THREE.Object3D | null = null;
   private earthRadius = 1;
   private rootGroup: THREE.Group;
 
-  private activeMode: EarthMapOverlayMode = 'off';
+  private activeSessionKey = 'off';
   private tiles = new Map<string, CachedMapTile>();
   private inFlight = 0;
   private frameCounter = 0;
@@ -240,15 +424,28 @@ export class EarthMapOverlayController {
 
     this.boundOnStateChange = () => this.syncFromState();
     window.addEventListener(EARTH_ATLAS_CHANGE_EVENT, this.boundOnStateChange);
+    this.syncFromState();
+  }
+
+  private computeSessionKey(): string {
+    if (earthAtlasState.mapOverlay !== 'off') {
+      return `overlay:${earthAtlasState.mapOverlay}`;
+    }
+    if (earthAtlasState.autoHdSatellite) {
+      return `autohd:${earthAtlasState.hdSatelliteSource}`;
+    }
+    return 'off';
   }
 
   private syncFromState(): void {
-    const nextMode = earthAtlasState.mapOverlay;
-    if (nextMode !== this.activeMode) {
+    const nextKey = this.computeSessionKey();
+    if (nextKey !== this.activeSessionKey) {
       this.clearAllTiles();
-      this.activeMode = nextMode;
+      this.activeSessionKey = nextKey;
     }
-    this.rootGroup.visible = this.activeMode !== 'off';
+    if (this.activeSessionKey === 'off') {
+      this.rootGroup.visible = false;
+    }
   }
 
   private clearAllTiles(): void {
@@ -264,8 +461,30 @@ export class EarthMapOverlayController {
     this.inFlight = 0;
   }
 
-  private requestTile(provider: MapProviderSpec, z: number, x: number, y: number): CachedMapTile {
-    const key = `${provider.id}:${z}/${x}/${y}`;
+  private resolveTileProvider(
+    primary: MapProviderSpec,
+    z: number,
+    x: number,
+    y: number
+  ): { provider: MapProviderSpec; fallback: MapProviderSpec | null } {
+    const fallback = primary.fallbackId ? EARTH_MAP_PROVIDERS[primary.fallbackId] : null;
+    if (isTileInsideProviderBounds(primary, z, x, y)) {
+      return { provider: primary, fallback };
+    }
+    if (fallback && z >= fallback.minZoom && z <= fallback.maxZoom) {
+      return { provider: fallback, fallback: null };
+    }
+    return { provider: primary, fallback };
+  }
+
+  private requestTile(
+    primary: MapProviderSpec,
+    z: number,
+    x: number,
+    y: number,
+    drapeOnTerrain: boolean
+  ): CachedMapTile {
+    const key = `${this.activeSessionKey}:${z}/${x}/${y}`;
     const existing = this.tiles.get(key);
     if (existing) {
       existing.lastUsed = this.frameCounter;
@@ -288,168 +507,307 @@ export class EarthMapOverlayController {
       return entry;
     }
 
+    const { provider: resolvedProvider, fallback: fallbackProvider } = this.resolveTileProvider(
+      primary,
+      z,
+      x,
+      y
+    );
+
     this.tiles.set(key, entry);
     this.inFlight++;
-    const expectedMode = this.activeMode;
-    const img = new Image();
-    img.crossOrigin = 'anonymous';
-    img.onload = () => {
-      this.inFlight = Math.max(0, this.inFlight - 1);
-      if (this.activeMode !== expectedMode || !this.tiles.has(key)) return;
-      const tex = new THREE.Texture(img);
-      tex.colorSpace = THREE.SRGBColorSpace;
-      tex.minFilter = THREE.LinearMipmapLinearFilter;
-      tex.magFilter = THREE.LinearFilter;
-      tex.wrapS = THREE.ClampToEdgeWrapping;
-      tex.wrapT = THREE.ClampToEdgeWrapping;
-      tex.anisotropy = 4;
-      tex.needsUpdate = true;
+    const expectedSession = this.activeSessionKey;
+    let triedFallback = false;
 
-      // Clear S2 terrain + 1.008 cloud deck cleanly with tiny per-zoom radial separation (zero chord-sag holes!)
-      const r = this.earthRadius * (1.0105 + z * 0.00004);
-      const geo = buildSphericalTileGeometry(z, x, y, r);
-      const mat = new THREE.ShaderMaterial({
-        vertexShader: TILE_VERT,
-        fragmentShader: TILE_FRAG,
-        uniforms: {
-          uMap: { value: tex },
-          uOpacity: { value: earthAtlasState.mapOpacity },
-          uCutawayEnabled: { value: config.earthCutaway ? 1.0 : 0.0 },
-        },
-        transparent: true,
-        depthWrite: false,
-        polygonOffset: true,
-        polygonOffsetFactor: -2,
-      });
-      const mesh = new THREE.Mesh(geo, mat);
-      mesh.renderOrder = 9 + Math.min(6, z);
-      mesh.visible = false;
-      this.rootGroup.add(mesh);
+    const loadImage = (url: string, canRetryFallback: boolean) => {
+      const img = new Image();
+      img.crossOrigin = 'anonymous';
+      img.onload = () => {
+        this.inFlight = Math.max(0, this.inFlight - 1);
+        if (this.activeSessionKey !== expectedSession || !this.tiles.has(key)) return;
+        const tex = new THREE.Texture(img);
+        tex.colorSpace = THREE.SRGBColorSpace;
+        tex.minFilter = THREE.LinearMipmapLinearFilter;
+        tex.magFilter = THREE.LinearFilter;
+        tex.wrapS = THREE.ClampToEdgeWrapping;
+        tex.wrapT = THREE.ClampToEdgeWrapping;
+        tex.anisotropy = 8;
+        tex.needsUpdate = true;
 
-      entry.texture = tex;
-      entry.material = mat;
-      entry.mesh = mesh;
-      entry.state = 'ready';
+        const earthS2 = getS2GlobeForMesh(this.earthMesh);
+        const s2Tileset = earthS2?.isS2Active() ? earthS2.getTileset() : null;
+        const geo = buildSphericalTileGeometry(
+          z,
+          x,
+          y,
+          this.earthRadius,
+          s2Tileset,
+          drapeOnTerrain
+        );
+        const mat = new THREE.ShaderMaterial({
+          vertexShader: TILE_VERT,
+          fragmentShader: TILE_FRAG,
+          uniforms: {
+            uMap: { value: tex },
+            uOpacity: { value: earthAtlasState.mapOpacity },
+            uCutawayEnabled: { value: config.earthCutaway ? 1.0 : 0.0 },
+            uUseLighting: { value: drapeOnTerrain ? 1.0 : 0.0 },
+            uFadeNight: { value: drapeOnTerrain ? 1.0 : 0.0 },
+            uAmbientIntensity: { value: 0.12 },
+            uSunDirLocal: { value: tmpSunLocal.clone() },
+          },
+          transparent: true,
+          depthWrite: false,
+          polygonOffset: true,
+          polygonOffsetFactor: -4,
+          polygonOffsetUnits: -4,
+        });
+        const mesh = new THREE.Mesh(geo, mat);
+        // When draped on 3D terrain (Auto-HD), draw below S2 clouds (renderOrder 2) so clouds float above!
+        // When global map overlay (z<=8), draw above clouds so cartography stays crisp and unobstructed.
+        mesh.renderOrder = drapeOnTerrain ? 1 : 9 + Math.min(12, z);
+        mesh.visible = false;
+        this.rootGroup.add(mesh);
+
+        entry.texture = tex;
+        entry.material = mat;
+        entry.mesh = mesh;
+        entry.state = 'ready';
+      };
+      img.onerror = () => {
+        if (
+          canRetryFallback &&
+          !triedFallback &&
+          fallbackProvider &&
+          z >= fallbackProvider.minZoom &&
+          z <= fallbackProvider.maxZoom &&
+          this.activeSessionKey === expectedSession &&
+          this.tiles.has(key)
+        ) {
+          triedFallback = true;
+          loadImage(fallbackProvider.tileUrl(z, x, y), false);
+          return;
+        }
+        this.inFlight = Math.max(0, this.inFlight - 1);
+        entry.state = 'error';
+      };
+      img.src = url;
     };
-    img.onerror = () => {
-      this.inFlight = Math.max(0, this.inFlight - 1);
-      entry.state = 'error';
-    };
-    img.src = provider.tileUrl(z, x, y);
+
+    loadImage(resolvedProvider.tileUrl(z, x, y), Boolean(fallbackProvider));
     return entry;
   }
 
-  public update(camera: THREE.Camera): void {
-    if (this.activeMode === 'off' || !this.earthMesh) return;
-    const provider = EARTH_MAP_PROVIDERS[this.activeMode];
+  public update(
+    camera: THREE.Camera,
+    sunObj?: THREE.Object3D | null,
+    ambientLight?: THREE.AmbientLight | null
+  ): void {
+    if (!this.earthMesh) return;
+    if (this.activeSessionKey === 'off') {
+      this.rootGroup.visible = false;
+      return;
+    }
+
+    const overlayMode = earthAtlasState.mapOverlay;
+    const isAutoHd = overlayMode === 'off';
+    const providerId: Exclude<EarthMapOverlayMode, 'off'> = isAutoHd
+      ? earthAtlasState.hdSatelliteSource
+      : overlayMode;
+    const provider = EARTH_MAP_PROVIDERS[providerId];
     if (!provider) return;
 
     this.frameCounter++;
     this.earthMesh.updateWorldMatrix(true, false);
     this.earthMesh.getWorldScale(tmpWorldScale);
-    const worldRadius = this.earthRadius * Math.max(tmpWorldScale.x, tmpWorldScale.y, tmpWorldScale.z);
+    const worldRadius =
+      this.earthRadius * Math.max(tmpWorldScale.x, tmpWorldScale.y, tmpWorldScale.z);
+    if (worldRadius <= 0) {
+      this.rootGroup.visible = false;
+      return;
+    }
 
-    // Camera position in Earth-local normalized sphere coordinates
+    // Camera position in Earth-local sphere coordinates
     tmpCamLocal.copy(camera.position);
     this.earthMesh.worldToLocal(tmpCamLocal);
     const distLocal = tmpCamLocal.length();
-    const altRatio = Math.max(0.0002, distLocal / Math.max(this.earthRadius, 1e-6) - 1.0);
+    const altRatio = Math.max(1e-6, distLocal / Math.max(this.earthRadius, 1e-6) - 1.0);
 
-    // Hide map overlay completely when zoomed far out into interplanetary space
-    if (altRatio > 14 || worldRadius <= 0) {
+    // Compute visibility & effective opacity
+    let effOpacity: number;
+    if (isAutoHd) {
+      if (altRatio >= AUTO_HD_START_ALT_RATIO) {
+        this.rootGroup.visible = false;
+        return;
+      }
+      const t = Math.max(
+        0,
+        Math.min(
+          1,
+          (AUTO_HD_START_ALT_RATIO - altRatio) /
+            (AUTO_HD_START_ALT_RATIO - AUTO_HD_FULL_ALT_RATIO)
+        )
+      );
+      effOpacity = t * t * (3 - 2 * t); // Smoothstep crossfade from S2 -> live HD satellite
+    } else {
+      if (altRatio > 14) {
+        this.rootGroup.visible = false;
+        return;
+      }
+      effOpacity = earthAtlasState.mapOpacity;
+      if (earthAtlasState.mapAutoFadeOnZoom) {
+        const zoomFade = Math.max(0, Math.min(1, (1.8 - altRatio) / 1.45));
+        effOpacity *= zoomFade;
+      }
+    }
+
+    if (effOpacity < 0.015) {
       this.rootGroup.visible = false;
       return;
     }
     this.rootGroup.visible = true;
 
-    // Optional smooth auto-fade as camera zooms closer to Earth
-    let effOpacity = earthAtlasState.mapOpacity;
-    if (earthAtlasState.mapAutoFadeOnZoom) {
-      const zoomFade = Math.max(0, Math.min(1, (1.8 - altRatio) / 1.45));
-      effOpacity *= zoomFade;
-      if (effOpacity < 0.015) {
-        this.rootGroup.visible = false;
-        return;
+    // Transform Sun direction into Earth-local frame for seamless solar lighting on Auto-HD satellite
+    if (sunObj) {
+      sunObj.getWorldPosition(tmpSunWorld);
+      tmpSunLocal.copy(tmpSunWorld);
+      this.earthMesh.worldToLocal(tmpSunLocal).normalize();
+    } else {
+      tmpSunLocal.set(1, 0.15, 0).normalize();
+    }
+    const ambientIntensity = Math.min(1.0, (ambientLight?.intensity ?? 0.05) * 0.65 + 0.05);
+
+    // Center tile streaming on where the camera is actually looking on Earth (handles oblique orbits!),
+    // falling back to sub-camera nadir when looking past Earth's horizon.
+    let effectiveDistRatio = altRatio;
+    tmpTargetDir.copy(tmpCamLocal).normalize();
+    camera.getWorldDirection(tmpCamForwardWorld);
+    tmpLookTargetWorld.copy(camera.position).addScaledVector(tmpCamForwardWorld, worldRadius * 0.5);
+    tmpLookTargetLocal.copy(tmpLookTargetWorld);
+    this.earthMesh.worldToLocal(tmpLookTargetLocal);
+    tmpRayDirLocal.copy(tmpLookTargetLocal).sub(tmpCamLocal).normalize();
+    const bDot = tmpCamLocal.dot(tmpRayDirLocal);
+    const cVal = tmpCamLocal.lengthSq() - this.earthRadius * this.earthRadius;
+    const disc = bDot * bDot - cVal;
+    if (disc >= 0) {
+      const tHit = -bDot - Math.sqrt(disc);
+      if (tHit > 0 && tHit < distLocal * 1.35) {
+        tmpTargetDir
+          .copy(tmpCamLocal)
+          .addScaledVector(tmpRayDirLocal, tHit)
+          .normalize();
+        effectiveDistRatio = Math.max(
+          altRatio,
+          Math.min(altRatio * 2.5, tHit / Math.max(this.earthRadius, 1e-6))
+        );
       }
     }
 
-    // Choose crisp target Web-Mercator zoom level from surface altitude ratio (altRatio = alt / R_earth)
-    const idealZ = Math.round(2.4 - Math.log2(Math.max(0.0003, altRatio)));
-    const targetZ = Math.max(provider.minZoom, Math.min(provider.maxZoom, idealZ));
+    const centerLat = (Math.asin(Math.max(-1, Math.min(1, tmpTargetDir.y))) * 180) / Math.PI;
+    const centerLon = (Math.atan2(-tmpTargetDir.z, tmpTargetDir.x) * 180) / Math.PI;
 
-    // Sub-camera lat/lon on Earth
-    const camDir = tmpCamLocal.clone().normalize();
-    const centerLat = (Math.asin(Math.max(-1, Math.min(1, camDir.y))) * 180) / Math.PI;
-    const centerLon = (Math.atan2(-camDir.z, camDir.x) * 180) / Math.PI;
+    // Effective zoom ceiling: respect regional provider maxZoom inside bounds, fallback maxZoom outside
+    const fallbackSpec = provider.fallbackId ? EARTH_MAP_PROVIDERS[provider.fallbackId] : null;
+    const insideRegional =
+      !provider.bounds ||
+      (centerLat >= provider.bounds.minLat &&
+        centerLat <= provider.bounds.maxLat &&
+        centerLon >= provider.bounds.minLon &&
+        centerLon <= provider.bounds.maxLon);
+    const effMaxZoom =
+      insideRegional || !fallbackSpec ? provider.maxZoom : fallbackSpec.maxZoom;
+    const effMinZoom = isAutoHd ? 9 : fallbackSpec ? Math.min(provider.minZoom, fallbackSpec.minZoom) : provider.minZoom;
 
-    // Hide all meshes first; selectively show ready targetZ tiles or ready base-level fallback
+    // Crisp ~1:1 screen-pixel Web-Mercator zoom level from ground distance ratio
+    const idealZ = Math.round(3.8 - Math.log2(Math.max(1e-6, effectiveDistRatio)));
+    const targetZ = Math.max(effMinZoom, Math.min(effMaxZoom, idealZ));
+
+    // Hide all meshes first; selectively reveal ready targetZ tiles or cached ancestors
     for (const tile of this.tiles.values()) {
       if (tile.mesh) tile.mesh.visible = false;
     }
 
     const cutVal = config.earthCutaway ? 1.0 : 0.0;
-    const baseZ = provider.minZoom;
+    const useLightingVal = isAutoHd ? 1.0 : 0.0;
+    const fadeNightVal = isAutoHd ? 1.0 : 0.0;
+    const drapeOnTerrain = isAutoHd || Boolean(provider.isSatellite && targetZ >= 9);
 
-    // Always keep base zoom (z=2: 4x4 = 16 tiles) warm as instant fallback so globe never flashes bare
-    if (targetZ <= baseZ + 1) {
+    const applyUniforms = (tile: CachedMapTile) => {
+      if (!tile.mesh || !tile.material) return;
+      tile.mesh.visible = true;
+      tile.material.uniforms.uOpacity.value = effOpacity;
+      tile.material.uniforms.uCutawayEnabled.value = cutVal;
+      tile.material.uniforms.uUseLighting.value = useLightingVal;
+      tile.material.uniforms.uFadeNight.value = fadeNightVal;
+      tile.material.uniforms.uAmbientIntensity.value = ambientIntensity;
+      tile.material.uniforms.uSunDirLocal.value.copy(tmpSunLocal);
+    };
+
+    const baseZ = effMinZoom;
+
+    // For explicit global overlays, keep z=2 warm so the globe never flashes bare from orbit
+    if (!isAutoHd && targetZ <= baseZ + 1) {
       const n = 1 << baseZ;
       for (let y = 0; y < n; y++) {
         for (let x = 0; x < n; x++) {
-          const t = this.requestTile(provider, baseZ, x, y);
-          if (t.state === 'ready' && t.mesh && t.material) {
-            t.mesh.visible = true;
-            t.material.uniforms.uOpacity.value = effOpacity;
-            t.material.uniforms.uCutawayEnabled.value = cutVal;
-          }
+          const t = this.requestTile(provider, baseZ, x, y, false);
+          if (t.state === 'ready') applyUniforms(t);
         }
       }
     }
 
-    if (targetZ > baseZ) {
+    if (isAutoHd || targetZ > baseZ) {
       const n = 1 << targetZ;
       const cx = lonDegToTileX(centerLon, targetZ);
       const cy = latDegToTileY(centerLat, targetZ);
-      const span = targetZ <= 4 ? 3 : 2; // (2*span+1)^2 window around sub-camera point
+      const spanY = targetZ <= 4 ? 3 : 2;
+      const spanX =
+        targetZ <= 4 ? 3 : Math.abs(centerLat) > 42 ? 3 : 2;
       const missingParents = new Set<string>();
 
-      for (let dy = -span; dy <= span; dy++) {
+      for (let dy = -spanY; dy <= spanY; dy++) {
         const ty = cy + dy;
         if (ty < 0 || ty >= n) continue;
-        for (let dx = -span; dx <= span; dx++) {
+        for (let dx = -spanX; dx <= spanX; dx++) {
           const tx = (((cx + dx) % n) + n) % n;
-          const tile = this.requestTile(provider, targetZ, tx, ty);
-          if (tile.state === 'ready' && tile.mesh && tile.material) {
-            tile.mesh.visible = true;
-            tile.material.uniforms.uOpacity.value = effOpacity;
-            tile.material.uniforms.uCutawayEnabled.value = cutVal;
+          const tile = this.requestTile(provider, targetZ, tx, ty, drapeOnTerrain);
+          if (tile.state === 'ready') {
+            applyUniforms(tile);
           } else {
-            // Walk up to nearest cached ancestor so no hole appears while streaming
+            // Walk up to nearest cached ancestor so zooming stays seamless
             let pz = targetZ - 1;
             let px = tx >> 1;
             let py = ty >> 1;
-            while (pz >= baseZ) {
-              const pKey = `${provider.id}:${pz}/${px}/${py}`;
+            let foundAncestor = false;
+            const ancestorFloor = isAutoHd ? Math.max(9, targetZ - 3) : baseZ;
+            while (pz >= ancestorFloor) {
+              const pKey = `${this.activeSessionKey}:${pz}/${px}/${py}`;
               const parent = this.tiles.get(pKey);
-              if (parent && parent.state === 'ready' && parent.mesh && parent.material) {
+              if (parent && parent.state === 'ready') {
                 parent.lastUsed = this.frameCounter;
-                parent.mesh.visible = true;
-                parent.material.uniforms.uOpacity.value = effOpacity;
-                parent.material.uniforms.uCutawayEnabled.value = cutVal;
+                applyUniforms(parent);
+                foundAncestor = true;
                 break;
               }
-              if (pz === baseZ) missingParents.add(`${pz}/${px}/${py}`);
+              if (pz === ancestorFloor) {
+                missingParents.add(`${pz}/${px}/${py}`);
+              }
               pz--;
               px >>= 1;
               py >>= 1;
+            }
+            // In Auto-HD, if no ancestor is ready yet, the native S2 globe shines cleanly underneath!
+            if (!foundAncestor && !isAutoHd && targetZ === baseZ) {
+              missingParents.add(`${baseZ}/${tx}/${ty}`);
             }
           }
         }
       }
 
-      // Request any missing base tiles for seamless coverage
+      // Request missing fallback parent tiles
       for (const pStr of missingParents) {
         const [pz, px, py] = pStr.split('/').map(Number);
-        this.requestTile(provider, pz, px, py);
+        this.requestTile(provider, pz, px, py, drapeOnTerrain);
       }
     }
 
@@ -460,7 +818,7 @@ export class EarthMapOverlayController {
       let removed = 0;
       for (const item of entries) {
         if (removed >= removeCount) break;
-        if (item.z === baseZ || item.state === 'loading') continue;
+        if ((!isAutoHd && item.z === baseZ) || item.state === 'loading') continue;
         if (item.mesh) {
           this.rootGroup.remove(item.mesh);
           item.mesh.geometry.dispose();

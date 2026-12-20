@@ -1,5 +1,5 @@
 /**
- * Centralized URL resolution for planetary S2 3D Tilesets across all 20 solid Solar System bodies.
+ * Centralized URL resolution for planetary S2 3D Tilesets across all 28 solid Solar System bodies.
  *
  * - In local development (when `VITE_TILESET_BASE_URL` is unset), tilesets resolve
  *   against Vite's local pipeline output junctions (`/scripts/texture-pipeline/output/<folder>`).
@@ -19,6 +19,7 @@ export type S2PlanetId =
   | 'pluto'
   | 'charon'
   | 'phobos'
+  | 'deimos'
   | 'io'
   | 'europa'
   | 'ganymede'
@@ -28,7 +29,14 @@ export type S2PlanetId =
   | 'tethys'
   | 'dione'
   | 'rhea'
-  | 'iapetus';
+  | 'titan'
+  | 'iapetus'
+  | 'miranda'
+  | 'ariel'
+  | 'umbriel'
+  | 'titania'
+  | 'oberon'
+  | 'triton';
 
 export interface S2PlanetMeta {
   id: S2PlanetId;
@@ -43,18 +51,26 @@ export const S2_PLANETS: readonly S2PlanetMeta[] = [
   { id: 'moon', label: 'Moon (Earth)', folder: 'moon_z6' },
   { id: 'mars', label: 'Mars', folder: 'mars_z7' },
   { id: 'phobos', label: 'Phobos (Mars)', folder: 'phobos_z3' },
-  { id: 'vesta', label: 'Vesta', folder: 'vesta_z4' },
-  { id: 'ceres', label: 'Ceres', folder: 'ceres_z4' },
+  { id: 'deimos', label: 'Deimos (Mars)', folder: 'deimos_z4' },
+  { id: 'vesta', label: 'Vesta', folder: 'vesta_z5' },
+  { id: 'ceres', label: 'Ceres', folder: 'ceres_z5' },
   { id: 'io', label: 'Io (Jupiter)', folder: 'io_z4' },
   { id: 'europa', label: 'Europa (Jupiter)', folder: 'europa_z4' },
   { id: 'ganymede', label: 'Ganymede (Jupiter)', folder: 'ganymede_z4' },
   { id: 'callisto', label: 'Callisto (Jupiter)', folder: 'callisto_z4' },
   { id: 'mimas', label: 'Mimas (Saturn)', folder: 'mimas_z3' },
-  { id: 'enceladus', label: 'Enceladus (Saturn)', folder: 'enceladus_z4' },
+  { id: 'enceladus', label: 'Enceladus (Saturn)', folder: 'enceladus_z5' },
   { id: 'tethys', label: 'Tethys (Saturn)', folder: 'tethys_z3' },
   { id: 'dione', label: 'Dione (Saturn)', folder: 'dione_z4' },
   { id: 'rhea', label: 'Rhea (Saturn)', folder: 'rhea_z4' },
+  { id: 'titan', label: 'Titan (Saturn)', folder: 'titan_z4' },
   { id: 'iapetus', label: 'Iapetus (Saturn)', folder: 'iapetus_z3' },
+  { id: 'miranda', label: 'Miranda (Uranus)', folder: 'miranda_z4' },
+  { id: 'ariel', label: 'Ariel (Uranus)', folder: 'ariel_z4' },
+  { id: 'umbriel', label: 'Umbriel (Uranus)', folder: 'umbriel_z3' },
+  { id: 'titania', label: 'Titania (Uranus)', folder: 'titania_z3' },
+  { id: 'oberon', label: 'Oberon (Uranus)', folder: 'oberon_z3' },
+  { id: 'triton', label: 'Triton (Neptune)', folder: 'triton_z4' },
   { id: 'pluto', label: 'Pluto', folder: 'pluto_z4' },
   { id: 'charon', label: 'Charon (Pluto)', folder: 'charon_z4' },
 ];
@@ -65,21 +81,29 @@ const TILESET_FOLDERS: Record<S2PlanetId, string> = {
   mercury: 'mercury_z6',
   venus: 'venus_z4',
   earth: 'earth_z6',
-  ceres: 'ceres_z4',
-  vesta: 'vesta_z4',
+  ceres: 'ceres_z5',
+  vesta: 'vesta_z5',
   pluto: 'pluto_z4',
   charon: 'charon_z4',
   phobos: 'phobos_z3',
+  deimos: 'deimos_z4',
   io: 'io_z4',
   europa: 'europa_z4',
   ganymede: 'ganymede_z4',
   callisto: 'callisto_z4',
   mimas: 'mimas_z3',
-  enceladus: 'enceladus_z4',
+  enceladus: 'enceladus_z5',
   tethys: 'tethys_z3',
   dione: 'dione_z4',
   rhea: 'rhea_z4',
+  titan: 'titan_z4',
   iapetus: 'iapetus_z3',
+  miranda: 'miranda_z4',
+  ariel: 'ariel_z4',
+  umbriel: 'umbriel_z3',
+  titania: 'titania_z3',
+  oberon: 'oberon_z3',
+  triton: 'triton_z4',
 };
 
 export function isS2PlanetId(value: string | null | undefined): value is S2PlanetId {
@@ -97,6 +121,7 @@ const BODY_NAME_TO_S2_ID: Record<string, S2PlanetId> = {
   Pluto: 'pluto',
   Charon: 'charon',
   Phobos: 'phobos',
+  Deimos: 'deimos',
   Io: 'io',
   Europa: 'europa',
   Ganymede: 'ganymede',
@@ -106,7 +131,14 @@ const BODY_NAME_TO_S2_ID: Record<string, S2PlanetId> = {
   Tethys: 'tethys',
   Dione: 'dione',
   Rhea: 'rhea',
+  Titan: 'titan',
   Iapetus: 'iapetus',
+  Miranda: 'miranda',
+  Ariel: 'ariel',
+  Umbriel: 'umbriel',
+  Titania: 'titania',
+  Oberon: 'oberon',
+  Triton: 'triton',
 };
 
 export function resolveS2PlanetId(bodyName: string): S2PlanetId | null {

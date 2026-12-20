@@ -926,7 +926,7 @@ export class Simulation {
       this.earthPcGlobe?.update(this.camera, delta);
       this.earthScienceLayers?.update(this.camera, delta);
       this.earthAtmosphereFlow?.update(delta);
-      this.earthMapOverlay?.update(this.camera);
+      this.earthMapOverlay?.update(this.camera, this.sun, this.ambientLight);
       this.planetaryCutaways?.update(this.camera, this.sun, this.config.date);
       this.smallBodies?.update(this.config.date);
       this.earthConstellations?.update(this.config.date);

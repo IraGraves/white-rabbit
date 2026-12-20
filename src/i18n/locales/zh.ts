@@ -423,6 +423,11 @@ const zh: Record<string, string> = {
   'Quick Controls': '快捷控制',
   'Reset View': '重置视角',
   'Expand / Collapse': '展开 / 收起',
+  '🛰️ High-Res Satellite (Sub-Meter)': '🛰️ 超清卫星影像（亚米级）',
+  '🌍 Full Globe': '🌍 全球显示',
+  'Show selected HD satellite across full globe': '在全球范围显示所选高清卫星源',
+  'Auto HD Satellite on close-up (< 180 km)': '拉近自动切换高清卫星（< 180 公里）',
+  'Showing native White Rabbit HD S2 satellite globe.': '当前显示 White Rabbit 原生高清 S2 地球。',
   ...zhContent,
 };
 
