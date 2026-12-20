@@ -234,13 +234,17 @@ export function setupMobileShell(options: MobileShellOptions): void {
   const renderActiveSheet = () => {
     if (!isMobile || !activeTab) {
       sheet.classList.remove('open', 'expanded');
-      navButtons.forEach((b) => b.classList.remove('active'));
+      navButtons.forEach((b) => {
+      b.classList.remove('active');
+    });
       return;
     }
 
     sheetTitle.textContent = TAB_TITLES[activeTab];
     moreSubtabsEl.style.display = activeTab === 'more' ? 'flex' : 'none';
-    navButtons.forEach((b) => b.classList.toggle('active', b.dataset.mtab === activeTab));
+    navButtons.forEach((b) => {
+      b.classList.toggle('active', b.dataset.mtab === activeTab);
+    });
 
     if (activeTab === 'explore') {
       dockWindowIntoSheet('explorer-window');
@@ -251,7 +255,9 @@ export function setupMobileShell(options: MobileShellOptions): void {
     } else if (activeTab === 'radar') {
       dockWindowIntoSheet('radar-window');
     } else if (activeTab === 'more') {
-      moreSubButtons.forEach((b) => b.classList.toggle('active', b.dataset.msub === activeMoreSub));
+      moreSubButtons.forEach((b) => {
+        b.classList.toggle('active', b.dataset.msub === activeMoreSub);
+      });
       if (activeMoreSub === 'info') {
         dockWindowIntoSheet('object-info');
       } else if (activeMoreSub === 'atlas') {
@@ -279,7 +285,9 @@ export function setupMobileShell(options: MobileShellOptions): void {
     activeTab = null;
     isExpanded = false;
     sheet.classList.remove('open', 'expanded');
-    navButtons.forEach((b) => b.classList.remove('active'));
+    navButtons.forEach((b) => {
+      b.classList.remove('active');
+    });
     restoreDockedWindows();
     if (isMobile) {
       for (const id of WINDOW_IDS) {
@@ -397,7 +405,9 @@ export function setupMobileShell(options: MobileShellOptions): void {
       activeTab = null;
       isExpanded = false;
       sheet.classList.remove('open', 'expanded');
-      navButtons.forEach((b) => b.classList.remove('active'));
+      navButtons.forEach((b) => {
+      b.classList.remove('active');
+    });
       restoreDockedWindows();
       cinemaBtn.classList.remove('visible');
     } else {

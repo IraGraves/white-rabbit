@@ -101,7 +101,9 @@ export function setupTooltipSystem(
     const exoState = getActiveExoplanetPickerState();
     if (exoState) {
       const exoMeshes: THREE.Object3D[] = [exoState.hostMesh, ...exoState.planets.map((p) => p.mesh)];
-      exoMeshes.forEach((m) => m.updateWorldMatrix(true, false));
+      exoMeshes.forEach((m) => {
+        m.updateWorldMatrix(true, false);
+      });
       const exoHits = raycaster.intersectObjects(exoMeshes, false);
       const resolveExoHit = (obj: THREE.Object3D): ObjectHitResult | null => {
         if (obj === exoState.hostMesh) {

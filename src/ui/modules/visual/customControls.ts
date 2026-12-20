@@ -833,6 +833,8 @@ export function setupEarthControlsCustom(container: HTMLElement, planets: Planet
   container.appendChild(list);
 
   window.addEventListener(DISPLAY_SYNC_EVENT, () => {
-    syncCallbacks.forEach((fn) => fn());
+    syncCallbacks.forEach((fn) => {
+      fn();
+    });
   });
 }

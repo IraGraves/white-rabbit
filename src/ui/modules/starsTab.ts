@@ -318,7 +318,9 @@ export function setupStarsTab(
 
   window.addEventListener(DISPLAY_SYNC_EVENT, () => {
     if (!document.body.contains(list)) return;
-    toggleSyncFns.forEach((fn) => fn());
+    toggleSyncFns.forEach((fn) => {
+      fn();
+    });
   });
 
   const skySec = createSection('Sky & Deep Space');

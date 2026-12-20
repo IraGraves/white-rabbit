@@ -415,7 +415,9 @@ export class ExoplanetsController {
         };
         disposable.geometry?.dispose();
         if (Array.isArray(disposable.material)) {
-          disposable.material.forEach((m) => m.dispose());
+          disposable.material.forEach((m) => {
+            m.dispose();
+          });
         } else {
           disposable.material?.dispose();
         }

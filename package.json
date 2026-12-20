@@ -10,10 +10,10 @@
     "deploy": "tsc --noEmit && vite build && gh-pages -d dist",
     "typecheck": "tsc --noEmit",
     "test": "vitest run src",
-    "lint": "biome lint .",
-    "lint:fix": "biome lint --write .",
-    "format": "biome format --write .",
-    "check": "biome check --write ."
+    "lint": "biome lint src/",
+    "lint:fix": "biome lint --write src/",
+    "format": "biome format --write src/",
+    "check": "biome check --write src/"
   },
   "keywords": [
     "solar-system",

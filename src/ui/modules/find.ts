@@ -1772,7 +1772,9 @@ export function setupFindControlsCustom(
       syncBodyUiParts.length > 0
         ? () => {
             if (document.body.contains(detailEl)) {
-              syncBodyUiParts.forEach((fn) => fn());
+              syncBodyUiParts.forEach((fn) => {
+                fn();
+              });
             }
           }
         : null;
@@ -1879,7 +1881,9 @@ export function setupFindControlsCustom(
   filterButtons.forEach((btn) => {
     btn.onclick = () => {
       activeCategory = (btn.dataset.cat as FinderCategory) || 'all';
-      filterButtons.forEach((b) => b.classList.toggle('active', b === btn));
+      filterButtons.forEach((b) => {
+        b.classList.toggle('active', b === btn);
+      });
       selectedEntry = null;
       detailEl.style.display = 'none';
       renderResultsList();
@@ -1927,7 +1931,9 @@ export function setupFindControlsCustom(
     const exoState = getActiveExoplanetPickerState();
     if (exoState) {
       const exoMeshes: THREE.Object3D[] = [exoState.hostMesh, ...exoState.planets.map((p) => p.mesh)];
-      exoMeshes.forEach((m) => m.updateWorldMatrix(true, false));
+      exoMeshes.forEach((m) => {
+        m.updateWorldMatrix(true, false);
+      });
       const exoHits = pickRaycaster.intersectObjects(exoMeshes, false);
       if (exoHits.length > 0) {
         const hitObj = exoHits[0].object;

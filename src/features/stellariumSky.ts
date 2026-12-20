@@ -656,10 +656,14 @@ export class StellariumSkyController {
       tab.addEventListener('click', () => {
         const name = tab.dataset.tab as 'sky' | 'loc' | 'calc';
         this.activeToolsTab = name;
-        this.toolsDrawerEl.querySelectorAll('.st-dtab').forEach((b) => b.classList.toggle('active', b === tab));
+        this.toolsDrawerEl.querySelectorAll('.st-dtab').forEach((b) => {
+          b.classList.toggle('active', b === tab);
+        });
         this.toolsDrawerEl
           .querySelectorAll<HTMLElement>('.st-dpanel')
-          .forEach((p) => p.classList.toggle('active', p.dataset.panel === name));
+          .forEach((p) => {
+            p.classList.toggle('active', p.dataset.panel === name);
+          });
         if (name === 'calc') this.refreshAstroCalcPanel();
       });
     });

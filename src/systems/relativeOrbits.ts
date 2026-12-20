@@ -410,7 +410,9 @@ export function updateRelativeOrbits(
       meshLike.geometry?.dispose?.();
       if (meshLike.material) {
         const mats = Array.isArray(meshLike.material) ? meshLike.material : [meshLike.material];
-        mats.forEach((m) => m.dispose());
+        mats.forEach((m) => {
+          m.dispose();
+        });
       }
     });
     relativeOrbitGroup.clear();

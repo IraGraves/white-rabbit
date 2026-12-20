@@ -674,7 +674,9 @@ export function setupMissionsTab(container: HTMLElement, config: Config): void {
     filterBtns.forEach((btn) => {
       btn.onclick = () => {
         activeFilter = (btn.dataset.mfilter as MissionFilter) || 'all';
-        filterBtns.forEach((b) => b.classList.toggle('active', b === btn));
+        filterBtns.forEach((b) => {
+          b.classList.toggle('active', b === btn);
+        });
         populateRows();
       };
     });

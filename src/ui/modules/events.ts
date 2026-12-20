@@ -308,7 +308,9 @@ export function setupEventsControlsCustom(
   filterBtns.forEach((btn) => {
     btn.onclick = () => {
       activeFilter = (btn.dataset.filter as EventFilter) || 'all';
-      filterBtns.forEach((b) => b.classList.toggle('active', b === btn));
+      filterBtns.forEach((b) => {
+        b.classList.toggle('active', b === btn);
+      });
       selectedEvent = null;
       detailEl.style.display = 'none';
       renderList();
