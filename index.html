@@ -9,13 +9,18 @@
     <title>White Rabbit</title>
 
     <link rel="icon" type="image/png" href="favicon.png">
-  <script type="module" crossorigin src="/assets/main-CHVSVA6l.js"></script>
+  <script type="module" crossorigin src="/assets/main-DJI0FhjF.js"></script>
   <link rel="modulepreload" crossorigin href="/assets/rolldown-runtime-BLXQ4ufn.js">
-  <link rel="modulepreload" crossorigin href="/assets/vendor-three-D8upE_Y8.js">
+  <link rel="modulepreload" crossorigin href="/assets/modulepreload-polyfill-BonPLR5H.js">
+  <link rel="modulepreload" crossorigin href="/assets/vendor-stats-MesKxLCt.js">
+  <link rel="modulepreload" crossorigin href="/assets/vendor-three-core-BTzO6H3i.js">
+  <link rel="modulepreload" crossorigin href="/assets/vendor-three-addons-tZGXO-ci.js">
   <link rel="modulepreload" crossorigin href="/assets/vendor-astronomy-QRevoaDx.js">
-  <link rel="modulepreload" crossorigin href="/assets/mcpClientBridge-BO4vIGrn.js">
-  <link rel="modulepreload" crossorigin href="/assets/vendor-ui-BbTJgasu.js">
-  <link rel="stylesheet" crossorigin href="/assets/main-DHqJY3RH.css">
+  <link rel="modulepreload" crossorigin href="/assets/engine-s2-DcC0IkZq.js">
+  <link rel="modulepreload" crossorigin href="/assets/feature-earth-atlas-DrysJd4Y.js">
+  <link rel="modulepreload" crossorigin href="/assets/feature-deepspace-CqwmuWb5.js">
+  <link rel="modulepreload" crossorigin href="/assets/feature-tours-n597yAkH.js">
+  <link rel="stylesheet" crossorigin href="/assets/main-dWrzYlLQ.css">
 </head>
 
 <body>
@@ -23,12 +28,16 @@
     <div id="tooltip" class="tooltip"></div>
     <script>
         window.onerror = (msg, url, line, _col, _error) => {
-            document.getElementById('loading').innerHTML = `CRITICAL ERROR:<br>${msg}<br><small>${url}:${line}</small>`;
-            document.getElementById('loading').style.color = 'red';
+            const el = document.getElementById('loading');
+            if (!el) return;
+            el.textContent = `CRITICAL ERROR: ${msg} (${url}:${line})`;
+            el.style.color = 'red';
         };
         window.addEventListener('unhandledrejection', (event) => {
-            document.getElementById('loading').innerHTML = `UNHANDLED PROMISE:<br>${event.reason}`;
-            document.getElementById('loading').style.color = 'red';
+            const el = document.getElementById('loading');
+            if (!el) return;
+            el.textContent = `UNHANDLED PROMISE: ${event.reason}`;
+            el.style.color = 'red';
         });
     </script>
 </body>
