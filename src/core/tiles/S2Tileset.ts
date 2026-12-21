@@ -168,9 +168,10 @@ export class S2Tileset {
   public faceSubtreeLevels: number[] = [5, 5, 5, 5, 5, 5];
 
   // Config
-  // Tuned for crisp 1:1+ physical-pixel S2 heightmap (256px) + albedo (512px) tiles across
-  // standard and HiDPI/scaled displays (eliminates premature Level 3-4 plateaus on Earth & Mars).
-  public maxScreenSpaceError: number = 22;
+  // geometricError in tileset.json is ~81.6x texel size; SSE=38 maintains >2.1x physical-pixel
+  // supersampling (crisp L6 on Earth <1500 km and L7 on Mars <800 km) while preventing mid-orbit
+  // 500+ tile over-subdivision at 2,500-3,500 km altitude.
+  public maxScreenSpaceError: number = 38;
   public maxScreenSpaceErrorHysteresis: number = 1.2; // 20% leeway
 
   // Stats

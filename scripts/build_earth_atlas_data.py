@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import math
 import pathlib
+import struct
 import sys
 import urllib.request
 from PIL import Image, ImageDraw
@@ -380,7 +381,147 @@ def build_earth_science() -> None:
     print(f"Saved {sci_path} ({sci_path.stat().st_size / 1024:.1f} KB).")
 
 
+def build_pcglobe_vector_mesh() -> None:
+    """Triangulates Natural Earth 1:10m countries into a single compact 3D vector mesh
+    (`earth_pcglobe_mesh.bin`, WRP1) aligned to `earth_pcglobe.json` country IDs."""
+    import shapely
+    from shapely.geometry import box, shape
+
+    ne10_url = "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/master/geojson/ne_10m_admin_0_countries.geojson"
+    ne10 = json.loads(fetch_cached(ne10_url, "ne_10m_admin_0_countries.geojson", timeout=60).decode("utf-8"))
+    pc = json.loads((OUT_DIR / "earth_pcglobe.json").read_text(encoding="utf-8"))
+
+    by_iso3 = {c["iso3"]: c["id"] for c in pc["countries"]}
+    by_iso2 = {c["iso2"]: c["id"] for c in pc["countries"] if c.get("iso2")}
+    by_name = {c["name"].lower(): c["id"] for c in pc["countries"]}
+
+    cids: list[int] = []
+    geoms = []
+    for feat in ne10.get("features", []):
+        props = feat.get("properties") or {}
+        iso3 = str(props.get("ISO_A3") or "").strip().upper()
+        adm0 = str(props.get("ADM0_A3") or "").strip().upper()
+        iso2 = str(props.get("ISO_A2") or props.get("ISO_A2_EH") or "").strip().upper()
+        name = str(props.get("NAME") or props.get("ADMIN") or "").strip().lower()
+        cid = by_iso3.get(iso3) or by_iso3.get(adm0) or by_iso2.get(iso2) or by_name.get(name)
+        if not cid or not feat.get("geometry"):
+            continue
+        g = shape(feat["geometry"])
+        if not g.is_valid:
+            g = shapely.make_valid(g)
+        cids.append(cid)
+        geoms.append(g)
+
+    simp_geoms = shapely.coverage_simplify(geoms, tolerance=0.022, simplify_boundary=True)
+
+    def extract_polys(g):
+        if g is None or g.is_empty:
+            return []
+        if g.geom_type == "Polygon":
+            return [g]
+        if g.geom_type in ("MultiPolygon", "GeometryCollection"):
+            out = []
+            for sub in g.geoms:
+                out.extend(extract_polys(sub))
+            return out
+        return []
+
+    def triangulate_poly(poly):
+        if poly.is_empty or poly.area < 1e-9:
+            return []
+        if not poly.is_valid:
+            poly = shapely.make_valid(poly)
+        tris = []
+        for p in extract_polys(poly):
+            try:
+                cdt = shapely.constrained_delaunay_triangles(p)
+            except Exception:
+                cdt = shapely.constrained_delaunay_triangles(p.buffer(0))
+            for tri in cdt.geoms:
+                coords = list(tri.exterior.coords)[:3]
+                if len(coords) == 3:
+                    tris.append(coords)
+        return tris
+
+    grid_step = 3.5
+    chunks = []
+    total_verts = 0
+    total_indices = 0
+
+    for cid, raw_g, sg in zip(cids, geoms, simp_geoms):
+        geom = raw_g if (sg is None or sg.is_empty or raw_g.area < 0.05) else sg
+        if not geom.is_valid:
+            geom = shapely.make_valid(geom)
+        polys_all = extract_polys(geom)
+        if len(polys_all) > 6:
+            filtered = [p for p in polys_all if p.area >= 0.0005]
+            if filtered:
+                polys_all = filtered
+
+        pieces = []
+        for p in polys_all:
+            minx, miny, maxx, maxy = p.bounds
+            if (maxx - minx) > grid_step or (maxy - miny) > grid_step:
+                x = math.floor(minx / grid_step) * grid_step
+                while x < maxx:
+                    y = math.floor(miny / grid_step) * grid_step
+                    while y < maxy:
+                        inter = p.intersection(box(x, y, x + grid_step, y + grid_step))
+                        if not inter.is_empty:
+                            pieces.extend(extract_polys(inter))
+                        y += grid_step
+                    x += grid_step
+            else:
+                pieces.append(p)
+
+        vmap: dict[tuple[int, int], int] = {}
+        verts: list[tuple[int, int]] = []
+        indices: list[int] = []
+        for poly in pieces:
+            for tri in triangulate_poly(poly):
+                (x0, y0), (x1, y1), (x2, y2) = tri[0][:2], tri[1][:2], tri[2][:2]
+                cross = (x1 - x0) * (y2 - y0) - (y1 - y0) * (x2 - x0)
+                if abs(cross) < 1e-10:
+                    continue
+                if cross < 0:
+                    tri = [tri[0], tri[2], tri[1]]
+                tri_idx = []
+                for pt in tri:
+                    lat_q = max(-32400, min(32400, round(pt[1] * 360.0)))
+                    lon_q = max(-32400, min(32400, round(pt[0] * 180.0)))
+                    key = (lat_q, lon_q)
+                    idx = vmap.get(key)
+                    if idx is None:
+                        idx = len(verts)
+                        vmap[key] = idx
+                        verts.append(key)
+                    tri_idx.append(idx)
+                if tri_idx[0] != tri_idx[1] and tri_idx[1] != tri_idx[2] and tri_idx[2] != tri_idx[0]:
+                    indices.extend(tri_idx)
+
+        if indices:
+            chunks.append((cid, verts, indices))
+            total_verts += len(verts)
+            total_indices += len(indices)
+
+    buf = bytearray()
+    buf += struct.pack("<IIII", 0x57525031, len(chunks), total_verts, total_indices)
+    for cid, verts, indices in chunks:
+        buf += struct.pack("<HHII", cid, 0, len(verts), len(indices))
+        for lat_q, lon_q in verts:
+            buf += struct.pack("<hh", lat_q, lon_q)
+        for idx in indices:
+            buf += struct.pack("<H", idx)
+        if len(indices) % 2 == 1:
+            buf += struct.pack("<H", 0)
+
+    out_path = OUT_DIR / "earth_pcglobe_mesh.bin"
+    out_path.write_bytes(bytes(buf))
+    print(f"Saved {out_path} ({len(buf) / 1024:.1f} KB, {len(chunks)} countries, {total_indices // 3:,} tris).")
+
+
 if __name__ == "__main__":
     build_country_ids_and_pcglobe()
+    build_pcglobe_vector_mesh()
     build_earth_science()
     print("DONE!")
