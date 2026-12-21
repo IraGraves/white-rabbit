@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js';
 import { config } from '../config';
+import { hdrActiveUniform } from '../core/hdrPipeline';
 
 /**
  * Shared uniform driving orbital trail arc length (0.05 = short comet tail .. 1.0 = full closed loop)
@@ -58,6 +59,7 @@ export function createOrbitLineMaterial(params: OrbitLineParams) {
   material.uniforms.uMode = { value: 0.0 }; // 0 = Loop (Helio), 1 = Sliding (Geo)
   material.uniforms.uDistanceOffset = { value: 0.0 }; // Offset for multi-segment lines
   material.uniforms.uHeadClearance = { value: 0.0 }; // Smooth fade radius around planet/rings so line never pierces disk
+  material.uniforms.uHdrActive = hdrActiveUniform;
 
   material.onBeforeCompile = (shader) => {
     // Link material uniforms to shader uniforms
@@ -68,6 +70,7 @@ export function createOrbitLineMaterial(params: OrbitLineParams) {
     shader.uniforms.uMode = material.uniforms.uMode;
     shader.uniforms.uDistanceOffset = material.uniforms.uDistanceOffset;
     shader.uniforms.uHeadClearance = material.uniforms.uHeadClearance;
+    shader.uniforms.uHdrActive = hdrActiveUniform;
 
     // Expose shader for external uniform updates (e.g., material.userData.shader.uniforms.uDistanceOffset.value)
     material.userData.shader = shader;
@@ -91,6 +94,7 @@ export function createOrbitLineMaterial(params: OrbitLineParams) {
       uniform float uTrailFraction;
       uniform float uMode;
       uniform float uHeadClearance;
+      uniform float uHdrActive;
       ${shader.fragmentShader}
     `;
 
@@ -182,6 +186,16 @@ export function createOrbitLineMaterial(params: OrbitLineParams) {
         alpha *= clearFade;
       }
       #endif
+
+      // Linear-space HDR alpha-blending parity:
+      // In SDR, LineMaterial applies ACESFilmic + sRGB BEFORE alpha-blending over black space.
+      // In linear RGBA16F HDR, blending alpha before ACES causes ACES's dark toe to crush the weak
+      // red channel on blue orbits (0x4488ff -> neon blue) and makes faded tails overly bright.
+      if (uHdrActive > 0.5) {
+        float lum = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722));
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(max(lum * 1.25, 0.28)), 0.36);
+        alpha = pow(clamp(alpha, 0.0, 1.0), 1.75);
+      }
 
       // Final Output
       gl_FragColor = vec4( diffuseColor.rgb, alpha );

@@ -139,6 +139,7 @@ export class S2AtmosphereLayer {
           uEclipseHighlight: { value: 0.0 },
           uCutawayEnabled: { value: 0.0 },
           uFastClouds: { value: 0.0 },
+          uHdrActive: hdrActiveUniform,
         },
         vertexShader: `
           #include <common>
@@ -176,6 +177,7 @@ export class S2AtmosphereLayer {
           uniform float uEclipseHighlight;
           uniform float uCutawayEnabled;
           uniform float uFastClouds;
+          uniform float uHdrActive;
 
           varying vec2 vUv;
           varying vec3 vNormalLocal;
@@ -375,6 +377,11 @@ export class S2AtmosphereLayer {
             vec3 nightTint = vec3(0.025, 0.04, 0.075) * (uAmbientIntensity * 0.22);
             vec3 finalRgb = shadedCloudCol * diffuse + mix(nightTint, shadedCloudCol * (uAmbientIntensity * 0.55), dayTerm);
             float effAlpha = alpha * mix(0.32, 1.0, dayTerm);
+            // Compensate linear-space alpha blending in RGBA16F HDR (where linear a=0.25 over dark ocean
+            // displays as sRGB 0.56 -> 2x thicker wisps!) so cloud coverage matches SDR 1:1.
+            if (uHdrActive > 0.5) {
+              effAlpha = pow(clamp(effAlpha, 0.0, 1.0), 1.85);
+            }
 
             // Subtle 8-bit display anti-banding dither across smooth twilight gradients
             float dither = (fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) - 0.5) / 255.0;
