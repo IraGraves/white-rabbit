@@ -227,9 +227,13 @@ const PROC_STAR_FRAGMENT_SHADER = /* glsl */ `
     float psf = clamp(pow(max((linCore + linHalo) * edgeFade, 0.0), 0.454545), 0.0, 1.45);
 
     vec3 col = vColor * uBrightness * 1.35;
+    float lum = dot(col, vec3(0.299, 0.587, 0.114));
+    // Gentle Purkinje scotopic desaturation for faint field stars so cool K/M dwarfs don't tint the Milky Way yellow
+    float scotopicDesat = smoothstep(4.5, 9.2, vAppMag) * 0.58;
+    col = mix(col, vec3(lum), scotopicDesat);
     if (uSaturation > 0.05) {
-      float lum = dot(col, vec3(0.299, 0.587, 0.114));
-      col = mix(vec3(lum), col, 1.0 + uSaturation * 0.45);
+      float lum2 = dot(col, vec3(0.299, 0.587, 0.114));
+      col = mix(vec3(lum2), col, 1.0 + uSaturation * 0.35 * (1.0 - scotopicDesat * 0.7));
     }
     vec3 finalRgb = mix(col, max(col, vec3(1.0) * uBrightness * 0.72), core * 0.5 * brightFactor);
     float alpha = uOpacity * clamp(psf * vDistFade, 0.0, 1.0);

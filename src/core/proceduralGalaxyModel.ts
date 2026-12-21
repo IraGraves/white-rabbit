@@ -19,8 +19,8 @@ import { bvToTemperature, computeStarPhysics } from './starPhysics';
 
 export const MODEL_GC_DIST_LY = 26670;
 export const MODEL_SUN_Z_LY = 65;
-export const SUN_EXCLUSION_INNER_LY = 700; // ~215 pc: 100% pure real Gaia DR4 stars
-export const SUN_EXCLUSION_OUTER_LY = 1350; // ~415 pc: full smooth transition to procedural Milky Way
+export const SUN_EXCLUSION_INNER_LY = 540; // ~165 pc: 100% pure real Gaia DR4 stars inside inner neighborhood
+export const SUN_EXCLUSION_OUTER_LY = 1050; // ~322 pc: full smooth handoff to procedural Milky Way before Gaia octree ends
 
 // Exact spiral & bar geometry matching `milkyWay3D.ts`
 const BAR_ANGLE_RAD = (28 * Math.PI) / 180;

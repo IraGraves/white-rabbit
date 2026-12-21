@@ -90,8 +90,10 @@ export class StarOctreeStreamer implements ISimulationSubsystem {
 
   private readonly group: THREE.Group;
   private readonly starsRef: { value: THREE.Group | null };
-  private sharedMaterial: THREE.ShaderMaterial | null = null;
-  private readonly exposureBoostUniform = { value: 0.0 };
+  private neighborhoodMaterial: THREE.ShaderMaterial | null = null;
+  private clusterMaterial: THREE.ShaderMaterial | null = null;
+  private readonly neighborhoodExposureUniform = { value: 0.0 };
+  private readonly clusterExposureUniform = { value: 0.0 };
 
   private indexManifest: OctreeIndexManifest | null = null;
   private indexFetchPromise: Promise<void> | null = null;
@@ -118,14 +120,21 @@ export class StarOctreeStreamer implements ISimulationSubsystem {
     backgroundScene.add(this.group);
   }
 
-  private ensureMaterial(): THREE.ShaderMaterial | null {
-    if (this.sharedMaterial) return this.sharedMaterial;
+  private ensureMaterials(): boolean {
+    if (this.neighborhoodMaterial && this.clusterMaterial) return true;
     const mgr = this.starsRef.value?.userData?.manager as LinkedStarManager | undefined;
-    if (!mgr?.createLinkedStarMaterial) return null;
-    this.sharedMaterial = mgr.createLinkedStarMaterial({
-      exposureBoostUniform: this.exposureBoostUniform,
-    });
-    return this.sharedMaterial;
+    if (!mgr?.createLinkedStarMaterial) return false;
+    if (!this.neighborhoodMaterial) {
+      this.neighborhoodMaterial = mgr.createLinkedStarMaterial({
+        exposureBoostUniform: this.neighborhoodExposureUniform,
+      });
+    }
+    if (!this.clusterMaterial) {
+      this.clusterMaterial = mgr.createLinkedStarMaterial({
+        exposureBoostUniform: this.clusterExposureUniform,
+      });
+    }
+    return true;
   }
 
   private ensureIndexLoaded(): void {
@@ -181,8 +190,7 @@ export class StarOctreeStreamer implements ISimulationSubsystem {
       return;
     }
 
-    const mat = this.ensureMaterial();
-    if (!mat) return;
+    if (!this.ensureMaterials()) return;
 
     // Align parent group rotation with universeGroup (Ecliptic / Equatorial tilt)
     if (ctx.universeRotation) {
@@ -202,7 +210,6 @@ export class StarOctreeStreamer implements ISimulationSubsystem {
     this.group.visible = true;
 
     // Smooth logarithmic fade-in from 2.5 ly -> 35 ly (prevents abrupt star carpet pop-in at 2 ly)
-    // and gentle intensity (0.52 max, 0.72 inside a cluster) so faint M-dwarfs blend naturally.
     const logT = Math.max(
       0,
       Math.min(
@@ -212,13 +219,20 @@ export class StarOctreeStreamer implements ISimulationSubsystem {
       )
     );
     const fadeIn = logT * logT * (3 - 2 * logT);
-    // Also ease out smoothly when leaving the 235 pc Solar Neighborhood volume (unless inside a cluster)
-    const outerFade =
-      this.lastNearestCluster !== null
-        ? 1.0
-        : Math.max(0, Math.min(1, (245.0 - camDistPc) / 45.0));
-    const targetPeak = this.lastNearestCluster !== null ? 0.72 : 0.52;
-    this.exposureBoostUniform.value = targetPeak * fadeIn * outerFade;
+
+    // Independent smooth logarithmic fade-out for Solar Neighborhood cells (110 pc -> 230 pc = 359 -> 750 ly),
+    // reaching EXACT 0.000 well before the 250 pc (815 ly) cell unmount boundary -> ZERO sudden scroll-step drop!
+    const outLogT = Math.max(
+      0,
+      Math.min(
+        1,
+        (Math.log(Math.max(camDistPc, 110.0)) - Math.log(110.0)) /
+          (Math.log(230.0) - Math.log(110.0))
+      )
+    );
+    const neighborhoodOuterFade = 1.0 - outLogT * outLogT * (3 - 2 * outLogT);
+    this.neighborhoodExposureUniform.value = 0.42 * fadeIn * neighborhoodOuterFade;
+    this.clusterExposureUniform.value = 0.72 * fadeIn;
 
     // Camera position in Equatorial J2000 parsecs (un-swizzle scene X=xEq, Y=zEq, Z=-yEq)
     const camSceneX = this.tempCamLocal.x;
@@ -249,9 +263,9 @@ export class StarOctreeStreamer implements ISimulationSubsystem {
       let nearestClusterDist = Infinity;
 
       for (const meta of this.indexManifest.cells) {
-        // Keep Solar Neighborhood cells active only while INSIDE the 0-235 pc local volume
-        // so flying far beyond 250 pc never shows an artificial spherical catalog cutoff bubble!
-        if (meta.kind === 'neighborhood' && camDistPc > 235.0) {
+        // Hide Solar Neighborhood cells only AFTER their logarithmic fade reached exact 0.000 at 230 pc (750 ly),
+        // preventing any abrupt single-frame drop while still preventing an artificial outer catalog bubble!
+        if (meta.kind === 'neighborhood' && camDistPc > 250.0) {
           continue;
         }
         const dx = meta.centerPc[0] - camPcX;
@@ -330,7 +344,8 @@ export class StarOctreeStreamer implements ISimulationSubsystem {
       })
       .then((buf) => {
         if (ac.signal.aborted) return;
-        const mat = this.ensureMaterial();
+        if (!this.ensureMaterials()) return;
+        const mat = meta.kind === 'cluster' ? this.clusterMaterial : this.neighborhoodMaterial;
         if (!mat) return;
 
         const decoded = decodeStarBinary(buf);
@@ -351,14 +366,28 @@ export class StarOctreeStreamer implements ISimulationSubsystem {
           positions[i3 + 2] = -yRel * PARSEC_TO_SCENE;
 
           // Keep Solar Neighborhood Gaia DR4 dwarfs subtle & natural; give deep star clusters a gentle lift
+          const rawMag = decoded.mags[i];
           const effectiveDisplayMag =
             meta.kind === 'cluster'
-              ? Math.max(2.8, decoded.mags[i] - 2.4)
-              : Math.max(4.5, decoded.mags[i] - 0.8);
+              ? Math.max(2.8, rawMag - 2.4)
+              : Math.max(4.8, rawMag - 0.35);
           sizes[i] = computeStreamedStarVisual(effectiveDisplayMag, decoded.cis[i], rgb);
-          colors[i3] = rgb[0];
-          colors[i3 + 1] = rgb[1];
-          colors[i3 + 2] = rgb[2];
+
+          // Realistic Purkinje / scotopic night-vision desaturation on faint K/M dwarfs:
+          // ~85% of volume-limited neighborhood stars are cool K/M dwarfs; without scotopic desaturation
+          // they tint the entire interstellar sky uniformly yellow-orange instead of crisp starlight white.
+          if (meta.kind === 'neighborhood') {
+            const faintT = Math.max(0, Math.min(1, (rawMag - 5.5) / 5.5));
+            const desat = 0.28 + faintT * 0.44; // 28% on brighter stars -> 72% on faint M-dwarfs
+            const lum = rgb[0] * 0.299 + rgb[1] * 0.587 + rgb[2] * 0.114;
+            colors[i3] = rgb[0] + (lum - rgb[0]) * desat;
+            colors[i3 + 1] = rgb[1] + (lum - rgb[1]) * desat;
+            colors[i3 + 2] = rgb[2] + (lum - rgb[2]) * desat;
+          } else {
+            colors[i3] = rgb[0];
+            colors[i3 + 1] = rgb[1];
+            colors[i3 + 2] = rgb[2];
+          }
         }
 
         const geometry = new THREE.BufferGeometry();
@@ -465,8 +494,10 @@ export class StarOctreeStreamer implements ISimulationSubsystem {
       c.points.geometry.dispose();
     }
     this.loadedCells.clear();
-    this.sharedMaterial?.dispose();
-    this.sharedMaterial = null;
+    this.neighborhoodMaterial?.dispose();
+    this.neighborhoodMaterial = null;
+    this.clusterMaterial?.dispose();
+    this.clusterMaterial = null;
     this.group.parent?.remove(this.group);
   }
 }
