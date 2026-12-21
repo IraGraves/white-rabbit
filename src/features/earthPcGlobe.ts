@@ -335,6 +335,7 @@ export class EarthPcGlobeController {
 
   private dataset: PcGlobeDataset | null = null;
   private countryById = new Map<number, PcGlobeCountry>();
+  private metricGlobalBounds = new Map<string, { minV: number; maxV: number }>();
   private loading = false;
   private loaded = false;
 
@@ -593,6 +594,7 @@ export class EarthPcGlobeController {
         for (const c of this.dataset.countries) {
           this.countryById.set(c.id, c);
         }
+        this.computeGlobalMetricBounds();
       }
 
       if (meshBuf) {
@@ -653,6 +655,39 @@ export class EarthPcGlobeController {
     this.rebuildLut();
   }
 
+  /**
+   * Precomputes fixed all-years (1960..2023) color bounds per metric so historical time-lapses
+   * show true global growth/decline instead of re-normalizing every year and hiding change.
+   */
+  private computeGlobalMetricBounds(): void {
+    this.metricGlobalBounds.clear();
+    if (!this.dataset) return;
+    for (const meta of this.dataset.metrics) {
+      const isLog = meta.scale === 'log';
+      const allVals: number[] = [];
+      for (const c of this.dataset.countries) {
+        const series = c.series[meta.id];
+        if (!series) continue;
+        for (const v of Object.values(series)) {
+          if (typeof v === 'number' && Number.isFinite(v) && (isLog ? v > 0 : true)) {
+            allVals.push(v);
+          }
+        }
+      }
+      if (allVals.length === 0) continue;
+      allVals.sort((a, b) => a - b);
+      // Trim extreme microstate/outlier tails: density uses p95 (city-states like Monaco/Singapore
+      // clamp cleanly to max while major nations span the full palette); pop uses p99 so populous
+      // nations visibly climb from 1960 to 2023.
+      const hiPct = meta.id === 'density' ? 0.95 : meta.id === 'pop' ? 0.99 : 0.98;
+      const loIdx = Math.floor(allVals.length * 0.02);
+      const hiIdx = Math.min(allVals.length - 1, Math.floor(allVals.length * hiPct));
+      const minV = allVals[loIdx];
+      const maxV = Math.max(allVals[hiIdx], minV + 1e-6);
+      this.metricGlobalBounds.set(meta.id, { minV, maxV });
+    }
+  }
+
   private rebuildLut(): void {
     if (!this.dataset) return;
     const metricId = earthAtlasState.pcGlobeMetric;
@@ -663,8 +698,17 @@ export class EarthPcGlobeController {
     const palette = earthAtlasState.pcGlobePalette;
     const isLog = meta?.scale === 'log';
 
-    // Copy current LUT into previous for smooth 400ms GPU crossfade
-    this.lutPrevData.set(this.lutCurrData);
+    // Capture currently displayed blended LUT into previous for glitch-free GPU crossfade
+    const prevMix = this.mixProgress;
+    if (prevMix >= 0.999) {
+      this.lutPrevData.set(this.lutCurrData);
+    } else {
+      for (let i = 0; i < this.lutPrevData.length; i++) {
+        this.lutPrevData[i] = Math.round(
+          this.lutPrevData[i] + (this.lutCurrData[i] - this.lutPrevData[i]) * prevMix
+        );
+      }
+    }
     this.lutPrevTex.needsUpdate = true;
     this.lutCurrData.fill(0);
 
@@ -677,12 +721,19 @@ export class EarthPcGlobeController {
     }
     if (vals.length === 0) return;
 
-    vals.sort((a, b) => a.value - b.value);
-    // Use 2nd..98th percentile bounds so extreme microstates don't compress the global color scale
-    const loIdx = Math.floor(vals.length * 0.02);
-    const hiIdx = Math.min(vals.length - 1, Math.floor(vals.length * 0.98));
-    const minV = vals[loIdx].value;
-    const maxV = Math.max(vals[hiIdx].value, minV + 1e-6);
+    const fixedBounds = this.metricGlobalBounds.get(metricId);
+    let minV: number;
+    let maxV: number;
+    if (fixedBounds) {
+      minV = fixedBounds.minV;
+      maxV = fixedBounds.maxV;
+    } else {
+      vals.sort((a, b) => a.value - b.value);
+      const loIdx = Math.floor(vals.length * 0.02);
+      const hiIdx = Math.min(vals.length - 1, Math.floor(vals.length * 0.98));
+      minV = vals[loIdx].value;
+      maxV = Math.max(vals[hiIdx].value, minV + 1e-6);
+    }
 
     const normOf = (v: number): number => {
       if (isLog) {
@@ -715,6 +766,9 @@ export class EarthPcGlobeController {
 
     this.lutCurrTex.needsUpdate = true;
     this.mixProgress = 0.0;
+    if (this.material) {
+      this.material.uniforms.uMix.value = 0.0;
+    }
 
     const midV = isLog ? Math.sqrt(minV * maxV) : 0.5 * (minV + maxV);
     const desc = [...vals].sort((a, b) => b.value - a.value);
@@ -904,7 +958,7 @@ export class EarthPcGlobeController {
     if (!this.mesh || !this.mesh.visible || !this.material) return;
     this.elapsed += dt;
     if (this.mixProgress < 1.0) {
-      this.mixProgress = Math.min(1.0, this.mixProgress + dt * 2.6);
+      this.mixProgress = Math.min(1.0, this.mixProgress + dt * 5.0);
     }
     this.material.uniforms.uMix.value = this.mixProgress;
     this.material.uniforms.uOpacity.value = earthAtlasState.pcGlobeOpacity;

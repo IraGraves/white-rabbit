@@ -21,6 +21,7 @@
  *  - `nasa_sst`:  NASA GIBS Sea Surface Temperature
  *  - `nasa_ndvi`: NASA GIBS Vegetation Index (MODIS Terra NDVI)
  *  - `nasa_snow`: NASA GIBS Snow & Sea Ice Cover
+ *  - `nasa_pop`:  NASA GIBS / SEDAC GPW v4.11 Population Density (2020 · ~1 km Grid)
  */
 import * as THREE from 'three';
 import { EARTH_SHELL_RADIUS, RENDER_ORDER } from '../core/renderLayers';
@@ -197,6 +198,15 @@ export const EARTH_MAP_PROVIDERS: Record<Exclude<EarthMapOverlayMode, 'off'>, Ma
     attribution: 'NASA GIBS / MODIS Terra',
     tileUrl: (z, x, y) =>
       `https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/MODIS_Terra_NDSI_Snow_Cover/default/${GIBS_DATE}/GoogleMapsCompatible_Level8/${z}/${y}/${x}.png`,
+  },
+  nasa_pop: {
+    id: 'nasa_pop',
+    label: 'NASA Population Density (1 km)',
+    minZoom: 2,
+    maxZoom: 7,
+    attribution: 'NASA GIBS / SEDAC GPW v4.11 (2020 · ~1 km Grid)',
+    tileUrl: (z, x, y) =>
+      `https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/GPW_Population_Density_2020/default/GoogleMapsCompatible_Level7/${z}/${y}/${x}.png`,
   },
 };
 

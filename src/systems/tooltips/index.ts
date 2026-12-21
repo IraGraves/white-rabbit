@@ -8,8 +8,10 @@ import { DSO_SHELL_RADIUS } from '../../core/deepSky';
 import { getActiveExoplanetPickerState } from '../../features/exoplanets';
 import {
   DEEP_SPACE_FOCUS_EVENT,
+  getActiveDeepSpaceTarget,
   type DeepSpaceFocusTarget,
 } from '../../features/extragalacticUniverse';
+import { FOCUS_CHANGE_EVENT, getFocusedObject } from '../../features/focusMode';
 import {
   pickAnyExtragalacticGalaxyAtScreen,
   type PickedGalaxyHit,
@@ -26,7 +28,7 @@ import type {
   SpacecraftTooltipData,
   StarData,
 } from '../../types';
-import { windowManager } from '../../ui/WindowManager';
+import { WINDOW_VISIBILITY_EVENT, windowManager } from '../../ui/WindowManager';
 import { distToSegmentSquared, findClosestObjectScreenSpace } from '../../utils/screenSpace';
 import { formatTooltip } from './formatters';
 
@@ -111,18 +113,111 @@ export function setupTooltipSystem(
     `;
   };
 
+  const setInfoWindowContent = (title: string, htmlContent: string) => {
+    if (!infoWindowObj?.content) return;
+    infoWindowObj.content.innerHTML = htmlContent;
+    const titleEl = infoWindowObj.header?.querySelector('.window-title');
+    if (titleEl) titleEl.textContent = title;
+  };
+
+  const populateInfoWindowFromCurrentFocus = (forceFallback = false) => {
+    if (!infoWindowObj?.content) return;
+    const focused = getFocusedObject();
+    if (focused) {
+      let hit: ObjectHitResult | null = null;
+      let title = 'Object Info';
+      if (focused.type === 'sun') {
+        hit = { type: 'sun', data: {} as CelestialBodyData };
+        title = 'Sun';
+      } else if (focused.type === 'planet') {
+        const pData = focused.data as CelestialBodyData;
+        hit = { type: 'planet', data: pData };
+        title = pData.name || 'Planet';
+      } else if (focused.type === 'moon') {
+        const mData = focused.data as MoonData;
+        let parentName: string | undefined;
+        for (const p of planets) {
+          if (p.moons?.some((m) => m.mesh === focused.mesh || m.data.name === mData.name)) {
+            parentName = p.data.name;
+            break;
+          }
+        }
+        hit = { type: 'moon', data: mData, parentName };
+        title = mData.name || 'Moon';
+      } else if (focused.type === 'star') {
+        const sData = focused.data as StarData;
+        hit = { type: 'star', data: sData };
+        title = sData.name || `HD ${sData.id}`;
+      } else if (focused.type === 'probe') {
+        const pInfo = focused.data as { name?: string; description?: string; agency?: string };
+        title = pInfo.name || 'Spacecraft';
+        setInfoWindowContent(
+          title,
+          `<div class="tooltip-container"><div class="tooltip-header">${escapeHtml(title)}</div><div class="tooltip-content">${
+            pInfo.agency
+              ? `<div class="tooltip-row"><span class="tooltip-label">Agency</span><span class="tooltip-value">${escapeHtml(pInfo.agency)}</span></div>`
+              : ''
+          }${
+            pInfo.description
+              ? `<div style="font-size:11.5px;line-height:1.45;opacity:0.88;margin-top:6px;">${escapeHtml(pInfo.description)}</div>`
+              : ''
+          }</div></div>`
+        );
+        return;
+      }
+      if (hit) {
+        setInfoWindowContent(title, formatTooltip(hit));
+        return;
+      }
+    }
+
+    const deepTarget = getActiveDeepSpaceTarget();
+    if (deepTarget) {
+      setInfoWindowContent(
+        deepTarget.name,
+        formatDeepSpaceCard(
+          deepTarget.name,
+          deepTarget.kind,
+          deepTarget.distMly,
+          deepTarget.summary,
+          deepTarget.diameterMly
+        )
+      );
+      return;
+    }
+
+    if (forceFallback && infoWindowObj.content.innerHTML.trim() === '') {
+      setInfoWindowContent(
+        'Object Info',
+        `<div style="padding:12px 14px;font-size:12px;opacity:0.78;line-height:1.45;">Hover or focus any celestial body to inspect its physical &amp; orbital data.</div>`
+      );
+    }
+  };
+
   window.addEventListener(DEEP_SPACE_FOCUS_EVENT, (ev: Event) => {
     const target = (ev as CustomEvent<{ target?: DeepSpaceFocusTarget | null }>).detail?.target;
     if (!target || !infoWindowObj?.content) return;
-    infoWindowObj.content.innerHTML = formatDeepSpaceCard(
+    setInfoWindowContent(
       target.name,
-      target.kind,
-      target.distMly,
-      target.summary,
-      target.diameterMly
+      formatDeepSpaceCard(
+        target.name,
+        target.kind,
+        target.distMly,
+        target.summary,
+        target.diameterMly
+      )
     );
-    const titleEl = infoWindowObj.header?.querySelector('.window-title');
-    if (titleEl) titleEl.textContent = target.name;
+  });
+
+  window.addEventListener(FOCUS_CHANGE_EVENT, () => {
+    populateInfoWindowFromCurrentFocus(false);
+  });
+
+  window.addEventListener(WINDOW_VISIBILITY_EVENT, (ev: Event) => {
+    const detail = (ev as CustomEvent<{ id?: string; visible?: boolean }>).detail;
+    if (detail?.id === 'object-info' && detail.visible) {
+      populateInfoWindowFromCurrentFocus(true);
+    }
   });
 
   const raycaster = new THREE.Raycaster();

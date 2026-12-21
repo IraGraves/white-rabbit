@@ -441,6 +441,7 @@ export class S2HeightmapMaterial extends THREE.ShaderMaterial {
         uniform vec4 uSourceUvRect; // [subOffX, subOffY, invSub, sourceZoom]
         uniform float uProceduralStrength;
         uniform int uSurfaceMode;
+        uniform float uCutawayEnabled;
 
           varying vec3 vViewSunDir;
           varying vec2 vUv;
@@ -452,6 +453,7 @@ export class S2HeightmapMaterial extends THREE.ShaderMaterial {
           varying float vLocalDist;
           varying vec3 vLocalSurfacePos;
           varying vec3 vSpherePos;
+          varying float vSkirt;
 
         // Quadratic S2 Warping & analytical derivative d(s2StToUv)/ds
         float s2StToUv(float s) {
@@ -634,10 +636,17 @@ export class S2HeightmapMaterial extends THREE.ShaderMaterial {
           #endif
 
           // Skirt vertices drop radially inward (1.2% of tile arc width, scaled cleanly to body size) to seal
-          // any hairline crack even across Z10<->Z12 LOD transitions on steep cliffs
-          float skirtDrop = aSkirt * max(tileUVSize * rAvg * 0.012, 8.0 * radiusScale);
+          // any hairline crack even across Z10<->Z12 LOD transitions on steep cliffs.
+          // When the 1/8 interior cutaway is active, suppress skirts along the 3 cutaway planes
+          // (x=0, y=0, z=0) so radial skirts never lie coplanar & Z-fight with the cutaway walls.
+          float cutawaySkirtMask =
+            (uCutawayEnabled > 0.5 && spherePos.x > -0.002 && spherePos.y > -0.002 && spherePos.z > -0.002)
+              ? 0.0
+              : 1.0;
+          float skirtDrop = aSkirt * cutawaySkirtMask * max(tileUVSize * rAvg * 0.012, 8.0 * radiusScale);
           vec4 localPos = vec4(spherePos * (uRadii + h - skirtDrop), 1.0);
           vLocalSurfacePos = spherePos * (uRadii + h);
+          vSkirt = aSkirt;
           vec4 vPosition = modelViewMatrix * localPos;
           vViewPosition = -vPosition.xyz;
           vLocalDist = length(vPosition.xyz) / max(worldScale, 1e-12);
@@ -737,6 +746,7 @@ export class S2HeightmapMaterial extends THREE.ShaderMaterial {
         varying float vLocalDist;
         varying vec3 vLocalSurfacePos;
         varying vec3 vSpherePos;
+        varying float vSkirt;
 
         ${SHARED_UNPACK_AND_PROCEDURAL_GLSL}
 
@@ -836,8 +846,13 @@ export class S2HeightmapMaterial extends THREE.ShaderMaterial {
 
         void main() {
           #include <logdepthbuf_fragment>
-          if (uCutawayEnabled > 0.5 && vSpherePos.x > 0.0 && vSpherePos.y > 0.0 && vSpherePos.z > 0.0) {
-            discard;
+          if (uCutawayEnabled > 0.5) {
+            if (vSpherePos.x > 0.0 && vSpherePos.y > 0.0 && vSpherePos.z > 0.0) {
+              discard;
+            }
+            if (vSkirt > 0.001 && vSpherePos.x > -0.002 && vSpherePos.y > -0.002 && vSpherePos.z > -0.002) {
+              discard;
+            }
           }
 
           // Map tile-local vUv into real source tile UV space (identity for real tiles)

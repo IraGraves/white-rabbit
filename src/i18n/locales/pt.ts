@@ -446,6 +446,8 @@ const pt: Record<string, string> = {
   '🌡️ NASA Sea Temp': '🌡️ NASA Temp. do mar',
   '🌿 NASA Vegetation': '🌿 NASA Vegetação',
   '❄️ NASA Snow & Ice': '❄️ NASA Neve e gelo',
+  '👥 NASA Pop Density (1 km)': '👥 NASA Densidade populacional (1 km)',
+  '🔍 1 km High-Res Grid (NASA GPW)': '🔍 Grade 1 km alta res. (NASA GPW)',
   'Map Opacity': 'Opacidade do mapa',
   'Auto-fade map in only when zooming closer': 'Mostrar mapa automaticamente apenas ao aproximar',
   'Earth Satellite Base': 'Base de satélite terrestre',

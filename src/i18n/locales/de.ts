@@ -230,6 +230,8 @@ const de: Record<string, string> = {
   '🌡️ NASA Sea Temp': '🌡️ NASA Meerestemp.',
   '🌿 NASA Vegetation': '🌿 NASA Vegetation',
   '❄️ NASA Snow & Ice': '❄️ NASA Schnee & Eis',
+  '👥 NASA Pop Density (1 km)': '👥 NASA Bevölkerungsdichte (1 km)',
+  '🔍 1 km High-Res Grid (NASA GPW)': '🔍 1-km-Rasteransicht (NASA GPW)',
   'Map Opacity': 'Karten-Deckkraft',
   'Auto-fade map in only when zooming closer': 'Karte erst beim Heranzoomen einblenden',
   'Earth Satellite Base': 'Satelliten-Basis',

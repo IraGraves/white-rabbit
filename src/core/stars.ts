@@ -197,7 +197,7 @@ export const STAR_FRAGMENT_SHADER = /* glsl */ `
     }
 
     // White-hot saturation in the very center of bright stars (realistic sensor/eye blooming)
-    vec3 finalRgb = mix(col, max(col, vec3(1.0) * uBrightness * 0.75), core * 0.55 * brightFactor);
+    vec3 finalRgb = mix(col, max(col, vec3(1.0) * uBrightness * 0.75 * min(uExposureBoost, 1.0)), core * 0.55 * brightFactor);
     if (vAtmoRedden > 0.005) {
       finalRgb *= mix(vec3(1.0), vec3(1.12, 0.86, 0.62), vAtmoRedden);
     }

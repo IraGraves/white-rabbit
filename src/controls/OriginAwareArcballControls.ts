@@ -57,6 +57,7 @@ export class OriginAwareArcballControls extends ArcballControls {
   declare target: THREE.Vector3;
   declare object: THREE.Camera;
   declare enableDamping: boolean;
+  declare enableFocus: boolean;
   declare enableZoom: boolean;
   declare scaleFactor: number;
 
@@ -93,6 +94,11 @@ export class OriginAwareArcballControls extends ArcballControls {
     super(virtualCamera, domElement, scene);
 
     this.setGizmosVisible(false);
+    // Disable ArcballControls' built-in double-tap scene raycast focus: White Rabbit's own
+    // focusMode.ts handles all celestial/galaxy/DSO double-clicks, whereas ArcballControls'
+    // raw recursive raycast hits giant background/star shells and flings the camera away
+    // from the Solar System without any selector or visual target change!
+    this.enableFocus = false;
     // Cap outer cosmic zoom cleanly just beyond the 46.5 Gly Planck CMB Observable Universe horizon (~65 Gly)
     this.maxDistance = 2.05e17;
 
@@ -402,6 +408,11 @@ export class OriginAwareArcballControls extends ArcballControls {
 
       this._syncState();
       this.setGizmosVisible(false);
+    // Disable ArcballControls' built-in double-tap scene raycast focus: White Rabbit's own
+    // focusMode.ts handles all celestial/galaxy/DSO double-clicks, whereas ArcballControls'
+    // raw recursive raycast hits giant background/star shells and flings the camera away
+    // from the Solar System without any selector or visual target change!
+    this.enableFocus = false;
     // Cap outer cosmic zoom cleanly just beyond the 46.5 Gly Planck CMB Observable Universe horizon (~65 Gly)
     this.maxDistance = 2.05e17;
 
@@ -521,6 +532,11 @@ export class OriginAwareArcballControls extends ArcballControls {
       this._gizmoMatrixState.copy(this._gizmos.matrix);
     }
     this._syncState();
+  }
+
+  // Disable ArcballControls' built-in double-tap focus (focusMode.ts owns all double-click flights)
+  onDoubleTap(): void {
+    // intentionally no-op
   }
 
   // Disable ArcballControls' concurrent two-finger Z-roll rotation:

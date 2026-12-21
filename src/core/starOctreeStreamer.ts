@@ -70,9 +70,12 @@ export interface StarOctreeTelemetry {
   nearestCluster: string | null;
 }
 
-const MIN_INTERSTELLAR_LY = 2.0;
-const MAX_OCTREE_CELLS_LRU = 18;
-const MAX_CONCURRENT_CELLS = 3;
+const MIN_INTERSTELLAR_LY = 2.5;
+const FULL_FADE_INTERSTELLAR_LY = 35.0;
+// Hold all 17 Solar Neighborhood cells (1 core + 8 mid + 8 far) + up to 11 clusters simultaneously
+// so nearby clusters never evict a neighborhood octant and create a sharp quadrant seam!
+const MAX_OCTREE_CELLS_LRU = 28;
+const MAX_CONCURRENT_CELLS = 6;
 const PC_TO_LY = 3.261563777;
 
 interface LinkedStarManager {
@@ -88,7 +91,7 @@ export class StarOctreeStreamer implements ISimulationSubsystem {
   private readonly group: THREE.Group;
   private readonly starsRef: { value: THREE.Group | null };
   private sharedMaterial: THREE.ShaderMaterial | null = null;
-  private readonly exposureBoostUniform = { value: 1.55 };
+  private readonly exposureBoostUniform = { value: 0.0 };
 
   private indexManifest: OctreeIndexManifest | null = null;
   private indexFetchPromise: Promise<void> | null = null;
@@ -197,6 +200,25 @@ export class StarOctreeStreamer implements ISimulationSubsystem {
     }
 
     this.group.visible = true;
+
+    // Smooth logarithmic fade-in from 2.5 ly -> 35 ly (prevents abrupt star carpet pop-in at 2 ly)
+    // and gentle intensity (0.52 max, 0.72 inside a cluster) so faint M-dwarfs blend naturally.
+    const logT = Math.max(
+      0,
+      Math.min(
+        1,
+        (Math.log(Math.max(camDistLy, MIN_INTERSTELLAR_LY)) - Math.log(MIN_INTERSTELLAR_LY)) /
+          (Math.log(FULL_FADE_INTERSTELLAR_LY) - Math.log(MIN_INTERSTELLAR_LY))
+      )
+    );
+    const fadeIn = logT * logT * (3 - 2 * logT);
+    // Also ease out smoothly when leaving the 235 pc Solar Neighborhood volume (unless inside a cluster)
+    const outerFade =
+      this.lastNearestCluster !== null
+        ? 1.0
+        : Math.max(0, Math.min(1, (245.0 - camDistPc) / 45.0));
+    const targetPeak = this.lastNearestCluster !== null ? 0.72 : 0.52;
+    this.exposureBoostUniform.value = targetPeak * fadeIn * outerFade;
 
     // Camera position in Equatorial J2000 parsecs (un-swizzle scene X=xEq, Y=zEq, Z=-yEq)
     const camSceneX = this.tempCamLocal.x;
@@ -328,8 +350,11 @@ export class StarOctreeStreamer implements ISimulationSubsystem {
           positions[i3 + 1] = zRel * PARSEC_TO_SCENE;
           positions[i3 + 2] = -yRel * PARSEC_TO_SCENE;
 
-          // Slightly boost distant cluster member brightness so flying through Pleiades / Omega Centauri pops!
-          const effectiveDisplayMag = meta.kind === 'cluster' ? Math.max(2.5, decoded.mags[i] - 4.2) : Math.max(3.5, decoded.mags[i] - 2.6);
+          // Keep Solar Neighborhood Gaia DR4 dwarfs subtle & natural; give deep star clusters a gentle lift
+          const effectiveDisplayMag =
+            meta.kind === 'cluster'
+              ? Math.max(2.8, decoded.mags[i] - 2.4)
+              : Math.max(4.5, decoded.mags[i] - 0.8);
           sizes[i] = computeStreamedStarVisual(effectiveDisplayMag, decoded.cis[i], rgb);
           colors[i3] = rgb[0];
           colors[i3 + 1] = rgb[1];

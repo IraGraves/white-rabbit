@@ -36,6 +36,7 @@ export type EarthMapOverlayMode =
   | 'nasa_sst'
   | 'nasa_ndvi'
   | 'nasa_snow'
+  | 'nasa_pop'
   | HdSatelliteSourceId;
 
 export interface EarthAtlasState {

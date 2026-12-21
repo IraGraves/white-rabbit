@@ -446,6 +446,8 @@ const ru: Record<string, string> = {
   '🌡️ NASA Sea Temp': '🌡️ NASA Темп. океана',
   '🌿 NASA Vegetation': '🌿 NASA Растительность',
   '❄️ NASA Snow & Ice': '❄️ NASA Снег и лёд',
+  '👥 NASA Pop Density (1 km)': '👥 NASA Плотность населения (1 км)',
+  '🔍 1 km High-Res Grid (NASA GPW)': '🔍 Сетка 1 км (NASA GPW)',
   'Map Opacity': 'Непрозрачность карты',
   'Auto-fade map in only when zooming closer': 'Проявлять карту только при приближении',
   'Earth Satellite Base': 'Спутниковая основа Земли',

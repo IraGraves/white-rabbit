@@ -103,12 +103,14 @@ export function setupEarthAtlasWindow(planets: PlanetWrapper[]): void {
   const tabBtns = new Map<string, HTMLButtonElement>();
   let activeTab: 'pcglobe' | 'maps' | 'science' | 'borders' = 'pcglobe';
   let timelapseTimer: number | null = null;
+  let resetTimelapseBtn: (() => void) | null = null;
 
   const stopTimelapse = () => {
     if (timelapseTimer !== null) {
       window.clearInterval(timelapseTimer);
       timelapseTimer = null;
     }
+    resetTimelapseBtn?.();
   };
 
   const selectTab = (id: string) => {
@@ -171,6 +173,7 @@ export function setupEarthAtlasWindow(planets: PlanetWrapper[]): void {
       </div>
     </div>
     <div id="ea-pc-legend" class="ea-legend-box" style="display:none;"></div>
+    <button type="button" id="ea-pc-hires-pop" class="ea-mini-btn" style="display:none; width:100%;">🔍 1 km High-Res Grid (NASA GPW)</button>
     <div id="ea-pc-inspector" class="ea-legend-box ea-inspector-box" style="display:none;"></div>
     <div class="ea-hint">Hover any country on 3D Earth for live stats. Click a country to inspect trends &amp; compare!</div>
   `;
@@ -193,6 +196,7 @@ export function setupEarthAtlasWindow(planets: PlanetWrapper[]): void {
     { id: 'nasa_sst', label: '🌡️ NASA Sea Temp' },
     { id: 'nasa_ndvi', label: '🌿 NASA Vegetation' },
     { id: 'nasa_snow', label: '❄️ NASA Snow & Ice' },
+    { id: 'nasa_pop', label: '👥 NASA Pop Density (1 km)' },
   ]
     .map((m) => `<button type="button" class="ea-grid-btn" data-map="${m.id}">${m.label}</button>`)
     .join('');
@@ -300,7 +304,16 @@ export function setupEarthAtlasWindow(planets: PlanetWrapper[]): void {
   const pcOpSlider = pcPanel.querySelector('#ea-pc-op') as HTMLInputElement;
   const pcOpValEl = pcPanel.querySelector('#ea-pc-op-val') as HTMLElement;
   const legendBox = pcPanel.querySelector('#ea-pc-legend') as HTMLDivElement;
+  const hiResPopBtn = pcPanel.querySelector('#ea-pc-hires-pop') as HTMLButtonElement;
   const inspectorBox = pcPanel.querySelector('#ea-pc-inspector') as HTMLDivElement;
+  resetTimelapseBtn = () => {
+    yearPlayBtn.textContent = '▶ Time-Lapse';
+  };
+  hiResPopBtn.addEventListener('click', () => {
+    stopTimelapse();
+    updateEarthAtlasState({ pcGlobeMetric: 'none', mapOverlay: 'nasa_pop' });
+    selectTab('maps');
+  });
   let compareCountryId = 0;
 
   const buildSparklineSvg = (country: PcGlobeCountry, metricId: PcGlobeMetricId, activeYear: number): string => {
@@ -458,6 +471,7 @@ export function setupEarthAtlasWindow(planets: PlanetWrapper[]): void {
     updateEarthAtlasState({ pcGlobeMetric: metricSel.value as PcGlobeMetricId });
   });
   yearSlider.addEventListener('input', () => {
+    stopTimelapse();
     const yr = Number(yearSlider.value);
     yearValEl.textContent = String(yr);
     updateEarthAtlasState({ pcGlobeYear: yr });
@@ -465,7 +479,6 @@ export function setupEarthAtlasWindow(planets: PlanetWrapper[]): void {
   yearPlayBtn.addEventListener('click', () => {
     if (timelapseTimer !== null) {
       stopTimelapse();
-      yearPlayBtn.textContent = '▶ Time-Lapse';
       return;
     }
     if (earthAtlasState.pcGlobeMetric === 'none' || earthAtlasState.pcGlobeMetric === 'timezones') {
@@ -479,11 +492,10 @@ export function setupEarthAtlasWindow(planets: PlanetWrapper[]): void {
       const next = earthAtlasState.pcGlobeYear + 1;
       if (next > 2023) {
         stopTimelapse();
-        yearPlayBtn.textContent = '▶ Time-Lapse';
         return;
       }
       updateEarthAtlasState({ pcGlobeYear: next });
-    }, 260);
+    }, 160);
   });
   pcOpSlider.addEventListener('input', () => {
     const pct = Number(pcOpSlider.value);
@@ -783,6 +795,7 @@ export function setupEarthAtlasWindow(planets: PlanetWrapper[]): void {
     } else {
       legendBox.style.display = 'none';
     }
+    hiResPopBtn.style.display = earthAtlasState.pcGlobeMetric === 'density' ? 'block' : 'none';
     renderInspector();
 
     // Maps
