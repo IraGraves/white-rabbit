@@ -265,11 +265,15 @@ export function setupStarsTab(
     const octTel = starsRef.value?.userData?.starOctreeStreamer?.getTelemetry?.() as
       | { active?: boolean; starsVisible?: number; loadingCount?: number }
       | undefined;
+    const procTel = starsRef.value?.userData?.proceduralGalaxyStars?.getTelemetry?.() as
+      | { active?: boolean; starsVisible?: number; region?: string }
+      | undefined;
     if (mgr) {
       const counts = mgr.getCounts();
       const extraSky = skyTel?.active ? skyTel.starsVisible ?? 0 : 0;
       const extraOct = octTel?.active ? octTel.starsVisible ?? 0 : 0;
-      const grandVis = counts.visible + extraSky + extraOct;
+      const extraProc = procTel?.active ? procTel.starsVisible ?? 0 : 0;
+      const grandVis = counts.visible + extraSky + extraOct + extraProc;
       const visStr = grandVis.toLocaleString('en-US');
       const anyLoading =
         (counts.loading ?? 0) + (skyTel?.loadingCount ?? 0) + (octTel?.loadingCount ?? 0);
@@ -277,6 +281,8 @@ export function setupStarsTab(
         statusVal.textContent = `${visStr} (Streaming DR4…)`;
       } else if (extraSky > 0 && (skyTel?.maxMagVisible ?? 0) > 12.8) {
         statusVal.textContent = `${visStr} (DR4 Mag ${skyTel?.maxMagVisible?.toFixed(1)})`;
+      } else if (extraProc > 0) {
+        statusVal.textContent = `${visStr} (+${procTel?.region ?? 'Galaxy'})`;
       } else if (extraOct > 0) {
         statusVal.textContent = `${visStr} (+3D Octree)`;
       } else {
@@ -434,6 +440,19 @@ export function setupStarsTab(
       if (!active) {
         starsRef.value?.userData?.binaryStarOrbits?.clear?.();
       }
+    }
+  );
+
+  createToggleRow(
+    dr4Sec,
+    'Procedural Galaxy',
+    () => config.enableProceduralGalaxyStars !== false,
+    (active) => {
+      config.enableProceduralGalaxyStars = active;
+      if (!active) {
+        starsRef.value?.userData?.proceduralGalaxyStars?.clearAllSectors?.();
+      }
+      syncStarStatus();
     }
   );
 }

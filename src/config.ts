@@ -101,6 +101,7 @@ export const config: Config = {
   enableDr4LiveCone: true,
   enableDr4Octree: true,
   enableBinaryStarOrbits: true,
+  enableProceduralGalaxyStars: true,
   showFPS: false,
   showMissions: {
     voyager1: false,

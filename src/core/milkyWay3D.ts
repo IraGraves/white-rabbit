@@ -14,15 +14,15 @@
 import * as THREE from 'three';
 import { config, PARSEC_TO_SCENE } from '../config';
 
-const LY_TO_SCENE = PARSEC_TO_SCENE / 3.261563777;
-const GC_DIST_LY = 26670; // Sun -> Sagittarius A* distance (~8.18 kpc)
-const SUN_Z_OFFSET_LY = 65; // Sun sits ~65 ly north of Galactic midplane
+export const LY_TO_SCENE = PARSEC_TO_SCENE / 3.261563777;
+export const GC_DIST_LY = 26670; // Sun -> Sagittarius A* distance (~8.18 kpc)
+export const SUN_Z_OFFSET_LY = 65; // Sun sits ~65 ly north of Galactic midplane
 
 // Exact IAU J2000 Galactic basis vectors expressed in Equatorial J2000 Cartesian (x, y, z)
 // (Identical rows to milkyWay.ts so 3D disk plane matches ESO 0932a panorama seamlessly!)
-const GAL_X_EQ = [-0.0548755604, -0.8734370902, -0.4838350155] as const; // l=0°, b=0° (Sgr A*)
-const GAL_Y_EQ = [0.4941094279, -0.44482963, 0.7469822445] as const; // l=90°, b=0° (Cygnus / rotation)
-const GAL_Z_EQ = [-0.867666149, -0.1980763734, 0.4559837762] as const; // b=+90° (North Galactic Pole)
+export const GAL_X_EQ = [-0.0548755604, -0.8734370902, -0.4838350155] as const; // l=0°, b=0° (Sgr A*)
+export const GAL_Y_EQ = [0.4941094279, -0.44482963, 0.7469822445] as const; // l=90°, b=0° (Cygnus / rotation)
+export const GAL_Z_EQ = [-0.867666149, -0.1980763734, 0.4559837762] as const; // b=+90° (North Galactic Pole)
 
 /**
  * Returns Sagittarius A* (Galactic Center) position in `universeGroup` local scene units

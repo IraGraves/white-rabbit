@@ -97,6 +97,7 @@ async function main() {
     dr4Tel &&
       dr4Tel.skyTiles?.active === false &&
       dr4Tel.octree?.active === false &&
+      dr4Tel.proceduralGalaxy?.active === false &&
       dr4Tel.binaryOrbits?.visible === false
   );
   log(

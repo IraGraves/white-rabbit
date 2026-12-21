@@ -369,6 +369,7 @@ export interface Config {
   enableDr4LiveCone: boolean;
   enableDr4Octree: boolean;
   enableBinaryStarOrbits: boolean;
+  enableProceduralGalaxyStars: boolean;
   showFPS: boolean;
   showMissions: MissionVisibility;
   date: Date;

@@ -84,6 +84,10 @@ import {
   getGalacticCenterLocalPos,
   type MilkyWay3DController,
 } from './milkyWay3D';
+import {
+  ProceduralGalaxyStarsController,
+  setActiveProceduralGalaxyStars,
+} from './proceduralGalaxyStars';
 import { createStarCloseup, type StarCloseupController } from './starCloseup';
 import { StarOctreeStreamer } from './starOctreeStreamer';
 import { StarSkyTileStreamer } from './starSkyTileStreamer';
@@ -119,6 +123,7 @@ export class Simulation {
   starCloseup: StarCloseupController | null;
   skyTileStreamer: StarSkyTileStreamer | null;
   starOctreeStreamer: StarOctreeStreamer | null;
+  proceduralGalaxyStars: ProceduralGalaxyStarsController | null;
   binaryStarOrbits: BinaryStarOrbitsController | null;
   deepSkyGroup: THREE.Group | null;
   uiControls: GUIControls | null;
@@ -197,6 +202,7 @@ export class Simulation {
     this.starCloseup = null;
     this.skyTileStreamer = null;
     this.starOctreeStreamer = null;
+    this.proceduralGalaxyStars = null;
     this.binaryStarOrbits = null;
     this.deepSkyGroup = null;
     this.uiControls = null;
@@ -570,6 +576,12 @@ export class Simulation {
               this.starsRef
             );
             this.subsystems.register(this.starOctreeStreamer);
+            this.proceduralGalaxyStars = new ProceduralGalaxyStarsController(
+              this.composition.backgroundScene,
+              this.starsRef
+            );
+            setActiveProceduralGalaxyStars(this.proceduralGalaxyStars);
+            this.subsystems.register(this.proceduralGalaxyStars);
           }
 
           // Centralized lazy loader hub for Stellarium Sky View, ALICE Cockpit, Farah Easter Egg & VR Mode
@@ -750,6 +762,7 @@ export class Simulation {
           getStarStreamingTelemetry: () => ({
             skyTiles: this.skyTileStreamer?.getTelemetry() ?? null,
             octree: this.starOctreeStreamer?.getTelemetry() ?? null,
+            proceduralGalaxy: this.proceduralGalaxyStars?.getTelemetry() ?? null,
             binaryOrbits: this.binaryStarOrbits?.getTelemetry() ?? null,
           }),
         };
@@ -786,6 +799,7 @@ export class Simulation {
             stars.userData.deepSkyGroup = deepSkyGroup;
             stars.userData.skyTileStreamer = this.skyTileStreamer;
             stars.userData.starOctreeStreamer = this.starOctreeStreamer;
+            stars.userData.proceduralGalaxyStars = this.proceduralGalaxyStars;
             stars.userData.binaryStarOrbits = this.binaryStarOrbits;
             this.starsRef.value = stars;
             window.dispatchEvent(new CustomEvent('whiterabbit:stars-changed'));

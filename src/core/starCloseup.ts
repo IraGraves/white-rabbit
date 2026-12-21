@@ -13,6 +13,7 @@ import * as THREE from 'three';
 import { AU_TO_SCENE, config, PARSEC_TO_SCENE } from '../config';
 import { getActiveBinaryStarOrbits } from '../features/binaryStarOrbits';
 import type { StarData } from '../types';
+import { getActiveProceduralGalaxyStars } from './proceduralGalaxyStars';
 
 export interface SpectralProfile {
   coreColor: THREE.Color;
@@ -575,6 +576,15 @@ export function createStarCloseup(rootScene: THREE.Scene): StarCloseupController
               nearestSq = d2;
               nearest = s;
             }
+          }
+          if (!nearest) {
+            nearest =
+              getActiveProceduralGalaxyStars()?.findNearestProceduralStar(
+                camPcX,
+                camPcY,
+                camPcZ,
+                0.008
+              ) ?? null;
           }
           if (nearest) {
             controller.activateStar(nearest, nearest.name || `HIP ${nearest.hip}`);
