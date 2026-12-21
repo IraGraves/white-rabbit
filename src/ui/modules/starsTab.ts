@@ -455,4 +455,34 @@ export function setupStarsTab(
       syncStarStatus();
     }
   );
+
+  // --- EXTRAGALACTIC 3D GALAXY SURVEYS (550k+ Real Galaxies & Quasars) ---
+  const galSec = createSection('Galaxies & Cosmic Web');
+
+  createToggleRow(
+    galSec,
+    'Real Surveys (550k+)',
+    () => config.showRealGalaxies !== false,
+    (active) => {
+      config.showRealGalaxies = active;
+    }
+  );
+
+  createToggleRow(
+    galSec,
+    'Gaia DR4 Quasars',
+    () => config.showGaiaQuasars !== false,
+    (active) => {
+      config.showGaiaQuasars = active;
+    }
+  );
+
+  createToggleRow(
+    galSec,
+    'Procedural Web Fill',
+    () => config.showCosmicWeb,
+    (active) => {
+      config.showCosmicWeb = active;
+    }
+  );
 }

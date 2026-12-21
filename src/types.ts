@@ -364,6 +364,8 @@ export interface Config {
   showOortCloud: boolean;
   showEarthDebris: boolean;
   showCosmicWeb: boolean;
+  showRealGalaxies: boolean;
+  showGaiaQuasars: boolean;
   showCmbHorizon: boolean;
   enableDr4SkyStreaming: boolean;
   enableDr4LiveCone: boolean;

@@ -98,7 +98,9 @@ async function main() {
       dr4Tel.skyTiles?.active === false &&
       dr4Tel.octree?.active === false &&
       dr4Tel.proceduralGalaxy?.active === false &&
-      dr4Tel.binaryOrbits?.visible === false
+      dr4Tel.binaryOrbits?.visible === false &&
+      dr4Tel.realGalaxies?.active === false &&
+      dr4Tel.galaxyCloseup?.visible === false
   );
   log(
     `    ${atlasOk ? '✅' : '❌'} Control API sim_earth_atlas | ${skyOk ? '✅' : '❌'} Control API sim_sky_view | ${dr4IdleOk ? '✅' : '❌'} Gaia DR4 0-cost Solar System idle`

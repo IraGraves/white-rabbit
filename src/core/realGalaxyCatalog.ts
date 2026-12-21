@@ -1,0 +1,400 @@
+/**
+ * @file realGalaxyCatalog.ts
+ * @description Progressive 3D Real Galaxy Survey & Gaia DR4 Quasar Streamer (~550,000+ real galaxies).
+ *
+ * Streams compact `WRGX-v1` (20 bytes/galaxy) binary survey chunks from Cloudflare R2 (`galaxies/`):
+ *   1. Cosmicflows-4 (Tully et al. 2023) — ~56k galaxies with direct 3D distances (Laniakea, Virgo, Great Attractor, Voids)
+ *   2. GLADE+ / HyperLEDA Full-Sky — ~200k real full-sky galaxies (North + South cosmic web, 0 - 2 Gly)
+ *   3. SDSS DR18 Deep Spectroscopic Survey — ~250k galaxies tracing real filaments & BAO bubbles (0.2 - 8+ Gly)
+ *   4. ESA Gaia DR4 Quasars (`qso_candidates`) — ~50k distant luminous AGN/quasars (2 - 13+ Gly toward CMB!)
+ *
+ * Architecture guarantees:
+ * - **Zero cost (`0 bytes / 0 ms`)** inside Solar System & Milky Way (`camDistLy < 140,000 ly`).
+ * - Exact `MPC_TO_RENDER = 1000` Float64 camera-relative frame matching `extragalacticUniverse.ts` 1:1.
+ * - Custom astrophysical morphological shader (blue spiral discs, golden de Vaucouleurs ellipticals,
+ *   electric cyan diffraction-gleam quasars) with physical distance scaling.
+ */
+
+import * as THREE from 'three';
+import { config, PARSEC_TO_SCENE } from '../config';
+import { getGalaxyChunkUrl, getGalaxyManifestUrl } from '../config/tilesetUrls';
+import { Logger } from '../utils/logger';
+import {
+  decodeGalaxyBinary,
+  GALAXY_FLAG_QUASAR,
+  galaxyMorphColorRGB,
+} from './galaxyCatalogCodec';
+import type { FrameUpdateContext, ISimulationSubsystem } from './subsystem';
+
+const LY_TO_PC = 1 / 3.261563777;
+const SCENE_PER_LY = PARSEC_TO_SCENE * LY_TO_PC;
+const SCENE_PER_MPC = PARSEC_TO_SCENE * 1_000_000;
+const MPC_TO_RENDER = 1000;
+const MIN_ACTIVATE_LY = 140_000; // 0 cost inside Solar System & Milky Way
+
+interface GalaxyChunkMeta {
+  id: string;
+  name: string;
+  file: string;
+  count: number;
+  bytes: number;
+  minCamMly: number;
+  isQuasar?: boolean;
+  maxDistMly: number;
+}
+
+interface GalaxyManifest {
+  version: number;
+  format: string;
+  totalGalaxies: number;
+  chunks: GalaxyChunkMeta[];
+}
+
+interface LoadedGalaxyChunk {
+  meta: GalaxyChunkMeta;
+  points: THREE.Points;
+  count: number;
+}
+
+export interface RealGalaxyTelemetry {
+  enabled: boolean;
+  quasarsEnabled: boolean;
+  active: boolean;
+  manifestLoaded: boolean;
+  chunksLoaded: number;
+  loadingCount: number;
+  galaxiesVisible: number;
+  quasarsVisible: number;
+  camDistMly: number;
+}
+
+const GALAXY_VERT = /* glsl */ `
+  #include <common>
+  #include <logdepthbuf_pars_vertex>
+
+  attribute vec3 aColor;
+  attribute float aSizeKpc;
+  attribute float aMorph;
+  attribute float aLum;
+
+  uniform float uPixelRatio;
+  uniform float uOpacity;
+  uniform float uDistBoost;
+
+  varying vec3 vColor;
+  varying float vMorph;
+  varying float vAlpha;
+
+  void main() {
+    vColor = aColor;
+    vMorph = aMorph;
+    vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+    gl_Position = projectionMatrix * mvPos;
+    #include <logdepthbuf_vertex>
+
+    float distRender = max(-mvPos.z, 0.5);
+    // Physical diameter in render units: 1 kpc = 0.001 Mpc = 1.0 render unit!
+    float angularPx = (aSizeKpc * 520.0) / distRender;
+    // Luminous galaxies & quasars stay crisply visible across hundreds of Mpc while growing smoothly on approach
+    float baseMin = aMorph > 4.5 ? 2.1 : (1.55 + aLum * 0.95);
+    float pt = clamp(max(baseMin, angularPx * uDistBoost), 1.3, 18.0) * uPixelRatio;
+    gl_PointSize = pt;
+
+    // Gentle distance attenuation so nearby Virgo/Laniakea filaments pop cleanly without white-out
+    float nearBoost = clamp(180000.0 / (distRender + 35000.0), 0.38, 1.35);
+    vAlpha = uOpacity * (0.42 + 0.58 * aLum) * nearBoost;
+  }
+`;
+
+const GALAXY_FRAG = /* glsl */ `
+  #include <logdepthbuf_pars_fragment>
+
+  varying vec3 vColor;
+  varying float vMorph;
+  varying float vAlpha;
+
+  void main() {
+    #include <logdepthbuf_fragment>
+    vec2 p = gl_PointCoord - vec2(0.5);
+    float r2 = dot(p, p);
+    if (r2 > 0.25) discard;
+
+    float psf = 0.0;
+    vec3 col = vColor;
+
+    if (vMorph > 4.5) {
+      // Quasar (AGN): blazing pinpoint nucleus + delicate 4-ray diffraction glint
+      float core = exp(-r2 * 58.0);
+      float halo = exp(-r2 * 16.0) * 0.45;
+      float sp = (exp(-abs(p.y) * 26.0) * exp(-abs(p.x) * 7.5) + exp(-abs(p.x) * 26.0) * exp(-abs(p.y) * 7.5)) * 0.28;
+      psf = core + halo + sp;
+      col = mix(vColor, vec3(0.95, 0.99, 1.0), core * 0.7);
+    } else if (vMorph > 1.5 && vMorph < 3.5) {
+      // Elliptical / Lenticular: warm golden de Vaucouleurs core + smooth halo
+      float r = sqrt(r2);
+      psf = exp(-r * 6.5) * 1.15 + exp(-r2 * 38.0) * 0.55;
+      col = mix(vColor, vec3(1.0, 0.96, 0.86), exp(-r2 * 34.0) * 0.55);
+    } else {
+      // Spiral / Barred Spiral / Irregular: bright galactic nucleus + soft extended star-forming disk
+      vec2 ep = vec2(p.x * 1.0, p.y * 1.38);
+      float er2 = dot(ep, ep);
+      float core = exp(-r2 * 44.0) * 0.95;
+      float disk = exp(-er2 * 11.5) * 0.58 * (1.0 - smoothstep(0.18, 0.25, r2));
+      psf = core + disk;
+      col = mix(vColor, vec3(1.0, 0.94, 0.82), core * 0.52);
+    }
+
+    float a = clamp(psf * vAlpha, 0.0, 1.0);
+    if (a < 0.004) discard;
+    gl_FragColor = vec4(col * psf * vAlpha, a);
+  }
+`;
+
+export class RealGalaxyCatalogController implements ISimulationSubsystem {
+  readonly name = 'realGalaxyCatalog';
+
+  private readonly group: THREE.Group;
+  private readonly material: THREE.ShaderMaterial;
+  private readonly quasarMaterial: THREE.ShaderMaterial;
+
+  private manifest: GalaxyManifest | null = null;
+  private manifestPromise: Promise<void> | null = null;
+  private manifestFailedUntil = 0;
+
+  private readonly loadedChunks = new Map<string, LoadedGalaxyChunk>();
+  private readonly loadingIds = new Set<string>();
+  private readonly failedUntil = new Map<string, number>();
+
+  private frameCounter = 0;
+  private lastCamDistMly = 0;
+  private lastGalaxiesVisible = 0;
+  private lastQuasarsVisible = 0;
+
+  private readonly tempInvQuat = new THREE.Quaternion();
+  private readonly tempCamLocalMpc = new THREE.Vector3();
+
+  constructor(rootScene: THREE.Scene) {
+    this.group = new THREE.Group();
+    this.group.name = 'RealGalaxySurveysGroup';
+    this.group.visible = false;
+    rootScene.add(this.group);
+
+    const dpr = typeof window !== 'undefined' ? Math.min(window.devicePixelRatio || 1, 2) : 1;
+
+    this.material = new THREE.ShaderMaterial({
+      uniforms: {
+        uPixelRatio: { value: dpr },
+        uOpacity: { value: 0.88 },
+        uDistBoost: { value: 1.0 },
+      },
+      vertexShader: GALAXY_VERT,
+      fragmentShader: GALAXY_FRAG,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+
+    this.quasarMaterial = new THREE.ShaderMaterial({
+      uniforms: {
+        uPixelRatio: { value: dpr },
+        uOpacity: { value: 0.92 },
+        uDistBoost: { value: 1.0 },
+      },
+      vertexShader: GALAXY_VERT,
+      fragmentShader: GALAXY_FRAG,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+  }
+
+  private ensureManifestLoaded(): void {
+    if (this.manifest || this.manifestPromise) return;
+    if (performance.now() < this.manifestFailedUntil) return;
+
+    this.manifestPromise = fetch(getGalaxyManifestUrl())
+      .then((res) => {
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return res.json() as Promise<GalaxyManifest>;
+      })
+      .then((m) => {
+        this.manifest = m;
+        Logger.log(
+          `[RealGalaxies] Loaded galaxies_manifest.json (${m.chunks.length} surveys, ${m.totalGalaxies.toLocaleString()} real galaxies & quasars)`
+        );
+      })
+      .catch((err) => {
+        this.manifestFailedUntil = performance.now() + 20_000;
+        Logger.warn('[RealGalaxies] galaxies_manifest.json unavailable:', err);
+      })
+      .finally(() => {
+        this.manifestPromise = null;
+      });
+  }
+
+  private fetchChunk(meta: GalaxyChunkMeta): void {
+    if (this.loadedChunks.has(meta.id) || this.loadingIds.has(meta.id)) return;
+    if ((this.failedUntil.get(meta.id) ?? 0) > performance.now()) return;
+
+    this.loadingIds.add(meta.id);
+    fetch(getGalaxyChunkUrl(meta.file))
+      .then((res) => {
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return res.arrayBuffer();
+      })
+      .then((buf) => {
+        const dec = decodeGalaxyBinary(buf);
+        const count = dec.count;
+        const colors = new Float32Array(count * 3);
+        const morphFloat = new Float32Array(count);
+        const lum = new Float32Array(count);
+
+        for (let i = 0; i < count; i++) {
+          const i3 = i * 3;
+          const m = dec.morphs[i];
+          const [r, g, b] = galaxyMorphColorRGB(m, dec.colorIdx[i]);
+          colors[i3] = r;
+          colors[i3 + 1] = g;
+          colors[i3 + 2] = b;
+          morphFloat[i] = m;
+          // Normalize intrinsic brightness: absMag -16 -> 0.15, -23 -> 1.0, Quasar -26 -> 1.0
+          lum[i] = Math.max(0.15, Math.min(1.0, (-dec.absMags[i] - 15.0) / 8.0));
+        }
+
+        const geo = new THREE.BufferGeometry();
+        geo.setAttribute('position', new THREE.Float32BufferAttribute(dec.posMpc, 3));
+        geo.setAttribute('aColor', new THREE.Float32BufferAttribute(colors, 3));
+        geo.setAttribute('aSizeKpc', new THREE.Float32BufferAttribute(dec.sizeKpc, 1));
+        geo.setAttribute('aMorph', new THREE.Float32BufferAttribute(morphFloat, 1));
+        geo.setAttribute('aLum', new THREE.Float32BufferAttribute(lum, 1));
+
+        const isQso = Boolean(meta.isQuasar || (dec.flags & GALAXY_FLAG_QUASAR) !== 0);
+        const pts = new THREE.Points(geo, isQso ? this.quasarMaterial : this.material);
+        pts.name = `RealGalaxyChunk_${meta.id}`;
+        pts.frustumCulled = false;
+        this.group.add(pts);
+
+        this.loadedChunks.set(meta.id, { meta, points: pts, count });
+        Logger.log(`[RealGalaxies] Streamed ${meta.name}: ${count.toLocaleString()} objects`);
+      })
+      .catch((err) => {
+        this.failedUntil.set(meta.id, performance.now() + 20_000);
+        Logger.warn(`[RealGalaxies] Failed to stream ${meta.id}:`, err);
+      })
+      .finally(() => {
+        this.loadingIds.delete(meta.id);
+      });
+  }
+
+  update(ctx: FrameUpdateContext): void {
+    this.frameCounter++;
+    const showSurveys = config.showExtragalactic && config.showRealGalaxies !== false;
+    const virtualCam = ctx.virtualCamPos;
+
+    if (!showSurveys || !virtualCam) {
+      if (this.group.visible) {
+        this.group.visible = false;
+        this.lastGalaxiesVisible = 0;
+        this.lastQuasarsVisible = 0;
+      }
+      return;
+    }
+
+    const camDistLy = virtualCam.length() / SCENE_PER_LY;
+    this.lastCamDistMly = camDistLy / 1_000_000;
+
+    // 0 bytes / 0 ms inside Solar System & Milky Way (< 140k ly)
+    if (camDistLy < MIN_ACTIVATE_LY) {
+      if (this.group.visible) {
+        this.group.visible = false;
+        this.lastGalaxiesVisible = 0;
+        this.lastQuasarsVisible = 0;
+      }
+      return;
+    }
+
+    this.group.visible = true;
+
+    // Exact Float64 camera-relative Mpc transform matching extragalacticUniverse.ts 1:1
+    const camMpcX = virtualCam.x / SCENE_PER_MPC;
+    const camMpcY = virtualCam.y / SCENE_PER_MPC;
+    const camMpcZ = virtualCam.z / SCENE_PER_MPC;
+    const uRot = ctx.universeRotation;
+
+    if (uRot) {
+      this.group.rotation.copy(uRot);
+      this.tempInvQuat.setFromEuler(uRot).invert();
+      this.tempCamLocalMpc.set(camMpcX, camMpcY, camMpcZ).applyQuaternion(this.tempInvQuat);
+      this.group.position
+        .copy(this.tempCamLocalMpc)
+        .applyEuler(uRot)
+        .multiplyScalar(-MPC_TO_RENDER);
+    } else {
+      this.group.rotation.set(0, 0, 0);
+      this.group.position.set(
+        -camMpcX * MPC_TO_RENDER,
+        -camMpcY * MPC_TO_RENDER,
+        -camMpcZ * MPC_TO_RENDER
+      );
+    }
+    this.group.scale.setScalar(MPC_TO_RENDER);
+
+    // Smooth entry fade from 140k ly -> 500k ly so galaxies glide in seamlessly past the Milky Way
+    const entryFade = Math.max(0, Math.min(1, (camDistLy - MIN_ACTIVATE_LY) / 360_000));
+    this.material.uniforms.uOpacity.value = 0.88 * entryFade;
+    this.quasarMaterial.uniforms.uOpacity.value = 0.92 * entryFade;
+
+    // Progressive streaming check every 15 frames (~250ms)
+    if (this.frameCounter % 15 === 0) {
+      this.ensureManifestLoaded();
+      const showQso = config.showGaiaQuasars !== false;
+      let visGal = 0;
+      let visQso = 0;
+
+      if (this.manifest) {
+        for (const meta of this.manifest.chunks) {
+          const isQso = Boolean(meta.isQuasar);
+          const wanted = (!isQso || showQso) && this.lastCamDistMly >= meta.minCamMly;
+          const loaded = this.loadedChunks.get(meta.id);
+          if (loaded) {
+            loaded.points.visible = wanted;
+            if (wanted) {
+              if (isQso) visQso += loaded.count;
+              else visGal += loaded.count;
+            }
+          } else if (wanted) {
+            this.fetchChunk(meta);
+          }
+        }
+      }
+
+      this.lastGalaxiesVisible = visGal;
+      this.lastQuasarsVisible = visQso;
+    }
+  }
+
+  getTelemetry(): RealGalaxyTelemetry {
+    return {
+      enabled: config.showRealGalaxies !== false,
+      quasarsEnabled: config.showGaiaQuasars !== false,
+      active: this.group.visible,
+      manifestLoaded: this.manifest !== null,
+      chunksLoaded: this.loadedChunks.size,
+      loadingCount: this.loadingIds.size,
+      galaxiesVisible: this.lastGalaxiesVisible,
+      quasarsVisible: this.lastQuasarsVisible,
+      camDistMly: Number(this.lastCamDistMly.toFixed(2)),
+    };
+  }
+
+  dispose(): void {
+    for (const c of this.loadedChunks.values()) {
+      this.group.remove(c.points);
+      c.points.geometry.dispose();
+    }
+    this.loadedChunks.clear();
+    this.material.dispose();
+    this.quasarMaterial.dispose();
+    this.group.parent?.remove(this.group);
+  }
+}

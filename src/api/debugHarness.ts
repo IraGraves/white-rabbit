@@ -27,7 +27,12 @@ import {
   getFocusedObject,
   setStationaryFocus,
 } from '../features/focusMode';
+import { flyToExtragalacticLandmark } from '../features/extragalacticUniverse';
 import { flyToGalacticDso3D } from '../features/galacticDeepSky3D';
+import {
+  getActiveGalaxyCloseup3D,
+  loadNamedGalaxiesCatalog,
+} from '../features/galaxyCloseup3D';
 import { ensureMissionLoaded, updateMissionTrajectories, updateMissions } from '../features/missions';
 import { clearAllCutaways, getActiveCutawayBodies, setCutawayActiveForBody } from '../features/planetaryCutaways';
 import type { CompositionManager } from '../managers/CompositionManager';
@@ -789,6 +794,23 @@ export function attachSimDebugHarness(ctx: SimDebugContext): SimDebugApi {
       }
       if (typeof args.flyGalactic3D === 'string' && args.flyGalactic3D.trim()) {
         flyToGalacticDso3D(args.flyGalactic3D.trim(), ctx.controls);
+      }
+      if (typeof args.flyExtragalactic === 'string' && args.flyExtragalactic.trim()) {
+        flyToExtragalacticLandmark(args.flyExtragalactic.trim(), ctx.controls);
+      }
+      if (typeof args.flyNamedGalaxy === 'string' && args.flyNamedGalaxy.trim()) {
+        const q = args.flyNamedGalaxy.trim().toLowerCase();
+        const list = await loadNamedGalaxiesCatalog();
+        const match = list.find(
+          (g) =>
+            g.name.toLowerCase() === q ||
+            g.id.toLowerCase() === q ||
+            g.commonName?.toLowerCase() === q ||
+            g.messier?.toLowerCase() === q
+        );
+        if (match) {
+          getActiveGalaxyCloseup3D()?.flyToNamedGalaxy(match, ctx.controls);
+        }
       }
       if (args.resetHome === true) {
         resetHomeView();

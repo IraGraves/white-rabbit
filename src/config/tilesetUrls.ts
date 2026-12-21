@@ -199,6 +199,20 @@ export function getDr4OctreeCellUrl(filename: string): string {
 const DEFAULT_GAIA_CONE_WORKER =
   'https://whiterabbit-share-links.live-clouds-mirror.workers.dev/gaia-cone';
 
+/** Resolves the real 3D Galaxy Survey manifest on Cloudflare R2 (`galaxies/galaxies_manifest.json`). */
+export function getGalaxyManifestUrl(): string {
+  const envBase = (import.meta.env.VITE_TILESET_BASE_URL as string | undefined)?.trim();
+  const base = (envBase || DEFAULT_R2_BASE_URL).replace(/\/+$/, '');
+  return `${base}/galaxies/galaxies_manifest.json`;
+}
+
+/** Resolves a real 3D Galaxy Survey `WRGX-v1` binary chunk on Cloudflare R2 (`galaxies/<file>`). */
+export function getGalaxyChunkUrl(filename: string): string {
+  const envBase = (import.meta.env.VITE_TILESET_BASE_URL as string | undefined)?.trim();
+  const base = (envBase || DEFAULT_R2_BASE_URL).replace(/\/+$/, '');
+  return `${base}/galaxies/${filename}`;
+}
+
 /** Resolves the CORS-enabled, R2-cached live ESA Gaia DR4 ultra-deep cone proxy (Mag 15.2 - 20.0). */
 export function getGaiaConeTileUrl(
   face: number,

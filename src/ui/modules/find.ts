@@ -9,6 +9,10 @@
 import * as THREE from 'three';
 import { config, PARSEC_TO_SCENE } from '../../config';
 import { DSO_SHELL_RADIUS } from '../../core/deepSky';
+import {
+  morphCodeLabel,
+  type NamedGalaxyRecord,
+} from '../../core/galaxyCatalogCodec';
 import { getActiveStarCloseup } from '../../core/starCloseup';
 import {
   type BinaryStarSystemRecord,
@@ -42,6 +46,10 @@ import {
   flyToExtragalacticLandmark,
   raDecDistMlyToEqMpc,
 } from '../../features/extragalacticUniverse';
+import {
+  getActiveGalaxyCloseup3D,
+  loadNamedGalaxiesCatalog,
+} from '../../features/galaxyCloseup3D';
 import {
   flyToGalacticDso3D,
   GALACTIC_DSO_3D_CATALOG,
@@ -158,6 +166,8 @@ let cachedNomenclature: Record<string, SurfaceFeature[]> | null = null;
 let nomLoadStarted = false;
 let cachedDr4Binaries: BinaryStarSystemRecord[] | null = null;
 let dr4BinariesLoadStarted = false;
+let cachedNamedGalaxies: NamedGalaxyRecord[] | null = null;
+let namedGalaxiesLoadStarted = false;
 
 function escapeHtml(str: string): string {
   return str
@@ -982,6 +992,66 @@ export function setupFindControlsCustom(
 
         // 7b. Hero 3D Galactic Nebulae, Clusters & Sagittarius A* (not already listed in Messier catalog, e.g. Helix, Carina, Double Cluster)
         const existingMatchIds = new Set(matches.map((m) => m.entry.id.toUpperCase()));
+        // 7a. 6,500+ Named Real 3D NGC / IC / Messier Galaxies (OpenNGC + Cosmicflows-4 + 2MRS)
+        if (category === 'all' || category === 'dso') {
+          if (cachedNamedGalaxies) {
+            let ngCount = 0;
+            const seenNames = new Set(matches.map((m) => m.entry.name.toUpperCase()));
+            for (const gal of cachedNamedGalaxies) {
+              if (ngCount >= 14) break;
+              const sc = Math.max(
+                scoreText(gal.name),
+                scoreText(gal.id),
+                scoreText(gal.commonName || ''),
+                scoreText(gal.messier || ''),
+                scoreText(gal.hubble) * 0.6
+              );
+              if (sc < 40) continue;
+              const dispName = gal.commonName ? `${gal.name} (${gal.commonName})` : gal.name;
+              if (seenNames.has(gal.name.toUpperCase()) || seenNames.has(dispName.toUpperCase())) {
+                continue;
+              }
+              seenNames.add(dispName.toUpperCase());
+              const morphLabel = morphCodeLabel(gal.morphCode);
+              matches.push({
+                entry: {
+                  id: `ngcgal:${gal.id}`,
+                  name: dispName,
+                  wikiName: gal.commonName || gal.name,
+                  kind: 'dso',
+                  badge: `${gal.hubble} · 3D Galaxy`,
+                  subtitle: `${morphLabel} · ${gal.distMly.toFixed(1)} Mly · Ø ${Math.round(gal.diamKly)} kly`,
+                  color: gal.morphCode === 2 ? '#ffd28a' : '#8fd4ff',
+                  fallbackSummary: `${dispName} is a ${gal.hubble} ${morphLabel.toLowerCase()} located ${gal.distMly.toFixed(1)} million light-years away (diameter ~${Math.round(gal.diamKly)}k ly, inclination ${Math.round(gal.incDeg)}°).`,
+                  object: { mesh: sun, data: { name: dispName, radius: 10 }, type: 'star' },
+                  dsoType: 'Galaxy',
+                  getFacts: () => [
+                    { label: 'Distance', value: `${gal.distMly.toFixed(1)} Mly` },
+                    { label: 'Hubble Type', value: `${gal.hubble} (${morphLabel})` },
+                    { label: 'Diameter', value: `${Math.round(gal.diamKly).toLocaleString('en-US')}k ly` },
+                    { label: 'Inclination / PA', value: `${Math.round(gal.incDeg)}° / ${Math.round(gal.paDeg)}°` },
+                    { label: 'Apparent Mag', value: gal.mag.toFixed(1) },
+                    ...(gal.con ? [{ label: 'Constellation', value: gal.con }] : []),
+                    { label: 'Catalog', value: 'OpenNGC + Cosmicflows-4' },
+                  ],
+                  customGoTo: () => {
+                    if (controls) {
+                      getActiveGalaxyCloseup3D()?.flyToNamedGalaxy(gal, controls);
+                    }
+                  },
+                },
+                rank: sc + (gal.commonName ? 16 : 6),
+              });
+              ngCount++;
+            }
+          } else if (!namedGalaxiesLoadStarted) {
+            namedGalaxiesLoadStarted = true;
+            void loadNamedGalaxiesCatalog().then((list) => {
+              cachedNamedGalaxies = list;
+              if (searchInput.value.trim()) renderResultsList();
+            });
+          }
+        }
         for (const g3d of GALACTIC_DSO_3D_CATALOG) {
           const alreadyListed = g3d.catalogAliases.some((al) => existingMatchIds.has(`DSO:${al.toUpperCase()}`));
           if (alreadyListed) continue;
