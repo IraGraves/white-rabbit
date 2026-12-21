@@ -9,12 +9,14 @@ import { RequestScheduler } from './RequestScheduler';
 import { gltfDirToS2FaceUv, sampleProceduralLandingHeightMeters } from './S2TerrainHeight';
 import { resetS2ShaderCache } from '../../materials/S2ShaderCache';
 import { textureManager } from '../../managers/TextureManager';
+import { getActiveQualitySettings } from '../qualityProfile';
 
 interface SharedS2RendererPool {
   dracoLoader: DRACOLoader;
   ktx2Loader: KTX2Loader;
   templateGeometry: THREE.BufferGeometry | null;
   virtualTemplateGeometry: THREE.BufferGeometry | null;
+  earthTemplateGeometry: THREE.BufferGeometry | null;
   detailMap: THREE.Texture | null;
   detailMapLoading: boolean;
   detailListeners: Array<(tex: THREE.Texture) => void>;
@@ -51,6 +53,7 @@ function getSharedRendererPool(renderer: THREE.WebGLRenderer): SharedS2RendererP
       ktx2Loader,
       templateGeometry: null,
       virtualTemplateGeometry: null,
+      earthTemplateGeometry: null,
       detailMap: null,
       detailMapLoading: false,
       detailListeners: [],
@@ -78,6 +81,7 @@ function resetSharedRendererGpuResources(renderer: THREE.WebGLRenderer): void {
     // Drop old GPU references after context loss without calling .dispose() on dead handles
     pool.templateGeometry = null;
     pool.virtualTemplateGeometry = null;
+    pool.earthTemplateGeometry = null;
     pool.detailMap = null;
     pool.detailMapLoading = false;
     pool.detailListeners = [];
@@ -190,6 +194,7 @@ export class S2Tileset {
   public tileCacheQuery: string = '';
   public templateGeometry: THREE.BufferGeometry | null = null;
   public virtualTemplateGeometry: THREE.BufferGeometry | null = null;
+  public earthTemplateGeometry: THREE.BufferGeometry | null = null;
   private currentAltitudeMeters: number = Number.POSITIVE_INFINITY;
 
   // Optimization: Reusable objects (all culling runs in planet-local meter space)
@@ -584,8 +589,12 @@ export class S2Tileset {
         if (!pool.virtualTemplateGeometry) {
           pool.virtualTemplateGeometry = S2Tileset.createTemplateGeometryWithSkirts(64);
         }
+        if (!pool.earthTemplateGeometry) {
+          pool.earthTemplateGeometry = S2Tileset.createTemplateGeometryWithSkirts(32);
+        }
         this.templateGeometry = pool.templateGeometry;
         this.virtualTemplateGeometry = pool.virtualTemplateGeometry;
+        this.earthTemplateGeometry = pool.earthTemplateGeometry;
       }
 
       const children = json.root.children as any[];
@@ -760,6 +769,7 @@ export class S2Tileset {
     this.earthSeasonsMap = null;
     this.templateGeometry = null;
     this.virtualTemplateGeometry = null;
+    this.earthTemplateGeometry = null;
     resetSharedRendererGpuResources(this.renderer);
     this.stats.loaded = 0;
     this.stats.visible = 0;
@@ -788,6 +798,12 @@ export class S2Tileset {
     this.stats.culledSSE = 0;
 
     this.elapsedTime = performance.now() * 0.001;
+
+    // Live-sync S2 LOD, cache budget & bicubic smoothness with active Graphics Quality tier
+    const qSettings = getActiveQualitySettings();
+    this.maxScreenSpaceError = qSettings.s2SseThreshold;
+    this.performance.maxCacheSize = qSettings.s2MaxCacheSize;
+    this.debug.colorSmoothness = qSettings.s2ColorSmoothness;
 
     // On-demand load Earth-only global KTX2 layers (8K clouds + 12-month seasons + optional live clouds & 8K night fallback)
     if (this.shading.surfaceMode === 1) {
@@ -1088,6 +1104,7 @@ export class S2Tileset {
     this.earthSeasonsMap = null;
     this.templateGeometry = null;
     this.virtualTemplateGeometry = null;
+    this.earthTemplateGeometry = null;
     this.stats.loaded = 0;
     this.stats.visible = 0;
   }
@@ -1952,14 +1969,25 @@ export class S2Tileset {
     if (distance <= 0) return 999999;
     if (!(this.camera instanceof THREE.PerspectiveCamera)) return 0;
 
-    // Use physical rendered pixel height (capped at 2x DPR) so HiDPI / 150%-scaled laptops
-    // refine to the same crisp S2 level as 100%-scaled desktop monitors instead of stalling early.
-    const dpr = Math.min(typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1, 2);
+    // Use actual rendered framebuffer pixel height so Performance/Balanced render scaling
+    // automatically reduces S2 tile density proportionally to the display budget.
+    const dpr = Math.min(this.renderer.getPixelRatio() || 1, 2);
     const cssHeight = this.renderer.domElement.clientHeight || window.innerHeight || 900;
-    const height = Math.max(this.renderer.domElement.height || 0, cssHeight * dpr);
-    const sse =
+    const height = this.renderer.domElement.height || cssHeight * dpr;
+    let sse =
       (tile.geometricError * height) /
       (2 * distance * Math.tan(THREE.MathUtils.degToRad(this.camera.fov) / 2));
+
+    // Gentle foveated peripheral weighting: keeps center of screen 100% razor-sharp while tapering
+    // oblique far-edge tiles on wide/ultrawide displays (prevents 500+ tile explosion at 3392x1280!).
+    if (tile.zoom >= 3) {
+      this.tempVec3.copy(tile.obb.center).applyMatrix4(this.projScreenMatrix);
+      const ndcDist = Math.hypot(this.tempVec3.x, this.tempVec3.y);
+      if (ndcDist > 0.55) {
+        const edgeT = Math.min(1.0, (ndcDist - 0.55) / 0.85);
+        sse *= 1.0 - 0.38 * edgeT;
+      }
+    }
     return sse;
   }
 

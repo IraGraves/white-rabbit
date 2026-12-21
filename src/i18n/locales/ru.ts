@@ -577,6 +577,10 @@ const ru: Record<string, string> = {
   Hardware: 'Оборудование',
   cores: 'ядер',
   'Max Texture': 'Макс. текстура',
+  'Graphics Quality': 'Качество графики',
+  Auto: 'Авто',
+  Balanced: 'Баланс',
+  Ultra: 'Ультра',
   ...ruContent,
 };
 

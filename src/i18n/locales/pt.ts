@@ -577,6 +577,10 @@ const pt: Record<string, string> = {
   Hardware: 'Hardware',
   cores: 'núcleos',
   'Max Texture': 'Textura máx.',
+  'Graphics Quality': 'Qualidade gráfica',
+  Auto: 'Auto',
+  Balanced: 'Equilibrado',
+  Ultra: 'Ultra',
   ...ptContent,
 };
 

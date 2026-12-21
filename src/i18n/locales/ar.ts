@@ -577,6 +577,10 @@ const ar: Record<string, string> = {
   Hardware: 'العتاد',
   cores: 'أنوية',
   'Max Texture': 'أقصى قوام',
+  'Graphics Quality': 'جودة الرسوميات',
+  Auto: 'تلقائي',
+  Balanced: 'متوازن',
+  Ultra: 'فائق',
   ...arContent,
 };
 

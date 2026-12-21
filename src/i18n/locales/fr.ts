@@ -577,6 +577,10 @@ const fr: Record<string, string> = {
   Hardware: 'Matériel',
   cores: 'cœurs',
   'Max Texture': 'Texture max',
+  'Graphics Quality': 'Qualité graphique',
+  Auto: 'Auto',
+  Balanced: 'Équilibré',
+  Ultra: 'Ultra',
   ...frContent,
 };
 

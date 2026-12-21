@@ -4,6 +4,11 @@ import { config } from '../../config';
 import { ensureMissionLoaded, initializeMissions } from '../../features/missions/geometry';
 import { missionLines } from '../../features/missions/state';
 import { CompositionManager } from '../../managers/CompositionManager';
+import {
+  classifyGpuRenderer,
+  computeEffectivePixelRatio,
+  setGraphicsQualityMode,
+} from '../qualityProfile';
 
 describe('Performance & Resource Regression Guards', () => {
   it('initializeMissions loads zero trajectories when all missions are disabled by default', async () => {
@@ -57,5 +62,29 @@ describe('Performance & Resource Regression Guards', () => {
     expect(renderCalls).toBe(3);
     expect(comp.lastFrameStats.fgCalls).toBe(1);
     expect(comp.lastFrameStats.totalCalls).toBe(3);
+  });
+
+  it('classifies integrated ultrawide GPUs into performance/balanced and discrete GPUs into ultra', () => {
+    expect(
+      classifyGpuRenderer('ANGLE (NVIDIA, NVIDIA GeForce RTX 5080 Direct3D11)', 3392 * 1280, 16)
+    ).toBe('ultra');
+    expect(
+      classifyGpuRenderer('ANGLE (AMD, AMD Radeon RX 7900 XTX Direct3D11)', 3392 * 1280, 16)
+    ).toBe('ultra');
+    expect(
+      classifyGpuRenderer('ANGLE (AMD, AMD Radeon(TM) Graphics Direct3D11)', 3392 * 1280, 16)
+    ).toBe('performance');
+    expect(
+      classifyGpuRenderer('ANGLE (AMD, AMD Radeon(TM) Graphics Direct3D11)', 1920 * 1080, 16)
+    ).toBe('balanced');
+    expect(
+      classifyGpuRenderer('ANGLE (Intel, Intel(R) UHD Graphics 620 Direct3D11)', 2560 * 1440, 8)
+    ).toBe('performance');
+
+    setGraphicsQualityMode('performance');
+    const perfDpr = computeEffectivePixelRatio(3392, 1280, 1.0);
+    expect(perfDpr).toBeLessThan(0.65);
+    expect(perfDpr).toBeGreaterThanOrEqual(0.5);
+    setGraphicsQualityMode('auto');
   });
 });

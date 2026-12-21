@@ -579,6 +579,10 @@ const de: Record<string, string> = {
   Hardware: 'Hardware',
   cores: 'Kerne',
   'Max Texture': 'Max. Textur',
+  'Graphics Quality': 'Grafikqualität',
+  Auto: 'Auto',
+  Balanced: 'Ausgewogen',
+  Ultra: 'Ultra',
   ...deContent,
 };
 

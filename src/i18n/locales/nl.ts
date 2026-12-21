@@ -577,6 +577,10 @@ const nl: Record<string, string> = {
   Hardware: 'Hardware',
   cores: 'kernen',
   'Max Texture': 'Max. textuur',
+  'Graphics Quality': 'Grafische kwaliteit',
+  Auto: 'Auto',
+  Balanced: 'Gebalanceerd',
+  Ultra: 'Ultra',
   ...nlContent,
 };
 

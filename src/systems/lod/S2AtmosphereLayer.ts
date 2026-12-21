@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { getActiveQualitySettings } from '../../core/qualityProfile';
 import { RENDER_ORDER } from '../../core/renderLayers';
 import type { S2PlanetId } from '../../config/tilesetUrls';
 
@@ -134,6 +135,7 @@ export class S2AtmosphereLayer {
           uEclipseSunAngRad: { value: 0.00465 },
           uEclipseHighlight: { value: 0.0 },
           uCutawayEnabled: { value: 0.0 },
+          uFastClouds: { value: 0.0 },
         },
         vertexShader: `
           #include <common>
@@ -170,6 +172,7 @@ export class S2AtmosphereLayer {
           uniform float uEclipseSunAngRad;
           uniform float uEclipseHighlight;
           uniform float uCutawayEnabled;
+          uniform float uFastClouds;
 
           varying vec2 vUv;
           varying vec3 vNormalLocal;
@@ -257,8 +260,8 @@ export class S2AtmosphereLayer {
             // Continuous unwrapped U (hardware RepeatWrapping wraps seamlessly with zero meridian seam!)
             vec2 cuv = vec2(vUv.x + uDrift, vCoord);
             vec3 cTex = texture2D(uCloudMap, cuv).rgb;
-            // Blend into C2 Cubic B-Spline ONLY when magnifying in Low Earth Orbit (preserves full trilinear mipmaps from afar!)
-            if (uCloudIsKtx2 > 0.5) {
+            // Blend into C2 Cubic B-Spline ONLY when magnifying in Low Earth Orbit (skipped in Performance mode)
+            if (uCloudIsKtx2 > 0.5 && uFastClouds < 0.5) {
               float texelsPerPx = fwidth(cuv.x) * 8192.0;
               float bicubicWeight = 1.0 - smoothstep(0.75, 1.85, texelsPerPx);
               if (bicubicWeight > 0.005) {
@@ -273,15 +276,18 @@ export class S2AtmosphereLayer {
               float liveCloud = sampleLiveCloudClean(liveUv, 0.0);
               baseCloud = mix(liveCloud, baseCloud, polarBlend);
             }
-            float baseHeight = sampleCloudHeightAt(cuv, liveUv, polarBlend);
+            float baseHeight = uFastClouds < 0.5 ? sampleCloudHeightAt(cuv, liveUv, polarBlend) : baseCloud;
 
-            // Subtle 3D spherical wispy turbulence: keeps 8K clouds organically billowing in LEO & time-lapse
-            float wispDrift = mix(uDrift, 0.0, uUseLiveClouds);
-            float wisp =
-              noise3(sp * 56.0 + vec3(wispDrift * 14.0, wispDrift * 4.0, 0.0)) * 0.62 +
-              noise3(sp * 132.0 - vec3(wispDrift * 26.0, 0.0, wispDrift * 6.0)) * 0.38;
-            float wispAmp = mix(0.22, 0.13, uCloudIsKtx2);
-            float cloud = clamp(baseCloud + (wisp - 0.5) * wispAmp * smoothstep(0.06, 0.52, baseCloud), 0.0, 1.0);
+            // Subtle 3D spherical wispy turbulence (skipped in Performance mode to save 16 hash31/px!)
+            float cloud = baseCloud;
+            if (uFastClouds < 0.5) {
+              float wispDrift = mix(uDrift, 0.0, uUseLiveClouds);
+              float wisp =
+                noise3(sp * 56.0 + vec3(wispDrift * 14.0, wispDrift * 4.0, 0.0)) * 0.62 +
+                noise3(sp * 132.0 - vec3(wispDrift * 26.0, 0.0, wispDrift * 6.0)) * 0.38;
+              float wispAmp = mix(0.22, 0.13, uCloudIsKtx2);
+              cloud = clamp(baseCloud + (wisp - 0.5) * wispAmp * smoothstep(0.06, 0.52, baseCloud), 0.0, 1.0);
+            }
             cloud = smoothstep(0.045, 0.92, cloud);
 
             float alpha = cloud * uOpacity * uCloseFade;
@@ -293,14 +299,11 @@ export class S2AtmosphereLayer {
             float dayTerm = smoothstep(-0.20, 0.26, NdotL);
             float lit = max(NdotL, 0.0);
 
-            // 3D Cloud-Top Relief & Directional Self-Shadowing:
-            // Steps along the local East/North tangent toward the Sun on the cloud heightfield so tall
-            // cyclone walls & cumulus fronts catch crisp sunlit rims on their sunward flank and soft
-            // atmospheric cool-blue self-shadows on their leeward flank (fades smoothly to 0 across terminator!).
+            // 3D Cloud-Top Relief & Directional Self-Shadowing (skipped in Performance mode)
             float sunwardBoost = 0.0;
             float selfOcc = 0.0;
             float reliefFade = smoothstep(-0.08, 0.16, NdotL);
-            if (reliefFade > 0.001) {
+            if (uFastClouds < 0.5 && reliefFade > 0.001) {
               vec3 eastRaw = vec3(sp.z, 0.0, -sp.x);
               float cosLat = length(eastRaw);
               vec3 tanEast = (cosLat > 1e-4) ? (eastRaw / cosLat) : vec3(0.0, 0.0, -1.0);
@@ -632,6 +635,9 @@ export class S2AtmosphereLayer {
         this.cloudMat.uniforms.uDrift.value = ((rawDrift % 1.0) + 1.0) % 1.0;
         this.cloudMat.uniforms.uCloseFade.value = closeFade;
         this.cloudMat.uniforms.uCutawayEnabled.value = this.cutawayEnabled ? 1.0 : 0.0;
+        this.cloudMat.uniforms.uFastClouds.value = getActiveQualitySettings().fastEarthClouds
+          ? 1.0
+          : 0.0;
       }
     }
 

@@ -577,6 +577,10 @@ const zh: Record<string, string> = {
   Hardware: '硬件',
   cores: '核心',
   'Max Texture': '最大纹理',
+  'Graphics Quality': '图形质量',
+  Auto: '自动',
+  Balanced: '平衡',
+  Ultra: '超高',
   ...zhContent,
 };
 

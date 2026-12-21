@@ -72,6 +72,11 @@ import {
 import { resizeMoons, updateAllMoonOrbitGradients } from '../systems/moons';
 import { getRegisteredS2Globes, getTourHeadlamp, updateAllS2Globes } from '../systems/lod/S2BodyGlobe';
 import {
+  computeEffectivePixelRatio,
+  detectHardwareQuality,
+  QUALITY_CHANGE_EVENT,
+} from './qualityProfile';
+import {
   registerSystemDiagnosticsProvider,
   type ActiveProcessDiagnostic,
   type S2BodyDiagnostic,
@@ -291,11 +296,24 @@ export class Simulation {
     // Note: controls created later as OriginAwareArcballControls after universeGroup exists
   }
 
+  /** Applies active Graphics Quality pixel-ratio scaling to the WebGL framebuffer (CSS UI stays 100% crisp). */
+  private applyRenderScale() {
+    if (!this.renderer || !this.composition) return;
+    const effDpr = computeEffectivePixelRatio(window.innerWidth, window.innerHeight);
+    this.renderer.setPixelRatio(effDpr);
+    this.composition.resize(window.innerWidth, window.innerHeight);
+    const starMgr = this.starsRef.value?.userData?.manager as
+      | { pixelRatioUniform?: { value: number } }
+      | undefined;
+    if (starMgr?.pixelRatioUniform) {
+      starMgr.pixelRatioUniform.value = effDpr;
+    }
+  }
+
   /** Handles browser window resize, updating camera aspect ratio and resolution-dependent systems. */
   onWindowResize() {
     if (!this.camera || !this.renderer || !this.composition) return;
-    this.composition.resize(window.innerWidth, window.innerHeight);
-    // this.camera.aspect and renderer.setSize handled by composition.resize
+    this.applyRenderScale();
 
     resizeMissionVisuals(window.innerWidth, window.innerHeight);
     resizeRelativeOrbits(window.innerWidth, window.innerHeight);
@@ -303,13 +321,6 @@ export class Simulation {
     resizeExoplanetOrbits(window.innerWidth, window.innerHeight);
     resizeMoons(window.innerWidth, window.innerHeight);
     resizePlanets(window.innerWidth, window.innerHeight);
-
-    const starMgr = this.starsRef.value?.userData?.manager as
-      | { pixelRatioUniform?: { value: number } }
-      | undefined;
-    if (starMgr?.pixelRatioUniform) {
-      starMgr.pixelRatioUniform.value = Math.min(window.devicePixelRatio || 1, 2);
-    }
   }
 
   /** Initializes the entire simulation: scene, planets, GUI, stars, and starts the animation loop. */
@@ -348,9 +359,14 @@ export class Simulation {
       this.sunLight = sunLight;
       this.ambientLight = ambientLight;
 
-      // 1.1 Init CompositionManager
+      // 1.1 Init CompositionManager & Adaptive GPU Quality Profile
+      detectHardwareQuality(renderer);
       this.composition = new CompositionManager(renderer, camera);
       this.composition.worldScene = scene; // Use the created scene as World Layer
+      this.applyRenderScale();
+      const onQualityChange = () => this.applyRenderScale();
+      window.addEventListener(QUALITY_CHANGE_EVENT, onQualityChange);
+      this.cleanups.push(() => window.removeEventListener(QUALITY_CHANGE_EVENT, onQualityChange));
 
       // Add Sun Light to Foreground Scene (to light probes)
       const fgSunLight = sunLight.clone();

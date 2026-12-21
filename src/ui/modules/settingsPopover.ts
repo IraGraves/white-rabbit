@@ -11,6 +11,14 @@
 import type * as THREE from 'three';
 import { config } from '../../config';
 import {
+  getDetectedQualityTier,
+  getGraphicsQualityMode,
+  getResolvedQualityTier,
+  QUALITY_CHANGE_EVENT,
+  setGraphicsQualityMode,
+  type GraphicsQualityMode,
+} from '../../core/qualityProfile';
+import {
   getLiveSystemDiagnostics,
   setSystemDiagnosticsProfiling,
 } from '../../core/systemDiagnostics';
@@ -273,6 +281,61 @@ export function setupSettingsPopover(deps: SettingsPopoverDeps): void {
 
   const syncFns: Array<() => void> = [];
 
+  // Graphics Quality segmented selector (Auto / Performance / Balanced / Ultra)
+  const qualityRow = document.createElement('div');
+  qualityRow.className = 'settings-slider-row';
+  const qualityHead = document.createElement('div');
+  qualityHead.className = 'settings-row-head';
+  const qualityLbl = document.createElement('span');
+  const qualityBadge = document.createElement('span');
+  qualityBadge.className = 'settings-val';
+  qualityHead.append(qualityLbl, qualityBadge);
+
+  const qualitySeg = document.createElement('div');
+  qualitySeg.className = 'settings-seg-group';
+  const qualityModes: Array<{ id: GraphicsQualityMode; labelKey: string }> = [
+    { id: 'auto', labelKey: 'Auto' },
+    { id: 'performance', labelKey: 'Performance' },
+    { id: 'balanced', labelKey: 'Balanced' },
+    { id: 'ultra', labelKey: 'Ultra' },
+  ];
+  const qualityBtns = new Map<GraphicsQualityMode, HTMLButtonElement>();
+  const tierLabel = (tier: string) => {
+    if (tier === 'performance') return t('Performance');
+    if (tier === 'balanced') return t('Balanced');
+    return t('Ultra');
+  };
+  const syncQualityUi = () => {
+    const mode = getGraphicsQualityMode();
+    const resolved = getResolvedQualityTier();
+    qualityLbl.textContent = t('Graphics Quality');
+    qualityBadge.textContent =
+      mode === 'auto' ? `${t('Auto')} → ${tierLabel(resolved)}` : tierLabel(resolved);
+    for (const qm of qualityModes) {
+      const btn = qualityBtns.get(qm.id);
+      if (btn) {
+        btn.textContent = t(qm.labelKey);
+        btn.classList.toggle('active', mode === qm.id);
+      }
+    }
+  };
+  for (const qm of qualityModes) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'settings-seg-btn';
+    btn.addEventListener('click', () => {
+      setGraphicsQualityMode(qm.id);
+      syncQualityUi();
+    });
+    qualityBtns.set(qm.id, btn);
+    qualitySeg.appendChild(btn);
+  }
+  syncQualityUi();
+  syncFns.push(syncQualityUi);
+  window.addEventListener(QUALITY_CHANGE_EVENT, syncQualityUi);
+  qualityRow.append(qualityHead, qualitySeg);
+  settingsPanel.appendChild(qualityRow);
+
   if (deps.ambientLight) {
     const light = deps.ambientLight;
     syncFns.push(
@@ -459,6 +522,7 @@ export function setupSettingsPopover(deps: SettingsPopoverDeps): void {
     );
   });
   window.addEventListener(LOCALE_CHANGE_EVENT, () => {
+    syncQualityUi();
     syncCopyBtnLabel();
     if (card.classList.contains('open') && currentTabId === 'system') {
       refreshLiveStats();
@@ -532,6 +596,15 @@ export function setupSettingsPopover(deps: SettingsPopoverDeps): void {
             .join(' · ')}</div>`
         : '';
 
+    const renderW = deps.renderer.domElement.width || window.innerWidth;
+    const renderH = deps.renderer.domElement.height || window.innerHeight;
+    const effDpr = (deps.renderer.getPixelRatio() || 1).toFixed(2).replace(/\.00$/, '.0');
+    const resolvedTier = getResolvedQualityTier();
+    const modeLabel =
+      getGraphicsQualityMode() === 'auto'
+        ? `${t('Auto')} (${tierLabel(getDetectedQualityTier())})`
+        : tierLabel(resolvedTier);
+
     liveMetricsContainer.innerHTML = `
       <div class="settings-sys-block settings-sys-perf-hero">
         <div class="settings-sys-hero-top">
@@ -603,9 +676,9 @@ export function setupSettingsPopover(deps: SettingsPopoverDeps): void {
       </div>
 
       <div class="settings-sys-block settings-sys-hw">
-        <div class="settings-sys-label">${escapeHtml(t('Hardware'))}</div>
+        <div class="settings-sys-label">${escapeHtml(t('Hardware'))} · ${escapeHtml(modeLabel)}</div>
         <div class="settings-sys-gpu" title="${escapeHtml(hw.gpuRaw)}">${escapeHtml(hw.gpuShort)}</div>
-        <div class="settings-sys-subnote">${escapeHtml(hw.cores)} ${escapeHtml(t('cores'))} · ${window.innerWidth}×${window.innerHeight} @${dpr}× · ${escapeHtml(t('Max Texture'))} ${escapeHtml(hw.maxTex)} · ${escapeHtml(hw.maxAniso)}</div>
+        <div class="settings-sys-subnote">${escapeHtml(hw.cores)} ${escapeHtml(t('cores'))} · ${renderW}×${renderH} (@${effDpr}× / ${dpr}×) · ${escapeHtml(t('Max Texture'))} ${escapeHtml(hw.maxTex)} · ${escapeHtml(hw.maxAniso)}</div>
       </div>
     `;
   };

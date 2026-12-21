@@ -577,6 +577,10 @@ const ja: Record<string, string> = {
   Hardware: 'ハードウェア',
   cores: 'コア',
   'Max Texture': '最大テクスチャ',
+  'Graphics Quality': 'グラフィック品質',
+  Auto: '自動',
+  Balanced: 'バランス',
+  Ultra: 'ウルトラ',
   ...jaContent,
 };
 

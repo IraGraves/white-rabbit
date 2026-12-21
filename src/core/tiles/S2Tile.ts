@@ -969,11 +969,11 @@ export class S2Tile {
       { landingDetail: this.zoom >= 5 && this.tileset.shading.surfaceMode !== 1 }
     );
 
-    // Earth's 6371 km radius has <12 cm spherical sagitta on a 64x64 grid (all lighting & relief are
-    // per-pixel from the full 259x259 DEM!), cutting LEO triangle throughput by 4x (~900k vs 3.6M tris).
+    // Earth's 6371 km radius has <46 cm spherical sagitta on a 32x32 grid (all lighting, normals &
+    // relief are per-pixel from the full 259x259 DEM!), cutting LEO triangle throughput by 4x (~1.2M vs 5.1M tris).
     const tileGeo =
-      this.tileset.shading.surfaceMode === 1 && this.tileset.virtualTemplateGeometry
-        ? this.tileset.virtualTemplateGeometry
+      this.tileset.shading.surfaceMode === 1 && this.tileset.earthTemplateGeometry
+        ? this.tileset.earthTemplateGeometry
         : this.tileset.templateGeometry!;
     const mesh = new THREE.Mesh(tileGeo, material);
     mesh.frustumCulled = false;
@@ -1526,6 +1526,7 @@ export class S2Tile {
           obj.geometry &&
           obj.geometry !== this.tileset.templateGeometry &&
           obj.geometry !== this.tileset.virtualTemplateGeometry &&
+          obj.geometry !== this.tileset.earthTemplateGeometry &&
           obj.geometry !== S2Tile.HITBOX_GEO
         ) {
           obj.geometry.dispose();

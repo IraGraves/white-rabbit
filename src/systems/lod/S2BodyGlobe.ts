@@ -424,6 +424,8 @@ export class S2BodyGlobe {
     ts.shading.microBumpStrength = this.preset.microBumpStrength;
     ts.shading.detailStrength = this.preset.detailStrength;
     ts.shading.surfaceMode = this.preset.surfaceMode;
+    // Skip airless 8-step lunar crater heightmap self-shadow raymarch on Earth (saves 8 tex fetches/px!)
+    ts.shading.selfShadowStrength = this.planetId === 'earth' ? 0.0 : 0.85;
     ts.sunIntensity = this.preset.sunIntensity;
 
     if (!this.atmosphereLayer && getS2AtmospherePreset(this.planetId)) {
