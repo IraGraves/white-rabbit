@@ -21,6 +21,7 @@ import {
   galaxyMorphColorRGB,
   type NamedGalaxyRecord,
 } from '../core/galaxyCatalogCodec';
+import { getActiveProceduralUniverseGalaxies } from '../core/proceduralUniverseGalaxies';
 import type { FrameUpdateContext, ISimulationSubsystem } from '../core/subsystem';
 import type { OriginAwareControls } from '../types';
 import { Logger } from '../utils/logger';
@@ -44,6 +45,8 @@ export interface GalaxyCloseupTelemetry {
   activeGalaxyId: string | null;
   activeGalaxyName: string | null;
   visible: boolean;
+  insideForeignStarsVisible: boolean;
+  interiorStarCount: number;
 }
 
 let namedCache: NamedGalaxyRecord[] | null = null;
@@ -161,6 +164,48 @@ const BULGE_FRAG = /* glsl */ `
   }
 `;
 
+// Crisp individual Moffat/Airy stars revealed when flying INSIDE any foreign galaxy!
+const FOREIGN_STAR_VERT = /* glsl */ `
+  #include <common>
+  #include <logdepthbuf_pars_vertex>
+  attribute vec3 aColor;
+  attribute float aSize;
+  uniform float uPixelRatio;
+  uniform float uFade;
+  varying vec3 vColor;
+  varying float vFade;
+
+  void main() {
+    vColor = aColor;
+    vFade = uFade;
+    vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+    gl_Position = projectionMatrix * mvPos;
+    #include <logdepthbuf_vertex>
+    float dist = max(-mvPos.z, 0.05);
+    float pt = clamp(aSize * (16.0 / (dist + 2.5)), 1.1, 8.5) * uPixelRatio;
+    gl_PointSize = pt;
+  }
+`;
+
+const FOREIGN_STAR_FRAG = /* glsl */ `
+  #include <logdepthbuf_pars_fragment>
+  varying vec3 vColor;
+  varying float vFade;
+
+  void main() {
+    #include <logdepthbuf_fragment>
+    if (vFade < 0.005) discard;
+    vec2 p = gl_PointCoord - vec2(0.5);
+    float r2 = dot(p, p);
+    if (r2 > 0.25) discard;
+    float core = exp(-r2 * 44.0);
+    float halo = exp(-r2 * 14.0) * 0.42;
+    float psf = clamp(core + halo, 0.0, 1.35);
+    vec3 col = mix(vColor, vec3(1.0), core * 0.45);
+    gl_FragColor = vec4(col * psf * vFade, clamp(psf * vFade, 0.0, 1.0));
+  }
+`;
+
 export class GalaxyCloseup3DController implements ISimulationSubsystem {
   readonly name = 'galaxyCloseup3D';
 
@@ -173,11 +218,15 @@ export class GalaxyCloseup3DController implements ISimulationSubsystem {
     uOpacity: { value: 0.9 },
   };
   private starCloud: THREE.Points | null = null;
+  private interiorStars: THREE.Points | null = null;
+  private interiorStarCount = 0;
   private readonly cloudMaterial: THREE.ShaderMaterial;
+  private readonly interiorMaterial: THREE.ShaderMaterial;
 
   private activeGalaxy: NamedGalaxyRecord | null = null;
   private activeMpc: [number, number, number] = [0, 0, 0];
   private activeRadiusMpc = 0.02;
+  private proximityCounter = 0;
 
   private readonly tempInvQuat = new THREE.Quaternion();
   private readonly tempCamLocalMpc = new THREE.Vector3();
@@ -218,6 +267,18 @@ export class GalaxyCloseup3DController implements ISimulationSubsystem {
       depthWrite: false,
       blending: THREE.AdditiveBlending,
     });
+
+    this.interiorMaterial = new THREE.ShaderMaterial({
+      uniforms: {
+        uPixelRatio: { value: dpr },
+        uFade: { value: 0.0 },
+      },
+      vertexShader: FOREIGN_STAR_VERT,
+      fragmentShader: FOREIGN_STAR_FRAG,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
   }
 
   /** Builds a deterministic 3D volumetric star/nebula cloud matching the galaxy's true Hubble type. */
@@ -226,6 +287,12 @@ export class GalaxyCloseup3DController implements ISimulationSubsystem {
       this.assembly.remove(this.starCloud);
       this.starCloud.geometry.dispose();
       this.starCloud = null;
+    }
+    if (this.interiorStars) {
+      this.assembly.remove(this.interiorStars);
+      this.interiorStars.geometry.dispose();
+      this.interiorStars = null;
+      this.interiorStarCount = 0;
     }
 
     const rng = mulberry32(hashStr(gal.id + gal.name));
@@ -369,6 +436,124 @@ export class GalaxyCloseup3DController implements ISimulationSubsystem {
     }
   }
 
+  /**
+   * Lazily generates 14,000 crisp individual 3D stars inside the currently approached foreign galaxy
+   * matching its exact Hubble morphology (SpaceEngine-style fly-inside experience!).
+   */
+  private ensureInteriorStars(gal: NamedGalaxyRecord): void {
+    if (this.interiorStars) return;
+    const rng = mulberry32(hashStr(`interior:${gal.id}:${gal.name}`));
+    const gauss = () => {
+      const u1 = Math.max(1e-6, rng());
+      return Math.sqrt(-2 * Math.log(u1)) * Math.cos(2 * Math.PI * rng());
+    };
+
+    const count = 14000;
+    const pos = new Float32Array(count * 3);
+    const col = new Float32Array(count * 3);
+    const size = new Float32Array(count);
+
+    const morph = gal.morphCode;
+    const isBarred = morph === GalaxyMorphCode.BarredSpiral;
+    const isElliptical = morph === GalaxyMorphCode.Elliptical;
+    const isIrregular = morph === GalaxyMorphCode.Irregular;
+    const armCount = gal.hubble.includes('c') || gal.hubble.includes('d') ? 4 : 2;
+    const pitch = isBarred ? 2.8 : 3.4;
+
+    const cBlue = new THREE.Color(0x9ecaff);
+    const cWhite = new THREE.Color(0xf6f9ff);
+    const cGold = new THREE.Color(0xffd280);
+    const cOrange = new THREE.Color(0xff9a52);
+    const tmp = new THREE.Color();
+
+    for (let i = 0; i < count; i++) {
+      let x = 0;
+      let y = 0;
+      let z = 0;
+
+      if (isElliptical) {
+        const r = rng() ** 1.85;
+        const th = Math.acos(2 * rng() - 1);
+        const ph = rng() * Math.PI * 2;
+        x = r * Math.sin(th) * Math.cos(ph) * 1.12;
+        y = r * Math.sin(th) * Math.sin(ph) * 0.82;
+        z = r * Math.cos(th) * 0.7;
+        tmp.copy(rng() < 0.65 ? cGold : cOrange).lerp(cWhite, rng() * 0.25);
+      } else if (isIrregular) {
+        const clump = Math.floor(rng() * 7);
+        const ca = clump * 1.9;
+        const cr = 0.22 + (clump % 3) * 0.22;
+        x = Math.cos(ca) * cr + gauss() * 0.25;
+        y = Math.sin(ca) * cr + gauss() * 0.22;
+        z = gauss() * 0.14;
+        tmp.copy(rng() < 0.55 ? cBlue : cWhite).lerp(cGold, rng() * 0.3);
+      } else {
+        const u = rng();
+        if (u < (isBarred ? 0.26 : 0.16)) {
+          const r = rng() ** 1.6 * (isBarred ? 0.42 : 0.28);
+          const ph = rng() * Math.PI * 2;
+          x = Math.cos(ph) * r * (isBarred ? 1.55 : 1.0);
+          y = Math.sin(ph) * r * (isBarred ? 0.36 : 1.0);
+          z = gauss() * (0.06 + 0.08 * Math.exp(-r * 4.0));
+          tmp.copy(rng() < 0.7 ? cGold : cOrange).lerp(cWhite, rng() * 0.35);
+        } else {
+          const arm = Math.floor(rng() * armCount);
+          const t = rng() ** 0.75;
+          const r0 = isBarred ? 0.26 : 0.12;
+          const r = r0 + t * (1.02 - r0);
+          const th = (arm * Math.PI * 2) / armCount + Math.log(r / r0) * pitch + gauss() * (0.18 + 0.24 * t);
+          x = Math.cos(th) * r + gauss() * 0.04;
+          y = Math.sin(th) * r + gauss() * 0.04;
+          z = gauss() * (0.025 + 0.03 * t);
+          const roll = rng();
+          if (roll < 0.35) tmp.copy(cBlue);
+          else if (roll < 0.65) tmp.copy(cWhite);
+          else if (roll < 0.88) tmp.copy(cGold);
+          else tmp.copy(cOrange);
+        }
+      }
+
+      const i3 = i * 3;
+      pos[i3] = x;
+      pos[i3 + 1] = y;
+      pos[i3 + 2] = z;
+      col[i3] = tmp.r;
+      col[i3 + 1] = tmp.g;
+      col[i3 + 2] = tmp.b;
+      size[i] = 1.0 + rng() ** 2.4 * 2.8;
+    }
+
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.setAttribute('aColor', new THREE.Float32BufferAttribute(col, 3));
+    geo.setAttribute('aSize', new THREE.Float32BufferAttribute(size, 1));
+    this.interiorStars = new THREE.Points(geo, this.interiorMaterial);
+    this.interiorStars.name = 'ForeignGalaxyInteriorStars';
+    this.interiorStars.frustumCulled = false;
+    this.interiorStars.visible = false;
+    this.interiorStarCount = count;
+    this.assembly.add(this.interiorStars);
+  }
+
+  /** Materializes any named or procedural galaxy at its exact 3D Mpc position without moving the camera. */
+  materializeGalaxy(gal: NamedGalaxyRecord): void {
+    this.activeGalaxy = gal;
+    this.activeMpc = raDecDistMlyToEqMpc(gal.ra, gal.dec, gal.distMly);
+    const radiusMly = Math.max(0.025, Math.min(0.35, (gal.diamKly / 1000) * 0.5));
+    this.activeRadiusMpc = radiusMly / 3.261563777;
+
+    this.rebuildVolumetricCloud(gal);
+
+    const posVec = new THREE.Vector3(this.activeMpc[0], this.activeMpc[1], this.activeMpc[2]);
+    this.assembly.position.copy(posVec);
+    this.assembly.lookAt(0, 0, 0);
+    this.assembly.rotateZ(THREE.MathUtils.degToRad(gal.paDeg || 0));
+    this.assembly.rotateX(THREE.MathUtils.degToRad(gal.incDeg || 45));
+    this.assembly.scale.setScalar(this.activeRadiusMpc);
+    this.cloudMaterial.uniforms.uScaleRender.value = this.activeRadiusMpc * MPC_TO_RENDER;
+    this.group.visible = true;
+  }
+
   /** Activates and flies the camera smoothly to ANY named NGC/IC/Messier galaxy in true 3D! */
   flyToNamedGalaxy(gal: NamedGalaxyRecord, controls: OriginAwareControls): boolean {
     if (!config.showExtragalactic) {
@@ -378,23 +563,8 @@ export class GalaxyCloseup3DController implements ISimulationSubsystem {
       exitFocusMode(controls, true);
     }
 
-    this.activeGalaxy = gal;
-    this.activeMpc = raDecDistMlyToEqMpc(gal.ra, gal.dec, gal.distMly);
-    // Physical radius in Mpc (clamped to realistic visual bounds 0.008 .. 0.12 Mpc -> 50k .. 780k ly diameter)
-    const radiusMly = Math.max(0.025, Math.min(0.35, (gal.diamKly / 1000) * 0.5));
-    this.activeRadiusMpc = radiusMly / 3.261563777;
-
-    this.rebuildVolumetricCloud(gal);
-
-    // Orient 3D galaxy disk by its true astronomical RA/Dec normal + Inclination + Position Angle
-    const posVec = new THREE.Vector3(this.activeMpc[0], this.activeMpc[1], this.activeMpc[2]);
-    this.assembly.position.copy(posVec);
-    this.assembly.lookAt(0, 0, 0);
-    this.assembly.rotateZ(THREE.MathUtils.degToRad(gal.paDeg || 0));
-    this.assembly.rotateX(THREE.MathUtils.degToRad(gal.incDeg || 45));
-    this.assembly.scale.setScalar(this.activeRadiusMpc);
-    this.cloudMaterial.uniforms.uScaleRender.value = this.activeRadiusMpc * MPC_TO_RENDER;
-    this.group.visible = true;
+    this.materializeGalaxy(gal);
+    const radiusMly = this.activeRadiusMpc * 3.261563777;
 
     // Frame camera obliquely ~34° above the galaxy's disk plane for dramatic 3D perspective
     const targetScene = new THREE.Vector3(
@@ -432,7 +602,7 @@ export class GalaxyCloseup3DController implements ISimulationSubsystem {
   }
 
   update(ctx: FrameUpdateContext): void {
-    if (!this.activeGalaxy || !config.showExtragalactic || !ctx.virtualCamPos) {
+    if (!config.showExtragalactic || !ctx.virtualCamPos) {
       this.group.visible = false;
       return;
     }
@@ -443,11 +613,40 @@ export class GalaxyCloseup3DController implements ISimulationSubsystem {
     const uRot = ctx.universeRotation;
 
     if (uRot) {
-      this.group.rotation.copy(uRot);
       this.tempInvQuat.setFromEuler(uRot).invert();
       this.tempCamLocalMpc.set(camMpcX, camMpcY, camMpcZ).applyQuaternion(this.tempInvQuat);
+    } else {
+      this.tempCamLocalMpc.set(camMpcX, camMpcY, camMpcZ);
+    }
+    const localCam = this.tempCamLocalMpc;
+    const camDistFromMwMpc = Math.hypot(localCam.x, localCam.y, localCam.z);
+
+    // Automatic proximity 3D materialization when freely approaching ANY procedural galaxy!
+    if (
+      !this.activeGalaxy &&
+      camDistFromMwMpc > 0.5 &&
+      ++this.proximityCounter % 24 === 0
+    ) {
+      const nearProc = getActiveProceduralUniverseGalaxies()?.findNearestProceduralGalaxy(
+        localCam.x,
+        localCam.y,
+        localCam.z,
+        1.5
+      );
+      if (nearProc) {
+        this.materializeGalaxy(nearProc);
+      }
+    }
+
+    if (!this.activeGalaxy) {
+      this.group.visible = false;
+      return;
+    }
+
+    if (uRot) {
+      this.group.rotation.copy(uRot);
       this.group.position
-        .copy(this.tempCamLocalMpc)
+        .copy(localCam)
         .applyEuler(uRot)
         .multiplyScalar(-MPC_TO_RENDER);
     } else {
@@ -460,14 +659,38 @@ export class GalaxyCloseup3DController implements ISimulationSubsystem {
     }
     this.group.scale.setScalar(MPC_TO_RENDER);
 
-    // Hide cleanly if camera flies very far away (> 450 galaxy radii)
-    const localCam = uRot ? this.tempCamLocalMpc : new THREE.Vector3(camMpcX, camMpcY, camMpcZ);
     const distMpc = Math.hypot(
       localCam.x - this.activeMpc[0],
       localCam.y - this.activeMpc[1],
       localCam.z - this.activeMpc[2]
     );
-    this.group.visible = distMpc < Math.max(8.0, this.activeRadiusMpc * 450);
+    const maxVisMpc = Math.max(8.0, this.activeRadiusMpc * 380);
+    if (distMpc > maxVisMpc) {
+      this.group.visible = false;
+      if (distMpc > maxVisMpc * 1.6) {
+        this.activeGalaxy = null;
+      }
+      return;
+    }
+    this.group.visible = true;
+
+    // SpaceEngine-style interior 3D starfield when flying closely into ANY foreign galaxy!
+    const interiorTriggerMpc = this.activeRadiusMpc * 5.8;
+    const allowInterior = config.enableProceduralGalaxyStars !== false && distMpc < interiorTriggerMpc;
+    if (allowInterior) {
+      this.ensureInteriorStars(this.activeGalaxy);
+      if (this.interiorStars) {
+        const fade = Math.max(
+          0,
+          Math.min(1, 1 - (distMpc - this.activeRadiusMpc * 0.9) / (this.activeRadiusMpc * 4.9))
+        );
+        this.interiorStars.visible = fade > 0.01;
+        this.interiorMaterial.uniforms.uFade.value = fade * 0.95;
+      }
+    } else if (this.interiorStars) {
+      this.interiorStars.visible = false;
+      this.interiorMaterial.uniforms.uFade.value = 0;
+    }
   }
 
   getTelemetry(): GalaxyCloseupTelemetry {
@@ -477,6 +700,8 @@ export class GalaxyCloseup3DController implements ISimulationSubsystem {
       activeGalaxyId: this.activeGalaxy?.id ?? null,
       activeGalaxyName: this.activeGalaxy?.name ?? null,
       visible: this.group.visible,
+      insideForeignStarsVisible: Boolean(this.interiorStars?.visible),
+      interiorStarCount: this.interiorStars?.visible ? this.interiorStarCount : 0,
     };
   }
 
@@ -486,9 +711,15 @@ export class GalaxyCloseup3DController implements ISimulationSubsystem {
       this.starCloud.geometry.dispose();
       this.starCloud = null;
     }
+    if (this.interiorStars) {
+      this.assembly.remove(this.interiorStars);
+      this.interiorStars.geometry.dispose();
+      this.interiorStars = null;
+    }
     this.bulgeMesh.geometry.dispose();
     (this.bulgeMesh.material as THREE.Material).dispose();
     this.cloudMaterial.dispose();
+    this.interiorMaterial.dispose();
     this.group.parent?.remove(this.group);
   }
 }

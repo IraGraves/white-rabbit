@@ -100,6 +100,7 @@ async function main() {
       dr4Tel.proceduralGalaxy?.active === false &&
       dr4Tel.binaryOrbits?.visible === false &&
       dr4Tel.realGalaxies?.active === false &&
+      dr4Tel.proceduralGalaxies?.active === false &&
       dr4Tel.galaxyCloseup?.visible === false
   );
   log(

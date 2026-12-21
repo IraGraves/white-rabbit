@@ -92,6 +92,10 @@ import {
   ProceduralGalaxyStarsController,
   setActiveProceduralGalaxyStars,
 } from './proceduralGalaxyStars';
+import {
+  ProceduralUniverseGalaxiesController,
+  setActiveProceduralUniverseGalaxies,
+} from './proceduralUniverseGalaxies';
 import { RealGalaxyCatalogController } from './realGalaxyCatalog';
 import { createStarCloseup, type StarCloseupController } from './starCloseup';
 import { StarOctreeStreamer } from './starOctreeStreamer';
@@ -148,6 +152,7 @@ export class Simulation {
   exoplanets: ExoplanetsController | null;
   extragalactic: ExtragalacticUniverseController | null;
   realGalaxyCatalog: RealGalaxyCatalogController | null;
+  proceduralUniverseGalaxies: ProceduralUniverseGalaxiesController | null;
   galaxyCloseup3D: GalaxyCloseup3DController | null;
   galacticDeepSky3D: GalacticDeepSky3DController | null;
   tourEngine: TourEngine | null;
@@ -229,6 +234,7 @@ export class Simulation {
     this.exoplanets = null;
     this.extragalactic = null;
     this.realGalaxyCatalog = null;
+    this.proceduralUniverseGalaxies = null;
     this.galaxyCloseup3D = null;
     this.galacticDeepSky3D = null;
     this.tourEngine = null;
@@ -555,6 +561,8 @@ export class Simulation {
         if (this.scene) {
           this.extragalactic = new ExtragalacticUniverseController(this.scene);
           this.realGalaxyCatalog = new RealGalaxyCatalogController(this.scene);
+          this.proceduralUniverseGalaxies = new ProceduralUniverseGalaxiesController(this.scene);
+          setActiveProceduralUniverseGalaxies(this.proceduralUniverseGalaxies);
           this.galaxyCloseup3D = new GalaxyCloseup3DController(this.scene);
           setActiveGalaxyCloseup3D(this.galaxyCloseup3D);
           this.galacticDeepSky3D = new GalacticDeepSky3DController(this.scene);
@@ -563,6 +571,7 @@ export class Simulation {
           this.subsystems
             .register(this.binaryStarOrbits)
             .register(this.realGalaxyCatalog)
+            .register(this.proceduralUniverseGalaxies)
             .register(this.galaxyCloseup3D)
             .register({
               name: 'extragalactic',
@@ -779,6 +788,7 @@ export class Simulation {
             proceduralGalaxy: this.proceduralGalaxyStars?.getTelemetry() ?? null,
             binaryOrbits: this.binaryStarOrbits?.getTelemetry() ?? null,
             realGalaxies: this.realGalaxyCatalog?.getTelemetry() ?? null,
+            proceduralGalaxies: this.proceduralUniverseGalaxies?.getTelemetry() ?? null,
             galaxyCloseup: this.galaxyCloseup3D?.getTelemetry() ?? null,
           }),
         };
@@ -818,6 +828,7 @@ export class Simulation {
             stars.userData.proceduralGalaxyStars = this.proceduralGalaxyStars;
             stars.userData.binaryStarOrbits = this.binaryStarOrbits;
             stars.userData.realGalaxyCatalog = this.realGalaxyCatalog;
+            stars.userData.proceduralUniverseGalaxies = this.proceduralUniverseGalaxies;
             stars.userData.galaxyCloseup3D = this.galaxyCloseup3D;
             this.starsRef.value = stars;
             window.dispatchEvent(new CustomEvent('whiterabbit:stars-changed'));

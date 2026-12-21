@@ -366,6 +366,7 @@ export interface Config {
   showCosmicWeb: boolean;
   showRealGalaxies: boolean;
   showGaiaQuasars: boolean;
+  enableProceduralGalaxies: boolean;
   showCmbHorizon: boolean;
   enableDr4SkyStreaming: boolean;
   enableDr4LiveCone: boolean;

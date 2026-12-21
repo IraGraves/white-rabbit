@@ -98,6 +98,7 @@ export const config: Config = {
   showCosmicWeb: false,
   showRealGalaxies: true,
   showGaiaQuasars: true,
+  enableProceduralGalaxies: true,
   showCmbHorizon: true,
   enableDr4SkyStreaming: true,
   enableDr4LiveCone: true,

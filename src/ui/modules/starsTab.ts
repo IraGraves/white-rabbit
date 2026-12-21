@@ -479,7 +479,19 @@ export function setupStarsTab(
 
   createToggleRow(
     galSec,
-    'Procedural Web Fill',
+    'Procedural Galaxies',
+    () => config.enableProceduralGalaxies !== false,
+    (active) => {
+      config.enableProceduralGalaxies = active;
+      if (!active) {
+        starsRef.value?.userData?.proceduralUniverseGalaxies?.clearAllSectors?.();
+      }
+    }
+  );
+
+  createToggleRow(
+    galSec,
+    'Legacy Web Lines',
     () => config.showCosmicWeb,
     (active) => {
       config.showCosmicWeb = active;

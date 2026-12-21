@@ -1,0 +1,667 @@
+/**
+ * @file proceduralUniverseGalaxies.ts
+ * @description Deterministic 2-Tier 3D Procedural Cosmic-Web Galaxy Streamer (inspired by
+ * SpaceEngine & ESA Gaia Sky).
+ *
+ * Seamlessly fills the entire observable universe (beyond the real Local Group up to the
+ * 43+ Gly CMB Horizon, including the Zone of Avoidance and deep Southern Hemisphere) with
+ * 100% deterministic 3D galaxies arranged along Voronoi filaments, sheets, supercluster nodes,
+ * and cosmic voids:
+ * - Zero cost (`0 bytes / 0 ms`) inside Solar System & Milky Way (`camDistMly < 0.8 Mly`)
+ *   or when toggled OFF (`config.enableProceduralGalaxies === false`, frees all VRAM immediately).
+ * - Exact `MPC_TO_RENDER = 1000` Float64 camera-relative frame matching `extragalacticUniverse.ts`
+ *   and `realGalaxyCatalog.ts` 1:1.
+ * - Hard LRU VRAM cap (`max 30 cells per tier`, immediate `geometry.dispose()` on eviction).
+ * - Exposes `findNearestProceduralGalaxy()` so flying close to ANY procedural galaxy automatically
+ *   materializes its full 3D volumetric spiral/elliptical structure AND interior 3D starfield
+ *   in `galaxyCloseup3D.ts`!
+ */
+
+import * as THREE from 'three';
+import { config, PARSEC_TO_SCENE } from '../config';
+import {
+  galaxyMorphColorRGB,
+  type NamedGalaxyRecord,
+} from './galaxyCatalogCodec';
+import {
+  COSMIC_HORIZON_MPC,
+  type CosmicWebSample,
+  createUniverseRng,
+  evaluateCosmicWebDensity,
+  formatProceduralGalaxyName,
+  hashMpcCoords,
+  sampleProceduralGalaxy,
+} from './proceduralUniverseModel';
+import type { FrameUpdateContext, ISimulationSubsystem } from './subsystem';
+
+const LY_TO_PC = 1 / 3.261563777;
+const SCENE_PER_LY = PARSEC_TO_SCENE * LY_TO_PC;
+const SCENE_PER_MPC = PARSEC_TO_SCENE * 1_000_000;
+const MPC_TO_RENDER = 1000;
+const MPC_TO_MLY = 3.261563777;
+const RAD2DEG = 180 / Math.PI;
+const MIN_ACTIVATE_MLY = 0.8; // 0 cost inside Solar System & Milky Way (< 800k ly)
+
+interface UniverseTierConfig {
+  tier: 0 | 1;
+  cellSizeMpc: number;
+  gridRadius: number;
+  baseGalaxiesAtUnitDensity: number;
+  maxGalaxiesPerCell: number;
+  brightOnly: boolean;
+  fadeStartMpc: number;
+  fadeEndMpc: number;
+  maxLruCells: number;
+}
+
+const UNIVERSE_TIERS: readonly UniverseTierConfig[] = [
+  {
+    tier: 0,
+    cellSizeMpc: 65,
+    gridRadius: 1, // 3x3x3 = 27 cells (~195 Mpc cube around camera)
+    baseGalaxiesAtUnitDensity: 1150,
+    maxGalaxiesPerCell: 2800,
+    brightOnly: false,
+    fadeStartMpc: 65,
+    fadeEndMpc: 120,
+    maxLruCells: 30,
+  },
+  {
+    tier: 1,
+    cellSizeMpc: 320,
+    gridRadius: 1, // 3x3x3 = 27 cells (~960 Mpc cube around camera)
+    baseGalaxiesAtUnitDensity: 1450,
+    maxGalaxiesPerCell: 3400,
+    brightOnly: true,
+    fadeStartMpc: 300,
+    fadeEndMpc: 560,
+    maxLruCells: 30,
+  },
+];
+
+interface ProceduralGalaxySector {
+  key: string;
+  tier: 0 | 1;
+  ix: number;
+  iy: number;
+  iz: number;
+  centerMpcX: number;
+  centerMpcY: number;
+  centerMpcZ: number;
+  /** Stored only for Tier 0 to enable zero-cost proximity 3D materialization */
+  relMpcXYZ?: Float32Array;
+  sizeKpc?: Float32Array;
+  morphs?: Uint8Array;
+  incDeg?: Float32Array;
+  paDeg?: Float32Array;
+  absMags?: Float32Array;
+  hubbles?: string[];
+  points: THREE.Points;
+  count: number;
+  lastUsedFrame: number;
+}
+
+export interface ProceduralUniverseTelemetry {
+  enabled: boolean;
+  active: boolean;
+  camDistMly: number;
+  localEnv: string;
+  sectorsLoaded: number;
+  galaxiesVisible: number;
+}
+
+const PROC_GAL_VERT = /* glsl */ `
+  #include <common>
+  #include <logdepthbuf_pars_vertex>
+
+  attribute vec3 aColor;
+  attribute float aSizeKpc;
+  attribute float aMorph;
+  attribute float aLum;
+
+  uniform float uPixelRatio;
+  uniform float uOpacity;
+  uniform float uFadeStartRender;
+  uniform float uFadeEndRender;
+
+  varying vec3 vColor;
+  varying float vMorph;
+  varying float vAlpha;
+
+  void main() {
+    vColor = aColor;
+    vMorph = aMorph;
+    vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+    gl_Position = projectionMatrix * mvPos;
+    #include <logdepthbuf_vertex>
+
+    float distRender = length(mvPos.xyz);
+    float horizonFade = 1.0 - smoothstep(uFadeStartRender, uFadeEndRender, distRender);
+    if (horizonFade < 0.005) {
+      gl_PointSize = 0.0;
+      vAlpha = 0.0;
+      return;
+    }
+
+    float angularPx = (aSizeKpc * 500.0) / max(distRender, 0.4);
+    float baseMin = aMorph > 4.5 ? 2.0 : (1.45 + aLum * 0.9);
+    gl_PointSize = clamp(max(baseMin, angularPx), 1.25, 17.5) * uPixelRatio;
+    vAlpha = uOpacity * horizonFade * (0.42 + 0.58 * aLum);
+  }
+`;
+
+const PROC_GAL_FRAG = /* glsl */ `
+  #include <logdepthbuf_pars_fragment>
+
+  varying vec3 vColor;
+  varying float vMorph;
+  varying float vAlpha;
+
+  void main() {
+    #include <logdepthbuf_fragment>
+    if (vAlpha < 0.005) discard;
+    vec2 p = gl_PointCoord - vec2(0.5);
+    float r2 = dot(p, p);
+    if (r2 > 0.25) discard;
+
+    float psf = 0.0;
+    vec3 col = vColor;
+    if (vMorph > 4.5) {
+      float core = exp(-r2 * 56.0);
+      float halo = exp(-r2 * 16.0) * 0.42;
+      float sp = (exp(-abs(p.y) * 26.0) * exp(-abs(p.x) * 7.5) + exp(-abs(p.x) * 26.0) * exp(-abs(p.y) * 7.5)) * 0.26;
+      psf = core + halo + sp;
+      col = mix(vColor, vec3(0.95, 0.99, 1.0), core * 0.7);
+    } else if (vMorph > 1.5 && vMorph < 3.5) {
+      float r = sqrt(r2);
+      psf = exp(-r * 6.4) * 1.1 + exp(-r2 * 36.0) * 0.52;
+      col = mix(vColor, vec3(1.0, 0.96, 0.86), exp(-r2 * 32.0) * 0.55);
+    } else {
+      vec2 ep = vec2(p.x, p.y * 1.36);
+      float er2 = dot(ep, ep);
+      float core = exp(-r2 * 42.0) * 0.92;
+      float disk = exp(-er2 * 11.5) * 0.56 * (1.0 - smoothstep(0.18, 0.25, r2));
+      psf = core + disk;
+      col = mix(vColor, vec3(1.0, 0.94, 0.82), core * 0.5);
+    }
+
+    float a = clamp(psf * vAlpha, 0.0, 1.0);
+    if (a < 0.004) discard;
+    gl_FragColor = vec4(col * psf * vAlpha, a);
+  }
+`;
+
+export class ProceduralUniverseGalaxiesController implements ISimulationSubsystem {
+  readonly name = 'proceduralUniverseGalaxies';
+
+  private readonly group: THREE.Group;
+  private readonly tierMaterials: [THREE.ShaderMaterial, THREE.ShaderMaterial];
+  private readonly tierCaches: [
+    Map<string, ProceduralGalaxySector>,
+    Map<string, ProceduralGalaxySector>,
+  ] = [new Map(), new Map()];
+
+  private frameCounter = 0;
+  private lastCamDistMly = 0;
+  private lastLocalEnv = 'Local Group';
+  private lastGalaxiesVisible = 0;
+
+  private readonly tempInvQuat = new THREE.Quaternion();
+  private readonly tempCamLocalMpc = new THREE.Vector3();
+
+  constructor(rootScene: THREE.Scene) {
+    this.group = new THREE.Group();
+    this.group.name = 'ProceduralUniverseGalaxiesGroup';
+    this.group.visible = false;
+    rootScene.add(this.group);
+
+    const dpr = typeof window !== 'undefined' ? Math.min(window.devicePixelRatio || 1, 2) : 1;
+    const makeMat = (cfg: UniverseTierConfig) =>
+      new THREE.ShaderMaterial({
+        uniforms: {
+          uPixelRatio: { value: dpr },
+          uOpacity: { value: 0.78 },
+          uFadeStartRender: { value: cfg.fadeStartMpc * MPC_TO_RENDER },
+          uFadeEndRender: { value: cfg.fadeEndMpc * MPC_TO_RENDER },
+        },
+        vertexShader: PROC_GAL_VERT,
+        fragmentShader: PROC_GAL_FRAG,
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      });
+
+    this.tierMaterials = [makeMat(UNIVERSE_TIERS[0]), makeMat(UNIVERSE_TIERS[1])];
+  }
+
+  /** Immediately disposes and frees all cached procedural galaxy sectors when toggled OFF. */
+  clearAllSectors(): void {
+    for (const cache of this.tierCaches) {
+      for (const sec of cache.values()) {
+        this.group.remove(sec.points);
+        sec.points.geometry.dispose();
+      }
+      cache.clear();
+    }
+    this.group.visible = false;
+    this.lastGalaxiesVisible = 0;
+  }
+
+  update(ctx: FrameUpdateContext): void {
+    this.frameCounter++;
+    const enabled = config.showExtragalactic && config.enableProceduralGalaxies !== false;
+    const virtualCam = ctx.virtualCamPos;
+
+    if (!enabled) {
+      if (this.group.visible || this.tierCaches[0].size > 0 || this.tierCaches[1].size > 0) {
+        this.clearAllSectors();
+      }
+      return;
+    }
+
+    if (!virtualCam) return;
+
+    const camDistLy = virtualCam.length() / SCENE_PER_LY;
+    const camDistMly = camDistLy / 1_000_000;
+    this.lastCamDistMly = camDistMly;
+
+    // 0 bytes / 0 ms inside Solar System & Milky Way (< 0.8 Mly)
+    if (camDistMly < MIN_ACTIVATE_MLY) {
+      if (this.group.visible) {
+        this.group.visible = false;
+        this.lastGalaxiesVisible = 0;
+        this.lastLocalEnv = 'Local Group';
+      }
+      return;
+    }
+
+    // Recover camera Mpc in Equatorial swizzled frame
+    const camWorldMpcX = virtualCam.x / SCENE_PER_MPC;
+    const camWorldMpcY = virtualCam.y / SCENE_PER_MPC;
+    const camWorldMpcZ = virtualCam.z / SCENE_PER_MPC;
+    const uRot = ctx.universeRotation;
+
+    if (uRot) {
+      this.group.rotation.copy(uRot);
+      this.tempInvQuat.setFromEuler(uRot).invert();
+      this.tempCamLocalMpc.set(camWorldMpcX, camWorldMpcY, camWorldMpcZ).applyQuaternion(this.tempInvQuat);
+    } else {
+      this.group.rotation.set(0, 0, 0);
+      this.tempCamLocalMpc.set(camWorldMpcX, camWorldMpcY, camWorldMpcZ);
+    }
+
+    const camMpcX = this.tempCamLocalMpc.x;
+    const camMpcY = this.tempCamLocalMpc.y;
+    const camMpcZ = this.tempCamLocalMpc.z;
+    const camDistMpc = Math.hypot(camMpcX, camMpcY, camMpcZ);
+
+    if (camDistMpc > COSMIC_HORIZON_MPC * 1.15) {
+      this.group.visible = false;
+      return;
+    }
+
+    this.group.visible = true;
+    const entryFade = Math.max(0, Math.min(1, (camDistMly - MIN_ACTIVATE_MLY) / 4.5));
+    this.tierMaterials[0].uniforms.uOpacity.value = 0.78 * entryFade;
+    this.tierMaterials[1].uniforms.uOpacity.value = 0.72 * entryFade;
+
+    // Exact Float64 camera-relative position update for every visible Mpc sector
+    for (let t = 0; t < 2; t++) {
+      for (const sec of this.tierCaches[t].values()) {
+        if (sec.points.visible) {
+          sec.points.position.set(
+            (sec.centerMpcX - camMpcX) * MPC_TO_RENDER,
+            (sec.centerMpcY - camMpcY) * MPC_TO_RENDER,
+            (sec.centerMpcZ - camMpcZ) * MPC_TO_RENDER
+          );
+        }
+      }
+    }
+
+    // Budgeted sector generation & LRU eviction every 5 frames (max 2 sectors/pass -> < 1.2ms)
+    if (this.frameCounter % 5 === 0) {
+      const localWeb = evaluateCosmicWebDensity(camMpcX, camMpcY, camMpcZ);
+      this.lastLocalEnv = localWeb.envLabel;
+
+      let budgetLeft = 2;
+      let totalVis = 0;
+
+      for (const cfg of UNIVERSE_TIERS) {
+        const cache = this.tierCaches[cfg.tier];
+        const mat = this.tierMaterials[cfg.tier];
+        const cx = Math.floor(camMpcX / cfg.cellSizeMpc);
+        const cy = Math.floor(camMpcY / cfg.cellSizeMpc);
+        const cz = Math.floor(camMpcZ / cfg.cellSizeMpc);
+
+        const activeKeys = new Set<string>();
+        const missing: Array<{ ix: number; iy: number; iz: number; dist2: number; key: string }> =
+          [];
+
+        const r = cfg.gridRadius;
+        for (let dx = -r; dx <= r; dx++) {
+          for (let dy = -r; dy <= r; dy++) {
+            for (let dz = -r; dz <= r; dz++) {
+              const ix = cx + dx;
+              const iy = cy + dy;
+              const iz = cz + dz;
+              const key = `${cfg.tier}:${ix},${iy},${iz}`;
+              activeKeys.add(key);
+
+              const existing = cache.get(key);
+              if (existing) {
+                existing.lastUsedFrame = this.frameCounter;
+                existing.points.visible = existing.count > 0;
+                existing.points.position.set(
+                  (existing.centerMpcX - camMpcX) * MPC_TO_RENDER,
+                  (existing.centerMpcY - camMpcY) * MPC_TO_RENDER,
+                  (existing.centerMpcZ - camMpcZ) * MPC_TO_RENDER
+                );
+                totalVis += existing.count;
+              } else {
+                missing.push({ ix, iy, iz, dist2: dx * dx + dy * dy + dz * dz, key });
+              }
+            }
+          }
+        }
+
+        if (missing.length > 0 && budgetLeft > 0) {
+          missing.sort((a, b) => a.dist2 - b.dist2);
+          for (let i = 0; i < missing.length && budgetLeft > 0; i++) {
+            const m = missing[i];
+            const sec = this.buildSector(cfg, m.ix, m.iy, m.iz, m.key, mat, camMpcX, camMpcY, camMpcZ);
+            cache.set(m.key, sec);
+            totalVis += sec.count;
+            budgetLeft--;
+          }
+        }
+
+        for (const [k, sec] of cache.entries()) {
+          if (!activeKeys.has(k)) {
+            sec.points.visible = false;
+          }
+        }
+        this.evictLru(cache, cfg.maxLruCells);
+      }
+
+      this.lastGalaxiesVisible = totalVis;
+    }
+  }
+
+  private buildSector(
+    cfg: UniverseTierConfig,
+    ix: number,
+    iy: number,
+    iz: number,
+    key: string,
+    mat: THREE.ShaderMaterial,
+    camMpcX: number,
+    camMpcY: number,
+    camMpcZ: number
+  ): ProceduralGalaxySector {
+    const centerMpcX = (ix + 0.5) * cfg.cellSizeMpc;
+    const centerMpcY = (iy + 0.5) * cfg.cellSizeMpc;
+    const centerMpcZ = (iz + 0.5) * cfg.cellSizeMpc;
+    const half = cfg.cellSizeMpc * 0.5;
+
+    // Sample a 2x2x2 sub-grid of the Voronoi web inside this sector so filaments curve organically across cells!
+    const subSamples: Array<{ ox: number; oy: number; oz: number; web: CosmicWebSample }> = [];
+    let avgDensity = 0;
+    const q = half * 0.5;
+    for (const sx of [-q, q]) {
+      for (const sy of [-q, q]) {
+        for (const sz of [-q, q]) {
+          const w = evaluateCosmicWebDensity(centerMpcX + sx, centerMpcY + sy, centerMpcZ + sz);
+          subSamples.push({ ox: sx, oy: sy, oz: sz, web: w });
+          avgDensity += w.density;
+        }
+      }
+    }
+    avgDensity /= 8;
+
+    const targetCount =
+      avgDensity < 0.015
+        ? 0
+        : Math.min(cfg.maxGalaxiesPerCell, Math.round(avgDensity * cfg.baseGalaxiesAtUnitDensity));
+
+    const rng = createUniverseRng(hashMpcCoords(cfg.tier, ix, iy, iz));
+
+    const positions = new Float32Array(targetCount * 3);
+    const colors = new Float32Array(targetCount * 3);
+    const sizes = new Float32Array(targetCount);
+    const morphs = new Float32Array(targetCount);
+    const lums = new Float32Array(targetCount);
+
+    const keepCloseMeta = cfg.tier === 0 && targetCount > 0;
+    const relMpcXYZ = keepCloseMeta ? new Float32Array(targetCount * 3) : undefined;
+    const morphBytes = keepCloseMeta ? new Uint8Array(targetCount) : undefined;
+    const incArr = keepCloseMeta ? new Float32Array(targetCount) : undefined;
+    const paArr = keepCloseMeta ? new Float32Array(targetCount) : undefined;
+    const absArr = keepCloseMeta ? new Float32Array(targetCount) : undefined;
+    const hubbles: string[] | undefined = keepCloseMeta ? [] : undefined;
+
+    // Rejection-sample galaxy positions against the true 3D Voronoi Cosmic Web!
+    let actual = 0;
+    const maxAttempts = targetCount * 4;
+    for (let attempt = 0; attempt < maxAttempts && actual < targetCount; attempt++) {
+      const rx = (rng() * 2 - 1) * half;
+      const ry = (rng() * 2 - 1) * half;
+      const rz = (rng() * 2 - 1) * half;
+      const gx = centerMpcX + rx;
+      const gy = centerMpcY + ry;
+      const gz = centerMpcZ + rz;
+
+      const web = evaluateCosmicWebDensity(gx, gy, gz);
+      if (web.density <= 0.01) continue;
+      // Probability proportional to local Voronoi wall/filament/node density (creates crisp organic voids & filaments!)
+      if (rng() > Math.min(1, web.density * 0.55)) continue;
+
+      const distMpc = Math.hypot(gx, gy, gz);
+      const spec = sampleProceduralGalaxy(rng, web, distMpc, cfg.brightOnly);
+      const [r, g, b] = galaxyMorphColorRGB(spec.morphCode, spec.colorIdx);
+
+      const i3 = actual * 3;
+      positions[i3] = rx * MPC_TO_RENDER;
+      positions[i3 + 1] = ry * MPC_TO_RENDER;
+      positions[i3 + 2] = rz * MPC_TO_RENDER;
+      colors[i3] = r;
+      colors[i3 + 1] = g;
+      colors[i3 + 2] = b;
+      sizes[actual] = spec.sizeKpc;
+      morphs[actual] = spec.morphCode;
+      lums[actual] = Math.max(0.16, Math.min(1.0, (-spec.absMag - 15.0) / 8.0));
+
+      if (keepCloseMeta && relMpcXYZ && morphBytes && incArr && paArr && absArr && hubbles) {
+        relMpcXYZ[i3] = rx;
+        relMpcXYZ[i3 + 1] = ry;
+        relMpcXYZ[i3 + 2] = rz;
+        morphBytes[actual] = spec.morphCode;
+        incArr[actual] = spec.incDeg;
+        paArr[actual] = spec.paDeg;
+        absArr[actual] = spec.absMag;
+        hubbles.push(spec.hubble);
+      }
+
+      actual++;
+    }
+
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(positions.subarray(0, actual * 3), 3));
+    geo.setAttribute('aColor', new THREE.Float32BufferAttribute(colors.subarray(0, actual * 3), 3));
+    geo.setAttribute('aSizeKpc', new THREE.Float32BufferAttribute(sizes.subarray(0, actual), 1));
+    geo.setAttribute('aMorph', new THREE.Float32BufferAttribute(morphs.subarray(0, actual), 1));
+    geo.setAttribute('aLum', new THREE.Float32BufferAttribute(lums.subarray(0, actual), 1));
+
+    const points = new THREE.Points(geo, mat);
+    points.name = `ProcUniverseSector_${key}`;
+    points.frustumCulled = false;
+    points.visible = actual > 0;
+    points.position.set(
+      (centerMpcX - camMpcX) * MPC_TO_RENDER,
+      (centerMpcY - camMpcY) * MPC_TO_RENDER,
+      (centerMpcZ - camMpcZ) * MPC_TO_RENDER
+    );
+    this.group.add(points);
+
+    return {
+      key,
+      tier: cfg.tier,
+      ix,
+      iy,
+      iz,
+      centerMpcX,
+      centerMpcY,
+      centerMpcZ,
+      relMpcXYZ: relMpcXYZ?.subarray(0, actual * 3),
+      sizeKpc: keepCloseMeta ? sizes.subarray(0, actual) : undefined,
+      morphs: morphBytes?.subarray(0, actual),
+      incDeg: incArr?.subarray(0, actual),
+      paDeg: paArr?.subarray(0, actual),
+      absMags: absArr?.subarray(0, actual),
+      hubbles,
+      points,
+      count: actual,
+      lastUsedFrame: this.frameCounter,
+    };
+  }
+
+  private evictLru(cache: Map<string, ProceduralGalaxySector>, maxEntries: number): void {
+    while (cache.size > maxEntries) {
+      let oldestKey: string | null = null;
+      let oldestFrame = Infinity;
+      for (const [k, s] of cache.entries()) {
+        if (s.lastUsedFrame < oldestFrame) {
+          oldestFrame = s.lastUsedFrame;
+          oldestKey = k;
+        }
+      }
+      if (!oldestKey) break;
+      const victim = cache.get(oldestKey);
+      if (victim) {
+        this.group.remove(victim.points);
+        victim.points.geometry.dispose();
+      }
+      cache.delete(oldestKey);
+    }
+  }
+
+  /**
+   * Finds the closest procedural galaxy within `maxDistMpc` of the camera (in Equatorial swizzled Mpc)
+   * so `galaxyCloseup3D.ts` can materialize it seamlessly in full 3D volumetric detail + interior stars!
+   */
+  findNearestProceduralGalaxy(
+    camMpcX: number,
+    camMpcY: number,
+    camMpcZ: number,
+    maxDistMpc = 1.6
+  ): NamedGalaxyRecord | null {
+    if (!this.group.visible || config.enableProceduralGalaxies === false) return null;
+    const maxSq = maxDistMpc * maxDistMpc;
+    let bestSq = maxSq;
+    let bestSec: ProceduralGalaxySector | null = null;
+    let bestIdx = -1;
+
+    for (const sec of this.tierCaches[0].values()) {
+      if (!sec.points.visible || !sec.relMpcXYZ) continue;
+      const sdx = sec.centerMpcX - camMpcX;
+      const sdy = sec.centerMpcY - camMpcY;
+      const sdz = sec.centerMpcZ - camMpcZ;
+      if (sdx * sdx + sdy * sdy + sdz * sdz > 62 * 62) continue;
+
+      const rel = sec.relMpcXYZ;
+      for (let i = 0; i < sec.count; i++) {
+        const i3 = i * 3;
+        const dx = sec.centerMpcX + rel[i3] - camMpcX;
+        const dy = sec.centerMpcY + rel[i3 + 1] - camMpcY;
+        const dz = sec.centerMpcZ + rel[i3 + 2] - camMpcZ;
+        const d2 = dx * dx + dy * dy + dz * dz;
+        if (d2 < bestSq) {
+          bestSq = d2;
+          bestSec = sec;
+          bestIdx = i;
+        }
+      }
+    }
+
+    if (
+      !bestSec ||
+      bestIdx < 0 ||
+      !bestSec.relMpcXYZ ||
+      !bestSec.sizeKpc ||
+      !bestSec.morphs ||
+      !bestSec.incDeg ||
+      !bestSec.paDeg ||
+      !bestSec.absMags ||
+      !bestSec.hubbles
+    ) {
+      return null;
+    }
+
+    const i3 = bestIdx * 3;
+    const gx = bestSec.centerMpcX + bestSec.relMpcXYZ[i3];
+    const gy = bestSec.centerMpcY + bestSec.relMpcXYZ[i3 + 1];
+    const gz = bestSec.centerMpcZ + bestSec.relMpcXYZ[i3 + 2];
+    const distMpc = Math.max(0.1, Math.hypot(gx, gy, gz));
+    // Un-swizzle White Rabbit Equatorial Mpc (X=eqX, Y=eqZ, Z=-eqY) -> (RA, Dec)
+    const eqX = gx;
+    const eqY = -gz;
+    const eqZ = gy;
+    let ra = Math.atan2(eqY, eqX) * RAD2DEG;
+    if (ra < 0) ra += 360;
+    const dec = Math.asin(Math.max(-1, Math.min(1, eqZ / distMpc))) * RAD2DEG;
+
+    const morphCode = bestSec.morphs[bestIdx];
+    const name = formatProceduralGalaxyName(
+      bestSec.tier,
+      bestSec.ix,
+      bestSec.iy,
+      bestSec.iz,
+      bestIdx,
+      morphCode
+    );
+    const appMag = bestSec.absMags[bestIdx] + 5 * Math.log10(distMpc * 1e5);
+
+    return {
+      id: name.toLowerCase(),
+      name,
+      hubble: bestSec.hubbles[bestIdx] || 'Sb',
+      morphCode,
+      ra,
+      dec,
+      distMly: distMpc * MPC_TO_MLY,
+      diamKly: bestSec.sizeKpc[bestIdx] * MPC_TO_MLY,
+      incDeg: bestSec.incDeg[bestIdx],
+      paDeg: bestSec.paDeg[bestIdx],
+      mag: Number(appMag.toFixed(1)),
+    };
+  }
+
+  getTelemetry(): ProceduralUniverseTelemetry {
+    return {
+      enabled: config.enableProceduralGalaxies !== false,
+      active: this.group.visible,
+      camDistMly: Number(this.lastCamDistMly.toFixed(2)),
+      localEnv: this.lastLocalEnv,
+      sectorsLoaded: this.tierCaches[0].size + this.tierCaches[1].size,
+      galaxiesVisible: this.lastGalaxiesVisible,
+    };
+  }
+
+  dispose(): void {
+    this.clearAllSectors();
+    this.tierMaterials[0].dispose();
+    this.tierMaterials[1].dispose();
+    this.group.parent?.remove(this.group);
+  }
+}
+
+let activeProceduralUniverseInstance: ProceduralUniverseGalaxiesController | null = null;
+
+export function setActiveProceduralUniverseGalaxies(
+  ctrl: ProceduralUniverseGalaxiesController | null
+): void {
+  activeProceduralUniverseInstance = ctrl;
+}
+
+export function getActiveProceduralUniverseGalaxies(): ProceduralUniverseGalaxiesController | null {
+  return activeProceduralUniverseInstance;
+}
