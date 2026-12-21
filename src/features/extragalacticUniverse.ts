@@ -1553,9 +1553,15 @@ export class ExtragalacticUniverseController {
       const sx = (this.tmpProj.x * 0.5 + 0.5) * w;
       const sy = (-this.tmpProj.y * 0.5 + 0.5) * h;
       const d = Math.hypot(clientX - sx, clientY - sy);
-      const hitLim = skyBackdropOnly && (rec.lm.id === 'lmc' || rec.lm.id === 'smc' || rec.lm.id === 'm31')
-        ? Math.max(maxPx, 36)
-        : maxPx;
+      let hitLim =
+        skyBackdropOnly && (rec.lm.id === 'lmc' || rec.lm.id === 'smc' || rec.lm.id === 'm31')
+          ? Math.max(maxPx, 38)
+          : maxPx;
+      if (skyBackdropOnly && camera instanceof THREE.PerspectiveCamera) {
+        const pxPerRad = h / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov * 0.5)));
+        const apparentRad = Math.atan((rec.lm.diameterMly * 0.55) / Math.max(rec.lm.distMly, 1e-4));
+        hitLim = Math.max(hitLim, Math.min(90, apparentRad * pxPerRad * 1.25));
+      }
       if (d <= hitLim && d < bestDist) {
         bestDist = d;
         best = rec.lm;

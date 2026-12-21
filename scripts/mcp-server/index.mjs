@@ -315,6 +315,67 @@ server.registerTool(
   }
 );
 
+// 4f-2. Main Simulation: Direct Camera Positioning & Sky Aiming
+server.registerTool(
+  'sim_set_camera',
+  {
+    description:
+      'Position the main simulation camera directly or aim it at exact J2000 sky coordinates (lookAtSky: { raDeg, decDeg, camPos?, camDistLy? }) with optional fovDeg for deterministic visual & picking tests.',
+    inputSchema: {
+      cameraPos: z.tuple([z.number(), z.number(), z.number()]).optional(),
+      target: z.tuple([z.number(), z.number(), z.number()]).optional(),
+      virtualOrigin: z.tuple([z.number(), z.number(), z.number()]).optional(),
+      lookAtSky: z
+        .object({
+          raDeg: z.number(),
+          decDeg: z.number(),
+          camPos: z.tuple([z.number(), z.number(), z.number()]).optional(),
+          camDistLy: z.number().nonnegative().optional(),
+        })
+        .optional(),
+      fovDeg: z.number().min(5).max(110).optional(),
+      waitMs: z.number().min(0).max(5000).optional(),
+      clientId: z.string().optional(),
+    },
+  },
+  async (args) => {
+    const res = await bridgeCommand({
+      kind: 'main-sim',
+      clientId: args.clientId,
+      action: 'sim_set_camera',
+      args,
+    });
+    return jsonToolResult(res.result);
+  }
+);
+
+// 4f-3. Main Simulation: Real Canvas Pointer Test (Hover / Click / Double-Click + Full Picker Diagnostics)
+server.registerTool(
+  'sim_pointer_test',
+  {
+    description:
+      'Dispatch real DOM mousemove / click / dblclick events on the main WebGL canvas at screen (x, y) or projected J2000 raDec, returning picker hit, hover tooltip, selection reticle, context bar, telemetry strip, and active target state.',
+    inputSchema: {
+      action: z.enum(['hover', 'click', 'dblclick']).default('click'),
+      x: z.number().optional(),
+      y: z.number().optional(),
+      raDec: z.object({ raDeg: z.number(), decDeg: z.number() }).optional(),
+      waitMs: z.number().min(0).max(5000).optional(),
+      clientId: z.string().optional(),
+    },
+  },
+  async (args) => {
+    const res = await bridgeCommand({
+      kind: 'main-sim',
+      clientId: args.clientId,
+      action: 'sim_pointer_test',
+      args,
+      timeoutMs: (args.waitMs || 1800) + 6000,
+    });
+    return jsonToolResult(res.result);
+  }
+);
+
 // 4f. Main Simulation: Full Earth Atlas Controller
 server.registerTool(
   'sim_earth_atlas',

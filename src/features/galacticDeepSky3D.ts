@@ -248,7 +248,12 @@ export class GalacticDeepSky3DController {
       const sx = (this.tmpProj.x * 0.5 + 0.5) * w;
       const sy = (-this.tmpProj.y * 0.5 + 0.5) * h;
       const d = Math.hypot(clientX - sx, clientY - sy);
-      const hitRadius = SKY_EXTENDED_NEBULA_IDS.has(spec.id) ? Math.max(maxPx, 34) : maxPx;
+      let hitRadius = SKY_EXTENDED_NEBULA_IDS.has(spec.id) ? Math.max(maxPx, 36) : maxPx;
+      if (!this.root.visible && SKY_EXTENDED_NEBULA_IDS.has(spec.id) && camera instanceof THREE.PerspectiveCamera) {
+        const pxPerRad = h / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov * 0.5)));
+        const apparentRad = Math.atan((spec.diameterLy * 0.65) / Math.max(spec.distLy, 1));
+        hitRadius = Math.max(hitRadius, Math.min(75, apparentRad * pxPerRad * 1.45));
+      }
       if (d <= hitRadius && d < bestDist) {
         bestDist = d;
         best = spec;

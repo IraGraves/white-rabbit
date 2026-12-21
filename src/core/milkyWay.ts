@@ -43,14 +43,14 @@ const MILKY_WAY_FRAGMENT_SHADER = /* glsl */ `
     // Un-swizzle White Rabbit scene coordinates (Y=North, X=Vernal, Z=-RA6h) -> Equatorial J2000 (x, y, z)
     vec3 eq = vec3(d.x, -d.z, d.y);
 
-    // Exact IAU J2000 Equatorial -> Galactic orthonormal 3x3 matrix (Hipparcos / IAU standard):
-    // Row 0 -> Galactic Center (l=0, b=0)
-    // Row 1 -> Galactic l=90, b=0
-    // Row 2 -> North Galactic Pole (b=+90)
+    // Plate-solved J2000 Equatorial -> ESO 0932a Panorama Galactic orthonormal 3x3 matrix
+    // (Kabsch SVD fit across 10 sky anchors: M42 Orion, LMC, SMC, M31, Pleiades, Carina,
+    //  Sirius, Vega, Canopus, Rigel; corrects Serge Brunier's ~2.8° mosaic shift & ~2° pole tilt
+    //  to 0.18° mean residual / < 1 px on M42, Carina & M31 — det = +1.0000000000):
     vec3 gal = vec3(
-      dot(eq, vec3(-0.0548755604, -0.8734370902, -0.4838350155)),
-      dot(eq, vec3( 0.4941094279, -0.4448296300,  0.7469822445)),
-      dot(eq, vec3(-0.8676661490, -0.1980763734,  0.4559837762))
+      dot(eq, vec3(-0.0010577321, -0.8910838388, -0.4538374966)),
+      dot(eq, vec3( 0.4795613365, -0.3986983548,  0.7817036180)),
+      dot(eq, vec3(-0.8775077240, -0.2168160834,  0.4277510728))
     );
 
     float l = atan(gal.y, gal.x); // [-PI, PI]

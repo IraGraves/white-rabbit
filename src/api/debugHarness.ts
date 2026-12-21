@@ -27,11 +27,17 @@ import {
   getFocusedObject,
   setStationaryFocus,
 } from '../features/focusMode';
-import { flyToExtragalacticLandmark } from '../features/extragalacticUniverse';
+import {
+  cancelSmoothDeepSpaceFlight,
+  clearActiveDeepSpaceTarget,
+  flyToExtragalacticLandmark,
+  getActiveDeepSpaceTarget,
+} from '../features/extragalacticUniverse';
 import { flyToGalacticDso3D } from '../features/galacticDeepSky3D';
 import {
   getActiveGalaxyCloseup3D,
   loadNamedGalaxiesCatalog,
+  pickAnyExtragalacticGalaxyAtScreen,
 } from '../features/galaxyCloseup3D';
 import { ensureMissionLoaded, updateMissionTrajectories, updateMissions } from '../features/missions';
 import { clearAllCutaways, getActiveCutawayBodies, setCutawayActiveForBody } from '../features/planetaryCutaways';
@@ -1083,6 +1089,218 @@ export function attachSimDebugHarness(ctx: SimDebugContext): SimDebugApi {
       return { ok: false, error: `Unknown tour action "${act}"` };
     },
     sim_selftest: () => runSelfTest(),
+    sim_set_camera: async (args) => {
+      cancelSmoothDeepSpaceFlight();
+      clearActiveDeepSpaceTarget();
+      exitFocusMode(ctx.controls, true);
+      ctx.controls.resetMomentum?.();
+      ctx.controls.syncGalacticPivot?.(new THREE.Vector3(0, 0, 0));
+
+      if (args.lookAtSky && typeof args.lookAtSky === 'object') {
+        const ls = args.lookAtSky as {
+          raDeg?: number;
+          decDeg?: number;
+          camPos?: [number, number, number];
+          camDistLy?: number;
+        };
+        const ra = THREE.MathUtils.degToRad(Number(ls.raDeg ?? 0));
+        const dec = THREE.MathUtils.degToRad(Number(ls.decDeg ?? 0));
+        const dir = new THREE.Vector3(
+          Math.cos(dec) * Math.cos(ra),
+          Math.sin(dec),
+          -Math.cos(dec) * Math.sin(ra)
+        )
+          .applyEuler(ctx.universeGroup.rotation)
+          .normalize();
+        const camPos =
+          typeof ls.camDistLy === 'number' && Number.isFinite(ls.camDistLy) && ls.camDistLy > 0
+            ? new THREE.Vector3(0, 0, ls.camDistLy * (PARSEC_TO_SCENE / 3.261563777))
+            : Array.isArray(ls.camPos) && ls.camPos.length === 3
+              ? new THREE.Vector3(Number(ls.camPos[0]), Number(ls.camPos[1]), Number(ls.camPos[2]))
+              : new THREE.Vector3(120, 40, 90);
+        const tgtPos = camPos.clone().addScaledVector(dir, 500);
+        ctx.controls.setVirtualTarget?.(tgtPos);
+        ctx.controls.setVirtualPosition?.(camPos);
+      } else {
+        const vOrigin =
+          Array.isArray(args.virtualOrigin) && args.virtualOrigin.length === 3
+            ? new THREE.Vector3(
+                Number(args.virtualOrigin[0]),
+                Number(args.virtualOrigin[1]),
+                Number(args.virtualOrigin[2])
+              )
+            : new THREE.Vector3(0, 0, 0);
+        if (Array.isArray(args.target) && args.target.length === 3) {
+          ctx.controls.setVirtualTarget?.(
+            vOrigin
+              .clone()
+              .add(new THREE.Vector3(Number(args.target[0]), Number(args.target[1]), Number(args.target[2])))
+          );
+        }
+        if (Array.isArray(args.cameraPos) && args.cameraPos.length === 3) {
+          ctx.controls.setVirtualPosition?.(
+            vOrigin
+              .clone()
+              .add(
+                new THREE.Vector3(
+                  Number(args.cameraPos[0]),
+                  Number(args.cameraPos[1]),
+                  Number(args.cameraPos[2])
+                )
+              )
+          );
+        }
+      }
+      if (typeof args.fovDeg === 'number' && Number.isFinite(args.fovDeg) && ctx.camera instanceof THREE.PerspectiveCamera) {
+        ctx.camera.fov = THREE.MathUtils.clamp(args.fovDeg, 5, 110);
+        ctx.camera.updateProjectionMatrix();
+      }
+      ctx.controls.update();
+      await nextFrames(4);
+      const waitMs = Math.min(5000, Math.max(0, Number(args.waitMs ?? 150)));
+      if (waitMs > 0) await new Promise((r) => setTimeout(r, waitMs));
+      const vCam = ctx.controls.getVirtualPosition?.() ?? ctx.camera.position;
+      return {
+        ok: true,
+        cameraPos: [ctx.camera.position.x, ctx.camera.position.y, ctx.camera.position.z],
+        target: [ctx.controls.target.x, ctx.controls.target.y, ctx.controls.target.z],
+        virtualCamPos: [vCam.x, vCam.y, vCam.z],
+        fovDeg: ctx.camera instanceof THREE.PerspectiveCamera ? ctx.camera.fov : null,
+        viewport: { width: window.innerWidth, height: window.innerHeight },
+      };
+    },
+    sim_pointer_test: async (args) => {
+      const act = String(args.action || 'click');
+      let x = typeof args.x === 'number' ? args.x : Math.round(window.innerWidth / 2);
+      let y = typeof args.y === 'number' ? args.y : Math.round(window.innerHeight / 2);
+      let projectedFromRaDec: {
+        bgScreen: [number, number];
+        worldScreen: [number, number];
+        inFront: boolean;
+      } | null = null;
+
+      if (args.raDec && typeof args.raDec === 'object') {
+        const rd = args.raDec as { raDeg?: number; decDeg?: number };
+        const ra = THREE.MathUtils.degToRad(Number(rd.raDeg ?? 0));
+        const dec = THREE.MathUtils.degToRad(Number(rd.decDeg ?? 0));
+        const dir = new THREE.Vector3(
+          Math.cos(dec) * Math.cos(ra),
+          Math.sin(dec),
+          -Math.cos(dec) * Math.sin(ra)
+        )
+          .applyEuler(ctx.universeGroup.rotation)
+          .normalize();
+        const pWorld = dir.clone().multiplyScalar(500).add(ctx.camera.position).project(ctx.camera);
+        const bgCam = ctx.composition?.backgroundCamera ?? ctx.camera;
+        const pBg = dir.clone().multiplyScalar(500).project(bgCam);
+        const wx = (pWorld.x * 0.5 + 0.5) * window.innerWidth;
+        const wy = (-pWorld.y * 0.5 + 0.5) * window.innerHeight;
+        const bx = (pBg.x * 0.5 + 0.5) * window.innerWidth;
+        const by = (-pBg.y * 0.5 + 0.5) * window.innerHeight;
+        projectedFromRaDec = {
+          bgScreen: [Number(bx.toFixed(1)), Number(by.toFixed(1))],
+          worldScreen: [Number(wx.toFixed(1)), Number(wy.toFixed(1))],
+          inFront: pWorld.z >= -1 && pWorld.z <= 1,
+        };
+        if (typeof args.x !== 'number') x = Math.round(bx);
+        if (typeof args.y !== 'number') y = Math.round(by);
+      }
+
+      const canvas = ctx.renderer.domElement;
+      const pickHit = pickAnyExtragalacticGalaxyAtScreen(x, y, ctx.camera, 28);
+
+      const fireMouse = (type: string, detail = 0) => {
+        const ev = new MouseEvent(type, {
+          bubbles: true,
+          cancelable: true,
+          clientX: x,
+          clientY: y,
+          button: 0,
+          buttons: type === 'mousedown' ? 1 : 0,
+          detail,
+          view: window,
+        });
+        canvas.dispatchEvent(ev);
+      };
+
+      // Always move pointer first (triggers hover tooltip)
+      fireMouse('mousemove', 0);
+      await nextFrames(3);
+
+      if (act === 'click') {
+        fireMouse('mousedown', 1);
+        fireMouse('mouseup', 1);
+        fireMouse('click', 1);
+      } else if (act === 'dblclick') {
+        fireMouse('mousedown', 1);
+        fireMouse('mouseup', 1);
+        fireMouse('click', 1);
+        fireMouse('mousedown', 2);
+        fireMouse('mouseup', 2);
+        fireMouse('click', 2);
+        fireMouse('dblclick', 2);
+      }
+
+      const waitMs = Math.min(5000, Math.max(0, Number(args.waitMs ?? (act === 'dblclick' ? 1800 : 250))));
+      if (waitMs > 0) await new Promise((r) => setTimeout(r, waitMs));
+      await nextFrames(2);
+
+      const tooltipEl = document.getElementById('tooltip') ?? document.getElementById('object-tooltip');
+      const reticleEl = document.getElementById('wr-selection-reticle');
+      const reticleTagEl = reticleEl?.querySelector('.wr-ret-tag');
+      const ctxBarEl = document.getElementById('wr-context-bar');
+      const telEl = document.getElementById('wr-telemetry-strip');
+      const deep = getActiveDeepSpaceTarget();
+      const focused = getFocusedObject();
+      const vCam = ctx.controls.getVirtualPosition?.() ?? ctx.camera.position;
+
+      return {
+        ok: true,
+        action: act,
+        x,
+        y,
+        projectedFromRaDec,
+        pickHit: pickHit
+          ? {
+              kind: pickHit.kind,
+              name: pickHit.name,
+              typeLabel: pickHit.typeLabel,
+              distMly: pickHit.distMly,
+            }
+          : null,
+        activeDeepSpaceTarget: deep
+          ? { id: deep.id, name: deep.name, kind: deep.kind, distMly: deep.distMly }
+          : null,
+        focusedObject: focused
+          ? {
+              type: focused.type,
+              name: (focused.data as { name?: string })?.name ?? focused.type,
+            }
+          : null,
+        cursor: document.body.style.cursor,
+        tooltip: tooltipEl
+          ? {
+              visible: tooltipEl.style.display !== 'none' && tooltipEl.textContent?.trim().length !== 0,
+              text: tooltipEl.textContent?.trim() ?? '',
+            }
+          : null,
+        reticle: reticleEl
+          ? {
+              visible: reticleEl.classList.contains('visible'),
+              text: reticleTagEl?.textContent?.trim() ?? '',
+              rect: reticleEl.getBoundingClientRect().toJSON(),
+            }
+          : null,
+        contextBar: ctxBarEl
+          ? {
+              visible: ctxBarEl.classList.contains('visible'),
+              text: ctxBarEl.textContent?.replace(/\s+/g, ' ').trim() ?? '',
+            }
+          : null,
+        telemetryText: telEl?.textContent?.replace(/\s+/g, ' ').trim() ?? '',
+        cameraDistLy: Number((vCam.length() / (PARSEC_TO_SCENE / 3.261563777)).toFixed(3)),
+      };
+    },
     capture_canvas: () => {
       ctx.renderNow();
       const canvas = ctx.renderer.domElement;
