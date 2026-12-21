@@ -223,7 +223,8 @@ function createMoonMesh(
   _scene: THREE.Object3D,
   renderer?: THREE.WebGLRenderer
 ): THREE.Mesh {
-  const moonGeo = new THREE.SphereGeometry(moonData.radius, 64, 64);
+  const segs = moonData.category === 'largest' ? 48 : moonData.category === 'major' ? 32 : 24;
+  const moonGeo = new THREE.SphereGeometry(moonData.radius, segs, segs);
 
   const stdMat = new THREE.MeshStandardMaterial({ color: moonData.color || 0xaaaaaa });
   patchMaterialForOrigin(stdMat);

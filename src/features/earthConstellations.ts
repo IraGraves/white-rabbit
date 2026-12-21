@@ -130,7 +130,9 @@ export class EarthConstellationsController {
   private trailSegments: THREE.LineSegments | null = null;
   private geoRing: THREE.LineLoop | null = null;
   private debrisPoints: THREE.Points | null = null;
-  private debrisOrbits: Float32Array | null = null; // [r, inc, raan, phase, omega] x N
+  private debrisTimeUniform: { value: number } | null = null;
+  private lastSatsDateMs = Number.NaN;
+  private lastSatsShowTrails = false;
   private readonly tmpPos = new THREE.Vector3();
   private readonly tmpPrev = new THREE.Vector3();
 
@@ -172,8 +174,9 @@ export class EarthConstellationsController {
 
   private buildDebrisBelt(): void {
     const count = 2400;
-    const orbits = new Float32Array(count * 5);
-    const positions = new Float32Array(count * 3);
+    const positions = new Float32Array(count * 3); // placeholder for Three.js draw count
+    const orb1 = new Float32Array(count * 4); // [rEarth, inc, raan, u0]
+    const omegaArr = new Float32Array(count); // [rad/sec]
     const colors = new Float32Array(count * 3);
     const sizes = new Float32Array(count);
 
@@ -216,11 +219,11 @@ export class EarthConstellationsController {
       const rEarth = (EARTH_RADIUS_KM + altKm) / EARTH_RADIUS_KM;
       const aKm = EARTH_RADIUS_KM + altKm;
       const omega = Math.sqrt(MU_EARTH_KM3_S2 / (aKm * aKm * aKm));
-      orbits[i * 5] = rEarth;
-      orbits[i * 5 + 1] = incDeg * DEG2RAD;
-      orbits[i * 5 + 2] = rand() * Math.PI * 2;
-      orbits[i * 5 + 3] = rand() * Math.PI * 2;
-      orbits[i * 5 + 4] = omega;
+      orb1[i * 4] = rEarth;
+      orb1[i * 4 + 1] = incDeg * DEG2RAD;
+      orb1[i * 4 + 2] = rand() * Math.PI * 2;
+      orb1[i * 4 + 3] = rand() * Math.PI * 2;
+      omegaArr[i] = omega;
 
       colors[i * 3] = rCol;
       colors[i * 3 + 1] = gCol;
@@ -230,19 +233,49 @@ export class EarthConstellationsController {
 
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    geo.setAttribute('aOrb1', new THREE.BufferAttribute(orb1, 4));
+    geo.setAttribute('aOmega', new THREE.BufferAttribute(omegaArr, 1));
     geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
     geo.setAttribute('aSize', new THREE.BufferAttribute(sizes, 1));
 
+    // GPU Vertex-Shader Orbital Propagator for all 2,400 debris fragments (0 ms CPU/frame, 0 buffer uploads)
+    const timeUniform = { value: 0 };
+    const obliq = -23.439 * DEG2RAD;
     const mat = new THREE.ShaderMaterial({
+      uniforms: {
+        uTimeSec: timeUniform,
+        uCosO: { value: Math.cos(obliq) },
+        uSinO: { value: Math.sin(obliq) },
+      },
       vertexShader: /* glsl */ `
         #include <common>
         #include <logdepthbuf_pars_vertex>
+        attribute vec4 aOrb1;   // (rEarth, inc, raan, u0)
+        attribute float aOmega; // rad/s
         attribute vec3 color;
         attribute float aSize;
+        uniform float uTimeSec;
+        uniform float uCosO;
+        uniform float uSinO;
         varying vec3 vColor;
         void main() {
           vColor = color;
-          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          float r = aOrb1.x;
+          float inc = aOrb1.y;
+          float raan = aOrb1.z;
+          float u = mod(aOrb1.w + aOmega * uTimeSec, 6.28318530718);
+          float cosU = cos(u);
+          float sinU = sin(u);
+          float cosR = cos(raan);
+          float sinR = sin(raan);
+          float cosI = cos(inc);
+          float sinI = sin(inc);
+          float xe = r * (cosR * cosU - sinR * sinU * cosI);
+          float ye = r * (sinR * cosU + cosR * sinU * cosI);
+          float ze = r * (sinU * sinI);
+          // Equatorial -> Ecliptic Y-up + Earth 23.44 deg axial obliquity
+          vec3 pos = vec3(xe * uCosO - ze * uSinO, xe * uSinO + ze * uCosO, -ye);
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(pos, 1.0);
           gl_PointSize = aSize;
           #include <logdepthbuf_vertex>
         }
@@ -265,7 +298,7 @@ export class EarthConstellationsController {
       blending: THREE.AdditiveBlending,
     });
 
-    this.debrisOrbits = orbits;
+    this.debrisTimeUniform = timeUniform;
     this.debrisPoints = new THREE.Points(geo, mat);
     this.debrisPoints.frustumCulled = false;
     this.debrisPoints.visible = config.showEarthDebris;
@@ -446,12 +479,6 @@ export class EarthConstellationsController {
   }
 
   public update(date: Date): void {
-    if (!this.group.visible) return;
-    if (!this.loaded) {
-      if (!this.loading) void this.load();
-      return;
-    }
-
     if (!config.showEarthConstellations && !config.showEarthDebris) {
       this.group.visible = false;
       return;
@@ -473,36 +500,9 @@ export class EarthConstellationsController {
     const sinO = Math.sin(obliq);
     const dateMs = date.getTime();
 
-    // Update LEO/MEO/GEO Space Debris Belt when visible
-    if (config.showEarthDebris && this.debrisPoints && this.debrisOrbits) {
-      const posAttr = this.debrisPoints.geometry.getAttribute('position') as THREE.BufferAttribute;
-      const arr = posAttr.array as Float32Array;
-      const orb = this.debrisOrbits;
-      const tSec = dateMs * 0.001;
-      const count = orb.length / 5;
-      for (let i = 0; i < count; i++) {
-        const r = orb[i * 5];
-        const inc = orb[i * 5 + 1];
-        const raan = orb[i * 5 + 2];
-        const u = orb[i * 5 + 3] + orb[i * 5 + 4] * tSec;
-        const cosU = Math.cos(u);
-        const sinU = Math.sin(u);
-        const cosR = Math.cos(raan);
-        const sinR = Math.sin(raan);
-        const cosI = Math.cos(inc);
-        const sinI = Math.sin(inc);
-        const xe = r * (cosR * cosU - sinR * sinU * cosI);
-        const ye = r * (sinR * cosU + cosR * sinU * cosI);
-        const ze = r * (sinU * sinI);
-        // Equatorial -> Ecliptic Y-up
-        const sx = xe;
-        const sy = ze;
-        const sz = -ye;
-        arr[i * 3] = sx * cosO - sy * sinO;
-        arr[i * 3 + 1] = sx * sinO + sy * cosO;
-        arr[i * 3 + 2] = sz;
-      }
-      posAttr.needsUpdate = true;
+    // Update GPU Space Debris Belt uniform (0 ms CPU/frame, J2000-relative float32-safe seconds)
+    if (config.showEarthDebris && this.debrisTimeUniform) {
+      this.debrisTimeUniform.value = (dateMs - 946728000000) * 0.001;
     }
 
     if (!config.showEarthConstellations) {
@@ -519,18 +519,24 @@ export class EarthConstellationsController {
     this.points.visible = true;
     if (this.geoRing) this.geoRing.visible = true;
 
-    const posAttr = this.points.geometry.getAttribute('position') as THREE.BufferAttribute;
-    const arr = posAttr.array as Float32Array;
-
     const showTrails = config.showSpacecraftTrails && !!this.trailSegments;
-    let trailArr: Float32Array | null = null;
     if (this.trailSegments) {
       this.trailSegments.visible = showTrails;
-      if (showTrails) {
-        trailArr = (this.trailSegments.geometry.getAttribute('position') as THREE.BufferAttribute)
-          .array as Float32Array;
-      }
     }
+
+    // Skip all 260 TLE propagations & trail uploads when simulation time and trail toggle are unchanged
+    if (dateMs === this.lastSatsDateMs && showTrails === this.lastSatsShowTrails) {
+      return;
+    }
+    this.lastSatsDateMs = dateMs;
+    this.lastSatsShowTrails = showTrails;
+
+    const posAttr = this.points.geometry.getAttribute('position') as THREE.BufferAttribute;
+    const arr = posAttr.array as Float32Array;
+    const trailArr = showTrails && this.trailSegments
+      ? ((this.trailSegments.geometry.getAttribute('position') as THREE.BufferAttribute)
+          .array as Float32Array)
+      : null;
 
     const vertsPerSat = SAT_TRAIL_SEGMENTS * 2;
 

@@ -23,6 +23,17 @@ export class CompositionManager {
   backgroundCamera: THREE.PerspectiveCamera;
   foregroundCamera: THREE.PerspectiveCamera;
 
+  // Lightweight cumulative multi-pass render stats (zero per-frame allocations)
+  public lastFrameStats = {
+    totalCalls: 0,
+    totalTriangles: 0,
+    totalPoints: 0,
+    totalLines: 0,
+    bgCalls: 0,
+    worldCalls: 0,
+    fgCalls: 0,
+  };
+
   constructor(renderer: THREE.WebGLRenderer, worldCamera: THREE.PerspectiveCamera) {
     this.renderer = renderer;
     this.worldCamera = worldCamera;
@@ -82,6 +93,16 @@ export class CompositionManager {
       const child = children[i];
       if (!child.visible) continue;
       if ((child as THREE.Light).isLight) continue;
+      // Ignore bare Object3D light targets (e.g., DirectionalLight.target) with no children
+      if (
+        child.children.length === 0 &&
+        !(child as THREE.Mesh).isMesh &&
+        !(child as THREE.Points).isPoints &&
+        !(child as THREE.Line).isLine &&
+        !(child as THREE.Sprite).isSprite
+      ) {
+        continue;
+      }
       return true;
     }
     return false;
@@ -129,16 +150,38 @@ export class CompositionManager {
     // We want no depth write ideally, but since we render first, just standard render works.
     // Ensure background objects don't write generic deep depth?
     // Usually stars have depthWrite: false.
+    const info = this.renderer.info.render;
+    const stats = this.lastFrameStats;
     this.renderer.render(this.backgroundScene, this.backgroundCamera);
+    stats.bgCalls = info.calls;
+    let totalCalls = info.calls;
+    let totalTriangles = info.triangles;
+    let totalPoints = info.points;
+    let totalLines = info.lines;
 
     // 3. Render World
     this.renderer.clearDepth();
     this.renderer.render(this.worldScene, this.worldCamera);
+    stats.worldCalls = info.calls;
+    totalCalls += info.calls;
+    totalTriangles += info.triangles;
+    totalPoints += info.points;
+    totalLines += info.lines;
 
     // 4. Render Foreground (skip empty clearDepth + render pass when no probes/foreground meshes are visible)
+    stats.fgCalls = 0;
     if (this.hasVisibleForegroundRenderables()) {
       this.renderer.clearDepth();
       this.renderer.render(this.foregroundScene, this.foregroundCamera);
+      stats.fgCalls = info.calls;
+      totalCalls += info.calls;
+      totalTriangles += info.triangles;
+      totalPoints += info.points;
+      totalLines += info.lines;
     }
+    stats.totalCalls = totalCalls;
+    stats.totalTriangles = totalTriangles;
+    stats.totalPoints = totalPoints;
+    stats.totalLines = totalLines;
   }
 }

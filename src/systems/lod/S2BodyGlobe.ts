@@ -317,6 +317,25 @@ const EARTH_ACTIVATE_RADIUS_MULT = 85; // Earth has atmosphere/glint/night-light
 const EARTH_DEACTIVATE_RADIUS_MULT = 115;
 
 const registeredGlobes: S2BodyGlobe[] = [];
+const MAX_WARM_INACTIVE_GLOBES = 2;
+const warmInactiveGlobes: S2BodyGlobe[] = [];
+
+function recordInactiveGlobe(globe: S2BodyGlobe): void {
+  const existing = warmInactiveGlobes.indexOf(globe);
+  if (existing !== -1) warmInactiveGlobes.splice(existing, 1);
+  warmInactiveGlobes.push(globe);
+  while (warmInactiveGlobes.length > MAX_WARM_INACTIVE_GLOBES) {
+    const oldest = warmInactiveGlobes.shift();
+    if (oldest && !oldest.isS2Active()) {
+      oldest.evictInactiveTiles();
+    }
+  }
+}
+
+function removeFromWarmInactive(globe: S2BodyGlobe): void {
+  const idx = warmInactiveGlobes.indexOf(globe);
+  if (idx !== -1) warmInactiveGlobes.splice(idx, 1);
+}
 const meshToGlobe = new WeakMap<THREE.Object3D, S2BodyGlobe>();
 
 const tempBodyPos = new THREE.Vector3();
@@ -447,7 +466,15 @@ export class S2BodyGlobe {
     this.isRevealed = false;
     this.group.visible = false;
     this.setProxyVisible(true);
-    this.tileset?.pauseAndTrimFineTiles();
+    // Keep only L0 root (6 tiles) for instant revisit, freeing ~85-90% of inactive planet VRAM immediately
+    this.tileset?.pauseAndTrimToRoot();
+    recordInactiveGlobe(this);
+  }
+
+  /** Fully evicts all GPU tiles when this inactive globe falls out of the 2-planet warm LRU pool. */
+  public evictInactiveTiles(): void {
+    if (this.isActive) return;
+    this.tileset?.unloadAllTiles();
   }
 
   public isS2Active(): boolean {
@@ -528,6 +555,7 @@ export class S2BodyGlobe {
       }
       this.isActive = true;
       this.isRevealed = false;
+      removeFromWarmInactive(this);
     } else if (distInRadii > deactivateMult) {
       this.deactivate();
       return;

@@ -18,6 +18,7 @@ import type { SimulationControl } from '../../api/SimulationControl';
 import { AU_TO_SCENE, config } from '../../config';
 import { missionData } from '../../data/missions';
 import { type Vector3Like, vDistSq, vSub } from '../../utils/vectorUtils';
+import { ensureVisibleMissionsLoaded } from './geometry';
 import { getProbeWorldState } from './probes';
 import { missionLines } from './state';
 import {
@@ -87,6 +88,7 @@ function writeLinePositionsFast(
  * Called when showMissions config values change.
  */
 export function updateMissions(): void {
+  ensureVisibleMissionsLoaded();
   Object.keys(missionLines).forEach((id) => {
     const key = id as keyof typeof config.showMissions;
     if (missionLines[id]) {

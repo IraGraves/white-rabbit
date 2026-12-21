@@ -62,6 +62,7 @@ export interface SimDebugContext {
   renderNow: () => void;
   getFrameCount: () => number;
   getFps: () => number;
+  getPerfSnapshot?: () => Record<string, unknown>;
 }
 
 export interface SimDebugCheckResult {
@@ -135,6 +136,39 @@ export function attachSimDebugHarness(ctx: SimDebugContext): SimDebugApi {
     const focus = getFocusedObject();
     const focusName = focus?.data && 'name' in focus.data ? focus.data.name : null;
 
+    const perfMem = (
+      performance as Performance & {
+        memory?: { usedJSHeapSize: number; totalJSHeapSize: number; jsHeapSizeLimit: number };
+      }
+    ).memory;
+    const navEntries = performance.getEntriesByType('navigation') as PerformanceNavigationTiming[];
+    const nav = navEntries[0];
+    const resEntries = performance.getEntriesByType('resource') as PerformanceResourceTiming[];
+    let totalTransfer = 0;
+    let totalDecoded = 0;
+    const bySize: Array<{ name: string; transferKB: number; decodedKB: number; ms: number }> = [];
+    for (let i = 0; i < resEntries.length; i++) {
+      const r = resEntries[i];
+      totalTransfer += r.transferSize || 0;
+      totalDecoded += r.decodedBodySize || 0;
+      if ((r.decodedBodySize || r.transferSize || 0) > 40_000 || r.duration > 150) {
+        const shortName = r.name.replace(/^https?:\/\/[^/]+/, '');
+        bySize.push({
+          name: shortName,
+          transferKB: Number(((r.transferSize || 0) / 1024).toFixed(1)),
+          decodedKB: Number(((r.decodedBodySize || 0) / 1024).toFixed(1)),
+          ms: Number(r.duration.toFixed(1)),
+        });
+      }
+    }
+    const topLargest = [...bySize]
+      .sort((a, b) => (b.decodedKB || b.transferKB) - (a.decodedKB || a.transferKB))
+      .slice(0, 12);
+    const topSlowest = [...bySize].sort((a, b) => b.ms - a.ms).slice(0, 10);
+    const perfSnapshot = ctx.getPerfSnapshot?.() ?? null;
+    const renderPasses = (perfSnapshot as { renderPasses?: Record<string, number> } | null)
+      ?.renderPasses;
+
     return {
       frame: ctx.getFrameCount(),
       fps: ctx.getFps(),
@@ -142,10 +176,25 @@ export function attachSimDebugHarness(ctx: SimDebugContext): SimDebugApi {
         geometries: ctx.renderer.info.memory.geometries,
         textures: ctx.renderer.info.memory.textures,
         programs: ctx.renderer.info.programs?.length ?? 0,
+        heapUsedMB: perfMem ? Number((perfMem.usedJSHeapSize / 1048576).toFixed(1)) : null,
+        heapTotalMB: perfMem ? Number((perfMem.totalJSHeapSize / 1048576).toFixed(1)) : null,
       },
       render: {
-        calls: ctx.renderer.info.render.calls,
-        triangles: ctx.renderer.info.render.triangles,
+        calls: renderPasses?.totalCalls ?? ctx.renderer.info.render.calls,
+        triangles: renderPasses?.totalTriangles ?? ctx.renderer.info.render.triangles,
+        points: renderPasses?.totalPoints ?? ctx.renderer.info.render.points,
+        lines: renderPasses?.totalLines ?? ctx.renderer.info.render.lines,
+        passes: renderPasses ?? null,
+      },
+      perf: perfSnapshot,
+      loading: {
+        domContentLoadedMs: nav ? Number(nav.domContentLoadedEventEnd.toFixed(1)) : null,
+        loadEventMs: nav ? Number(nav.loadEventEnd.toFixed(1)) : null,
+        resourceCount: resEntries.length,
+        totalTransferKB: Number((totalTransfer / 1024).toFixed(1)),
+        totalDecodedKB: Number((totalDecoded / 1024).toFixed(1)),
+        topLargest,
+        topSlowest,
       },
       coordinateSystem: config.coordinateSystem,
       referencePlane: config.referencePlane,

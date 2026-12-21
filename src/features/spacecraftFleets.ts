@@ -11,6 +11,8 @@
  *   automatically engaging 1:1 Realistic Scale via `autoScale.ts`.
  */
 import * as THREE from 'three';
+
+const _UP_AXIS = new THREE.Vector3(0, 1, 0);
 import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { AU_TO_SCENE, config } from '../config';
@@ -1067,7 +1069,7 @@ export class SpacecraftFleetsController {
         e.mesh.position
           .copy(this.tmpLocalParent)
           .addScaledVector(this.tmpVec, parentVisualR * surfaceAltitudeMult);
-        e.mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), this.tmpVec);
+        e.mesh.quaternion.setFromUnitVectors(_UP_AXIS, this.tmpVec);
       } else {
         this.computeOrbitalPos(
           e,
@@ -1101,43 +1103,60 @@ export class SpacecraftFleetsController {
         e.beaconSprite.visible = !(e.modelLoaded && isFocused);
       }
 
-      // Update short fading orbital trail behind orbital spacecraft (when enabled)
+      // Update short fading orbital trail behind orbital spacecraft (dirty-checked to avoid redundant 96-seg uploads!)
       if (e.trailLine) {
         if (!showTrails) {
           e.trailLine.visible = false;
-        } else if (e.kepler) {
-          // Sample uniformly in Eccentric Anomaly E across 96 segments (~0.7°/step):
-          // guarantees razor-smooth curves with ZERO polygon corners even on e=0.91 CAPSTONE NRHO!
-          const k = e.kepler;
-          const n = (2 * Math.PI) / (Math.max(k.periodMinutes, 1) * 60);
-          const MNow = dateMs * 0.001 * n + k.phaseOffsetRad;
-          const ENow = solveKeplerEccentricAnomaly(MNow, k.eccentricity);
-          const dESpan = 1.12; // ~64° of smooth orbital arc behind spacecraft
-          const posAttr = e.trailLine.geometry.getAttribute('position') as THREE.BufferAttribute;
-          const arr = posAttr.array as Float32Array;
-          for (let s = 0; s <= FLEET_TRAIL_SEGMENTS; s++) {
-            const ESample = ENow - (s / FLEET_TRAIL_SEGMENTS) * dESpan;
-            this.computeKeplerPosAtE(
-              k,
-              ESample,
-              this.tmpLocalParent,
-              parentVisualR,
-              parentRealKm,
-              this.tmpTrailPt
-            );
-            arr[s * 3] = this.tmpTrailPt.x;
-            arr[s * 3 + 1] = this.tmpTrailPt.y;
-            arr[s * 3 + 2] = this.tmpTrailPt.z;
-          }
-          posAttr.needsUpdate = true;
-          e.trailLine.visible = true;
         } else {
-          const periodMs = e.tle
-            ? ((2 * Math.PI) / e.tle.meanMotionRadPerSec) * 1000
-            : e.lagrange
-              ? Math.max(e.lagrange.periodDays, 1) * 86_400_000
-              : 0;
-          if (periodMs > 0) {
+          const ud = e.trailLine.userData;
+          const periodMs = e.kepler
+            ? Math.max(e.kepler.periodMinutes, 1) * 60_000
+            : e.tle
+              ? ((2 * Math.PI) / e.tle.meanMotionRadPerSec) * 1000
+              : e.lagrange
+                ? Math.max(e.lagrange.periodDays, 1) * 86_400_000
+                : 0;
+          const minDateStepMs = Math.max(250, periodMs * 0.0005);
+          const needsRebuild =
+            !e.trailLine.visible ||
+            ud.lastScale !== parentVisualR ||
+            Math.abs((ud.lastDateMs ?? Number.NaN) - dateMs) >= minDateStepMs ||
+            Math.abs((ud.lastPx ?? Number.NaN) - this.tmpLocalParent.x) > parentVisualR * 1e-4 ||
+            Math.abs((ud.lastPy ?? Number.NaN) - this.tmpLocalParent.y) > parentVisualR * 1e-4 ||
+            Math.abs((ud.lastPz ?? Number.NaN) - this.tmpLocalParent.z) > parentVisualR * 1e-4;
+
+          if (!needsRebuild) {
+            // Trail geometry is still accurate to sub-pixel precision — skip 96-segment trig & GPU upload
+          } else if (e.kepler) {
+            const k = e.kepler;
+            const n = (2 * Math.PI) / (Math.max(k.periodMinutes, 1) * 60);
+            const MNow = dateMs * 0.001 * n + k.phaseOffsetRad;
+            const ENow = solveKeplerEccentricAnomaly(MNow, k.eccentricity);
+            const dESpan = 1.12;
+            const posAttr = e.trailLine.geometry.getAttribute('position') as THREE.BufferAttribute;
+            const arr = posAttr.array as Float32Array;
+            for (let s = 0; s <= FLEET_TRAIL_SEGMENTS; s++) {
+              const ESample = ENow - (s / FLEET_TRAIL_SEGMENTS) * dESpan;
+              this.computeKeplerPosAtE(
+                k,
+                ESample,
+                this.tmpLocalParent,
+                parentVisualR,
+                parentRealKm,
+                this.tmpTrailPt
+              );
+              arr[s * 3] = this.tmpTrailPt.x;
+              arr[s * 3 + 1] = this.tmpTrailPt.y;
+              arr[s * 3 + 2] = this.tmpTrailPt.z;
+            }
+            posAttr.needsUpdate = true;
+            e.trailLine.visible = true;
+            ud.lastDateMs = dateMs;
+            ud.lastScale = parentVisualR;
+            ud.lastPx = this.tmpLocalParent.x;
+            ud.lastPy = this.tmpLocalParent.y;
+            ud.lastPz = this.tmpLocalParent.z;
+          } else if (periodMs > 0) {
             const trailSpanMs = periodMs * (e.lagrange ? 0.18 : 0.16);
             const posAttr = e.trailLine.geometry.getAttribute('position') as THREE.BufferAttribute;
             const arr = posAttr.array as Float32Array;
@@ -1157,6 +1176,11 @@ export class SpacecraftFleetsController {
             }
             posAttr.needsUpdate = true;
             e.trailLine.visible = true;
+            ud.lastDateMs = dateMs;
+            ud.lastScale = parentVisualR;
+            ud.lastPx = this.tmpLocalParent.x;
+            ud.lastPy = this.tmpLocalParent.y;
+            ud.lastPz = this.tmpLocalParent.z;
           } else {
             e.trailLine.visible = false;
           }

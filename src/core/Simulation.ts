@@ -168,6 +168,13 @@ export class Simulation {
   private currentFps: number;
   private fpsAccumTime: number;
   private fpsAccumFrames: number;
+  private readonly frameDeltaRing: Float32Array;
+  private readonly cpuUpdateRing: Float32Array;
+  private readonly renderMsRing: Float32Array;
+  private perfRingIdx: number;
+  private perfRingCount: number;
+  private lastPerfFrameTs: number;
+  private perfCaptureEnabled: boolean;
   private boundOnWindowResize: () => void;
   private fgSunLightCache: THREE.Object3D | null;
   private sunFieldCache: THREE.Object3D | null;
@@ -239,6 +246,13 @@ export class Simulation {
     this.currentFps = 0;
     this.fpsAccumTime = 0;
     this.fpsAccumFrames = 0;
+    this.frameDeltaRing = new Float32Array(120);
+    this.cpuUpdateRing = new Float32Array(120);
+    this.renderMsRing = new Float32Array(120);
+    this.perfRingIdx = 0;
+    this.perfRingCount = 0;
+    this.lastPerfFrameTs = 0;
+    this.perfCaptureEnabled = false;
     this.boundOnWindowResize = this.onWindowResize.bind(this);
     this.fgSunLightCache = null;
     this.sunFieldCache = null;
@@ -914,6 +928,8 @@ export class Simulation {
         this.relativeOrbitGroup &&
         this.universeGroup
       ) {
+        this.perfCaptureEnabled = true;
+        this.subsystems.profilingEnabled = true;
         const harnessCtx = {
           renderer: this.renderer,
           camera: this.camera,
@@ -928,6 +944,7 @@ export class Simulation {
           renderNow: () => this.composition?.render(),
           getFrameCount: () => this.frameCount,
           getFps: () => this.currentFps,
+          getPerfSnapshot: () => this.getPerfSnapshot(),
         };
         void import('../api/debugHarness').then(({ attachSimDebugHarness }) => {
           attachSimDebugHarness(harnessCtx);
@@ -1095,6 +1112,7 @@ export class Simulation {
       }
     }
 
+    const perfStart = this.perfCaptureEnabled ? performance.now() : 0;
     const delta = this.clock.getDelta();
     this.frameCount++;
     this.fpsAccumTime += delta;
@@ -1290,6 +1308,7 @@ export class Simulation {
       if (this.camera) starMgr.setFov(this.camera.fov);
     }
 
+    const perfBeforeRender = this.perfCaptureEnabled ? performance.now() : 0;
     if (this.scene && this.camera && this.renderer && this.composition) {
       this.composition.render(); // NEW: Render via CompositionManager
       // this.renderer.render(this.scene, this.camera); // OLD
@@ -1297,6 +1316,18 @@ export class Simulation {
 
     this.updateMagneticFieldsAnimations();
     this.rabbit?.render();
+
+    if (this.perfCaptureEnabled) {
+      const perfEnd = performance.now();
+      const idx = this.perfRingIdx;
+      const frameDelta = this.lastPerfFrameTs > 0 ? perfStart - this.lastPerfFrameTs : delta * 1000;
+      this.lastPerfFrameTs = perfStart;
+      this.frameDeltaRing[idx] = frameDelta;
+      this.cpuUpdateRing[idx] = perfBeforeRender - perfStart;
+      this.renderMsRing[idx] = perfEnd - perfBeforeRender;
+      this.perfRingIdx = (idx + 1) % this.frameDeltaRing.length;
+      if (this.perfRingCount < this.frameDeltaRing.length) this.perfRingCount++;
+    }
 
     if (this.stats && this.config.showFPS) {
       this.stats.end();
@@ -1394,6 +1425,32 @@ export class Simulation {
         }
       }
     }
+  }
+
+  /** Returns rolling frame timing, multi-pass render counts, and subsystem CPU breakdown (DEV profiler). */
+  getPerfSnapshot(): Record<string, unknown> {
+    const summarize = (ring: Float32Array, count: number) => {
+      if (count === 0) return { avgMs: 0, p50Ms: 0, p95Ms: 0, maxMs: 0 };
+      const vals = Array.from(ring.subarray(0, count)).sort((a, b) => a - b);
+      let sum = 0;
+      for (let i = 0; i < count; i++) sum += vals[i];
+      const p50 = vals[Math.min(count - 1, Math.floor(count * 0.5))];
+      const p95 = vals[Math.min(count - 1, Math.floor(count * 0.95))];
+      return {
+        avgMs: Number((sum / count).toFixed(2)),
+        p50Ms: Number(p50.toFixed(2)),
+        p95Ms: Number(p95.toFixed(2)),
+        maxMs: Number(vals[count - 1].toFixed(2)),
+      };
+    };
+    return {
+      samples: this.perfRingCount,
+      frame: summarize(this.frameDeltaRing, this.perfRingCount),
+      cpuUpdate: summarize(this.cpuUpdateRing, this.perfRingCount),
+      gpuSubmitRender: summarize(this.renderMsRing, this.perfRingCount),
+      renderPasses: this.composition ? { ...this.composition.lastFrameStats } : null,
+      subsystemsMs: this.subsystems.getTimingsSnapshot(),
+    };
   }
 
   /** Cleanly tears down the animation loop, subsystems, event subscriptions, and WebGL renderer. */

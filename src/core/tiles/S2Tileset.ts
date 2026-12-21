@@ -1,13 +1,14 @@
 import * as THREE from 'three';
 import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader';
 import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader';
-import { KTX2Loader } from 'three/examples/jsm/loaders/KTX2Loader.js';
+import type { KTX2Loader } from 'three/examples/jsm/loaders/KTX2Loader.js';
 
 import { S2Tile, TILE_STATE } from './S2Tile';
 import { TileFrame } from './TileFrame';
 import { RequestScheduler } from './RequestScheduler';
 import { gltfDirToS2FaceUv, sampleProceduralLandingHeightMeters } from './S2TerrainHeight';
 import { resetS2ShaderCache } from '../../materials/S2ShaderCache';
+import { textureManager } from '../../managers/TextureManager';
 
 interface SharedS2RendererPool {
   dracoLoader: DRACOLoader;
@@ -38,9 +39,10 @@ function getSharedRendererPool(renderer: THREE.WebGLRenderer): SharedS2RendererP
     const dracoLoader = new DRACOLoader();
     dracoLoader.setDecoderPath('/draco/');
 
-    const ktx2Loader = new KTX2Loader();
+    // Reuse TextureManager's shared Basis WASM worker pool (capped at 6 workers) instead of spawning
+    // a duplicate 12-worker pool, cutting Basis transcoder RAM nearly in half.
+    const ktx2Loader = textureManager.ktx2Loader;
     ktx2Loader.setTranscoderPath('/basis/');
-    ktx2Loader.setWorkerLimit(Math.min(navigator.hardwareConcurrency || 4, 12));
     ktx2Loader.detectSupport(renderer);
 
     pool = {
@@ -224,9 +226,14 @@ export class S2Tileset {
   public onLoaded?: (tileset: S2Tileset) => void;
 
   public performance = {
-    maxActiveDownloads: 20,
-    maxCacheSize: 900,
-    unloadTimeFrames: 600, // ~10 seconds @ 60fps
+    maxActiveDownloads: 16,
+    maxCacheSize:
+      typeof window !== 'undefined' &&
+      (window.innerWidth <= 768 ||
+        ((navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? 8) <= 4)
+        ? 240
+        : 480,
+    unloadTimeFrames: 360, // ~6 seconds @ 60fps
     guardFrustumRatio: 1.25, // 25% wider frustum: preloads surrounding L2/L4/L5/L6 ring without flooding 100+ off-screen tiles
   };
 
@@ -934,7 +941,7 @@ export class S2Tileset {
     }
   }
 
-  public pauseAndTrimFineTiles() {
+  public pauseAndTrimFineTiles(maxRetainedZoom = this.persistence.unloadThreshold) {
     this.scheduler.beginBatch();
     this.scheduler.flush();
     for (const root of this.rootTiles) {
@@ -942,7 +949,7 @@ export class S2Tileset {
     }
     const toRemove: S2Tile[] = [];
     for (const tile of this.lruCache) {
-      if (tile.zoom > this.persistence.unloadThreshold) {
+      if (tile.zoom > maxRetainedZoom) {
         toRemove.push(tile);
       }
     }
@@ -954,6 +961,16 @@ export class S2Tileset {
       tile.dispose();
       this.lruCache.delete(tile);
     }
+  }
+
+  /** Trims an inactive planet's tileset down to its 6 tiny L0 root tiles (~12 textures vs ~120+). */
+  public pauseAndTrimToRoot() {
+    this.pauseAndTrimFineTiles(0);
+  }
+
+  /** Releases all GPU textures & tile buffers for an evicted inactive planet (reloads cleanly on revisit). */
+  public unloadAllTiles() {
+    this.pauseAndTrimFineTiles(-1);
   }
 
   /**

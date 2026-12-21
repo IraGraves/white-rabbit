@@ -47,7 +47,7 @@ export const TrajectoryLoader = {
 
     const loadPromise = (async () => {
       try {
-        const response = await fetch(`data/missions/binary/${missionId}.bin?v=${Date.now()}`);
+        const response = await fetch(`data/missions/binary/${missionId}.bin`);
         if (!response.ok) {
           console.warn(`Failed to load trajectory for ${missionId}: ${response.statusText}`);
           return null;

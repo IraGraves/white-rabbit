@@ -7,7 +7,7 @@ import {
 import { flyToExtragalacticLandmark } from '../../features/extragalacticUniverse';
 import { exitFocusMode, isFocusModeActive } from '../../features/focusMode';
 import type { OriginAwareControls, PlanetWrapper } from '../../types';
-import { MiniOrrery, type MiniOrreryScale } from '../components/MiniOrrery';
+import type { MiniOrrery, MiniOrreryScale } from '../components/MiniOrrery';
 
 // Interface for controls that provide virtual position and target (with optional jump support)
 interface VirtualPositionProvider {
@@ -66,9 +66,41 @@ export function setupMiniOrreryTab(
   container.style.background = 'transparent'; // Let unified .ui-window dark glass shine through seamlessly
   container.style.overflow = 'hidden';
 
-  // 2. MiniOrrery Instance
-  const miniOrrery = new MiniOrrery();
-  miniOrrery.init(container);
+  // 2. Lazy-loaded MiniOrrery instance (only downloaded & initialized when Radar window is visible!)
+  let miniOrrery: MiniOrrery | null = null;
+  let orreryLoading: Promise<void> | null = null;
+  let pendingShowSphere = false;
+  let pendingShowGrid = true;
+
+  const ensureMiniOrrery = () => {
+    if (miniOrrery || orreryLoading) return;
+    orreryLoading = import('../components/MiniOrrery')
+      .then(({ MiniOrrery: Ctor }) => {
+        const inst = new Ctor();
+        inst.init(container);
+        inst.setShowSphere(pendingShowSphere);
+        inst.setShowGrid(pendingShowGrid);
+        inst.setOnScaleChange(updateActiveScale);
+        inst.setOnSelectSolarSystem(() => {
+          if (!controls.setVirtualPosition) return;
+          if (isFocusModeActive()) {
+            exitFocusMode(controls as unknown as OriginAwareControls);
+          }
+          controls.resetMomentum?.();
+          controls.setVirtualTarget?.(new THREE.Vector3(0, 0, 0));
+          const homeDir = new THREE.Vector3(0, 0.45, 0.89).normalize();
+          controls.setVirtualPosition(homeDir.multiplyScalar(14 * AU_TO_SCENE));
+        });
+        inst.setOnSelectExtragalacticLandmark((landmarkId) => {
+          flyToExtragalacticLandmark(landmarkId, controls as unknown as OriginAwareControls);
+        });
+        miniOrrery = inst;
+      })
+      .catch((err) => {
+        console.warn('[MiniOrrery] Failed to lazy-load:', err);
+        orreryLoading = null;
+      });
+  };
 
   // 3. UI Overlay (Scale Label + Subtle 7-Dot Scale Ladder)
   const hud = document.createElement('div');
@@ -245,41 +277,29 @@ export function setupMiniOrreryTab(
   const gridSvg = `<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><circle cx="8" cy="8" r="6.2"/><circle cx="8" cy="8" r="3.1"/><line x1="8" y1="1.8" x2="8" y2="14.2"/><line x1="1.8" y1="8" x2="14.2" y2="8"/></svg>`;
 
   togglesBar.appendChild(
-    createRadarIconToggle(sphereSvg, 'Toggle 3D Hologram Sphere', false, (v) =>
-      miniOrrery.setShowSphere(v)
-    )
+    createRadarIconToggle(sphereSvg, 'Toggle 3D Hologram Sphere', false, (v) => {
+      pendingShowSphere = v;
+      miniOrrery?.setShowSphere(v);
+    })
   );
   togglesBar.appendChild(
-    createRadarIconToggle(gridSvg, 'Toggle Polar Grid & Labels', true, (v) =>
-      miniOrrery.setShowGrid(v)
-    )
+    createRadarIconToggle(gridSvg, 'Toggle Polar Grid & Labels', true, (v) => {
+      pendingShowGrid = v;
+      miniOrrery?.setShowGrid(v);
+    })
   );
   container.appendChild(togglesBar);
 
   updateActiveScale('planetary');
 
-  // 4. Sync HUD label + 7-dot bar when MiniOrrery switches scales
-  miniOrrery.setOnScaleChange(updateActiveScale);
-
-  // 5. Clicking the Solar System / Milky Way beacon in Stage 7+ flies straight home to the Planetary System
-  miniOrrery.setOnSelectSolarSystem(() => {
-    if (!controls.setVirtualPosition) return;
-    if (isFocusModeActive()) {
-      exitFocusMode(controls as unknown as OriginAwareControls);
-    }
-    controls.resetMomentum?.();
-    controls.setVirtualTarget?.(new THREE.Vector3(0, 0, 0));
-    const homeDir = new THREE.Vector3(0, 0.45, 0.89).normalize();
-    controls.setVirtualPosition(homeDir.multiplyScalar(14 * AU_TO_SCENE));
-  });
-
-  // 6. Clicking any galaxy / cluster beacon inside Stages 8-10 flies straight to that landmark in 3D space!
-  miniOrrery.setOnSelectExtragalacticLandmark((landmarkId) => {
-    flyToExtragalacticLandmark(landmarkId, controls as unknown as OriginAwareControls);
-  });
-
   return {
     update: () => {
+      // Skip all work (and chunk download!) while Radar window is hidden
+      if (container.offsetParent === null) return;
+      if (!miniOrrery) {
+        ensureMiniOrrery();
+        return;
+      }
       miniOrrery.update(planets, controls);
     },
   };

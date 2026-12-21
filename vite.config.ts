@@ -48,7 +48,13 @@ export default defineConfig({
               priority: 15,
             },
             { name: 'vendor-astronomy', test: /node_modules[\\/]astronomy-engine[\\/]/, priority: 15 },
-            { name: 'vendor-ui', test: /node_modules[\\/](lil-gui|stats\.js)[\\/]/, priority: 15 },
+            { name: 'vendor-stats', test: /node_modules[\\/]stats\.js[\\/]/, priority: 15 },
+            { name: 'vendor-lilgui', test: /node_modules[\\/]lil-gui[\\/]/, priority: 15 },
+            {
+              name: 'engine-s2',
+              test: /src[\\/](core[\\/]tiles[\\/]|systems[\\/]lod[\\/]|materials[\\/]S2)/,
+              priority: 12,
+            },
             {
               name: 'feature-earth-atlas',
               test: /src[\\/](features[\\/]earth(PcGlobe|ScienceLayers|AtmosphereFlow|GeoLayers|MapOverlay)|ui[\\/]modules[\\/]earthAtlasWindow)/,
@@ -57,11 +63,6 @@ export default defineConfig({
             {
               name: 'feature-deepspace',
               test: /src[\\/]features[\\/](galacticDeepSky3D|galactic[\\/]|extragalacticUniverse|exoplanets)/,
-              priority: 10,
-            },
-            {
-              name: 'feature-orrery',
-              test: /src[\\/]ui[\\/](components[\\/]MiniOrrery|modules[\\/]miniOrreryTab)/,
               priority: 10,
             },
             {

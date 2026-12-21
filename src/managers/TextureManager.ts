@@ -35,9 +35,12 @@ export class TextureManager {
     this.queue = [];
     this.textureLoader = new THREE.TextureLoader();
 
-    // Initialize KTX2Loader
+    // Initialize KTX2Loader (capped at 6 workers to avoid 12+ duplicate Basis WASM heaps)
     this.ktx2Loader = new KTX2Loader();
-    this.ktx2Loader.setTranscoderPath('basis/');
+    this.ktx2Loader.setTranscoderPath('/basis/');
+    this.ktx2Loader.setWorkerLimit(
+      Math.min(typeof navigator !== 'undefined' ? navigator.hardwareConcurrency || 4 : 4, 6)
+    );
 
     // Detect renderer to initialize KTX2Loader properly
     // We need a renderer to init the KTX2Loader, but we might not have it yet.
@@ -148,8 +151,11 @@ export class TextureManager {
     // Stage 2: Highres (DEFERRED - Loaded via loadHighRes)
 
     this.addToQueue(originalPath, material, 0, priority, mapType, onLoad);
-    // this.addToQueue(originalPath, material, 0.5, priority, mapType); // Skip original path as files are in subfolders
-    this.addToQueue(originalPath, material, 1, priority, mapType, onLoad);
+    // Defer Stage-1 (midres) textures for minor/small moons until focused or upgraded via loadHighRes
+    const eagerMidres = !isMoon || moonCategory === 'largest';
+    if (eagerMidres) {
+      this.addToQueue(originalPath, material, 1, priority, mapType, onLoad);
+    }
     // this.addToQueue(originalPath, material, 2, priority, mapType); // Defer highres
 
     this.processQueue();

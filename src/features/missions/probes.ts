@@ -18,6 +18,7 @@ import { missionData } from '../../data/missions';
 import { TrajectoryLoader } from '../../services/TrajectoryLoader';
 import type { MissionData, PlanetWrapper } from '../../types';
 import { ModelPreview } from '../../ui/components/ModelPreview';
+import { ensureMissionLoaded } from './geometry';
 import { getBodyPosition } from './trajectory';
 
 /**
@@ -626,9 +627,11 @@ export async function ensureProbeLoaded(missionId: string): Promise<boolean> {
   const win = window as unknown as { updateMissions?: () => void };
   if (win.updateMissions) win.updateMissions();
 
-  // Always ensure binary trajectory data is loaded in parallel (except orbit-only Tesla Roadster)
+  // Always ensure both mission trajectory Line2 and binary ephemeris are loaded in parallel
   const trajPromise =
-    missionId !== 'teslaRoadster' ? TrajectoryLoader.load(missionId) : Promise.resolve(null);
+    missionId !== 'teslaRoadster'
+      ? Promise.all([TrajectoryLoader.load(missionId), ensureMissionLoaded(missionId)])
+      : Promise.resolve(null);
 
   let modelPromise: Promise<void>;
   if (missionProbes[missionId]) {
