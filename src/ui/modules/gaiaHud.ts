@@ -20,7 +20,7 @@
  */
 import * as THREE from 'three';
 import { AU_TO_SCENE, config, PARSEC_TO_SCENE } from '../../config';
-import { getCameraMode } from '../../features/cameraNavigation';
+import { getCameraMode, toggleControlsHelp } from '../../features/cameraNavigation';
 import { getFocusedObject } from '../../features/focusMode';
 import type { OriginAwareControls } from '../../types';
 import { UX_ICONS } from '../dockIcons';
@@ -125,19 +125,6 @@ export interface GaiaHudHandle {
   toggleShortcuts: () => void;
 }
 
-const KEYBOARD_SHORTCUTS: ReadonlyArray<{ keys: string; desc: string }> = [
-  { keys: 'Ctrl K / /', desc: 'Quick Search Cosmos' },
-  { keys: 'Space', desc: 'Pause / Resume Time' },
-  { keys: 'H', desc: 'Cinema Mode (Hide HUD)' },
-  { keys: 'P', desc: 'Photo Mode Snapshot (PNG)' },
-  { keys: 'Home', desc: 'Reset View (Home)' },
-  { keys: 'Esc', desc: 'Exit Focus / Close Modal' },
-  { keys: 'Double-Click', desc: 'Focus Celestial Body' },
-  { keys: 'W A S D · Q E', desc: 'Free-Fly Thrust & Roll' },
-  { keys: 'F11', desc: 'Full Screen' },
-  { keys: '?', desc: 'Keyboard Shortcuts' },
-];
-
 export function setupGaiaHud(opts: GaiaHudOptions): GaiaHudHandle {
   const { renderer, camera, controls, sun } = opts;
 
@@ -227,37 +214,10 @@ export function setupGaiaHud(opts: GaiaHudOptions): GaiaHudHandle {
   document.body.appendChild(reticle);
   const reticleTag = reticle.querySelector<HTMLSpanElement>('.wr-ret-tag')!;
 
-  // --- 3. Keyboard Shortcuts Modal (#wr-shortcuts-modal) ---
-  const shortcutsModal = document.createElement('div');
-  shortcutsModal.id = 'wr-shortcuts-modal';
-  shortcutsModal.className = 'wr-cmd-backdrop';
-  shortcutsModal.innerHTML = `
-    <div class="wr-shortcuts-dialog" role="dialog" aria-label="Keyboard Shortcuts">
-      <div class="wr-shortcuts-header">
-        <span class="wr-shortcuts-title">${UX_ICONS.help}<span>Keyboard Shortcuts</span></span>
-        <button type="button" class="wr-welcome-close" id="wr-shortcuts-close" aria-label="Close">${UX_ICONS.exit}</button>
-      </div>
-      <div class="wr-shortcuts-grid">
-        ${KEYBOARD_SHORTCUTS.map(
-          (s) =>
-            `<div class="wr-shortcut-row"><kbd class="wr-shortcut-kbd">${s.keys}</kbd><span class="wr-shortcut-desc">${s.desc}</span></div>`
-        ).join('')}
-      </div>
-    </div>
-  `;
-  document.body.appendChild(shortcutsModal);
-
+  // --- 3. Unified Keyboard Shortcuts Guide (delegates to cameraNavigation's single Controls Guide) ---
   const toggleShortcuts = () => {
-    shortcutsModal.classList.toggle('open');
+    toggleControlsHelp();
   };
-  const closeShortcuts = () => {
-    shortcutsModal.classList.remove('open');
-  };
-
-  shortcutsModal.addEventListener('click', (e) => {
-    if (e.target === shortcutsModal) closeShortcuts();
-  });
-  shortcutsModal.querySelector('#wr-shortcuts-close')?.addEventListener('click', closeShortcuts);
 
   // --- 4. 1-Click Photo Mode Clean PNG Snapshot ---
   const shutterFlash = document.createElement('div');
@@ -348,28 +308,15 @@ export function setupGaiaHud(opts: GaiaHudOptions): GaiaHudHandle {
     quickbar.append(sepP, photoBtn, helpBtn);
   }
 
-  // --- Global Keyboard Shortcuts (Space, P, ?, Esc) ---
+  // --- Photo Mode 'P' Shortcut (Space & '?' are owned centrally by cameraNavigation.ts -> zero double-toggle!) ---
   window.addEventListener('keydown', (e: KeyboardEvent) => {
     const tag = (e.target as HTMLElement | null)?.tagName;
-    const isEditing = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
 
-    if (e.key === 'Escape' && shortcutsModal.classList.contains('open')) {
-      e.preventDefault();
-      e.stopPropagation();
-      closeShortcuts();
-      return;
-    }
-    if (isEditing || e.ctrlKey || e.metaKey || e.altKey) return;
-
-    if (e.key === '?') {
-      e.preventDefault();
-      toggleShortcuts();
-    } else if (e.key === 'p' || e.key === 'P') {
+    if (e.key === 'p' || e.key === 'P') {
       e.preventDefault();
       capturePhoto();
-    } else if (e.code === 'Space') {
-      e.preventDefault();
-      togglePlayPause();
     }
   });
 

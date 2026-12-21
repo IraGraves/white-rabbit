@@ -27,13 +27,28 @@
   transform: translate(-50%, 0);
 }
 
+/* Stack cleanly below top-center Quickbar when Quickbar is visible (0 overlap!) */
+body.quickbar-open .flight-hud {
+  top: 58px;
+}
+
 #focus-notification {
   top: 20px !important;
   transition: opacity 0.22s ease, top 0.2s ease !important;
 }
 
+body.quickbar-open #focus-notification,
 body.flight-hud-open #focus-notification {
   top: 58px !important;
+}
+
+body.quickbar-open.flight-hud-open #focus-notification {
+  top: 100px !important;
+}
+
+body.flight-hud-open .wr-discovery-toast,
+body.flight-hud-open .wr-passport-popover {
+  top: 100px;
 }
 
 .flight-hud:hover {

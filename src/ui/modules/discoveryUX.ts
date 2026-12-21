@@ -1136,6 +1136,7 @@ export function setupDiscoveryUX(opts: DiscoveryUXOptions): void {
   const syncDiscoveryPrefs = () => {
     const prefs = getUIPreferences();
     quickbar.style.display = prefs.showQuickbar ? '' : 'none';
+    document.body.classList.toggle('quickbar-open', prefs.showQuickbar);
     if (!prefs.showQuickbar) {
       closePassport();
     }
@@ -1150,6 +1151,7 @@ export function setupDiscoveryUX(opts: DiscoveryUXOptions): void {
   window.addEventListener(UI_PREFS_CHANGE_EVENT, syncDiscoveryPrefs);
   window.addEventListener(FOCUS_CHANGE_EVENT, syncContextBar);
   window.addEventListener(CAMERA_MODE_CHANGE_EVENT, syncContextBar);
+  window.addEventListener('whiterabbit:display-sync', syncContextBar);
 
   syncPassportUI();
   syncDiscoveryPrefs();

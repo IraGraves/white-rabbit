@@ -172,6 +172,7 @@ export function attachMcpClientBridge(
             '#lang-switcher',
             '#settings-popover-root',
             '#wr-quickbar',
+            '.flight-hud',
             '#wr-welcome-strip',
             '#wr-context-bar',
             '#wr-telemetry-strip',

@@ -2569,9 +2569,11 @@ export class CameraNavigationController {
           </div>
           <div class="controls-help-section">
             <div class="controls-help-section-title">Time &amp; Interface</div>
+            <div class="controls-help-row"><kbd>Ctrl K</kbd> / <kbd>/</kbd><span>Quick Search Cosmos</span></div>
             <div class="controls-help-row"><kbd>Space</kbd><span>Pause / Resume Time</span></div>
             <div class="controls-help-row"><kbd>+</kbd> / <kbd>-</kbd><span>Faster / Slower Simulation</span></div>
             <div class="controls-help-row"><kbd>⌫</kbd><span>Reverse Time Direction</span></div>
+            <div class="controls-help-row"><kbd>P</kbd><span>Photo Mode Snapshot (PNG)</span></div>
             <div class="controls-help-row"><kbd>H</kbd><span>Cinema Mode (Hide / Restore UI)</span></div>
             <div class="controls-help-row"><kbd>?</kbd><span>Toggle This Controls Guide</span></div>
           </div>

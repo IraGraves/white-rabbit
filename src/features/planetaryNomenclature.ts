@@ -88,10 +88,16 @@ export function setSurfaceLabelsVisibleForBody(bodyName: string, visible: boolea
   const key = BODY_KEY_ALIASES[bodyName.trim().toLowerCase()];
   if (!key) return;
   bodyLabelOverrides.set(key, visible);
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('whiterabbit:display-sync'));
+  }
 }
 
 export function clearSurfaceLabelOverrides(): void {
   bodyLabelOverrides.clear();
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('whiterabbit:display-sync'));
+  }
 }
 
 export function getActiveSurfaceLabelBodies(): string[] {
