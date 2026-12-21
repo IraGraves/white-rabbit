@@ -538,13 +538,24 @@ export class SolarSystemRealismController implements ISimulationSubsystem {
         uTime: { value: 0 },
         uCloseup: { value: 0 },
         uCutaway: { value: 0 },
+        uSunRadius: { value: this.sunBaseRadius },
+        uPlaneQuat: { value: new THREE.Vector4(0, 0, 0, 1) },
+        uCamPosLocal: { value: new THREE.Vector3(0, 0, 30) },
       },
       vertexShader: /* glsl */ `
         #include <common>
         #include <logdepthbuf_pars_vertex>
+        uniform vec4 uPlaneQuat;
         varying vec2 vUv;
+        varying vec3 vSunLocalPos;
+
+        vec3 qrot(vec4 q, vec3 v) {
+          return v + 2.0 * cross(q.xyz, cross(q.xyz, v) + q.w * v);
+        }
+
         void main() {
           vUv = uv;
+          vSunLocalPos = qrot(uPlaneQuat, position);
           vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
           gl_Position = projectionMatrix * mvPosition;
           #include <logdepthbuf_vertex>
@@ -558,7 +569,10 @@ export class SolarSystemRealismController implements ISimulationSubsystem {
         uniform float uTime;
         uniform float uCloseup;
         uniform float uCutaway;
+        uniform float uSunRadius;
+        uniform vec3 uCamPosLocal;
         varying vec2 vUv;
+        varying vec3 vSunLocalPos;
 
         float hash21(vec2 p) {
           p = fract(p * vec2(127.1, 311.7));
@@ -586,8 +600,37 @@ export class SolarSystemRealismController implements ISimulationSubsystem {
 
           float rSun = rNorm * 5.6;
           // Gently suppress interior disk so the photosphere (and cutaway interior!) stays 100% crisp
-          float outsideDisk = smoothstep(0.94, 1.03, rSun);
+          float diskInner = mix(0.94, 0.99, uCutaway);
+          float diskOuter = mix(1.03, 1.045, uCutaway);
+          float outsideDisk = smoothstep(diskInner, diskOuter, rSun);
           if (outsideDisk < 0.002) discard;
+
+          // True 3D volumetric cutaway slice: when Sun Cutaway is active, integrate the corona
+          // column along the exact 3D view ray in Sun-local space and exclude the missing
+          // (x > 0, y > 0, z > 0) octant so the corona is cleanly sliced open from every angle!
+          float octantKeep = 1.0;
+          if (uCutaway > 0.5) {
+            vec3 rayDir = normalize(vSunLocalPos - uCamPosLocal);
+            float tClosest = -dot(uCamPosLocal, rayDir);
+            vec3 pClosest = uCamPosLocal + rayDir * tClosest;
+            float invR = 1.0 / max(1e-4, uSunRadius);
+            float wSum = 0.0;
+            float keptSum = 0.0;
+            for (int i = -3; i <= 3; i++) {
+              float s = float(i) * 0.52 * uSunRadius;
+              vec3 q = pClosest + rayDir * s;
+              float rq = length(q) * invR;
+              float w = exp(-max(0.0, rq - 1.0) * 1.45);
+              vec3 qn = q * invR;
+              float inOct = smoothstep(-0.015, 0.015, qn.x)
+                          * smoothstep(-0.015, 0.015, qn.y)
+                          * smoothstep(-0.015, 0.015, qn.z);
+              wSum += w;
+              keptSum += w * (1.0 - inOct);
+            }
+            octantKeep = wSum > 1e-5 ? (keptSum / wSum) : 1.0;
+            if (octantKeep < 0.005) discard;
+          }
 
           // Periodic angular coordinates so streamers wrap seamlessly around 2*PI with ZERO seam
           vec2 dir = normalize(p + vec2(1e-5));
@@ -616,7 +659,7 @@ export class SolarSystemRealismController implements ISimulationSubsystem {
           vec3 col = colChromo * innerGlow * (0.75 + 0.50 * uCloseup)
                    + mix(colInner, colOuter, smoothstep(1.08, 3.1, rSun)) * midCorona * (0.72 + 0.78 * uCloseup);
 
-          float alpha = clamp((innerGlow * 0.78 + midCorona * 0.78) * outsideDisk * outerFade * distStrength, 0.0, 0.94);
+          float alpha = clamp((innerGlow * 0.78 + midCorona * 0.78) * outsideDisk * outerFade * distStrength * octantKeep, 0.0, 0.94);
           if (alpha < 0.002) discard;
           gl_FragColor = vec4(col * alpha, alpha);
         }
@@ -1687,6 +1730,14 @@ export class SolarSystemRealismController implements ISimulationSubsystem {
         this.sunCoronaMat.uniforms.uTime.value = this.elapsedRealTime;
         this.sunCoronaMat.uniforms.uCloseup.value = closeup;
         this.sunCoronaMat.uniforms.uCutaway.value = sunCutaway ? 1.0 : 0.0;
+        const pq = this.sunCoronaPlane.quaternion;
+        (this.sunCoronaMat.uniforms.uPlaneQuat.value as THREE.Vector4).set(pq.x, pq.y, pq.z, pq.w);
+        this.tmpVec2
+          .copy(this.tmpCamWorld)
+          .sub(this.tmpSunWorld)
+          .divideScalar(Math.max(1e-6, this.tmpWorldScale.x))
+          .applyQuaternion(this.tmpInvQuat);
+        (this.sunCoronaMat.uniforms.uCamPosLocal.value as THREE.Vector3).copy(this.tmpVec2);
       }
     }
 
