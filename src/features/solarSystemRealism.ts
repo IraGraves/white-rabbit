@@ -600,36 +600,71 @@ export class SolarSystemRealismController implements ISimulationSubsystem {
 
           float rSun = rNorm * 5.6;
           // Gently suppress interior disk so the photosphere (and cutaway interior!) stays 100% crisp
-          float diskInner = mix(0.94, 0.99, uCutaway);
-          float diskOuter = mix(1.03, 1.045, uCutaway);
-          float outsideDisk = smoothstep(diskInner, diskOuter, rSun);
+          float outsideDisk = smoothstep(0.94, 1.03, rSun);
           if (outsideDisk < 0.002) discard;
 
-          // True 3D volumetric cutaway slice: when Sun Cutaway is active, integrate the corona
-          // column along the exact 3D view ray in Sun-local space and exclude the missing
-          // (x > 0, y > 0, z > 0) octant so the corona is cleanly sliced open from every angle!
+          // Exact analytical 7/8-Sun + 3-cutaway-wall silhouette test when Sun Cutaway is active:
+          // Casts the rim probe ray in Sun-local space right along the apparent solar limb (0.992 R).
+          // Wherever the 7/8 sphere OR any of the 3 cutaway walls (x=0, y=0, z=0) is solid, the corona
+          // stays 100% pixel-identical to the intact Sun; wherever the missing 1/8 octant opens a
+          // silhouette bite into black space, the corona is sliced cleanly at the exact same edge!
           float octantKeep = 1.0;
           if (uCutaway > 0.5) {
-            vec3 rayDir = normalize(vSunLocalPos - uCamPosLocal);
-            float tClosest = -dot(uCamPosLocal, rayDir);
-            vec3 pClosest = uCamPosLocal + rayDir * tClosest;
-            float invR = 1.0 / max(1e-4, uSunRadius);
-            float wSum = 0.0;
-            float keptSum = 0.0;
-            for (int i = -3; i <= 3; i++) {
-              float s = float(i) * 0.52 * uSunRadius;
-              vec3 q = pClosest + rayDir * s;
-              float rq = length(q) * invR;
-              float w = exp(-max(0.0, rq - 1.0) * 1.45);
-              vec3 qn = q * invR;
-              float inOct = smoothstep(-0.015, 0.015, qn.x)
-                          * smoothstep(-0.015, 0.015, qn.y)
-                          * smoothstep(-0.015, 0.015, qn.z);
-              wSum += w;
-              keptSum += w * (1.0 - inOct);
+            float R = max(1e-4, uSunRadius);
+            float invR = 1.0 / R;
+            vec3 C = uCamPosLocal * invR;
+            float d = length(C);
+            vec3 camDir = C / max(1e-4, d);
+            vec3 perpDir = normalize(vSunLocalPos);
+            float cosTerm = min(0.96, 1.0 / max(1.01, d));
+            float sinTerm = sqrt(max(0.0, 1.0 - cosTerm * cosTerm));
+            vec3 rimTarget = (camDir * cosTerm + perpDir * sinTerm) * 0.985;
+            vec3 D = normalize(rimTarget - C);
+
+            float solidMargin = -1.0;
+
+            // 1. Intersect unit sphere (|C + t*D| = 1); solid if either hit is outside (+,+,+)
+            float b = dot(C, D);
+            float disc = b * b - (dot(C, C) - 1.0);
+            if (disc >= 0.0) {
+              float sd = sqrt(disc);
+              float t1 = -b - sd;
+              float t2 = -b + sd;
+              if (t1 > 0.0) {
+                vec3 p1 = C + D * t1;
+                solidMargin = max(solidMargin, -min(min(p1.x, p1.y), p1.z));
+              }
+              if (t2 > 0.0) {
+                vec3 p2 = C + D * t2;
+                solidMargin = max(solidMargin, -min(min(p2.x, p2.y), p2.z));
+              }
             }
-            octantKeep = wSum > 1e-5 ? (keptSum / wSum) : 1.0;
-            if (octantKeep < 0.005) discard;
+
+            // 2. Intersect the 3 flat quarter-disk cutaway walls (x=0, y=0, z=0)
+            if (abs(D.x) > 1e-5) {
+              float tx = -C.x / D.x;
+              if (tx > 0.0) {
+                vec3 hx = C + D * tx;
+                solidMargin = max(solidMargin, min(min(hx.y, hx.z), 1.005 - length(hx)));
+              }
+            }
+            if (abs(D.y) > 1e-5) {
+              float ty = -C.y / D.y;
+              if (ty > 0.0) {
+                vec3 hy = C + D * ty;
+                solidMargin = max(solidMargin, min(min(hy.x, hy.z), 1.005 - length(hy)));
+              }
+            }
+            if (abs(D.z) > 1e-5) {
+              float tz = -C.z / D.z;
+              if (tz > 0.0) {
+                vec3 hz = C + D * tz;
+                solidMargin = max(solidMargin, min(min(hz.x, hz.y), 1.005 - length(hz)));
+              }
+            }
+
+            octantKeep = smoothstep(-0.010, 0.022, solidMargin);
+            if (octantKeep < 0.004) discard;
           }
 
           // Periodic angular coordinates so streamers wrap seamlessly around 2*PI with ZERO seam
