@@ -471,6 +471,11 @@ const ru: Record<string, string> = {
   'Milky Way & Deep Sky': 'Млечный Путь и глубокий космос',
   'Extragalactic Universe': 'Внегалактическая Вселенная',
   'No matching celestial object found.': 'Подходящий объект не найден.',
+  'Reset Window Layout': 'Сбросить расположение окон',
+  'PC Globe': 'PC-глобус',
+  'Maps': 'Карты',
+  'Science': 'Наука',
+  'Borders': 'Границы',
   ...ruContent,
 };
 

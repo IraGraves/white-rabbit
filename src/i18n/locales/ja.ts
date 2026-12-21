@@ -471,6 +471,11 @@ const ja: Record<string, string> = {
   'Milky Way & Deep Sky': '天の川と深宇宙',
   'Extragalactic Universe': '銀河系外の宇宙',
   'No matching celestial object found.': '一致する天体が見つかりません。',
+  'Reset Window Layout': 'ウィンドウ配置をリセット',
+  'PC Globe': '地球統計',
+  'Maps': '地図',
+  'Science': '科学',
+  'Borders': '境界',
   ...jaContent,
 };
 

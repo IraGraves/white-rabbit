@@ -85,4 +85,81 @@ export const UX_ICONS = {
     14
   ),
   tour: svg('<polygon points="7 5 19 12 7 19 7 5"/>', 13),
+  settings: svg(
+    '<circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>',
+    16
+  ),
+  resetLayout: svg(
+    '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
+    14
+  ),
+} as const;
+
+export const TAB_ICONS = {
+  // Visual Tools
+  bodies: svg(
+    '<circle cx="12" cy="12" r="4.8"/><ellipse cx="12" cy="12" rx="10.2" ry="3.4" transform="rotate(-22 12 12)"/>',
+    15
+  ),
+  earth: svg(
+    '<circle cx="12" cy="12" r="8.8"/><ellipse cx="12" cy="12" rx="4.2" ry="8.8"/><line x1="3.2" y1="12" x2="20.8" y2="12"/>',
+    15
+  ),
+  orbits: svg(
+    '<ellipse cx="12" cy="12" rx="9.5" ry="4.5" transform="rotate(-24 12 12)"/><circle cx="12" cy="12" r="2.2"/><circle cx="18.6" cy="8.8" r="1.4" fill="currentColor" stroke="none"/>',
+    15
+  ),
+  magnetic: svg(
+    '<path d="M6 4v7a6 6 0 0 0 12 0V4"/><line x1="4" y1="7" x2="8" y2="7"/><line x1="16" y1="7" x2="20" y2="7"/>',
+    15
+  ),
+  guides: svg(
+    '<circle cx="12" cy="12" r="8.5" stroke-dasharray="2.5 2.5"/><line x1="12" y1="2.5" x2="12" y2="21.5"/><line x1="2.5" y1="12" x2="21.5" y2="12"/>',
+    15
+  ),
+  stars: svg(
+    '<path d="M12 2.5l2 5.8 5.8 2-5.8 2-2 5.8-2-5.8-5.8-2 5.8-2 2-5.8z"/><circle cx="19" cy="18.5" r="1.1" fill="currentColor" stroke="none"/>',
+    15
+  ),
+  asterisms: svg(
+    '<circle cx="5" cy="17" r="1.6"/><circle cx="10.5" cy="9.5" r="1.6"/><circle cx="16.5" cy="12" r="1.6"/><circle cx="19.5" cy="5.5" r="1.6"/><path d="M6.2 15.6l3.3-4.6M12 10.2l3.1 1.2M17.3 10.6l1.6-3.7" stroke-width="1.4"/>',
+    15
+  ),
+  system: svg(
+    '<circle cx="12" cy="12" r="4"/><line x1="12" y1="2.5" x2="12" y2="5.2"/><line x1="12" y1="18.8" x2="12" y2="21.5"/><line x1="2.5" y1="12" x2="5.2" y2="12"/><line x1="18.8" y1="12" x2="21.5" y2="12"/><line x1="5.3" y1="5.3" x2="7.2" y2="7.2"/><line x1="16.8" y1="16.8" x2="18.7" y2="18.7"/><line x1="18.7" y1="5.3" x2="16.8" y2="7.2"/><line x1="7.2" y1="16.8" x2="5.3" y2="18.7"/>',
+    15
+  ),
+
+  // Explorer
+  find: svg('<circle cx="11" cy="11" r="6.8"/><line x1="20" y1="20" x2="15.8" y2="15.8"/>', 15),
+  missions: svg(
+    '<path d="M14.5 4.5c2.6-.5 4.8-.3 5.2.1.4.4.6 2.6.1 5.2-1 3.5-4.3 6.8-7.8 7.8l-3.6-3.6c1-3.5 4.3-6.8 6.1-9.5z"/><path d="M8.4 14l-3.2.8-.8 3.2 3.2-.8.8-3.2z"/><circle cx="15" cy="9" r="1.3"/>',
+    15
+  ),
+  events: svg(
+    '<rect x="3.5" y="5" width="17" height="15.5" rx="2.2"/><line x1="8" y1="3" x2="8" y2="7"/><line x1="16" y1="3" x2="16" y2="7"/><line x1="3.5" y1="10" x2="20.5" y2="10"/>',
+    15
+  ),
+  tours: svg(
+    '<rect x="3" y="5" width="18" height="14" rx="2.5"/><polygon points="10 9 15.8 12 10 15 10 9"/>',
+    15
+  ),
+
+  // Earth Atlas
+  pcglobe: svg(
+    '<line x1="4" y1="19" x2="20" y2="19"/><rect x="5.5" y="11.5" width="3" height="7.5" rx="0.6"/><rect x="10.5" y="7" width="3" height="12" rx="0.6"/><rect x="15.5" y="9.5" width="3" height="9.5" rx="0.6"/>',
+    14
+  ),
+  maps: svg(
+    '<polygon points="3.5 6.5 9 4 15 6.5 20.5 4 20.5 17.5 15 20 9 17.5 3.5 20 3.5 6.5"/><line x1="9" y1="4" x2="9" y2="17.5"/><line x1="15" y1="6.5" x2="15" y2="20"/>',
+    14
+  ),
+  science: svg(
+    '<path d="M9.5 3.5h5"/><path d="M10.5 3.5v5.5L5.2 18.2A1.6 1.6 0 0 0 6.6 20.5h10.8a1.6 1.6 0 0 0 1.4-2.3L13.5 9V3.5"/>',
+    14
+  ),
+  borders: svg(
+    '<path d="M4 6h16M4 12h16M4 18h16" stroke-dasharray="3 2"/><circle cx="12" cy="12" r="2.2"/>',
+    14
+  ),
 } as const;

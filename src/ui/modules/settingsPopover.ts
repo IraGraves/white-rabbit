@@ -11,6 +11,7 @@
 import type * as THREE from 'three';
 import { config } from '../../config';
 import { missionData } from '../../data/missions';
+import { UX_ICONS } from '../dockIcons';
 import { windowManager } from '../WindowManager';
 import { isZoomToCursorEnabled, setZoomToCursorEnabled } from '../../features/cameraNavigation';
 import { DISPLAY_SYNC_EVENT } from './visual';
@@ -54,6 +55,11 @@ function ensureCreditsWindow(): void {
     height: '520px',
     x: 120,
     y: 90,
+    resizable: {
+      minWidth: 340,
+      maxWidth: 760,
+      minHeight: 260,
+    },
   });
   win.content.style.overflowY = 'auto';
   win.content.innerHTML = CREDITS_HTML;
@@ -105,7 +111,7 @@ export function setupSettingsPopover(deps: SettingsPopoverDeps): void {
   triggerBtn.setAttribute('aria-label', 'Settings');
   triggerBtn.setAttribute('aria-haspopup', 'dialog');
   triggerBtn.setAttribute('aria-expanded', 'false');
-  triggerBtn.textContent = '⚙️';
+  triggerBtn.innerHTML = UX_ICONS.settings;
 
   const card = document.createElement('div');
   card.className = 'settings-popover-card';
@@ -269,6 +275,18 @@ export function setupSettingsPopover(deps: SettingsPopoverDeps): void {
       }
     )
   );
+
+  // 1-click Reset Window Layout button (restores all dragged/resized windows & Radar to clean 4-corner defaults)
+  const resetLayoutBtn = document.createElement('button');
+  resetLayoutBtn.type = 'button';
+  resetLayoutBtn.className = 'settings-reset-layout-btn';
+  resetLayoutBtn.innerHTML = `${UX_ICONS.resetLayout}<span>Reset Window Layout</span>`;
+  resetLayoutBtn.addEventListener('click', () => {
+    windowManager.resetLayout();
+    resetLayoutBtn.classList.add('done');
+    window.setTimeout(() => resetLayoutBtn.classList.remove('done'), 900);
+  });
+  settingsPanel.appendChild(resetLayoutBtn);
 
   // --- Tab 2: System Diagnostics ---
   const systemPanel = document.createElement('div');

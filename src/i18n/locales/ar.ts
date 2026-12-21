@@ -471,6 +471,11 @@ const ar: Record<string, string> = {
   'Milky Way & Deep Sky': 'درب التبانة والسماء العميقة',
   'Extragalactic Universe': 'الكون خارج المجرة',
   'No matching celestial object found.': 'لم يتم العثور على جرم سماوي مطابق.',
+  'Reset Window Layout': 'إعادة تعيين تخطيط النوافذ',
+  'PC Globe': 'الكرة الإحصائية',
+  'Maps': 'الخرائط',
+  'Science': 'العلوم',
+  'Borders': 'الحدود',
   ...arContent,
 };
 

@@ -50,6 +50,7 @@ import {
   setSpacecraftVisibleForBody,
 } from '../../features/spacecraftFleets';
 import type { PlanetWrapper } from '../../types';
+import { TAB_ICONS } from '../dockIcons';
 import { windowManager } from '../WindowManager';
 import { DISPLAY_SYNC_EVENT, emitDisplaySyncEvent } from './visual/index';
 import { updateEarthDisplay } from './visual/sceneUpdates';
@@ -74,9 +75,15 @@ export function setupEarthAtlasWindow(planets: PlanetWrapper[]): void {
   if (earthAtlasInitialized) return;
   earthAtlasInitialized = true;
 
-  const win = windowManager.createWindow(EARTH_ATLAS_WINDOW_ID, '🌍 Earth Atlas', {
+  const win = windowManager.createWindow(EARTH_ATLAS_WINDOW_ID, 'Earth Atlas', {
     width: '328px',
     snap: { x: 'right', y: 'top' },
+    resizable: {
+      minWidth: 290,
+      maxWidth: 540,
+      minHeight: 260,
+      corner: 'bottom-left',
+    },
   });
   windowManager.hideWindow(EARTH_ATLAS_WINDOW_ID);
 
@@ -85,11 +92,11 @@ export function setupEarthAtlasWindow(planets: PlanetWrapper[]): void {
 
   const tabBar = document.createElement('div');
   tabBar.className = 'ea-tabs';
-  const tabs: Array<{ id: 'pcglobe' | 'maps' | 'science' | 'borders'; label: string }> = [
-    { id: 'pcglobe', label: '📊 PC Globe' },
-    { id: 'maps', label: '🗺️ Maps' },
-    { id: 'science', label: '🌋 Science' },
-    { id: 'borders', label: '🏛️ Borders' },
+  const tabs: Array<{ id: 'pcglobe' | 'maps' | 'science' | 'borders'; icon: string; label: string }> = [
+    { id: 'pcglobe', icon: TAB_ICONS.pcglobe, label: 'PC Globe' },
+    { id: 'maps', icon: TAB_ICONS.maps, label: 'Maps' },
+    { id: 'science', icon: TAB_ICONS.science, label: 'Science' },
+    { id: 'borders', icon: TAB_ICONS.borders, label: 'Borders' },
   ];
 
   const panels = new Map<string, HTMLDivElement>();
@@ -115,7 +122,7 @@ export function setupEarthAtlasWindow(planets: PlanetWrapper[]): void {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'ea-tab-btn';
-    btn.textContent = t.label;
+    btn.innerHTML = `<span class="ea-tab-ico" aria-hidden="true">${t.icon}</span><span>${t.label}</span>`;
     btn.addEventListener('click', () => selectTab(t.id));
     tabBar.appendChild(btn);
     tabBtns.set(t.id, btn);

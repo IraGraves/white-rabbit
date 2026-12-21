@@ -55,7 +55,7 @@ import { getActiveTourState, startBuiltinTour } from '../../features/tourEngine'
 import { BUILTIN_TOURS } from '../../features/tours/builtinTours';
 import type { FocusableObject, OriginAwareControls, PlanetWrapper } from '../../types';
 import { UX_ICONS } from '../dockIcons';
-import { windowManager } from '../WindowManager';
+import { WINDOW_VISIBILITY_EVENT, windowManager } from '../WindowManager';
 import { openEarthAtlasWindow } from './earthAtlasWindow';
 
 const PASSPORT_STORAGE_KEY = 'whiterabbit_passport_v1';
@@ -1008,7 +1008,12 @@ export function setupDiscoveryUX(opts: DiscoveryUXOptions): void {
     });
   });
 
-  // Auto-dismiss welcome chips as soon as user starts orbiting or zooming on the canvas
+  // Auto-dismiss welcome chips as soon as user opens any Dock window or interacts with the canvas
+  window.addEventListener(WINDOW_VISIBILITY_EVENT, (ev: Event) => {
+    const d = (ev as CustomEvent<{ visible?: boolean }>).detail;
+    if (d?.visible) dismissWelcome();
+  });
+
   let pointerDownOnCanvas = false;
   window.addEventListener(
     'pointerdown',

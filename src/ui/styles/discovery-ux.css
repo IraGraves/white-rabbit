@@ -623,3 +623,152 @@ body.is-mobile .wr-welcome-strip::-webkit-scrollbar,
 body.is-mobile .wr-context-bar::-webkit-scrollbar {
   display: none;
 }
+
+/* ============================================================================
+ * 7. Generic Window Hover-Resize Corners, SVG Tabs, Music Popover & Reset Button
+ * ============================================================================ */
+.wm-resize-handle {
+  position: absolute;
+  bottom: 0;
+  width: 22px;
+  height: 22px;
+  z-index: 65;
+  opacity: 0;
+  transition: opacity 0.18s ease;
+}
+
+.wm-resize-bottom-right {
+  right: 0;
+  cursor: nwse-resize;
+}
+
+.wm-resize-bottom-left {
+  left: 0;
+  cursor: nesw-resize;
+}
+
+.wm-resize-handle::after {
+  content: '';
+  position: absolute;
+  bottom: 5px;
+  width: 9px;
+  height: 9px;
+  border-bottom: 2px solid rgba(255, 255, 255, 0.34);
+  transition: border-color 0.16s ease, transform 0.16s ease;
+}
+
+.wm-resize-bottom-right::after {
+  right: 5px;
+  border-right: 2px solid rgba(255, 255, 255, 0.34);
+  border-bottom-right-radius: 3px;
+}
+
+.wm-resize-bottom-left::after {
+  left: 5px;
+  border-left: 2px solid rgba(255, 255, 255, 0.34);
+  border-bottom-left-radius: 3px;
+}
+
+.ui-window:hover .wm-resize-handle,
+.ui-window.is-resizing .wm-resize-handle {
+  opacity: 1;
+}
+
+.wm-resize-handle:hover::after,
+.ui-window.is-resizing .wm-resize-handle::after {
+  border-color: rgba(0, 230, 255, 0.9);
+  transform: scale(1.12);
+}
+
+.wm-resize-badge {
+  position: absolute;
+  bottom: 8px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(6, 10, 18, 0.88);
+  border: 1px solid rgba(0, 225, 255, 0.36);
+  color: rgba(165, 238, 255, 0.95);
+  font-family: var(--font-family);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.14s ease;
+  z-index: 70;
+}
+
+.ui-window.is-resizing .wm-resize-badge {
+  opacity: 1;
+}
+
+/* Crisp SVG icon alignment inside TabbedWindow & Earth Atlas tabs */
+.tab-button .tab-icon,
+.ea-tab-btn .ea-tab-ico {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+}
+
+.ea-tab-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+}
+
+/* Settings gear SVG alignment & Reset Window Layout button */
+.settings-trigger-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.settings-reset-layout-btn {
+  margin-top: 6px;
+  width: 100%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(120, 215, 255, 0.22);
+  background: rgba(255, 255, 255, 0.05);
+  color: rgba(226, 240, 255, 0.88);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.16s ease, border-color 0.16s ease, color 0.16s ease;
+}
+
+.settings-reset-layout-btn:hover {
+  background: rgba(0, 200, 255, 0.15);
+  border-color: rgba(120, 220, 255, 0.48);
+  color: #ffffff;
+}
+
+.settings-reset-layout-btn.done {
+  background: rgba(65, 220, 150, 0.18);
+  border-color: rgba(85, 235, 170, 0.55);
+  color: #b4ffdc;
+}
+
+/* Sleek Desktop Music Dock Popover styling */
+body:not(.is-mobile) #music-window.music-dock-popover {
+  background: rgba(7, 11, 20, 0.78);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid rgba(120, 215, 255, 0.22);
+  box-shadow: 0 14px 40px rgba(0, 0, 0, 0.58);
+}
+
+/* Hide desktop resize handles on mobile bottom-sheet */
+body.is-mobile .wm-resize-handle,
+body.is-mobile .wm-resize-badge {
+  display: none !important;
+}
+

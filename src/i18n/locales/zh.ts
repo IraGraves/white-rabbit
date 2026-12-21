@@ -471,6 +471,11 @@ const zh: Record<string, string> = {
   'Milky Way & Deep Sky': '银河系与深空',
   'Extragalactic Universe': '河外宇宙',
   'No matching celestial object found.': '未找到匹配的天体。',
+  'Reset Window Layout': '重置窗口布局',
+  'PC Globe': '地球统计',
+  'Maps': '地图',
+  'Science': '科学',
+  'Borders': '边界',
   ...zhContent,
 };
 

@@ -471,6 +471,11 @@ const es: Record<string, string> = {
   'Milky Way & Deep Sky': 'Vía Láctea y cielo profundo',
   'Extragalactic Universe': 'Universo extragaláctico',
   'No matching celestial object found.': 'No se encontró ningún objeto celeste.',
+  'Reset Window Layout': 'Restablecer ventanas',
+  'PC Globe': 'Globo PC',
+  'Maps': 'Mapas',
+  'Science': 'Ciencia',
+  'Borders': 'Fronteras',
   ...esContent,
 };
 

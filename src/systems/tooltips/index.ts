@@ -46,6 +46,13 @@ export function setupTooltipSystem(
     x: 20,
     y: 20,
     width: '300px',
+    snap: { x: 'left', y: 'top' },
+    resizable: {
+      minWidth: 250,
+      maxWidth: 500,
+      minHeight: 200,
+      corner: 'bottom-right',
+    },
     onClose: () => {
       // Optional: Update config or dock state if needed
     },

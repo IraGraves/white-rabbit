@@ -19,6 +19,17 @@
  * The system maintains a Map of all windows for efficient lookups and state management.
  */
 export const WINDOW_VISIBILITY_EVENT = 'whiterabbit:window-visibility-changed';
+export const WINDOW_LAYOUT_CHANGE_EVENT = 'whiterabbit:window-layout-changed';
+export const WINDOW_LAYOUT_RESET_EVENT = 'whiterabbit:window-layout-reset';
+
+export interface WindowResizeOptions {
+  minWidth?: number;
+  maxWidth?: number;
+  minHeight?: number;
+  maxHeight?: number;
+  corner?: 'bottom-right' | 'bottom-left';
+  persist?: boolean;
+}
 
 export interface WindowConfig {
   x?: number;
@@ -26,6 +37,7 @@ export interface WindowConfig {
   width?: string;
   height?: string;
   snap?: { x?: 'left' | 'right'; y?: 'top' | 'bottom' };
+  resizable?: boolean | WindowResizeOptions;
   onClose?: () => void;
   [key: string]: unknown;
 }
@@ -39,7 +51,14 @@ export interface WindowState {
   x: number;
   y: number;
   snapState: { x: string; y: string };
+  defaultWidth?: string;
+  defaultHeight?: string;
+  defaultSnap?: { x?: 'left' | 'right'; y?: 'top' | 'bottom' };
+  defaultX?: number;
+  defaultY?: number;
+  resizeConfig?: WindowResizeOptions;
   userMoved?: boolean;
+  userResized?: boolean;
   onClose?: () => void;
   resizeObserver?: ResizeObserver;
   controller?: { selectTab?: (tabId: string) => void };
@@ -150,6 +169,13 @@ export class WindowManager {
     }
 
     // Store reference
+    const resizeConfig: WindowResizeOptions | undefined =
+      options.resizable === true
+        ? {}
+        : options.resizable && typeof options.resizable === 'object'
+          ? options.resizable
+          : undefined;
+
     const windowObj: WindowState = {
       id,
       element: win,
@@ -159,11 +185,20 @@ export class WindowManager {
       x,
       y,
       snapState: { x: snapX, y: snapY }, // 'none', 'left', 'right' | 'none', 'top', 'bottom'
+      defaultWidth: options.width,
+      defaultHeight: options.height,
+      defaultSnap: options.snap ? { ...options.snap } : undefined,
+      defaultX: options.x,
+      defaultY: options.y,
+      resizeConfig,
       onClose: options.onClose,
     };
 
     this.windows.set(id, windowObj);
     this._setupInteractions(windowObj);
+    if (resizeConfig) {
+      this._setupResizable(windowObj, resizeConfig);
+    }
 
     return windowObj;
   }
@@ -220,6 +255,189 @@ export class WindowManager {
       win.snapState = { x: snapX, y: snapY };
       win.element.style.transform = `translate3d(${x}px, ${y}px, 0)`;
     }
+  }
+
+  /**
+   * Resets all windows back to their clean default sizes and snapped 4-corner positions,
+   * clearing any persisted custom sizes from localStorage.
+   */
+  resetLayout(): void {
+    const SNAP_PADDING = 20;
+    const TOP_RIGHT_CLEARANCE = 54;
+
+    for (const win of this.windows.values()) {
+      win.userMoved = false;
+      win.userResized = false;
+      try {
+        window.localStorage.removeItem(`whiterabbit_win_size_${win.id}`);
+      } catch {
+        // ignore storage errors
+      }
+      if (win.defaultWidth) win.element.style.width = win.defaultWidth;
+      else win.element.style.width = '';
+      if (win.defaultHeight) win.element.style.height = win.defaultHeight;
+      else win.element.style.height = '';
+
+      const snapX = win.defaultSnap?.x ?? 'none';
+      const snapY = win.defaultSnap?.y ?? 'none';
+      let x = win.defaultX ?? 100;
+      let y = win.defaultY ?? 100;
+      const w = win.element.offsetWidth || parseInt(win.defaultWidth || '300', 10) || 300;
+      const h = win.element.offsetHeight || parseInt(win.defaultHeight || '400', 10) || 400;
+
+      if (snapX === 'right') x = window.innerWidth - w - SNAP_PADDING;
+      else if (snapX === 'left') x = SNAP_PADDING;
+      if (snapY === 'bottom') y = window.innerHeight - h - SNAP_PADDING;
+      else if (snapY === 'top') y = snapX === 'right' ? TOP_RIGHT_CLEARANCE : SNAP_PADDING;
+
+      this.setWindowPosition(win.id, x, y, snapX, snapY);
+    }
+
+    try {
+      window.localStorage.removeItem('whiterabbit_radar_size');
+    } catch {
+      // ignore storage errors
+    }
+
+    window.dispatchEvent(new CustomEvent(WINDOW_LAYOUT_RESET_EVENT));
+    window.dispatchEvent(new CustomEvent(WINDOW_LAYOUT_CHANGE_EVENT, { detail: { id: 'all' } }));
+  }
+
+  private _setupResizable(winObj: WindowState, cfg: WindowResizeOptions): void {
+    const corner = cfg.corner ?? (winObj.snapState.x === 'right' ? 'bottom-left' : 'bottom-right');
+    const minW = cfg.minWidth ?? 260;
+    const minH = cfg.minHeight ?? 200;
+    const persist = cfg.persist !== false;
+    const storageKey = `whiterabbit_win_size_${winObj.id}`;
+
+    const clampW = (w: number) =>
+      Math.round(
+        Math.max(minW, Math.min(cfg.maxWidth ?? Math.max(minW, window.innerWidth - 80), w))
+      );
+    const clampH = (h: number) =>
+      Math.round(
+        Math.max(minH, Math.min(cfg.maxHeight ?? Math.max(minH, window.innerHeight - 120), h))
+      );
+
+    // Restore persisted size if present
+    if (persist) {
+      try {
+        const raw = window.localStorage.getItem(storageKey);
+        if (raw) {
+          const parsed = JSON.parse(raw) as { w?: number; h?: number };
+          if (typeof parsed.w === 'number' && Number.isFinite(parsed.w)) {
+            winObj.element.style.width = `${clampW(parsed.w)}px`;
+            winObj.userResized = true;
+          }
+          if (typeof parsed.h === 'number' && Number.isFinite(parsed.h)) {
+            winObj.element.style.height = `${clampH(parsed.h)}px`;
+            winObj.userResized = true;
+          }
+        }
+      } catch {
+        // ignore storage errors
+      }
+    }
+
+    const handle = document.createElement('div');
+    handle.className = `wm-resize-handle wm-resize-${corner} window-resize-handle`;
+    handle.title = 'Drag corner to resize (double-click to reset)';
+    winObj.element.appendChild(handle);
+
+    const badge = document.createElement('div');
+    badge.className = 'wm-resize-badge';
+    winObj.element.appendChild(badge);
+
+    handle.addEventListener('mousedown', (e: MouseEvent) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      e.stopPropagation();
+      this.bringToFront(winObj.id);
+
+      const startX = e.clientX;
+      const startY = e.clientY;
+      const startW = winObj.element.offsetWidth || minW;
+      const startH = winObj.element.offsetHeight || minH;
+      const startWinX = winObj.x;
+
+      winObj.element.classList.add('is-resizing');
+      document.body.style.cursor = corner === 'bottom-left' ? 'nesw-resize' : 'nwse-resize';
+      badge.textContent = `${Math.round(startW)} × ${Math.round(startH)}`;
+
+      const onMove = (ev: MouseEvent) => {
+        if (!(ev.buttons & 1)) {
+          onUp();
+          return;
+        }
+        const dx = ev.clientX - startX;
+        const dy = ev.clientY - startY;
+        const nextW = clampW(corner === 'bottom-left' ? startW - dx : startW + dx);
+        const nextH = clampH(startH + dy);
+
+        winObj.element.style.width = `${nextW}px`;
+        winObj.element.style.height = `${nextH}px`;
+        winObj.userResized = true;
+
+        if (corner === 'bottom-left') {
+          if (winObj.snapState.x === 'right') {
+            winObj.x = window.innerWidth - nextW - 20;
+          } else {
+            winObj.x = Math.max(8, startWinX + (startW - nextW));
+          }
+          winObj.element.style.transform = `translate3d(${winObj.x}px, ${winObj.y}px, 0)`;
+        }
+
+        badge.textContent = `${nextW} × ${nextH}`;
+        window.dispatchEvent(
+          new CustomEvent(WINDOW_LAYOUT_CHANGE_EVENT, { detail: { id: winObj.id } })
+        );
+      };
+
+      const onUp = () => {
+        document.removeEventListener('mousemove', onMove);
+        document.removeEventListener('mouseup', onUp);
+        window.removeEventListener('blur', onUp);
+        winObj.element.classList.remove('is-resizing');
+        document.body.style.cursor = 'default';
+        if (persist) {
+          try {
+            window.localStorage.setItem(
+              storageKey,
+              JSON.stringify({
+                w: Math.round(winObj.element.offsetWidth),
+                h: Math.round(winObj.element.offsetHeight),
+              })
+            );
+          } catch {
+            // ignore storage errors
+          }
+        }
+        window.dispatchEvent(
+          new CustomEvent(WINDOW_LAYOUT_CHANGE_EVENT, { detail: { id: winObj.id } })
+        );
+      };
+
+      document.addEventListener('mousemove', onMove);
+      document.addEventListener('mouseup', onUp);
+      window.addEventListener('blur', onUp);
+    });
+
+    handle.addEventListener('dblclick', (e: MouseEvent) => {
+      e.stopPropagation();
+      winObj.userResized = false;
+      winObj.element.style.width = winObj.defaultWidth ?? '';
+      winObj.element.style.height = winObj.defaultHeight ?? '';
+      if (persist) {
+        try {
+          window.localStorage.removeItem(storageKey);
+        } catch {
+          // ignore storage errors
+        }
+      }
+      window.dispatchEvent(
+        new CustomEvent(WINDOW_LAYOUT_CHANGE_EVENT, { detail: { id: winObj.id } })
+      );
+    });
   }
 
   _setupInteractions(winObj: WindowState) {
@@ -352,6 +570,9 @@ export class WindowManager {
     const onMouseUp = () => {
       if (isDragging) {
         document.body.style.cursor = 'default';
+        window.dispatchEvent(
+          new CustomEvent(WINDOW_LAYOUT_CHANGE_EVENT, { detail: { id: winObj.id } })
+        );
       }
       winObj.element.classList.remove('is-dragging');
       pointerDown = false;

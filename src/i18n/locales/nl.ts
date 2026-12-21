@@ -471,6 +471,11 @@ const nl: Record<string, string> = {
   'Milky Way & Deep Sky': 'Melkweg & Deep Sky',
   'Extragalactic Universe': 'Extragalactisch heelal',
   'No matching celestial object found.': 'Geen passend hemellichaam gevonden.',
+  'Reset Window Layout': 'Vensterindeling herstellen',
+  'PC Globe': 'PC-globe',
+  'Maps': 'Kaarten',
+  'Science': 'Wetenschap',
+  'Borders': 'Grenzen',
   ...nlContent,
 };
 

@@ -473,6 +473,11 @@ const de: Record<string, string> = {
   'Milky Way & Deep Sky': 'Milchstraße & Deep Sky',
   'Extragalactic Universe': 'Extragalaktisches Universum',
   'No matching celestial object found.': 'Kein passender Himmelskörper gefunden.',
+  'Reset Window Layout': 'Fenster-Layout zurücksetzen',
+  'PC Globe': 'PC-Globus',
+  'Maps': 'Karten',
+  'Science': 'Wissenschaft',
+  'Borders': 'Grenzen',
   ...deContent,
 };
 

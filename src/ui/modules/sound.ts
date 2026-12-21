@@ -5,7 +5,7 @@
 
 import { config } from '../../config';
 import { musicSystem } from '../../systems/music';
-import { windowManager } from '../WindowManager';
+import { WINDOW_VISIBILITY_EVENT, windowManager } from '../WindowManager';
 
 /**
  * Setup the Sound section of the GUI.
@@ -17,16 +17,61 @@ import { windowManager } from '../WindowManager';
  */
 export function setupMusicWindow(): void {
   const win = windowManager.createWindow('music-window', 'Music', {
-    width: '240px',
-    x: 290, // Right of Time Window (20px + 250px width + 20px gap)
-    y: window.innerHeight - 280, // Fallback
-    snap: { y: 'bottom' }, // Snap to bottom, but keep manual X
+    width: '256px',
+    x: 20,
+    y: window.innerHeight - 280,
     onClose: () => {
       // Optional: Update UI state if needed, but windowManager handles display:none
     },
   });
 
   if (!win) return;
+
+  // Desktop: sleek popover anchored directly above the Music icon in the bottom Dock
+  // (avoids colliding with Time Window or the Dock on laptop viewports; mobile shell re-parents cleanly!)
+  win.element.classList.add('music-dock-popover');
+
+  const positionAboveMusicDock = () => {
+    if (document.body.classList.contains('is-mobile') || win.userMoved) return;
+    if (win.element.style.display === 'none') return;
+    const dockBtn = document.querySelector<HTMLElement>('.dock-item[data-dock-id="music"]');
+    const w = win.element.offsetWidth || 256;
+    const h = win.element.offsetHeight || 190;
+    let x = Math.round((window.innerWidth - w) / 2);
+    let y = window.innerHeight - h - 76;
+    if (dockBtn) {
+      const rect = dockBtn.getBoundingClientRect();
+      x = Math.round(rect.left + rect.width / 2 - w / 2);
+      y = Math.round(rect.top - h - 14);
+    }
+    x = Math.max(16, Math.min(window.innerWidth - w - 16, x));
+    y = Math.max(60, Math.min(window.innerHeight - h - 74, y));
+    windowManager.setWindowPosition('music-window', x, y, 'none', 'none');
+  };
+
+  window.addEventListener(WINDOW_VISIBILITY_EVENT, (ev: Event) => {
+    const d = (ev as CustomEvent<{ id?: string; visible?: boolean }>).detail;
+    if (d?.id === 'music-window' && d.visible) {
+      requestAnimationFrame(positionAboveMusicDock);
+    }
+  });
+  window.addEventListener('resize', positionAboveMusicDock);
+
+  // Close desktop Music popover smoothly on outside click (unless pinned by user drag)
+  document.addEventListener('mousedown', (e: MouseEvent) => {
+    if (document.body.classList.contains('is-mobile') || win.userMoved) return;
+    if (win.element.style.display === 'none') return;
+    const target = e.target as HTMLElement | null;
+    if (!target) return;
+    if (
+      win.element.contains(target) ||
+      target.closest('.dock-item[data-dock-id="music"]') ||
+      target.closest('.playlist-modal')
+    ) {
+      return;
+    }
+    windowManager.hideWindow('music-window');
+  });
 
   const content = win.content;
   content.classList.add('music-window-content');

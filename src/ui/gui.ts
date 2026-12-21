@@ -24,7 +24,7 @@ import {
 } from '../features/cameraNavigation';
 import { exitFocusMode, isFocusModeActive } from '../features/focusMode';
 import type { GUIControls, PlanetWrapper, UIState } from '../types';
-import { DOCK_ICONS } from './dockIcons';
+import { DOCK_ICONS, TAB_ICONS } from './dockIcons';
 import { menuDock } from './MenuDock';
 import { setupMobileShell } from './mobileShell';
 import { setupDiscoveryUX } from './modules/discoveryUX';
@@ -47,7 +47,12 @@ import {
   setupObjectsControlsCustom,
   setupOrbitsControlsCustom,
 } from './modules/visual';
-import { WINDOW_VISIBILITY_EVENT, windowManager } from './WindowManager';
+import {
+  WINDOW_LAYOUT_CHANGE_EVENT,
+  WINDOW_LAYOUT_RESET_EVENT,
+  WINDOW_VISIBILITY_EVENT,
+  windowManager,
+} from './WindowManager';
 
 /**
  * Sets up the GUI with Scale, Visual, Time, and Navigation sections
@@ -107,20 +112,46 @@ export function setupGUI(
     setScalePreset: (_preset: string) => {},
   }; // Placeholder
 
-  // Smart top-left layout: Explorer claims (20, 20); Object Info sits at (20, 20) when Explorer
-  // is closed and automatically shifts right next to Explorer (540, 20) when both are open
-  // (unless the user manually dragged Object Info elsewhere).
+  // Smart left-column layout: Explorer claims (20, 20); Object Info sits at (20, 20) when Explorer
+  // is closed and stacks cleanly underneath Explorer (or neatly alongside only on wide screens
+  // without invading the central planet / top Quickbar) when both are open.
   const syncTopLeftWindows = () => {
-    const infoWin = windowManager.getWindow('object-info');
-    if (!infoWin || infoWin.userMoved) return;
     const expWin = windowManager.getWindow('explorer-window');
+    const infoWin = windowManager.getWindow('object-info');
+    const timeWin = windowManager.getWindow('time-window');
+    const timeOpen = Boolean(timeWin && timeWin.element.style.display !== 'none');
+    const timeTop =
+      timeOpen && timeWin
+        ? Math.min(timeWin.y, timeWin.element.getBoundingClientRect().top || timeWin.y)
+        : window.innerHeight - 78;
+    const bottomReserve = timeOpen ? Math.max(120, window.innerHeight - timeTop + 14) : 92;
+
+    if (expWin && !expWin.userMoved && expWin.snapState.x === 'left' && expWin.snapState.y === 'top') {
+      const maxExpH = Math.max(240, Math.floor(window.innerHeight - 20 - bottomReserve));
+      expWin.element.style.maxHeight = `${maxExpH}px`;
+    }
+
+    if (!infoWin || infoWin.userMoved) return;
     const expOpen = Boolean(expWin && expWin.element.style.display !== 'none');
     if (expOpen && expWin && expWin.x < 340 && expWin.y < 140) {
-      const expWidth = expWin.element.offsetWidth || 500;
-      const targetX = Math.min(expWin.x + expWidth + 20, Math.max(20, window.innerWidth - 320));
-      windowManager.setWindowPosition('object-info', targetX, 20, 'none', 'top');
+      const expWidth = expWin.element.offsetWidth || 460;
+      const expHeight = expWin.element.offsetHeight || 480;
+      const infoWidth = infoWin.element.offsetWidth || 300;
+      const belowY = expWin.y + expHeight + 12;
+      const spaceBelow = window.innerHeight - belowY - bottomReserve;
+      if (spaceBelow >= 190) {
+        // Stack cleanly underneath Explorer along left edge (keeps screen center 100% open!)
+        windowManager.setWindowPosition('object-info', 20, belowY, 'left', 'none');
+        infoWin.element.style.maxHeight = `${Math.max(180, Math.floor(spaceBelow))}px`;
+      } else {
+        // Wide-screen fallback: sit neatly right of Explorer only if clear of right-side panels
+        const targetX = Math.min(expWin.x + expWidth + 14, Math.max(20, window.innerWidth - infoWidth - 360));
+        windowManager.setWindowPosition('object-info', targetX, 20, 'none', 'top');
+        infoWin.element.style.maxHeight = `${Math.max(220, window.innerHeight - 20 - bottomReserve)}px`;
+      }
     } else {
       windowManager.setWindowPosition('object-info', 20, 20, 'left', 'top');
+      infoWin.element.style.maxHeight = `${Math.max(220, window.innerHeight - 20 - bottomReserve)}px`;
     }
   };
 
@@ -132,11 +163,17 @@ export function setupGUI(
   // --- TIME SECTION ---
   const { dateCtrl, timeCtrl, stardateCtrl, speedDisplay } = setupTimeFolder(null, uiState, config);
 
-  // --- VISUAL TOOLS WINDOW (Tabbed) ---
+  // --- VISUAL TOOLS WINDOW (Tabbed & Resizable) ---
   const visualWindow = new TabbedWindow('visual-tools', 'Visual Tools', {
     width: '320px',
     height: 'auto',
     snap: { x: 'right', y: 'top' },
+    resizable: {
+      minWidth: 280,
+      maxWidth: 520,
+      minHeight: 240,
+      corner: 'bottom-left',
+    },
     tabOrder: ['objects', 'earth', 'orbits', 'magnetic', 'guides', 'stars', 'asterisms', 'system'],
   });
 
@@ -173,21 +210,21 @@ export function setupGUI(
 
   // createGuiTab('objects', 'Objects', (g) => setupObjectsControls(g, planets, sun));
 
-  createCustomTab('objects', 'Bodies', '🪐', (container: HTMLElement) =>
+  createCustomTab('objects', 'Bodies', TAB_ICONS.bodies, (container: HTMLElement) =>
     setupObjectsControlsCustom(container, planets, sun)
   );
 
-  createCustomTab('earth', 'Earth', '🌍', (container: HTMLElement) =>
+  createCustomTab('earth', 'Earth', TAB_ICONS.earth, (container: HTMLElement) =>
     setupEarthControlsCustom(container, planets)
   );
 
-  createCustomTab('orbits', 'Orbits', '💫', (container: HTMLElement) =>
+  createCustomTab('orbits', 'Orbits', TAB_ICONS.orbits, (container: HTMLElement) =>
     setupOrbitsControlsCustom(container, orbitGroup, planets, relativeOrbitGroup)
   );
-  createCustomTab('magnetic', 'Magnetism', '🧲', (container: HTMLElement) =>
+  createCustomTab('magnetic', 'Magnetism', TAB_ICONS.magnetic, (container: HTMLElement) =>
     setupMagneticFieldsControlsCustom(container, magneticFieldsGroup, planets, universeGroup)
   );
-  createCustomTab('guides', 'Guides', '📐', (container: HTMLElement) =>
+  createCustomTab('guides', 'Guides', TAB_ICONS.guides, (container: HTMLElement) =>
     setupGuidesControlsCustom(
       container,
       sun as unknown as { axisLine?: THREE.Line },
@@ -196,25 +233,21 @@ export function setupGUI(
     )
   );
 
-  createCustomTab('stars', 'Stars', '✨', (container: HTMLElement) =>
+  createCustomTab('stars', 'Stars', TAB_ICONS.stars, (container: HTMLElement) =>
     setupStarsTab(container, starsRef, renderer)
   );
 
-  createCustomTab(
-    'asterisms',
-    'Asterisms',
-    '<span style="font-size:1.5em;font-weight:bold">☆</span>',
-    (container: HTMLElement) =>
-      setupAsterismsControlsCustom(
-        container,
-        zodiacGroup,
-        asterismsGroup,
-        zodiacSignsGroup,
-        constellationsGroup
-      )
+  createCustomTab('asterisms', 'Asterisms', TAB_ICONS.asterisms, (container: HTMLElement) =>
+    setupAsterismsControlsCustom(
+      container,
+      zodiacGroup,
+      asterismsGroup,
+      zodiacSignsGroup,
+      constellationsGroup
+    )
   );
 
-  createCustomTab('system', 'System', '☀️', (container: HTMLElement) => {
+  createCustomTab('system', 'System', TAB_ICONS.system, (container: HTMLElement) => {
     const ctrl = setupSystemTab(
       container,
       uiState,
@@ -231,11 +264,17 @@ export function setupGUI(
   // Scale controls moved to System tab in Visual Tools
   // const scaleCtrl = setupScaleFolder(gui, uiState, planets, sun, universeGroup);
 
-  // --- EXPLORER WINDOW (Tabbed) ---
+  // --- EXPLORER WINDOW (Tabbed & Resizable) ---
   const explorerWindow = new TabbedWindow('explorer-window', 'Explorer', {
-    width: '500px', // Wider for side-by-side details
-    height: 'auto',
+    width: '460px',
+    height: '460px',
     snap: { x: 'left', y: 'top' },
+    resizable: {
+      minWidth: 340,
+      maxWidth: 740,
+      minHeight: 280,
+      corner: 'bottom-right',
+    },
     tabOrder: ['find', 'missions', 'events', 'tours'],
   });
   const origExplorerOnClose = explorerWindow.window.onClose;
@@ -261,16 +300,16 @@ export function setupGUI(
     explorerWindow.addTab(id, title, container, icon);
   };
 
-  createExplorerTab('find', 'Find', '🔍', (container: HTMLElement) =>
+  createExplorerTab('find', 'Find', TAB_ICONS.find, (container: HTMLElement) =>
     setupFindControlsCustom(container, planets, sun, starsRef, camera, controls)
   );
-  createExplorerTab('missions', 'Missions', '🚀', (container: HTMLElement) =>
+  createExplorerTab('missions', 'Missions', TAB_ICONS.missions, (container: HTMLElement) =>
     setupMissionsTab(container, config)
   );
-  createExplorerTab('events', 'Events', '📅', (container: HTMLElement) =>
+  createExplorerTab('events', 'Events', TAB_ICONS.events, (container: HTMLElement) =>
     setupEventsControlsCustom(container, camera, controls, planets, scaleCtrl.setScalePreset)
   );
-  createExplorerTab('tours', 'Tours', '🎬', (container: HTMLElement) =>
+  createExplorerTab('tours', 'Tours', TAB_ICONS.tours, (container: HTMLElement) =>
     setupToursTab(container)
   );
 
@@ -309,31 +348,55 @@ export function setupGUI(
   const { update: updateRadar } = setupMiniOrreryTab(radarContainer, planets, controls);
   uiState.updateMiniOrrery = updateRadar;
 
-  // Smart right-side layout: keep Visual Tools below top-right controls (y >= 54px) and
-  // dynamically cap its maxHeight above Radar whenever both are visible so they never overlap.
+  // Smart right-side layout: keep Visual Tools & Earth Atlas below top-right controls (y >= 54px),
+  // slide Earth Atlas cleanly left of Visual Tools when both are open (zero stacking overlap!),
+  // and dynamically cap both windows' maxHeight above Radar whenever Radar is open beneath them.
   const syncRightSideWindows = () => {
     const visualWin = windowManager.getWindow('visual-tools');
-    if (!visualWin) return;
-    if (!visualWin.userMoved && visualWin.snapState.x === 'right' && visualWin.snapState.y === 'top') {
-      if (visualWin.y !== 54) {
-        visualWin.y = 54;
-        visualWin.element.style.transform = `translate3d(${visualWin.x}px, ${visualWin.y}px, 0)`;
+    const atlasWin = windowManager.getWindow('earth-atlas-window');
+    const radarOpen = radarWindow.element.style.display !== 'none';
+    const radarWidth = radarWindow.element.offsetWidth || currentRadarSize;
+
+    const applyTopRightHeightCap = (win: typeof visualWin) => {
+      if (!win) return;
+      const winW = win.element.offsetWidth || 320;
+      const horizOverlap =
+        radarWindow.x < win.x + winW + 12 && radarWindow.x + radarWidth > win.x - 12;
+      let maxH: number;
+      if (radarOpen && horizOverlap && radarWindow.y > win.y + 80) {
+        maxH = Math.max(160, Math.floor(radarWindow.y - win.y - 14));
+      } else {
+        maxH = Math.max(220, Math.floor(window.innerHeight - win.y - 84));
+      }
+      win.element.style.maxHeight = `${maxH}px`;
+    };
+
+    if (visualWin && !visualWin.userMoved && visualWin.snapState.x === 'right' && visualWin.snapState.y === 'top') {
+      const vw = visualWin.element.offsetWidth || 320;
+      const targetX = window.innerWidth - vw - 20;
+      if (visualWin.x !== targetX || visualWin.y !== 54) {
+        windowManager.setWindowPosition('visual-tools', targetX, 54, 'right', 'top');
       }
     }
-    const radarOpen = radarWindow.element.style.display !== 'none';
-    const visualWidth = visualWin.element.offsetWidth || 320;
-    const radarWidth = radarWindow.element.offsetWidth || currentRadarSize;
-    const horizOverlap =
-      radarWindow.x < visualWin.x + visualWidth + 12 &&
-      radarWindow.x + radarWidth > visualWin.x - 12;
+    applyTopRightHeightCap(visualWin);
 
-    let maxH: number;
-    if (radarOpen && horizOverlap && radarWindow.y > visualWin.y + 80) {
-      maxH = Math.max(160, Math.floor(radarWindow.y - visualWin.y - 14));
-    } else {
-      maxH = Math.max(220, Math.floor(window.innerHeight - visualWin.y - 84));
+    if (atlasWin && !atlasWin.userMoved) {
+      const visualOpen = Boolean(visualWin && visualWin.element.style.display !== 'none');
+      const atlasW = atlasWin.element.offsetWidth || 328;
+      if (visualOpen && visualWin && visualWin.x > window.innerWidth * 0.5) {
+        const nextX = Math.max(20, visualWin.x - atlasW - 14);
+        windowManager.setWindowPosition('earth-atlas-window', nextX, 54, 'none', 'top');
+      } else {
+        windowManager.setWindowPosition(
+          'earth-atlas-window',
+          window.innerWidth - atlasW - 20,
+          54,
+          'right',
+          'top'
+        );
+      }
     }
-    visualWin.element.style.maxHeight = `${maxH}px`;
+    applyTopRightHeightCap(atlasWin);
   };
 
   // Top-left resize corner handle on Radar (keeps bottom-right corner anchored while scaling)
@@ -568,9 +631,35 @@ export function setupGUI(
     if (detail?.id && windowToDockId[detail.id]) {
       menuDock.setActive(windowToDockId[detail.id], Boolean(detail.visible));
     }
-    if (detail?.id === 'radar-window' || detail?.id === 'visual-tools') {
+    if (
+      detail?.id === 'radar-window' ||
+      detail?.id === 'visual-tools' ||
+      detail?.id === 'earth-atlas-window'
+    ) {
       requestAnimationFrame(() => syncRightSideWindows());
     }
+    if (
+      detail?.id === 'explorer-window' ||
+      detail?.id === 'object-info' ||
+      detail?.id === 'time-window'
+    ) {
+      requestAnimationFrame(() => syncTopLeftWindows());
+    }
+  });
+
+  window.addEventListener(WINDOW_LAYOUT_CHANGE_EVENT, () => {
+    requestAnimationFrame(() => {
+      syncRightSideWindows();
+      syncTopLeftWindows();
+    });
+  });
+
+  window.addEventListener(WINDOW_LAYOUT_RESET_EVENT, () => {
+    applyRadarSize(RADAR_DEFAULT_SIZE);
+    requestAnimationFrame(() => {
+      syncRightSideWindows();
+      syncTopLeftWindows();
+    });
   });
 
   // Restore exact open floating windows when loading a shared #s=<id> link
