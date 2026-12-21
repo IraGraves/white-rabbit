@@ -543,6 +543,9 @@ const ja: Record<string, string> = {
   Undo: '戻す',
   Clear: 'クリア',
   'Click surface to measure': '地表をクリックして計測',
+  'Open in Explorer →': 'エクスプローラーで開く →',
+  'Search planets, moons, stars, craters, probes, galaxies, tours…':
+    '惑星・衛星・恒星・クレーター・探査機・銀河・ツアーを検索…',
   ...jaContent,
 };
 

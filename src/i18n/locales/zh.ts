@@ -543,6 +543,9 @@ const zh: Record<string, string> = {
   Undo: '撤销',
   Clear: '清除',
   'Click surface to measure': '点击地表开始测量',
+  'Open in Explorer →': '在探索器中打开 →',
+  'Search planets, moons, stars, craters, probes, galaxies, tours…':
+    '搜索行星、卫星、恒星、陨石坑、探测器、星系、导览…',
   ...zhContent,
 };
 

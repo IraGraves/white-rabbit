@@ -543,6 +543,9 @@ const nl: Record<string, string> = {
   Undo: 'Ongedaan',
   Clear: 'Wissen',
   'Click surface to measure': 'Klik op het oppervlak om te meten',
+  'Open in Explorer →': 'Open in Verkenner →',
+  'Search planets, moons, stars, craters, probes, galaxies, tours…':
+    'Zoek planeten, manen, sterren, kraters, sondes, sterrenstelsels, tours…',
   ...nlContent,
 };
 

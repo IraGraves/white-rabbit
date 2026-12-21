@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { setLocale, t } from '../../i18n';
 import { DOCK_ICONS, UX_ICONS } from '../../ui/dockIcons';
+import {
+  getCosmicSearchProvider,
+  registerCosmicSearchProvider,
+  scoreLocalizedText,
+} from '../../ui/modules/cosmicSearch';
 import { COSMIC_MILESTONES } from '../../ui/modules/discoveryUX';
 
 describe('Discovery UX, Pro-SVG Dock & Cosmic Passport', () => {
@@ -46,8 +51,25 @@ describe('Discovery UX, Pro-SVG Dock & Cosmic Passport', () => {
       expect(t('M42 — Orion Nebula')).toBe('M42 — Orionnebel');
       expect(t('NGC 6302 — Butterfly Nebula')).toBe('NGC 6302 — Schmetterlingsnebel');
       expect(t('Cartwheel Galaxy (ESO 350-40)')).toBe('Wagenrad-Galaxie (ESO 350-40)');
+      expect(scoreLocalizedText('Earth', 'erde', t, true)).toBe(100);
+      expect(scoreLocalizedText('Earth', 'earth', t, true)).toBe(100);
+      expect(scoreLocalizedText('M42 — Orion Nebula', 'orionnebel', t, true)).toBe(40);
+      expect(scoreLocalizedText('Sirius', 'orionnebel', t, true)).toBe(0);
     } finally {
       await setLocale('en', false);
     }
+  });
+
+  it('registers and exposes the shared CosmicSearchProvider cleanly', () => {
+    const prev = getCosmicSearchProvider();
+    const dummy = {
+      search: () => [],
+      warmCatalogs: () => {},
+      openExplorerWithQuery: () => {},
+      getDestinationCount: () => 9420,
+    };
+    registerCosmicSearchProvider(dummy);
+    expect(getCosmicSearchProvider()?.getDestinationCount()).toBe(9420);
+    if (prev) registerCosmicSearchProvider(prev);
   });
 });

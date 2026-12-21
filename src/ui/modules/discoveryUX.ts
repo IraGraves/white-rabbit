@@ -28,7 +28,6 @@ import {
 import {
   clearActiveDeepSpaceTarget,
   DEEP_SPACE_FOCUS_EVENT,
-  EXTRAGALACTIC_LANDMARKS,
   flyToExtragalacticLandmark,
   getActiveDeepSpaceTarget,
 } from '../../features/extragalacticUniverse';
@@ -38,7 +37,6 @@ import {
   focusOnObject,
   getFocusedObject,
 } from '../../features/focusMode';
-import { GALACTIC_DSO_3D_CATALOG } from '../../features/galactic/catalog';
 import { flyToGalacticDso3D } from '../../features/galacticDeepSky3D';
 import {
   getActiveGalaxyCloseup3D,
@@ -60,11 +58,15 @@ import {
   setSurfaceLabelsVisibleForBody,
 } from '../../features/planetaryNomenclature';
 import { getActiveTourState, startBuiltinTour } from '../../features/tourEngine';
-import { BUILTIN_TOURS } from '../../features/tours/builtinTours';
-import { getLocale, t } from '../../i18n';
 import type { FocusableObject, OriginAwareControls, PlanetWrapper } from '../../types';
+import { escapeHtml } from '../../utils/safeHtml';
 import { UX_ICONS } from '../dockIcons';
 import { WINDOW_VISIBILITY_EVENT, windowManager } from '../WindowManager';
+import {
+  COSMIC_SEARCH_INDEX_UPDATED_EVENT,
+  getCosmicSearchProvider,
+  type UnifiedSearchResult,
+} from './cosmicSearch';
 import { openEarthAtlasWindow } from './earthAtlasWindow';
 import { getUIPreferences, UI_PREFS_CHANGE_EVENT } from './uiPreferences';
 
@@ -264,15 +266,6 @@ export const COSMIC_MILESTONES: readonly CosmicMilestone[] = [
     action: { kind: 'cmb' },
   },
 ];
-
-interface SearchEntry {
-  id: string;
-  name: string;
-  sub: string;
-  tag: string;
-  searchKey: string;
-  run: () => void;
-}
 
 export interface DiscoveryUXOptions {
   planets: PlanetWrapper[];
@@ -619,7 +612,7 @@ export function setupDiscoveryUX(opts: DiscoveryUXOptions): void {
     if (next) triggerMilestone(next, true);
   });
 
-  // --- 2. Instant Global Command Palette (Ctrl/Cmd+K or '/') ---
+  // --- 2. Instant Global Command Palette (Ctrl/Cmd+K or '/') backed by Unified Cosmic Search ---
   const cmdBackdrop = document.createElement('div');
   cmdBackdrop.id = 'wr-cmd-palette';
   cmdBackdrop.className = 'wr-cmd-backdrop';
@@ -627,13 +620,16 @@ export function setupDiscoveryUX(opts: DiscoveryUXOptions): void {
     <div class="wr-cmd-dialog" role="dialog" aria-label="Quick Search Cosmos">
       <div class="wr-cmd-input-row">
         ${UX_ICONS.search}
-        <input type="text" class="wr-cmd-input" placeholder="Search planets, moons, stars, black holes, galaxies, tours…" autocomplete="off" spellcheck="false" />
+        <input type="text" class="wr-cmd-input" placeholder="Search planets, moons, stars, craters, probes, galaxies, tours…" autocomplete="off" spellcheck="false" />
         <kbd class="wr-qb-kbd">Esc</kbd>
       </div>
       <div class="wr-cmd-results"></div>
       <div class="wr-cmd-footer">
-        <span>↑↓ Navigate · Enter Fly</span>
-        <span class="wr-cmd-count"></span>
+        <span class="wr-cmd-footer-hints">↑↓ Navigate · Enter Fly</span>
+        <div class="wr-cmd-footer-right">
+          <span class="wr-cmd-count"></span>
+          <button type="button" class="wr-cmd-open-explorer" title="Open full Explorer catalog with photos & facts (Shift+Enter)">Open in Explorer →</button>
+        </div>
       </div>
     </div>
   `;
@@ -642,233 +638,29 @@ export function setupDiscoveryUX(opts: DiscoveryUXOptions): void {
   const cmdInput = cmdBackdrop.querySelector<HTMLInputElement>('.wr-cmd-input')!;
   const cmdResults = cmdBackdrop.querySelector<HTMLDivElement>('.wr-cmd-results')!;
   const cmdCount = cmdBackdrop.querySelector<HTMLSpanElement>('.wr-cmd-count')!;
+  const cmdOpenExplorerBtn = cmdBackdrop.querySelector<HTMLButtonElement>('.wr-cmd-open-explorer')!;
 
-  let baseSearchEntries: SearchEntry[] = [];
-  let lazyExtraEntries: SearchEntry[] = [];
-  let lazyCatalogsLoaded = false;
-  let currentMatches: SearchEntry[] = [];
+  let currentMatches: UnifiedSearchResult[] = [];
   let selectedIdx = 0;
 
-  const buildBaseSearchIndex = (): SearchEntry[] => {
-    const list: SearchEntry[] = [];
-
-    // Sun
-    list.push({
-      id: 'sun',
-      name: 'Sun',
-      sub: 'G2V Main Sequence Star · Photosphere, Corona & Flares',
-      tag: 'Star',
-      searchKey: 'sun sonne star corona flares sol',
-      run: () => {
-        focusSun();
-        unlockMilestone('sun', true);
-      },
-    });
-
-    // Planets, Dwarf Planets & Moons
-    for (const p of planets) {
-      const pName = p.data.name;
-      const tag = p.data.type === 'dwarf' ? 'Dwarf Planet' : 'Planet';
-      list.push({
-        id: `body:${pName}`,
-        name: pName,
-        sub: p.data.category || tag,
-        tag,
-        searchKey: `${pName} ${p.data.category ?? ''}`.toLowerCase(),
-        run: () => {
-          focusBodyByName(pName);
-          unlockMilestone(pName.toLowerCase(), true);
-        },
-      });
-      if (p.moons) {
-        for (const m of p.moons) {
-          list.push({
-            id: `moon:${m.data.name}`,
-            name: m.data.name,
-            sub: `Moon of ${pName}`,
-            tag: 'Moon',
-            searchKey: `${m.data.name} ${pName} moon`.toLowerCase(),
-            run: () => {
-              focusBodyByName(m.data.name);
-              unlockMilestone(m.data.name.toLowerCase(), true);
-            },
-          });
-        }
-      }
+  const runSpotlightItem = (item: UnifiedSearchResult) => {
+    closeCmdPalette();
+    dismissWelcome();
+    item.run();
+    if (item.milestoneKey) {
+      unlockMilestone(item.milestoneKey, true);
     }
-
-    // Galactic 3D DSOs (Nebulae, Clusters, Sgr A*)
-    for (const dso of GALACTIC_DSO_3D_CATALOG) {
-      const catTag = dso.catalogAliases[0] ?? dso.kind;
-      list.push({
-        id: `dso:${dso.id}`,
-        name: dso.name,
-        sub: `${catTag} · ${Math.round(dso.distLy).toLocaleString()} ly`,
-        tag: 'Nebula / DSO',
-        searchKey: `${dso.name} ${dso.catalogAliases.join(' ')} ${dso.id} nebula`.toLowerCase(),
-        run: () => {
-          exitFocusMode(controls, true);
-          flyToGalacticDso3D(dso.id, controls);
-          unlockMilestone(dso.id, true);
-        },
-      });
-    }
-
-    // Extragalactic Hero Landmarks & Planck CMB
-    for (const lm of EXTRAGALACTIC_LANDMARKS) {
-      const distStr =
-        lm.distMly >= 1000
-          ? `${(lm.distMly / 1000).toFixed(2)} Gly`
-          : lm.distMly >= 1
-            ? `${lm.distMly.toFixed(1)} Mly`
-            : `${Math.round(lm.distMly * 1000)} kly`;
-      list.push({
-        id: `extra:${lm.id}`,
-        name: lm.name,
-        sub: `${distStr} · ${lm.summary.slice(0, 72)}`,
-        tag: lm.kind === 'quasar' ? 'Quasar' : 'Galaxy',
-        searchKey: `${lm.name} ${lm.id} ${lm.kind}`.toLowerCase(),
-        run: () => {
-          exitFocusMode(controls, true);
-          flyToExtragalacticLandmark(lm.id, controls);
-          unlockMilestone(lm.id, true);
-        },
-      });
-    }
-
-    list.push({
-      id: 'cmb',
-      name: 'Planck CMB Horizon',
-      sub: '46.3 Gly Observable Universe Edge · Cosmic Microwave Background',
-      tag: 'Cosmology',
-      searchKey: 'planck cmb horizon cosmic microwave background observable universe urknall',
-      run: () => {
-        flyToCmbHorizon();
-        unlockMilestone('cmb_horizon', true);
-      },
-    });
-
-    // Built-in Tours
-    for (const tour of BUILTIN_TOURS) {
-      list.push({
-        id: `tour:${tour.id}`,
-        name: tour.title,
-        sub: tour.subtitle,
-        tag: 'Tour',
-        searchKey: `${tour.title} ${tour.subtitle} tour`.toLowerCase(),
-        run: () => {
-          startBuiltinTour(tour.id);
-        },
-      });
-    }
-
-    return list;
-  };
-
-  const ensureLazyCatalogs = () => {
-    if (lazyCatalogsLoaded) return;
-    lazyCatalogsLoaded = true;
-    void Promise.all([
-      loadGaiaDr4Binaries().catch(() => [] as Awaited<ReturnType<typeof loadGaiaDr4Binaries>>),
-      loadNamedGalaxiesCatalog().catch(
-        () => [] as Awaited<ReturnType<typeof loadNamedGalaxiesCatalog>>
-      ),
-    ]).then(([binaries, namedGals]) => {
-      const extras: SearchEntry[] = [];
-      for (const b of binaries) {
-        extras.push({
-          id: `bin:${b.id}`,
-          name: b.name,
-          sub: `${b.kind === 'black_hole' ? 'Black Hole Binary' : 'Binary Star'} · ${Math.round(b.distPc * 3.26156).toLocaleString()} ly`,
-          tag: b.kind === 'black_hole' ? 'Black Hole' : 'Binary',
-          searchKey: `${b.name} ${b.id} ${b.candidateId ?? ''} ${b.kind}`.toLowerCase(),
-          run: () => {
-            const ctrl = getActiveBinaryStarOrbits();
-            if (ctrl) {
-              const target = ctrl.activateSystem(b);
-              focusOnObject(target as FocusableObject, camera, controls);
-              if (b.id === 'sirius' || b.id === 'gaia_bh1') unlockMilestone(b.id, true);
-            }
-          },
-        });
-      }
-      for (const g of namedGals) {
-        extras.push({
-          id: `ngal:${g.id}`,
-          name: g.name,
-          sub: `${g.hubble} Galaxy · ${g.distMly.toFixed(1)} Mly`,
-          tag: '3D Galaxy',
-          searchKey: `${g.name} ${g.id} ${g.hubble}`.toLowerCase(),
-          run: () => {
-            exitFocusMode(controls, true);
-            config.showExtragalactic = true;
-            getActiveGalaxyCloseup3D()?.flyToNamedGalaxy(g, controls);
-            if (g.id === 'ngc1300') unlockMilestone('ngc1300', true);
-          },
-        });
-      }
-      lazyExtraEntries = extras;
-      if (cmdBackdrop.classList.contains('open')) {
-        renderCmdResults(cmdInput.value);
-      }
-    });
   };
 
   const renderCmdResults = (query: string) => {
-    if (baseSearchEntries.length === 0) {
-      baseSearchEntries = buildBaseSearchIndex();
-    }
-    const q = query.trim().toLowerCase();
-    const all = [...baseSearchEntries, ...lazyExtraEntries];
-
-    let matches: SearchEntry[];
-    if (!q) {
-      // Curated showcase when search input is empty
-      const featuredIds = [
-        'sun',
-        'body:Earth',
-        'body:Saturn',
-        'body:Jupiter',
-        'moon:Enceladus',
-        'body:Pluto',
-        'dso:m42',
-        'extra:m31',
-        'cmb',
-        'tour:powers_of_ten',
-      ];
-      matches = featuredIds
-        .map((id) => baseSearchEntries.find((e) => e.id === id))
-        .filter((e): e is SearchEntry => Boolean(e));
-    } else {
-      const useI18n = getLocale() !== 'en';
-      const exact: SearchEntry[] = [];
-      const starts: SearchEntry[] = [];
-      const contains: SearchEntry[] = [];
-      for (const e of all) {
-        const nameLow = e.name.toLowerCase();
-        const locNameLow = useI18n ? t(e.name).toLowerCase() : nameLow;
-        if (nameLow === q || locNameLow === q) {
-          exact.push(e);
-          if (exact.length >= 18) break;
-        } else if (nameLow.startsWith(q) || locNameLow.startsWith(q)) {
-          if (starts.length < 18) starts.push(e);
-        } else if (
-          contains.length < 18 &&
-          (e.searchKey.includes(q) ||
-            (useI18n &&
-              (locNameLow.includes(q) ||
-                t(e.sub).toLowerCase().includes(q) ||
-                t(e.tag).toLowerCase().includes(q))))
-        ) {
-          contains.push(e);
-        }
-      }
-      matches = [...exact, ...starts, ...contains].slice(0, 18);
-    }
+    const provider = getCosmicSearchProvider();
+    const matches = provider ? provider.search(query, 18) : [];
+    const totalCount = provider ? provider.getDestinationCount() : 0;
 
     currentMatches = matches;
     selectedIdx = Math.min(selectedIdx, Math.max(0, matches.length - 1));
-    cmdCount.textContent = `${all.length.toLocaleString()} destinations`;
+    cmdCount.textContent =
+      totalCount > 0 ? `${totalCount.toLocaleString()} destinations` : '';
 
     if (matches.length === 0) {
       cmdResults.innerHTML = `<div class="wr-cmd-empty">No matching celestial object found.</div>`;
@@ -879,11 +671,14 @@ export function setupDiscoveryUX(opts: DiscoveryUXOptions): void {
       .map(
         (m, idx) =>
           `<button type="button" class="wr-cmd-item${idx === selectedIdx ? ' selected' : ''}" data-idx="${idx}">
-            <span class="wr-cmd-item-main">
-              <span class="wr-cmd-item-name">${m.name}</span>
-              <span class="wr-cmd-item-sub">${m.sub}</span>
+            <span class="wr-cmd-item-left">
+              <span class="wr-cmd-item-dot" style="background:${escapeHtml(m.color)}; box-shadow:0 0 6px ${escapeHtml(m.color)}88;"></span>
+              <span class="wr-cmd-item-main">
+                <span class="wr-cmd-item-name">${escapeHtml(m.name)}</span>
+                <span class="wr-cmd-item-sub">${escapeHtml(m.subtitle)}</span>
+              </span>
             </span>
-            <span class="wr-cmd-item-tag">${m.tag}</span>
+            <span class="wr-cmd-item-tag">${escapeHtml(m.badge)}</span>
           </button>`
       )
       .join('');
@@ -893,9 +688,7 @@ export function setupDiscoveryUX(opts: DiscoveryUXOptions): void {
         const idx = Number(btn.dataset.idx);
         const item = currentMatches[idx];
         if (item) {
-          closeCmdPalette();
-          dismissWelcome();
-          item.run();
+          runSpotlightItem(item);
         }
       });
     });
@@ -904,7 +697,7 @@ export function setupDiscoveryUX(opts: DiscoveryUXOptions): void {
   const openCmdPalette = () => {
     closePassport();
     dismissWelcome();
-    ensureLazyCatalogs();
+    getCosmicSearchProvider()?.warmCatalogs();
     cmdBackdrop.classList.add('open');
     cmdInput.value = '';
     selectedIdx = 0;
@@ -915,6 +708,25 @@ export function setupDiscoveryUX(opts: DiscoveryUXOptions): void {
   const closeCmdPalette = () => {
     cmdBackdrop.classList.remove('open');
   };
+
+  const handOffToExplorer = () => {
+    const q = cmdInput.value.trim();
+    closeCmdPalette();
+    dismissWelcome();
+    getCosmicSearchProvider()?.openExplorerWithQuery(q);
+    syncTopLeftWindows();
+  };
+
+  cmdOpenExplorerBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    handOffToExplorer();
+  });
+
+  window.addEventListener(COSMIC_SEARCH_INDEX_UPDATED_EVENT, () => {
+    if (cmdBackdrop.classList.contains('open')) {
+      renderCmdResults(cmdInput.value);
+    }
+  });
 
   searchBtn.addEventListener('click', (e) => {
     e.stopPropagation();
@@ -947,12 +759,14 @@ export function setupDiscoveryUX(opts: DiscoveryUXOptions): void {
         selectedIdx = (selectedIdx - 1 + currentMatches.length) % currentMatches.length;
         renderCmdResults(cmdInput.value);
       }
+    } else if (e.key === 'Enter' && e.shiftKey) {
+      e.preventDefault();
+      handOffToExplorer();
     } else if (e.key === 'Enter') {
       e.preventDefault();
       const chosen = currentMatches[selectedIdx];
       if (chosen) {
-        closeCmdPalette();
-        chosen.run();
+        runSpotlightItem(chosen);
       }
     }
   });

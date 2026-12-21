@@ -30,6 +30,7 @@ import { openEarthAtlasWindow } from './earthAtlasWindow';
 import {
   CAMERA_MODE_CHANGE_EVENT,
   enterSurfaceModeForObject,
+  getCameraMode,
   isSurfaceModeActiveForMesh,
   setCameraMode,
 } from '../../features/cameraNavigation';
@@ -94,6 +95,7 @@ import {
   focusIconicSmallBody,
   ICONIC_SMALL_BODY_CATALOG,
 } from '../../features/smallBodies';
+import { BUILTIN_TOURS, startBuiltinTour } from '../../features/tourEngine';
 import { getS2GlobeForMesh } from '../../systems/lod/S2BodyGlobe';
 import { calculatePlanetLiveData, calculateSunLiveData } from '../../systems/tooltips/calculations';
 import type {
@@ -115,6 +117,13 @@ import {
   getSpectralColor,
 } from './finderMedia';
 import { getLocale, LOCALE_CHANGE_EVENT, t } from '../../i18n';
+import { windowManager } from '../WindowManager';
+import {
+  emitCosmicSearchIndexUpdated,
+  registerCosmicSearchProvider,
+  scoreLocalizedText,
+  type UnifiedSearchResult,
+} from './cosmicSearch';
 import { DISPLAY_SYNC_EVENT, emitDisplaySyncEvent, updateEarthDisplay } from './visual';
 
 type FinderCategory = 'all' | 'planets' | 'moons' | 'stars' | 'dso';
@@ -683,22 +692,7 @@ export function setupFindControlsCustom(
     const matches: Array<{ entry: FinderEntry; rank: number }> = [];
 
     const useI18n = getLocale() !== 'en';
-    const scoreSingle = (text: string): number => {
-      const lower = text.toLowerCase();
-      if (lower === query) return 100;
-      if (lower.startsWith(query)) return 70;
-      if (lower.includes(query)) return 40;
-      return 0;
-    };
-    const scoreText = (text: string): number => {
-      if (!query) return 10;
-      if (!text) return 0;
-      const base = scoreSingle(text);
-      if (!useI18n || base === 100) return base;
-      const translated = t(text);
-      if (translated === text) return base;
-      return Math.max(base, scoreSingle(translated));
-    };
+    const scoreText = (text: string): number => scoreLocalizedText(text, query, t, useI18n);
 
     // 1. Sun
     if ((category === 'all' || category === 'stars' || category === 'planets') && sun.visible) {
@@ -849,6 +843,7 @@ export function setupFindControlsCustom(
         void loadGaiaDr4Binaries().then((list) => {
           cachedDr4Binaries = list;
           if (searchInput.value.trim() || activeCategory === 'stars') renderResultsList();
+          emitCosmicSearchIndexUpdated();
         });
       }
     }
@@ -1059,6 +1054,7 @@ export function setupFindControlsCustom(
             void loadNamedGalaxiesCatalog().then((list) => {
               cachedNamedGalaxies = list;
               if (searchInput.value.trim()) renderResultsList();
+              emitCosmicSearchIndexUpdated();
             });
           }
         }
@@ -1130,6 +1126,7 @@ export function setupFindControlsCustom(
           void loadExoplanetSystems().then((list) => {
             cachedExoSystems = list;
             if (searchInput.value.trim()) renderResultsList();
+            emitCosmicSearchIndexUpdated();
           });
         }
 
@@ -1177,13 +1174,102 @@ export function setupFindControlsCustom(
           void loadNomenclatureDataset().then((ds) => {
             cachedNomenclature = ds?.bodies ?? null;
             if (searchInput.value.trim()) renderResultsList();
+            emitCosmicSearchIndexUpdated();
           });
+        }
+
+        // 10. Planck CMB Horizon (Observable Universe Edge)
+        const cmbScore = Math.max(
+          scoreText('Planck CMB Horizon'),
+          scoreText('Cosmic Microwave Background'),
+          scoreText('Observable Universe'),
+          scoreText('Urknall')
+        );
+        if (cmbScore >= 40) {
+          matches.push({
+            entry: {
+              id: 'cmb',
+              name: 'Planck CMB Horizon',
+              wikiName: 'Cosmic microwave background',
+              kind: 'dso',
+              badge: 'Cosmology',
+              subtitle: '46.3 Gly Observable Universe Edge · Big Bang Echo',
+              color: '#ff9457',
+              fallbackSummary:
+                'The Cosmic Microwave Background horizon at 46.3 billion light-years — ancient thermal radiation emitted 380,000 years after the Big Bang (ESA Planck).',
+              object: { mesh: sun, data: { name: 'Planck CMB Horizon', radius: 10 }, type: 'star' },
+              getFacts: () => [
+                { label: 'Radius', value: '46.3 Gly' },
+                { label: 'Epoch', value: '380,000 yr post-Big Bang' },
+                { label: 'Redshift', value: 'z ≈ 1089' },
+                { label: 'Temperature', value: '2.7255 K' },
+              ],
+              customGoTo: () => {
+                if (getCameraMode() === 'surface') setCameraMode('orbit');
+                exitFocusMode(controls, true);
+                config.showExtragalactic = true;
+                config.showCmbHorizon = true;
+                const distScene = ((28000 * 1_000_000) / 3.261563777) * PARSEC_TO_SCENE;
+                const dir = new THREE.Vector3(0.18, 0.48, 0.86).normalize();
+                const origin = new THREE.Vector3(0, 0, 0);
+                controls.resetMomentum?.();
+                controls.setVirtualTarget?.(origin);
+                controls.syncGalacticPivot?.(origin);
+                controls.setVirtualPosition?.(dir.multiplyScalar(distScene));
+              },
+            },
+            rank: cmbScore + 18,
+          });
+        }
+
+        // 11. Built-in Guided Planetarium Tours
+        for (const tour of BUILTIN_TOURS) {
+          const sc = Math.max(
+            scoreText(tour.title),
+            scoreText(tour.subtitle),
+            scoreText('Tour') * 0.6
+          );
+          if (sc >= 40) {
+            matches.push({
+              entry: {
+                id: `tour:${tour.id}`,
+                name: tour.title,
+                wikiName: tour.title,
+                kind: 'dso',
+                badge: 'Tour',
+                subtitle: tour.subtitle,
+                color: '#ffd670',
+                fallbackSummary: `${tour.title} — ${tour.subtitle} (${tour.steps.length} chapters).`,
+                object: { mesh: sun, data: { name: tour.title, radius: 1 }, type: 'star' },
+                getFacts: () => [
+                  { label: 'Type', value: 'Guided Tour' },
+                  { label: 'Chapters', value: `${tour.steps.length}` },
+                ],
+                customGoTo: () => {
+                  startBuiltinTour(tour.id);
+                },
+              },
+              rank: sc + 14,
+            });
+          }
         }
       }
     }
 
     matches.sort((a, b) => b.rank - a.rank);
-    return matches.slice(0, 32).map((m) => m.entry);
+
+    // Deduplicate overlapping catalog entries (e.g. Messier vs 3D DSO vs OpenNGC) keeping highest rank
+    const seenKeys = new Set<string>();
+    const deduped: FinderEntry[] = [];
+    for (const m of matches) {
+      const norm = m.entry.name.trim().toLowerCase();
+      if (seenKeys.has(m.entry.id) || seenKeys.has(norm)) continue;
+      seenKeys.add(m.entry.id);
+      seenKeys.add(norm);
+      deduped.push(m.entry);
+      if (deduped.length >= 32) break;
+    }
+    return deduped;
   }
 
   function findHighlightEntry(key: string): FinderEntry | null {
@@ -2381,5 +2467,145 @@ export function setupFindControlsCustom(
     if (selectedEntry) {
       selectEntry(selectedEntry);
     }
+  });
+
+  // --- Register Single Authoritative Cosmic Search Provider (shared with Spotlight Ctrl+K) ---
+  const openExplorerTab = () => {
+    windowManager.showWindow('explorer-window');
+    const firstTab = document.querySelector<HTMLButtonElement>(
+      '#explorer-window .tab-button:first-child, #explorer-window [data-tab="find"]'
+    );
+    if (firstTab && !firstTab.classList.contains('active')) {
+      firstTab.click();
+    }
+  };
+
+  const toUnifiedResult = (entry: FinderEntry): UnifiedSearchResult => {
+    let milestoneKey: string | undefined;
+    if (entry.id === 'sun') milestoneKey = 'sun';
+    else if (entry.id === 'cmb') milestoneKey = 'cmb_horizon';
+    else if (entry.id.startsWith('gal3d:')) milestoneKey = entry.id.slice(6);
+    else if (entry.id.startsWith('extragal:')) milestoneKey = entry.id.slice(9);
+    else if (entry.id.startsWith('ngcgal:')) milestoneKey = entry.id.slice(7);
+    else if (entry.kind === 'planet' || entry.kind === 'dwarf' || entry.kind === 'moon') {
+      milestoneKey = entry.name.toLowerCase();
+    }
+    return {
+      id: entry.id,
+      name: entry.name,
+      subtitle: entry.subtitle,
+      badge: entry.badge,
+      color: entry.color,
+      kind: entry.kind,
+      milestoneKey,
+      run: () => {
+        if (getCameraMode() === 'surface' && !entry.id.startsWith('tour:')) {
+          setCameraMode('orbit');
+        }
+        if (entry.customGoTo) {
+          entry.customGoTo();
+        } else {
+          performGoTo(entry);
+        }
+      },
+      openInExplorer: () => {
+        openExplorerTab();
+        selectEntry(entry);
+      },
+    };
+  };
+
+  const buildFeaturedShowcase = (): UnifiedSearchResult[] => {
+    const featured: FinderEntry[] = [];
+    const addByKey = (key: string) => {
+      const e = findHighlightEntry(key);
+      if (e) featured.push(e);
+    };
+    addByKey('Sun');
+    addByKey('Earth');
+    addByKey('Mars');
+    addByKey('Saturn');
+    addByKey('Jupiter');
+    addByKey('Enceladus');
+    addByKey('Pluto');
+    const m42 = runSearch('M42', 'all')[0];
+    if (m42) featured.push(m42);
+    const m31 = runSearch('Andromeda Galaxy', 'all')[0];
+    if (m31) featured.push(m31);
+    const cmb = runSearch('Planck CMB Horizon', 'all')[0];
+    if (cmb) featured.push(cmb);
+    const p10 = runSearch('Powers of Ten', 'all')[0];
+    if (p10) featured.push(p10);
+    return featured.map(toUnifiedResult);
+  };
+
+  registerCosmicSearchProvider({
+    search: (rawQuery: string, limit = 18) => {
+      const trimmed = rawQuery.trim();
+      if (!trimmed) return buildFeaturedShowcase().slice(0, limit);
+      return runSearch(trimmed, 'all').slice(0, limit).map(toUnifiedResult);
+    },
+    warmCatalogs: () => {
+      if (!dr4BinariesLoadStarted) {
+        dr4BinariesLoadStarted = true;
+        void loadGaiaDr4Binaries().then((list) => {
+          cachedDr4Binaries = list;
+          emitCosmicSearchIndexUpdated();
+        });
+      }
+      if (!namedGalaxiesLoadStarted) {
+        namedGalaxiesLoadStarted = true;
+        void loadNamedGalaxiesCatalog().then((list) => {
+          cachedNamedGalaxies = list;
+          emitCosmicSearchIndexUpdated();
+        });
+      }
+      if (!exoLoadStarted) {
+        exoLoadStarted = true;
+        void loadExoplanetSystems().then((list) => {
+          cachedExoSystems = list;
+          emitCosmicSearchIndexUpdated();
+        });
+      }
+      if (!nomLoadStarted) {
+        nomLoadStarted = true;
+        void loadNomenclatureDataset().then((ds) => {
+          cachedNomenclature = ds?.bodies ?? null;
+          emitCosmicSearchIndexUpdated();
+        });
+      }
+    },
+    openExplorerWithQuery: (query: string) => {
+      openExplorerTab();
+      selectedEntry = null;
+      detailEl.style.display = 'none';
+      activeCategory = 'all';
+      filterButtons.forEach((b) => {
+        b.classList.toggle('active', b.dataset.cat === 'all');
+      });
+      searchInput.value = query;
+      clearBtn.classList.toggle('visible', query.length > 0);
+      renderResultsList();
+      requestAnimationFrame(() => {
+        searchInput.focus();
+        searchInput.setSelectionRange(query.length, query.length);
+      });
+    },
+    getDestinationCount: () => {
+      let total = 1 + planets.length + GALACTIC_DSO_3D_CATALOG.length + EXTRAGALACTIC_LANDMARKS.length + ICONIC_SMALL_BODY_CATALOG.length + BUILTIN_TOURS.length + 1;
+      for (const p of planets) total += p.moons?.length ?? 0;
+      const starData = starsRef.value?.userData.starData as StarData[] | undefined;
+      if (starData) total += starData.length;
+      total += getSpacecraftFleetEntries().length;
+      total += cachedDr4Binaries ? cachedDr4Binaries.length : 120;
+      total += cachedNamedGalaxies ? cachedNamedGalaxies.length : 6500;
+      total += cachedExoSystems
+        ? cachedExoSystems.reduce((acc, s) => acc + 1 + s.planets.length, 0)
+        : 1055;
+      total += cachedNomenclature
+        ? Object.values(cachedNomenclature).reduce((acc, arr) => acc + arr.length, 0)
+        : 1495;
+      return total;
+    },
   });
 }

@@ -545,6 +545,9 @@ const de: Record<string, string> = {
   Undo: 'Zurück',
   Clear: 'Löschen',
   'Click surface to measure': 'Auf Oberfläche klicken zum Messen',
+  'Open in Explorer →': 'Im Entdecker öffnen →',
+  'Search planets, moons, stars, craters, probes, galaxies, tours…':
+    'Planeten, Monde, Sterne, Krater, Sonden, Galaxien, Touren…',
   ...deContent,
 };
 

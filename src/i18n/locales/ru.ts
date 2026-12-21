@@ -543,6 +543,9 @@ const ru: Record<string, string> = {
   Undo: 'Отмена',
   Clear: 'Очистить',
   'Click surface to measure': 'Нажмите на поверхность для измерения',
+  'Open in Explorer →': 'Открыть в Обозревателе →',
+  'Search planets, moons, stars, craters, probes, galaxies, tours…':
+    'Поиск планет, лун, звёзд, кратеров, зондов, галактик, туров…',
   ...ruContent,
 };
 

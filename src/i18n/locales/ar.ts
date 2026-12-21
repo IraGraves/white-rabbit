@@ -543,6 +543,9 @@ const ar: Record<string, string> = {
   Undo: 'تراجع',
   Clear: 'مسح',
   'Click surface to measure': 'انقر على السطح للقياس',
+  'Open in Explorer →': 'فتح في المستكشف →',
+  'Search planets, moons, stars, craters, probes, galaxies, tours…':
+    'ابحث عن الكواكب والأقمار والنجوم والفوهات والمسابير والمجرات والجولات…',
   ...arContent,
 };
 

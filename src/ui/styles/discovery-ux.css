@@ -191,6 +191,21 @@
   background: rgba(0, 195, 255, 0.16);
 }
 
+.wr-cmd-item-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: 1;
+}
+
+.wr-cmd-item-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
 .wr-cmd-item-main {
   display: flex;
   flex-direction: column;
@@ -238,10 +253,37 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 10px;
   padding: 8px 14px;
   border-top: 1px solid rgba(255, 255, 255, 0.07);
   font-size: 11px;
   color: rgba(180, 202, 226, 0.55);
+}
+
+.wr-cmd-footer-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.wr-cmd-open-explorer {
+  border: 1px solid rgba(110, 215, 255, 0.28);
+  background: rgba(0, 195, 255, 0.10);
+  color: #8cecff;
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 3px 9px;
+  border-radius: 999px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.wr-cmd-open-explorer:hover {
+  background: rgba(0, 195, 255, 0.24);
+  border-color: rgba(125, 232, 255, 0.58);
+  color: #ffffff;
 }
 
 /* --- 3. Self-Dismissing Welcome Discovery Chips (above Dock) --- */
