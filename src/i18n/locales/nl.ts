@@ -448,6 +448,7 @@ const nl: Record<string, string> = {
   '❄️ NASA Snow & Ice': '❄️ NASA Sneeuw & IJs',
   '👥 NASA Pop Density (1 km)': '👥 NASA Bevolkingsdichtheid (1 km)',
   '🔍 1 km High-Res Grid (NASA GPW)': '🔍 1 km Hoge-res Raster (NASA GPW)',
+  '1 km Time-Lapse:': '1 km Timelapse:',
   'Map Opacity': 'Kaartdekking',
   'Auto-fade map in only when zooming closer': 'Kaart alleen bij inzoomen automatisch inblenden',
   'Earth Satellite Base': 'Aarde-satellietbasis',

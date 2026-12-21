@@ -61,6 +61,25 @@ export interface MapProviderSpec {
 const GIBS_DATE = '2025-11-15';
 const GIBS_NDVI_DATE = '2025-07-04';
 
+export const NASA_POP_EPOCHS = [2000, 2005, 2010, 2015, 2020] as const;
+
+export function getNasaPopTileUrl(epoch: number, z: number, x: number, y: number): string {
+  return `https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/GPW_Population_Density_${epoch}/default/GoogleMapsCompatible_Level7/${z}/${y}/${x}.png`;
+}
+
+export function resolveNasaPopBracket(year: number): { e0: number; e1: number; blend: number } {
+  const clamped = Math.max(2000, Math.min(2020, Number.isFinite(year) ? year : 2020));
+  for (let i = 0; i < NASA_POP_EPOCHS.length - 1; i++) {
+    const e0 = NASA_POP_EPOCHS[i];
+    const e1 = NASA_POP_EPOCHS[i + 1];
+    if (clamped >= e0 && clamped <= e1) {
+      return { e0, e1, blend: (clamped - e0) / (e1 - e0) };
+    }
+  }
+  const last = NASA_POP_EPOCHS[NASA_POP_EPOCHS.length - 1];
+  return { e0: last, e1: last, blend: 0 };
+}
+
 export const HD_SATELLITE_SOURCE_IDS: readonly HdSatelliteSourceId[] = [
   'sat_esri',
   'sat_sentinel2',
@@ -204,9 +223,11 @@ export const EARTH_MAP_PROVIDERS: Record<Exclude<EarthMapOverlayMode, 'off'>, Ma
     label: 'NASA Population Density (1 km)',
     minZoom: 2,
     maxZoom: 7,
-    attribution: 'NASA GIBS / SEDAC GPW v4.11 (2020 · ~1 km Grid)',
-    tileUrl: (z, x, y) =>
-      `https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/GPW_Population_Density_2020/default/GoogleMapsCompatible_Level7/${z}/${y}/${x}.png`,
+    attribution: 'NASA GIBS / SEDAC GPW v4.11 (2000–2020 · ~1 km Grid)',
+    tileUrl: (z, x, y) => {
+      const { e0 } = resolveNasaPopBracket(earthAtlasState.nasaPopYear);
+      return getNasaPopTileUrl(e0, z, x, y);
+    },
   },
 };
 
@@ -226,6 +247,8 @@ const TILE_VERT = /* glsl */ `
 const TILE_FRAG = /* glsl */ `
   #include <logdepthbuf_pars_fragment>
   uniform sampler2D uMap;
+  uniform sampler2D uMapNext;
+  uniform float uBlend;
   uniform float uOpacity;
   uniform float uCutawayEnabled;
   uniform float uUseLighting;
@@ -246,6 +269,10 @@ const TILE_FRAG = /* glsl */ `
       discard;
     }
     vec4 tex = texture2D(uMap, vUv);
+    if (uBlend > 0.001) {
+      vec4 texNext = texture2D(uMapNext, vUv);
+      tex = mix(tex, texNext, uBlend);
+    }
     vec3 rgb = tex.rgb;
     float a = tex.a * uOpacity;
     if (uUseLighting > 0.5) {
@@ -410,6 +437,10 @@ interface CachedMapTile {
   mesh: THREE.Mesh | null;
   material: THREE.ShaderMaterial | null;
   texture: THREE.Texture | null;
+  /** Per-epoch GPU texture cache for multi-epoch crossfade overlays (e.g. NASA GPW 2000..2020) */
+  epochTextures?: Map<number, THREE.Texture>;
+  epochLoading?: Set<number>;
+  epochFailed?: Set<number>;
   lastUsed: number;
 }
 
@@ -433,6 +464,7 @@ interface PendingMeshBuild {
   y: number;
   drapeOnTerrain: boolean;
   isAutoHd: boolean;
+  initialEpoch?: number;
 }
 
 const tmpCamLocal = new THREE.Vector3();
@@ -498,14 +530,24 @@ export class EarthMapOverlayController {
     }
   }
 
+  private disposeTileEntry(tile: CachedMapTile): void {
+    if (tile.mesh) {
+      this.rootGroup.remove(tile.mesh);
+      tile.mesh.geometry.dispose();
+    }
+    tile.material?.dispose();
+    if (tile.epochTextures) {
+      for (const etex of tile.epochTextures.values()) {
+        if (etex !== tile.texture) etex.dispose();
+      }
+      tile.epochTextures.clear();
+    }
+    tile.texture?.dispose();
+  }
+
   private clearAllTiles(): void {
     for (const tile of this.tiles.values()) {
-      if (tile.mesh) {
-        this.rootGroup.remove(tile.mesh);
-        tile.mesh.geometry.dispose();
-      }
-      tile.material?.dispose();
-      tile.texture?.dispose();
+      this.disposeTileEntry(tile);
     }
     this.tiles.clear();
     this.pendingMeshBuilds.length = 0;
@@ -547,6 +589,8 @@ export class EarthMapOverlayController {
         fragmentShader: TILE_FRAG,
         uniforms: {
           uMap: { value: tex },
+          uMapNext: { value: tex },
+          uBlend: { value: 0.0 },
           uOpacity: { value: earthAtlasState.mapOpacity },
           uCutawayEnabled: { value: config.earthCutaway ? 1.0 : 0.0 },
           uUseLighting: { value: job.drapeOnTerrain ? 1.0 : 0.0 },
@@ -574,6 +618,10 @@ export class EarthMapOverlayController {
       this.rootGroup.add(mesh);
 
       job.entry.texture = tex;
+      if (job.initialEpoch !== undefined) {
+        if (!job.entry.epochTextures) job.entry.epochTextures = new Map();
+        job.entry.epochTextures.set(job.initialEpoch, tex);
+      }
       job.entry.material = mat;
       job.entry.mesh = mesh;
       job.entry.readyAtMs = performance.now();
@@ -651,6 +699,8 @@ export class EarthMapOverlayController {
     this.tiles.set(key, entry);
     this.inFlight++;
     const expectedSession = this.activeSessionKey;
+    const isNasaPop = resolvedProvider.id === 'nasa_pop';
+    const initialEpoch = isNasaPop ? resolveNasaPopBracket(earthAtlasState.nasaPopYear).e0 : undefined;
     let triedFallback = false;
 
     const loadImage = (url: string, canRetryFallback: boolean) => {
@@ -669,6 +719,7 @@ export class EarthMapOverlayController {
           y,
           drapeOnTerrain,
           isAutoHd,
+          initialEpoch,
         });
       };
       img.onerror = () => {
@@ -693,6 +744,62 @@ export class EarthMapOverlayController {
 
     loadImage(resolvedProvider.tileUrl(z, x, y), Boolean(fallbackProvider));
     return entry;
+  }
+
+  /** Lazily streams an additional GPW epoch texture (2000..2020) into an already-mounted nasa_pop tile. */
+  private requestNasaPopEpoch(tile: CachedMapTile, epoch: number): void {
+    if (this.inFlight >= MAX_CONCURRENT_LOADS) return;
+    if (!tile.epochTextures) tile.epochTextures = new Map();
+    if (!tile.epochLoading) tile.epochLoading = new Set();
+    if (!tile.epochFailed) tile.epochFailed = new Set();
+    if (tile.epochTextures.has(epoch) || tile.epochLoading.has(epoch) || tile.epochFailed.has(epoch)) {
+      return;
+    }
+
+    tile.epochLoading.add(epoch);
+    this.inFlight++;
+    const expectedSession = this.activeSessionKey;
+    const key = tile.key;
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => {
+      this.inFlight = Math.max(0, this.inFlight - 1);
+      tile.epochLoading?.delete(epoch);
+      if (this.activeSessionKey !== expectedSession || !this.tiles.has(key)) return;
+      const tex = new THREE.Texture(img);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.minFilter = THREE.LinearMipmapLinearFilter;
+      tex.magFilter = THREE.LinearFilter;
+      tex.wrapS = THREE.ClampToEdgeWrapping;
+      tex.wrapT = THREE.ClampToEdgeWrapping;
+      tex.anisotropy = 8;
+      tex.needsUpdate = true;
+      tile.epochTextures?.set(epoch, tex);
+    };
+    img.onerror = () => {
+      this.inFlight = Math.max(0, this.inFlight - 1);
+      tile.epochLoading?.delete(epoch);
+      tile.epochFailed?.add(epoch);
+    };
+    img.src = getNasaPopTileUrl(epoch, tile.z, tile.x, tile.y);
+  }
+
+  /** Resolves the closest already-loaded epoch texture for glitch-free fallback while epochs stream in. */
+  private findNearestEpochTexture(tile: CachedMapTile, targetEpoch: number): THREE.Texture | null {
+    const map = tile.epochTextures;
+    if (!map || map.size === 0) return tile.texture;
+    const exact = map.get(targetEpoch);
+    if (exact) return exact;
+    let bestTex: THREE.Texture | null = tile.texture;
+    let bestDiff = Infinity;
+    for (const [ep, tex] of map.entries()) {
+      const diff = Math.abs(ep - targetEpoch);
+      if (diff < bestDiff) {
+        bestDiff = diff;
+        bestTex = tex;
+      }
+    }
+    return bestTex;
   }
 
   public update(
@@ -901,6 +1008,9 @@ export class EarthMapOverlayController {
     const featherOuterCos = Math.cos(outerArcRad);
     const featherInnerCos = Math.cos(innerArcRad);
 
+    const isNasaPopOverlay = overlayMode === 'nasa_pop';
+    const popBracket = isNasaPopOverlay ? resolveNasaPopBracket(earthAtlasState.nasaPopYear) : null;
+
     const applyUniforms = (tile: CachedMapTile, fadeMultiplier = 1.0) => {
       if (!tile.mesh || !tile.material) return;
       const ageFade =
@@ -910,6 +1020,22 @@ export class EarthMapOverlayController {
       const tileAlpha = effOpacity * ageFade * fadeMultiplier;
       if (tileAlpha < 0.015) return;
       tile.mesh.visible = true;
+      if (isNasaPopOverlay && popBracket) {
+        const { e0, e1, blend } = popBracket;
+        // Prioritize active bracketing epochs first, then silently pre-warm all 5 GPW epochs (2000..2020)
+        this.requestNasaPopEpoch(tile, e0);
+        if (e1 !== e0) this.requestNasaPopEpoch(tile, e1);
+        for (const ep of NASA_POP_EPOCHS) {
+          if (ep !== e0 && ep !== e1) this.requestNasaPopEpoch(tile, ep);
+        }
+        const tex0 = this.findNearestEpochTexture(tile, e0);
+        const tex1 = this.findNearestEpochTexture(tile, e1);
+        if (tex0) tile.material.uniforms.uMap.value = tex0;
+        if (tex1) tile.material.uniforms.uMapNext.value = tex1;
+        tile.material.uniforms.uBlend.value = tex0 && tex1 && tex0 !== tex1 ? blend : 0.0;
+      } else {
+        tile.material.uniforms.uBlend.value = 0.0;
+      }
       tile.material.uniforms.uOpacity.value = tileAlpha;
       tile.material.uniforms.uCutawayEnabled.value = cutVal;
       tile.material.uniforms.uUseLighting.value = useLightingVal;
@@ -1018,12 +1144,7 @@ export class EarthMapOverlayController {
       for (const item of entries) {
         if (removed >= removeCount) break;
         if ((!isAutoHd && item.z === baseZ) || item.state === 'loading') continue;
-        if (item.mesh) {
-          this.rootGroup.remove(item.mesh);
-          item.mesh.geometry.dispose();
-        }
-        item.material?.dispose();
-        item.texture?.dispose();
+        this.disposeTileEntry(item);
         this.tiles.delete(item.key);
         removed++;
       }

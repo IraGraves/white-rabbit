@@ -448,6 +448,7 @@ const ar: Record<string, string> = {
   '❄️ NASA Snow & Ice': '❄️ NASA الثلج والجليد',
   '👥 NASA Pop Density (1 km)': '👥 NASA الكثافة السكانية (1 كم)',
   '🔍 1 km High-Res Grid (NASA GPW)': '🔍 شبكة 1 كم عالية الدقة (NASA GPW)',
+  '1 km Time-Lapse:': 'تسريع زمني 1 كم:',
   'Map Opacity': 'شفافية الخريطة',
   'Auto-fade map in only when zooming closer': 'إظهار الخريطة تلقائياً عند التقريب فقط',
   'Earth Satellite Base': 'الأساس الفضائي للأرض',

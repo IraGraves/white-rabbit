@@ -448,6 +448,7 @@ const ru: Record<string, string> = {
   '❄️ NASA Snow & Ice': '❄️ NASA Снег и лёд',
   '👥 NASA Pop Density (1 km)': '👥 NASA Плотность населения (1 км)',
   '🔍 1 km High-Res Grid (NASA GPW)': '🔍 Сетка 1 км (NASA GPW)',
+  '1 km Time-Lapse:': 'Таймлапс 1 км:',
   'Map Opacity': 'Непрозрачность карты',
   'Auto-fade map in only when zooming closer': 'Проявлять карту только при приближении',
   'Earth Satellite Base': 'Спутниковая основа Земли',

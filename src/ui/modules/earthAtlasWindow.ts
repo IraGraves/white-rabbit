@@ -218,6 +218,20 @@ export function setupEarthAtlasWindow(planets: PlanetWrapper[]): void {
       <label class="ea-label">Map &amp; NASA GIBS Overlay (Zoom up to Street Level)</label>
       <div class="ea-grid" id="ea-map-grid">${mapButtonsHtml}</div>
     </div>
+    <div id="ea-nasa-pop-box" class="ea-legend-box" style="display:none;">
+      <div class="ea-row-between">
+        <label class="ea-label">1 km Time-Lapse: <strong id="ea-nasa-pop-year-val">2020</strong></label>
+        <button type="button" id="ea-nasa-pop-play" class="ea-mini-btn">▶ Time-Lapse</button>
+      </div>
+      <input type="range" id="ea-nasa-pop-slider" class="ea-slider" min="2000" max="2020" step="0.05" value="2020">
+      <div class="ea-legend-ticks" style="margin-top:-2px;">
+        <span>2000</span><span>2005</span><span>2010</span><span>2015</span><span>2020</span>
+      </div>
+      <div class="ea-legend-bar" style="background:linear-gradient(90deg, #fff2d6 0%, #fdc47c 30%, #f58c38 60%, #d94426 84%, #8c0c14 100%);margin-top:4px;"></div>
+      <div class="ea-legend-ticks">
+        <span>&lt; 1 /km²</span><span>25</span><span>250</span><span>1,000+ /km²</span>
+      </div>
+    </div>
     <div class="ea-field">
       <div class="ea-row-between">
         <label class="ea-label">Map Opacity</label>
@@ -517,6 +531,68 @@ export function setupEarthAtlasWindow(planets: PlanetWrapper[]): void {
   const mapAutoFadeCb = mapsPanel.querySelector('#ea-map-autofade') as HTMLInputElement;
   const mapAttrEl = mapsPanel.querySelector('#ea-map-attr') as HTMLElement;
   const baseGrid = mapsPanel.querySelector('#ea-base-grid') as HTMLDivElement;
+  const nasaPopBox = mapsPanel.querySelector('#ea-nasa-pop-box') as HTMLDivElement;
+  const nasaPopSlider = mapsPanel.querySelector('#ea-nasa-pop-slider') as HTMLInputElement;
+  const nasaPopYearEl = mapsPanel.querySelector('#ea-nasa-pop-year-val') as HTMLElement;
+  const nasaPopPlayBtn = mapsPanel.querySelector('#ea-nasa-pop-play') as HTMLButtonElement;
+
+  let nasaPopRaf: number | null = null;
+  let nasaPopLastTs = 0;
+
+  const stopNasaPopTimelapse = () => {
+    if (nasaPopRaf !== null) {
+      window.cancelAnimationFrame(nasaPopRaf);
+      nasaPopRaf = null;
+    }
+    nasaPopPlayBtn.textContent = '▶ Time-Lapse';
+  };
+
+  nasaPopSlider.addEventListener('input', () => {
+    stopNasaPopTimelapse();
+    const yr = Number(nasaPopSlider.value);
+    earthAtlasState.nasaPopYear = yr;
+    nasaPopYearEl.textContent = String(Math.round(yr));
+  });
+
+  nasaPopPlayBtn.addEventListener('click', () => {
+    if (nasaPopRaf !== null) {
+      stopNasaPopTimelapse();
+      return;
+    }
+    if (earthAtlasState.mapOverlay !== 'nasa_pop') {
+      updateEarthAtlasState({ mapOverlay: 'nasa_pop' });
+    }
+    if (earthAtlasState.nasaPopYear >= 2019.95) {
+      earthAtlasState.nasaPopYear = 2000;
+      nasaPopSlider.value = '2000';
+      nasaPopYearEl.textContent = '2000';
+    }
+    nasaPopPlayBtn.textContent = '⏸ Pause';
+    nasaPopLastTs = performance.now();
+
+    const stepNasaPop = (ts: number) => {
+      if (earthAtlasState.mapOverlay !== 'nasa_pop') {
+        stopNasaPopTimelapse();
+        return;
+      }
+      const dtSec = Math.min(0.1, Math.max(0, (ts - nasaPopLastTs) * 0.001));
+      nasaPopLastTs = ts;
+      // Smooth 2.0 years/sec continuous glide (~10s for 2000 -> 2020, 2.5s GPU crossfade per 5-yr epoch)
+      const nextYr = earthAtlasState.nasaPopYear + dtSec * 2.0;
+      if (nextYr >= 2020) {
+        earthAtlasState.nasaPopYear = 2020;
+        nasaPopSlider.value = '2020';
+        nasaPopYearEl.textContent = '2020';
+        stopNasaPopTimelapse();
+        return;
+      }
+      earthAtlasState.nasaPopYear = nextYr;
+      nasaPopSlider.value = nextYr.toFixed(2);
+      nasaPopYearEl.textContent = String(Math.round(nextYr));
+      nasaPopRaf = window.requestAnimationFrame(stepNasaPop);
+    };
+    nasaPopRaf = window.requestAnimationFrame(stepNasaPop);
+  });
 
   hdSourceSel.addEventListener('change', () => {
     const nextSrc = hdSourceSel.value as HdSatelliteSourceId;
@@ -806,6 +882,15 @@ export function setupEarthAtlasWindow(planets: PlanetWrapper[]): void {
     mapsPanel.querySelectorAll<HTMLButtonElement>('[data-map]').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.map === earthAtlasState.mapOverlay);
     });
+    const isNasaPop = earthAtlasState.mapOverlay === 'nasa_pop';
+    nasaPopBox.style.display = isNasaPop ? 'flex' : 'none';
+    if (!isNasaPop && nasaPopRaf !== null) {
+      stopNasaPopTimelapse();
+    }
+    if (isNasaPop && nasaPopRaf === null) {
+      nasaPopSlider.value = earthAtlasState.nasaPopYear.toFixed(2);
+      nasaPopYearEl.textContent = String(Math.round(earthAtlasState.nasaPopYear));
+    }
     const mPct = Math.round(earthAtlasState.mapOpacity * 100);
     mapOpSlider.value = String(mPct);
     mapOpValEl.textContent = `${mPct}%`;

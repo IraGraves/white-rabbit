@@ -448,6 +448,7 @@ const zh: Record<string, string> = {
   '❄️ NASA Snow & Ice': '❄️ NASA 冰雪覆盖',
   '👥 NASA Pop Density (1 km)': '👥 NASA 人口密度 (1 km)',
   '🔍 1 km High-Res Grid (NASA GPW)': '🔍 1 km 高分辨率网格 (NASA GPW)',
+  '1 km Time-Lapse:': '1 km 延时播放:',
   'Map Opacity': '地图透明度',
   'Auto-fade map in only when zooming closer': '仅在拉近时自动淡入地图',
   'Earth Satellite Base': '地球卫星底图',

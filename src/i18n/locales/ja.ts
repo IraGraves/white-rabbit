@@ -448,6 +448,7 @@ const ja: Record<string, string> = {
   '❄️ NASA Snow & Ice': '❄️ NASA 雪氷被覆',
   '👥 NASA Pop Density (1 km)': '👥 NASA 人口密度 (1 km)',
   '🔍 1 km High-Res Grid (NASA GPW)': '🔍 1 km 高解像度グリッド (NASA GPW)',
+  '1 km Time-Lapse:': '1 km タイムラプス:',
   'Map Opacity': '地図の不透明度',
   'Auto-fade map in only when zooming closer': 'ズームイン時のみ地図を自動表示',
   'Earth Satellite Base': '地球衛星ベース',
