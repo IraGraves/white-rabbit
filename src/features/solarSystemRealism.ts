@@ -31,10 +31,13 @@ import type { PlanetaryRingUniforms } from '../systems/rings';
 import type { MoonWrapper, PlanetWrapper } from '../types';
 import { isCutawayActiveForBody } from './planetaryCutaways';
 
+export type SolarPhenomenonTier = 'eruptive_flare' | 'active_loop' | 'quiescent_prominence';
+
 export interface SolarSystemRealismTelemetry {
   sunCloseupFactor: number;
   sunFlaresVisible: boolean;
   activeSolarFlaresCount: number;
+  solarCycleActivity: number;
   sunCoronaVisible: boolean;
   saturnCloseupFactor: number;
   saturnRingBouldersVisible: boolean;
@@ -45,6 +48,7 @@ export interface SolarSystemRealismTelemetry {
 }
 
 export interface SolarFlareLifecycleState {
+  tier: SolarPhenomenonTier;
   active: boolean;
   epoch: number;
   /** Normalized progress 0..1 within the active lifetime */
@@ -55,7 +59,7 @@ export interface SolarFlareLifecycleState {
   opacity: number;
   /** Impulsive white-hot flare heat surge 0..1 (peaks sharply on eruptive flares) */
   heatSurge: number;
-  /** Solar active-belt latitude in degrees (±7°..±38°) */
+  /** Solar active-belt latitude in degrees (follows Spörer's Law butterfly belts) */
   latDeg: number;
   /** Solar heliographic longitude in degrees (0°..360°) */
   lonDeg: number;
@@ -69,6 +73,8 @@ export interface SolarFlareLifecycleState {
   activeDurationSec: number;
   /** Quiet dormancy interval before next eruption in simulation seconds */
   quietDurationSec: number;
+  /** Current 11-year Schwabe solar cycle activity index (0.15 at Solar Min -> 1.0 at Solar Max) */
+  solarCycleActivity: number;
 }
 
 function hashFlareSeed(slotIndex: number, epoch: number, salt: number): number {
@@ -86,31 +92,73 @@ function smooth01(edge0: number, edge1: number, x: number): number {
   return t * t * (3 - 2 * t);
 }
 
+// Known Solar Cycle 25 minimum (Dec 2019 = 2019.95) & average 11.04-year Schwabe cycle
+const SOLAR_CYCLE_25_MIN_UNIX_SEC = Date.UTC(2019, 11, 15) * 0.001;
+const SCHWABE_PERIOD_SEC = 11.04 * 365.25 * 86400;
+
 /**
- * Evaluates the deterministic, astrophysically-paced lifecycle of a single solar flare or
- * quiescent prominence slot at an arbitrary simulation timestamp (`simTimeSec`, Unix seconds).
+ * Computes the deterministic 11-year Schwabe solar cycle activity index in [0.15, 1.0]
+ * plus normalized cycle phase [0, 1) (0 = Solar Minimum, ~0.38 = Solar Maximum, asymmetric rise/fall).
+ */
+export function getSolarCycleState(simTimeSec: number): { activity: number; phase: number } {
+  const raw = (simTimeSec - SOLAR_CYCLE_25_MIN_UNIX_SEC) / SCHWABE_PERIOD_SEC;
+  const phase = ((raw % 1) + 1) % 1;
+  // Asymmetric real Schwabe curve: faster ~4.2 yr rise to maximum (~0.38), slower ~6.8 yr decline
+  const peakPhase = 0.38;
+  const normWave =
+    phase <= peakPhase
+      ? Math.sin((phase / peakPhase) * Math.PI * 0.5) ** 1.35
+      : Math.cos(((phase - peakPhase) / (1 - peakPhase)) * Math.PI * 0.5) ** 1.45;
+  return {
+    activity: 0.15 + 0.85 * clamp01(normWave),
+    phase,
+  };
+}
+
+/**
+ * Evaluates the deterministic, astrophysically-paced lifecycle of a single solar slot at an
+ * arbitrary simulation timestamp (`simTimeSec`, Unix seconds), across 3 real solar classes
+ * modulated by the 11-year Schwabe solar cycle and Spörer's Law butterfly latitude belts:
  *
- * - Eruptive flares: 25–95 min active lifetime (fast impulsive reconnection rise, white-hot peak,
- *   gradual exponential cooling/decay), 40–130 min quiet interval before spawning at a new active region.
- * - Quiescent prominences: 8–36 h active lifetime (slow growth, long luminous plateau, gradual
- *   dissolution), 4–14 h quiet interval.
+ * - `eruptive_flare` (C/M/X-class): 15–120 min active lifetime (fast impulsive reconnection rise,
+ *   white-hot flash peak, exponential decay), 4–16 h quiet interval between eruptions.
+ * - `active_loop` (Active-region coronal loops): 12–48 h lifetime, 8–24 h quiet interval.
+ * - `quiescent_prominence` (Long-lived solar filaments/prominences): 3–14 days lifetime,
+ *   1–4 days quiet interval — visibly rotates across the solar limb over days!
  */
 export function evaluateSolarFlareLifecycle(
   simTimeSec: number,
   slotIndex: number,
-  isEruptive: boolean
+  tierOrLegacyEruptive: SolarPhenomenonTier | boolean,
+  minActivityThreshold = 0
 ): SolarFlareLifecycleState {
+  const tier: SolarPhenomenonTier =
+    typeof tierOrLegacyEruptive === 'boolean'
+      ? tierOrLegacyEruptive
+        ? 'eruptive_flare'
+        : 'quiescent_prominence'
+      : tierOrLegacyEruptive;
+
+  const { activity: solarCycleActivity, phase: cyclePhase } = getSolarCycleState(simTimeSec);
+
   const s1 = hashFlareSeed(slotIndex, 0, 11);
   const s2 = hashFlareSeed(slotIndex, 0, 23);
   const s3 = hashFlareSeed(slotIndex, 0, 37);
 
   // Realistic astrophysical timescales (in simulation seconds)
-  const activeDurationSec = isEruptive
-    ? 1500 + s1 * 4200 // 25 min .. 95 min (C/M/X-class solar flares)
-    : 28800 + s1 * 100800; // 8 h .. 36 h (quiescent magnetic prominences)
-  const quietDurationSec = isEruptive
-    ? 2400 + s2 * 5400 // 40 min .. 130 min
-    : 14400 + s2 * 36000; // 4 h .. 14 h
+  let activeDurationSec: number;
+  let quietDurationSec: number;
+
+  if (tier === 'eruptive_flare') {
+    activeDurationSec = 900 + s1 * 6300; // 15 min .. 120 min (GOES C/M/X solar flares)
+    quietDurationSec = 14400 + s2 * 43200; // 4 h .. 16 h between eruptions
+  } else if (tier === 'active_loop') {
+    activeDurationSec = 43200 + s1 * 129600; // 12 h .. 48 h (active-region magnetic arches)
+    quietDurationSec = 28800 + s2 * 57600; // 8 h .. 24 h
+  } else {
+    activeDurationSec = 259200 + s1 * 950400; // 3 days .. 14 days (quiescent prominences!)
+    quietDurationSec = 86400 + s2 * 259200; // 1 day .. 4 days
+  }
 
   const cycleSec = activeDurationSec + quietDurationSec;
   const phaseOffsetSec = s3 * cycleSec;
@@ -127,14 +175,27 @@ export function evaluateSolarFlareLifecycle(
   const rGain = hashFlareSeed(slotIndex, epoch, 137);
 
   const hemi = rHemi < 0.5 ? 1 : -1;
-  // Active sunspot / butterfly-diagram latitude belts (±7°..±38°)
-  const latDeg = hemi * (7 + rLat * 31);
+  // Spörer's Law butterfly migration: higher latitudes (~22-38°) early in cycle, migrating toward equator (~7-22°)
+  const beltCenter = tier === 'quiescent_prominence' ? 28 - cyclePhase * 12 : 27 - cyclePhase * 16;
+  const latDeg = hemi * THREE.MathUtils.clamp(beltCenter + (rLat - 0.5) * 18, 7, 42);
   const lonDeg = rLon * 360;
   const azimuthRad = rAz * Math.PI * 2;
-  const flareGain = isEruptive ? 0.72 + rGain * 0.58 : 0.22 + rGain * 0.25;
+  const flareGain =
+    tier === 'eruptive_flare'
+      ? 0.85 + rGain * 0.65
+      : tier === 'active_loop'
+        ? 0.42 + rGain * 0.30
+        : 0.18 + rGain * 0.22;
 
-  if (ageSec < 0 || ageSec >= activeDurationSec) {
+  // Smoothly suppress excess high-activity slots during Solar Minimum
+  const cycleGate =
+    minActivityThreshold <= 0
+      ? 1.0
+      : smooth01(minActivityThreshold - 0.12, minActivityThreshold + 0.12, solarCycleActivity);
+
+  if (cycleGate <= 0.01 || ageSec < 0 || ageSec >= activeDurationSec) {
     return {
+      tier,
       active: false,
       epoch,
       progress: 0,
@@ -148,6 +209,7 @@ export function evaluateSolarFlareLifecycle(
       flareGain,
       activeDurationSec,
       quietDurationSec,
+      solarCycleActivity,
     };
   }
 
@@ -156,26 +218,35 @@ export function evaluateSolarFlareLifecycle(
   let opacity: number;
   let heatSurge: number;
 
-  if (isEruptive) {
-    // Classic GOES / SDO eruptive flare curve: fast impulsive rise (0..0.18), gradual exponential decay
-    const rise = smooth01(0.0, 0.16, u);
-    const decay = u <= 0.18 ? 1.0 : Math.exp(-3.4 * ((u - 0.18) / 0.82)) * (1.0 - smooth01(0.84, 1.0, u));
-    growth = smooth01(0.0, 0.22, u) * (1.0 - 0.42 * smooth01(0.45, 1.0, u));
-    opacity = clamp01(rise * decay * 1.15);
-    // Sharp white-hot flash right around peak magnetic reconnection (u ≈ 0.12..0.28)
-    const flashRise = smooth01(0.03, 0.14, u);
-    const flashFall = 1.0 - smooth01(0.18, 0.56, u);
-    heatSurge = clamp01(flashRise * flashFall * (0.65 + 0.35 * rGain));
-  } else {
-    // Quiescent coronal prominence: gentle emergence, long steady arch, gradual fade-out
-    const rise = smooth01(0.0, 0.22, u);
+  if (tier === 'eruptive_flare') {
+    // Classic GOES / SDO eruptive flare curve: fast impulsive rise (0..0.14), gradual exponential decay
+    const rise = smooth01(0.0, 0.14, u);
+    const decay =
+      u <= 0.16 ? 1.0 : Math.exp(-3.4 * ((u - 0.16) / 0.84)) * (1.0 - smooth01(0.84, 1.0, u));
+    growth = smooth01(0.0, 0.20, u) * (1.0 - 0.40 * smooth01(0.45, 1.0, u));
+    opacity = clamp01(rise * decay * 1.2 * cycleGate);
+    // Dramatic white-hot reconnection flash right around peak (u ≈ 0.08..0.28)
+    const flashRise = smooth01(0.02, 0.12, u);
+    const flashFall = 1.0 - smooth01(0.16, 0.54, u);
+    heatSurge = clamp01(flashRise * flashFall * (0.72 + 0.28 * rGain));
+  } else if (tier === 'active_loop') {
+    // Active-region coronal magnetic loop: smooth rise, luminous arch, gradual plasma drain
+    const rise = smooth01(0.0, 0.20, u);
     const fall = 1.0 - smooth01(0.72, 1.0, u);
-    growth = smooth01(0.0, 0.26, u) * (1.0 - 0.35 * smooth01(0.76, 1.0, u));
-    opacity = clamp01(rise * fall);
-    heatSurge = clamp01(Math.sin(u * Math.PI) * 0.22);
+    growth = smooth01(0.0, 0.24, u) * (1.0 - 0.30 * smooth01(0.75, 1.0, u));
+    opacity = clamp01(rise * fall * cycleGate);
+    heatSurge = clamp01(Math.sin(u * Math.PI) * 0.34);
+  } else {
+    // Long-lived quiescent prominence (3–14 days): slow emergence, long steady arch, soft dissolution
+    const rise = smooth01(0.0, 0.15, u);
+    const fall = 1.0 - smooth01(0.82, 1.0, u);
+    growth = smooth01(0.0, 0.18, u) * (1.0 - 0.22 * smooth01(0.84, 1.0, u));
+    opacity = clamp01(rise * fall * 0.92 * cycleGate);
+    heatSurge = clamp01(Math.sin(u * Math.PI) * 0.15);
   }
 
   return {
+    tier,
     active: opacity > 0.008,
     epoch,
     progress: u,
@@ -189,6 +260,7 @@ export function evaluateSolarFlareLifecycle(
     flareGain,
     activeDurationSec,
     quietDurationSec,
+    solarCycleActivity,
   };
 }
 
@@ -233,7 +305,8 @@ interface RingEntry {
 
 interface ProminenceEntry {
   slotIndex: number;
-  isEruptive: boolean;
+  tier: SolarPhenomenonTier;
+  minActivityThreshold: number;
   mesh: THREE.Mesh;
   mat: THREE.ShaderMaterial;
   lastEpoch: number;
@@ -336,6 +409,7 @@ export class SolarSystemRealismController implements ISimulationSubsystem {
   private sunProminenceMat: THREE.ShaderMaterial | null = null;
   private sunCloseupFactor = 0;
   private activeSolarFlaresCount = 0;
+  private lastSolarCycleActivity = 0.85;
 
   // --- Planetary Rings & Saturn Close-Up ---
   private ringEntries: RingEntry[] = [];
@@ -675,23 +749,55 @@ export class SolarSystemRealismController implements ISimulationSubsystem {
       this.sunProminenceGeos.push(tubeGeo);
     }
 
-    const slotCount = 20;
-    for (let i = 0; i < slotCount; i++) {
-      const isEruptive = i % 2 === 0;
-      const geoIdx = isEruptive
-        ? [2, 3, 5, 1, 3][Math.floor(i / 2) % 5]
-        : [0, 1, 4, 2, 0][Math.floor(i / 2) % 5];
+    // 20 astrophysical slots across 3 real solar timescale tiers + 11-year Schwabe cycle gating:
+    //  - Slots  0..5  (6): Eruptive Flares (15–120 min, intense white-hot GOES reconnection flashes)
+    //  - Slots  6..11 (6): Active Coronal Loops (12–48 h over sunspot active regions)
+    //  - Slots 12..19 (8): Long-lived Quiescent Prominences (3–14 days, rotating steadily with the Sun!)
+    const slotConfigs: Array<{
+      tier: SolarPhenomenonTier;
+      geoIdx: number;
+      minActivity: number;
+    }> = [
+      // 6 Eruptive Flares
+      { tier: 'eruptive_flare', geoIdx: 3, minActivity: 0.0 },
+      { tier: 'eruptive_flare', geoIdx: 2, minActivity: 0.30 },
+      { tier: 'eruptive_flare', geoIdx: 5, minActivity: 0.45 },
+      { tier: 'eruptive_flare', geoIdx: 3, minActivity: 0.58 },
+      { tier: 'eruptive_flare', geoIdx: 1, minActivity: 0.70 },
+      { tier: 'eruptive_flare', geoIdx: 2, minActivity: 0.82 },
+      // 6 Active Coronal Loops
+      { tier: 'active_loop', geoIdx: 1, minActivity: 0.0 },
+      { tier: 'active_loop', geoIdx: 4, minActivity: 0.25 },
+      { tier: 'active_loop', geoIdx: 2, minActivity: 0.42 },
+      { tier: 'active_loop', geoIdx: 0, minActivity: 0.56 },
+      { tier: 'active_loop', geoIdx: 5, minActivity: 0.68 },
+      { tier: 'active_loop', geoIdx: 1, minActivity: 0.80 },
+      // 8 Long-lived Quiescent Prominences (3–14 days)
+      { tier: 'quiescent_prominence', geoIdx: 0, minActivity: 0.0 },
+      { tier: 'quiescent_prominence', geoIdx: 4, minActivity: 0.0 },
+      { tier: 'quiescent_prominence', geoIdx: 1, minActivity: 0.22 },
+      { tier: 'quiescent_prominence', geoIdx: 2, minActivity: 0.34 },
+      { tier: 'quiescent_prominence', geoIdx: 5, minActivity: 0.48 },
+      { tier: 'quiescent_prominence', geoIdx: 0, minActivity: 0.60 },
+      { tier: 'quiescent_prominence', geoIdx: 4, minActivity: 0.72 },
+      { tier: 'quiescent_prominence', geoIdx: 2, minActivity: 0.84 },
+    ];
+
+    for (let i = 0; i < slotConfigs.length; i++) {
+      const cfg = slotConfigs[i];
       const mat = this.sunProminenceMat.clone();
       mat.uniforms.uPhase.value = rng();
-      mat.uniforms.uFlareGain.value = isEruptive ? 1.0 : 0.35;
+      mat.uniforms.uFlareGain.value =
+        cfg.tier === 'eruptive_flare' ? 1.1 : cfg.tier === 'active_loop' ? 0.55 : 0.28;
 
-      const loopMesh = new THREE.Mesh(this.sunProminenceGeos[geoIdx], mat);
+      const loopMesh = new THREE.Mesh(this.sunProminenceGeos[cfg.geoIdx], mat);
       loopMesh.raycast = () => {};
       loopMesh.visible = false;
       this.sunProminencesGroup.add(loopMesh);
       this.sunProminenceEntries.push({
         slotIndex: i,
-        isEruptive,
+        tier: cfg.tier,
+        minActivityThreshold: cfg.minActivity,
         mesh: loopMesh,
         mat,
         lastEpoch: Number.NaN,
@@ -1524,10 +1630,16 @@ export class SolarSystemRealismController implements ISimulationSubsystem {
       this.sunProminencesGroup.visible = showFlares;
       if (showFlares) {
         const simTimeSec = simDate.getTime() * 0.001;
+        this.lastSolarCycleActivity = getSolarCycleState(simTimeSec).activity;
         let activeCount = 0;
 
         for (const entry of this.sunProminenceEntries) {
-          const state = evaluateSolarFlareLifecycle(simTimeSec, entry.slotIndex, entry.isEruptive);
+          const state = evaluateSolarFlareLifecycle(
+            simTimeSec,
+            entry.slotIndex,
+            entry.tier,
+            entry.minActivityThreshold
+          );
 
           // Respawn flare at its deterministic active-belt coordinates whenever a new epoch begins
           if (state.epoch !== entry.lastEpoch) {
@@ -1754,6 +1866,7 @@ export class SolarSystemRealismController implements ISimulationSubsystem {
       sunCloseupFactor: Number(this.sunCloseupFactor.toFixed(3)),
       sunFlaresVisible: Boolean(this.sunProminencesGroup?.visible),
       activeSolarFlaresCount: this.activeSolarFlaresCount,
+      solarCycleActivity: Number(this.lastSolarCycleActivity.toFixed(3)),
       sunCoronaVisible: Boolean(this.sunCoronaPlane?.visible),
       saturnCloseupFactor: Number(this.saturnCloseupFactor.toFixed(3)),
       saturnRingBouldersVisible: Boolean(this.saturnBouldersPoints?.visible),

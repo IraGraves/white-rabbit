@@ -10,6 +10,7 @@ import {
 } from '../../features/planetaryMeasure';
 import {
   evaluateSolarFlareLifecycle,
+  getSolarCycleState,
   SolarSystemRealismController,
 } from '../../features/solarSystemRealism';
 import { createSunMaterial } from '../../materials/SunMaterial';
@@ -150,49 +151,58 @@ describe('Solar System Celestial Realism (Sun, Rings, Atmospheres, Moons)', () =
     sun.geometry.dispose();
   });
 
-  it('evolves eruptive solar flares and quiescent prominences realistically over simulation time', () => {
-    const t0 = 1_766_000_000;
-    const s0 = evaluateSolarFlareLifecycle(t0, 0, true);
-    // Realistic eruptive flare duration: 25..95 min (1500..5700s)
-    expect(s0.activeDurationSec).toBeGreaterThanOrEqual(1500);
-    expect(s0.activeDurationSec).toBeLessThanOrEqual(5700);
+  it('evolves 3-tier solar phenomena across realistic timescales and 11-year Schwabe cycle', () => {
+    // 1. 11-year Schwabe solar cycle: 2024–2025 Solar Max vs Dec 2019 Solar Min
+    const minState = getSolarCycleState(Date.UTC(2019, 11, 15) * 0.001);
+    const maxState = getSolarCycleState(Date.UTC(2024, 6, 1) * 0.001);
+    expect(minState.activity).toBeLessThan(0.25);
+    expect(maxState.activity).toBeGreaterThan(0.85);
+
+    const t0 = Date.UTC(2025, 0, 15, 12, 0, 0) * 0.001;
+    // Tier 1: Eruptive flares (15..120 min = 900..7200 s)
+    const flare = evaluateSolarFlareLifecycle(t0, 0, 'eruptive_flare');
+    expect(flare.activeDurationSec).toBeGreaterThanOrEqual(900);
+    expect(flare.activeDurationSec).toBeLessThanOrEqual(7200);
+    expect(flare.quietDurationSec).toBeGreaterThanOrEqual(14400);
 
     // Deterministic for identical timestamps
-    const s0Repeat = evaluateSolarFlareLifecycle(t0, 0, true);
-    expect(s0Repeat).toEqual(s0);
+    expect(evaluateSolarFlareLifecycle(t0, 0, 'eruptive_flare')).toEqual(flare);
 
-    // Sample across 2 full cycles to confirm birth -> peak -> decay -> dormant -> respawn at new location
-    const cycle = s0.activeDurationSec + s0.quietDurationSec;
+    // Sample across 2 full cycles -> birth, peak, decay, dormant & respawn at new coordinates
+    const cycle = flare.activeDurationSec + flare.quietDurationSec;
     let sawActive = false;
     let sawDormant = false;
     let peakHeat = 0;
     const seenEpochs = new Map<number, { lat: number; lon: number }>();
 
-    for (let step = 0; step < 60; step++) {
-      const st = evaluateSolarFlareLifecycle(t0 + (step / 30) * cycle, 0, true);
+    for (let step = 0; step < 90; step++) {
+      const st = evaluateSolarFlareLifecycle(t0 + (step / 45) * cycle, 0, 'eruptive_flare');
       if (st.active) sawActive = true;
       else sawDormant = true;
       if (st.heatSurge > peakHeat) peakHeat = st.heatSurge;
       if (!seenEpochs.has(st.epoch)) {
         seenEpochs.set(st.epoch, { lat: st.latDeg, lon: st.lonDeg });
       }
-      // Active solar butterfly belts (±7°..±38°)
       expect(Math.abs(st.latDeg)).toBeGreaterThanOrEqual(7);
-      expect(Math.abs(st.latDeg)).toBeLessThanOrEqual(38);
+      expect(Math.abs(st.latDeg)).toBeLessThanOrEqual(42);
     }
 
     expect(sawActive).toBe(true);
     expect(sawDormant).toBe(true);
-    expect(peakHeat).toBeGreaterThan(0.45);
-    // Distinct epochs must respawn at different active-region coordinates
+    expect(peakHeat).toBeGreaterThan(0.5);
     const epochs = Array.from(seenEpochs.values());
     expect(epochs.length).toBeGreaterThanOrEqual(2);
     expect(Math.abs(epochs[0].lon - epochs[1].lon) + Math.abs(epochs[0].lat - epochs[1].lat)).toBeGreaterThan(1);
 
-    // Quiescent prominences live 8..36 hours
-    const q0 = evaluateSolarFlareLifecycle(t0, 1, false);
-    expect(q0.activeDurationSec).toBeGreaterThanOrEqual(28800);
-    expect(q0.activeDurationSec).toBeLessThanOrEqual(129600);
+    // Tier 2: Active coronal loops (12..48 h)
+    const loop = evaluateSolarFlareLifecycle(t0, 6, 'active_loop');
+    expect(loop.activeDurationSec).toBeGreaterThanOrEqual(43200);
+    expect(loop.activeDurationSec).toBeLessThanOrEqual(172800);
+
+    // Tier 3: Long-lived quiescent prominences (3..14 days)
+    const prom = evaluateSolarFlareLifecycle(t0, 12, 'quiescent_prominence');
+    expect(prom.activeDurationSec).toBeGreaterThanOrEqual(259200);
+    expect(prom.activeDurationSec).toBeLessThanOrEqual(1209600);
   });
 
   it('computes exact planetary geodesic distances, spherical polygon areas, and 1-2-5 scale bars', () => {
