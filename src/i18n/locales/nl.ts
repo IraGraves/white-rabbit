@@ -546,6 +546,16 @@ const nl: Record<string, string> = {
   'Open in Explorer →': 'Open in Verkenner →',
   'Search planets, moons, stars, craters, probes, galaxies, tours…':
     'Zoek planeten, manen, sterren, kraters, sondes, sterrenstelsels, tours…',
+  'Orbital Spaceport': 'Ruimtehaven',
+  'Deep Space Network (DSN)': 'Deep Space Network (DSN)',
+  'Surface Lander / Rover': 'Oppervlaktelander / Rover',
+  'Space Station': 'Ruimtestation',
+  'Space Telescope': 'Ruimtetelescoop',
+  'Orbital Spacecraft': 'Ruimtesonde / Orbiter',
+  Location: 'Locatie',
+  Coordinates: 'Coördinaten',
+  'Orbiting {body}': 'In baan rond {body}',
+  'Click for details · Double-click to focus': 'Klik voor details · Dubbelklik om te focussen',
   ...nlContent,
 };
 

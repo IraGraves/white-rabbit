@@ -34,6 +34,7 @@ import {
   pickAnyExtragalacticGalaxyAtScreen,
   selectPickedGalaxy,
 } from './galaxyCloseup3D';
+import { isPlanetaryMeasureActive } from './planetaryMeasure';
 import { getProbeWorldState } from './missions';
 
 const SCREEN_HIT_RADIUS = 24; // Pixels on screen for hit detection
@@ -60,6 +61,24 @@ const tempDeltaQuat = new THREE.Quaternion();
 let hasPreviousQuat = false;
 let lastFocusedScale = 0;
 const extraClickTargetProviders: Array<() => FocusableObject[]> = [];
+
+type SpacecraftClickHandler = (
+  clientX: number,
+  clientY: number,
+  camera: THREE.Camera,
+  controls: OriginAwareControls,
+  mode: 'inspect' | 'focus'
+) => boolean;
+
+let spacecraftClickHandler: SpacecraftClickHandler | null = null;
+
+/**
+ * Registers a screen-space handler for spacecraft, spaceports, and DSN surface markers
+ * so single-click opens their full info card and double-click flies cleanly to them.
+ */
+export function registerSpacecraftClickHandler(handler: SpacecraftClickHandler): void {
+  spacecraftClickHandler = handler;
+}
 
 /**
  * Registers dynamic 3D click-picking targets (e.g. active exoplanet systems & orbiting exoplanets).
@@ -109,6 +128,12 @@ export function setupFocusMode(
       leftDownOnMainCanvas = false;
       const moveDist = leftClickStartPos.distanceTo(new THREE.Vector2(event.clientX, event.clientY));
       if (moveDist < 5 && event.detail === 1) {
+        if (
+          !isPlanetaryMeasureActive() &&
+          spacecraftClickHandler?.(event.clientX, event.clientY, camera, controls, 'inspect')
+        ) {
+          return;
+        }
         const clickedBody = findObjectAtPosition(
           event.clientX,
           event.clientY,
@@ -158,6 +183,12 @@ export function setupFocusMode(
     if (externalControlsOverride) return;
     const targetEl = event.target as HTMLElement | null;
     if (targetEl && targetEl.tagName !== 'CANVAS') return;
+    if (
+      !isPlanetaryMeasureActive() &&
+      spacecraftClickHandler?.(event.clientX, event.clientY, camera, controls, 'focus')
+    ) {
+      return;
+    }
     const clickedObject = findObjectAtPosition(
       event.clientX,
       event.clientY,

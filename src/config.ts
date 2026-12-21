@@ -87,7 +87,7 @@ export const config: Config = {
   showSmallBodies: false,
   showEarthConstellations: false,
   showExoplanets: false,
-  showSpacecraftFleets: true,
+  showSpacecraftFleets: false,
   showSpacecraftTrails: true,
   showExtragalactic: true,
   showExtragalacticLabels: false,

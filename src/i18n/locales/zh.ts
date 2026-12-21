@@ -546,6 +546,16 @@ const zh: Record<string, string> = {
   'Open in Explorer →': '在探索器中打开 →',
   'Search planets, moons, stars, craters, probes, galaxies, tours…':
     '搜索行星、卫星、恒星、陨石坑、探测器、星系、导览…',
+  'Orbital Spaceport': '航天发射场',
+  'Deep Space Network (DSN)': '深空网络 (DSN)',
+  'Surface Lander / Rover': '着陆器 / 巡视器',
+  'Space Station': '空间站',
+  'Space Telescope': '空间望远镜',
+  'Orbital Spacecraft': '轨道航天器',
+  Location: '位置',
+  Coordinates: '坐标',
+  'Orbiting {body}': '环绕 {body} 运行',
+  'Click for details · Double-click to focus': '单击查看详情 · 双击聚焦',
   ...zhContent,
 };
 

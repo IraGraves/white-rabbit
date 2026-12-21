@@ -19,7 +19,12 @@ import { AU_TO_SCENE, config } from '../config';
 import type { CelestialBodyData, FocusableObject, MoonData, OriginAwareControls, PlanetWrapper } from '../types';
 import { ensureAutoRealScale } from './autoScale';
 import { parseTle, propagateTleInEarthRadii, type ParsedTle } from './earthConstellations';
-import { focusOnObject, getFocusedObject, registerExtraClickTargets } from './focusMode';
+import {
+  focusOnObject,
+  getFocusedObject,
+  registerExtraClickTargets,
+  registerSpacecraftClickHandler,
+} from './focusMode';
 import { flyToSurfaceLatLon, latLonToPlanetLocalUnit } from './planetaryNomenclature';
 
 const KM_TO_SCENE = AU_TO_SCENE / 149597870.7;
@@ -43,6 +48,7 @@ export interface FleetObjectEntry {
   category: FleetCategory;
   parentBody: string;
   agency?: string;
+  country?: string;
   summary: string;
   modelFile?: string;
   realSizeMeters: number;
@@ -316,12 +322,45 @@ function createFadingTrailLine(colorHex: number): THREE.Line {
   return line;
 }
 
+export const INSPECT_FLEET_ENTRY_EVENT = 'whiterabbit:inspect-fleet-entry';
+
+export function formatFleetCategoryLabel(category: FleetCategory): string {
+  switch (category) {
+    case 'launchpad':
+      return 'Orbital Spaceport';
+    case 'dsn':
+      return 'Deep Space Network (DSN)';
+    case 'lander':
+      return 'Surface Lander / Rover';
+    case 'station':
+      return 'Space Station';
+    case 'telescope':
+      return 'Space Telescope';
+    default:
+      return 'Orbital Spacecraft';
+  }
+}
+
+export function formatSurfaceCoords(latDeg: number, lonDeg: number): string {
+  const latStr = `${Math.abs(latDeg).toFixed(2)}° ${latDeg >= 0 ? 'N' : 'S'}`;
+  const lonStr = `${Math.abs(lonDeg).toFixed(2)}° ${lonDeg >= 0 ? 'E' : 'W'}`;
+  return `${latStr}, ${lonStr}`;
+}
+
 export function getSpacecraftFleetEntries(): FleetObjectEntry[] {
   return activeFleetController?.getEntries() ?? [];
 }
 
 export function getVisibleSpacecraftPickerEntries(): FleetObjectEntry[] {
   return activeFleetController?.getVisibleEntries() ?? [];
+}
+
+export function pickVisibleSpacecraftAtScreen(
+  clientX: number,
+  clientY: number,
+  camera: THREE.Camera
+): FleetObjectEntry | null {
+  return activeFleetController?.pickVisibleEntryAtScreen(clientX, clientY, camera) ?? null;
 }
 
 export function focusSpacecraftFleetEntry(
@@ -403,6 +442,18 @@ export class SpacecraftFleetsController {
     this.sun = sun;
     activeFleetController = this;
     registerExtraClickTargets(() => this.getClickTargets());
+    registerSpacecraftClickHandler((clientX, clientY, camera, controls, mode) => {
+      const hit = this.pickVisibleEntryAtScreen(clientX, clientY, camera);
+      if (!hit) return false;
+      if (mode === 'focus') {
+        this.focusEntry(hit, camera, controls);
+      } else {
+        window.dispatchEvent(
+          new CustomEvent(INSPECT_FLEET_ENTRY_EVENT, { detail: { entry: hit } })
+        );
+      }
+      return true;
+    });
 
     this.group = new THREE.Group();
     this.group.name = 'SpacecraftFleetsGroup';
@@ -481,6 +532,88 @@ export class SpacecraftFleetsController {
     return this.entries.filter((e) => e.mesh.visible);
   }
 
+  public pickVisibleEntryAtScreen(
+    clientX: number,
+    clientY: number,
+    camera: THREE.Camera
+  ): FleetObjectEntry | null {
+    const visible = this.getVisibleEntries();
+    if (visible.length === 0) return null;
+
+    const vpW = Math.max(window.innerWidth || 1, 1);
+    const vpH = Math.max(window.innerHeight || 1, 1);
+    const fovDeg = camera instanceof THREE.PerspectiveCamera ? camera.fov : 45;
+    const tanHalfFov = Math.tan(fovDeg * 0.5 * DEG2RAD);
+    const camPos = camera.position;
+
+    const wp = new THREE.Vector3();
+    const proj = new THREE.Vector3();
+    const parentPos = new THREE.Vector3();
+    const normal = new THREE.Vector3();
+    const toCam = new THREE.Vector3();
+    const seg = new THREE.Vector3();
+    const toParent = new THREE.Vector3();
+    const closestPt = new THREE.Vector3();
+
+    let bestEntry: FleetObjectEntry | null = null;
+    let bestScore = Number.POSITIVE_INFINITY;
+
+    for (const fe of visible) {
+      fe.mesh.updateWorldMatrix(true, false);
+      fe.mesh.getWorldPosition(wp);
+
+      // Occlusion check against parent planet/moon sphere so back-side markers are never picked
+      const parent = this.bodyLookup.get(fe.parentBody);
+      if (parent && parent.mesh.visible) {
+        parent.mesh.updateWorldMatrix(true, false);
+        parent.mesh.getWorldPosition(parentPos);
+        const parentVisualR = parent.radius * config.planetScale;
+        if (fe.surface) {
+          normal.subVectors(wp, parentPos);
+          toCam.subVectors(camPos, wp);
+          if (normal.lengthSq() > 1e-18 && toCam.lengthSq() > 1e-18) {
+            normal.normalize();
+            toCam.normalize();
+            if (normal.dot(toCam) < -0.02) continue;
+          }
+        } else {
+          seg.subVectors(wp, camPos);
+          const segLenSq = seg.lengthSq();
+          if (segLenSq > 1e-18) {
+            toParent.subVectors(parentPos, camPos);
+            const t = THREE.MathUtils.clamp(toParent.dot(seg) / segLenSq, 0, 1);
+            if (t > 0 && t < 1) {
+              closestPt.copy(camPos).addScaledVector(seg, t);
+              if (closestPt.distanceTo(parentPos) < parentVisualR * 0.985) continue;
+            }
+          }
+        }
+      }
+
+      proj.copy(wp).project(camera);
+      if (proj.z < -1 || proj.z > 1) continue;
+      const sx = (proj.x * 0.5 + 0.5) * vpW;
+      const sy = (-proj.y * 0.5 + 0.5) * vpH;
+      const d = Math.hypot(clientX - sx, clientY - sy);
+
+      const distToCam = camPos.distanceTo(wp);
+      const worldR = fe.mesh.scale.x;
+      const screenRingPx =
+        distToCam > 1e-12 && tanHalfFov > 1e-6 ? (worldR / (2 * distToCam * tanHalfFov)) * vpH : 0;
+      const hitRadius = Math.max(18, Math.min(64, screenRingPx + 9));
+
+      if (d <= hitRadius) {
+        const score = d / hitRadius;
+        if (score < bestScore) {
+          bestScore = score;
+          bestEntry = fe;
+        }
+      }
+    }
+
+    return bestEntry;
+  }
+
   public getClickTargets(): FocusableObject[] {
     if (!this.group.visible || !this.loaded) return [];
     const out: FocusableObject[] = [];
@@ -526,7 +659,7 @@ export class SpacecraftFleetsController {
       const seenIds = new Set<string>();
       const anchorGeo = new THREE.SphereGeometry(0.5, 10, 10);
       const anchorMat = new THREE.MeshBasicMaterial({ visible: false });
-      const surfaceRingGeo = new THREE.RingGeometry(0.62, 1.0, 28);
+      const surfaceRingGeo = new THREE.RingGeometry(0.76, 1.0, 36);
       surfaceRingGeo.rotateX(-Math.PI / 2);
       const beaconTex = getSoftPinpointTexture();
 
@@ -567,7 +700,7 @@ export class SpacecraftFleetsController {
             new THREE.MeshBasicMaterial({
               color: col,
               transparent: true,
-              opacity: 0.85,
+              opacity: 0.78,
               side: THREE.DoubleSide,
               depthWrite: false,
               blending: THREE.AdditiveBlending,
@@ -579,13 +712,13 @@ export class SpacecraftFleetsController {
               map: beaconTex,
               color: col,
               transparent: true,
-              opacity: 0.92,
+              opacity: 0.9,
               depthWrite: false,
               blending: THREE.AdditiveBlending,
               sizeAttenuation: true,
             });
             beaconSprite = new THREE.Sprite(sprMat);
-            beaconSprite.scale.setScalar(1.35);
+            beaconSprite.scale.setScalar(0.95);
             mesh.add(beaconSprite);
           }
         } else {
@@ -759,7 +892,8 @@ export class SpacecraftFleetsController {
           name: site.name,
           category: 'launchpad',
           parentBody: 'Earth',
-          summary: `Orbital Spaceport (${site.country}) — ${site.latDeg.toFixed(2)}°N, ${site.lonDeg.toFixed(2)}°E.`,
+          country: site.country,
+          summary: `Orbital Spaceport (${site.country}) — ${formatSurfaceCoords(site.latDeg, site.lonDeg)}.`,
           realSizeMeters: 150,
           requiresRealScale: false,
           surface: { latDeg: site.latDeg, lonDeg: site.lonDeg },
@@ -772,7 +906,8 @@ export class SpacecraftFleetsController {
           name: dsn.name,
           category: 'dsn',
           parentBody: 'Earth',
-          summary: `NASA Deep Space Network 70m Antenna Complex (${dsn.country}) — ${dsn.latDeg.toFixed(2)}°N, ${dsn.lonDeg.toFixed(2)}°E.`,
+          country: dsn.country,
+          summary: `NASA Deep Space Network 70m Antenna Complex (${dsn.country}) — ${formatSurfaceCoords(dsn.latDeg, dsn.lonDeg)}.`,
           realSizeMeters: 70,
           requiresRealScale: false,
           surface: { latDeg: dsn.latDeg, lonDeg: dsn.lonDeg },
@@ -1063,9 +1198,17 @@ export class SpacecraftFleetsController {
         this.tmpQuat.premultiply(this.tmpInvGroupQuat);
         latLonToPlanetLocalUnit(e.surface.latDeg, e.surface.lonDeg, this.tmpVec);
         this.tmpVec.applyQuaternion(this.tmpQuat).normalize();
-        // Float Earth surface beacons slightly above the 3D cloud deck (1.0085R) so they stay crisp
-        const surfaceAltitudeMult =
-          e.parentBody === 'Earth' && !e.modelFile ? 1.0085 : 1.003;
+        // Float Earth surface beacons slightly above the 3D cloud deck from orbit,
+        // and settle smoothly onto the coastline when zoomed in close (clouds faded)
+        let surfaceAltitudeMult = 1.003;
+        if (e.parentBody === 'Earth' && !e.modelFile) {
+          const tCloud = THREE.MathUtils.clamp(
+            (camToParent / Math.max(parentVisualR, 1e-12) - 1.12) / 0.33,
+            0,
+            1
+          );
+          surfaceAltitudeMult = 1.0012 + tCloud * (1.0085 - 1.0012);
+        }
         e.mesh.position
           .copy(this.tmpLocalParent)
           .addScaledVector(this.tmpVec, parentVisualR * surfaceAltitudeMult);
@@ -1084,18 +1227,35 @@ export class SpacecraftFleetsController {
         }
       }
 
-      // Scale spacecraft cleanly: real physical meters up close, or crisp delicate pinpoint from orbit
+      // Scale spacecraft cleanly: real physical meters up close, or crisp delicate pinpoint from orbit.
+      // For surface site reticles without a 3D GLB model, also cap screen-space radius so zooming in
+      // keeps the ring sleek (~13 px, ~20 px highlighted) instead of bloating across the screen.
       const physScaleScene = Math.max(
         ((e.realSizeMeters * 0.001) / parentRealKm) * parentVisualR,
-        parentVisualR * 0.0025
+        parentVisualR * 0.00012
       );
-      const markerScale = isFocused
-        ? Math.max(physScaleScene, 1e-6)
-        : isHighlightedSite
-          ? Math.max(physScaleScene, parentVisualR * 0.014)
+      let markerScale: number;
+      if (isFocused) {
+        markerScale = Math.max(physScaleScene, 1e-6);
+      } else if (e.surface && !e.modelFile) {
+        this.tmpTrailPt.copy(e.mesh.position);
+        this.group.localToWorld(this.tmpTrailPt);
+        const distToEntry = camPos.distanceTo(this.tmpTrailPt);
+        const fovDeg = camera instanceof THREE.PerspectiveCamera ? camera.fov : 45;
+        const vpH = Math.max(window.innerHeight || 900, 1);
+        const pxToWorld = (2 * distToEntry * Math.tan(fovDeg * 0.5 * DEG2RAD)) / vpH;
+        const targetScreenPx = isHighlightedSite ? 20 : 13;
+        const maxWorldByScreen = targetScreenPx * pxToWorld;
+        const baseOrbitalCap = parentVisualR * (isHighlightedSite ? 0.012 : 0.0058);
+        markerScale = Math.max(physScaleScene, Math.min(baseOrbitalCap, maxWorldByScreen));
+      } else {
+        const minOrbital = Math.max(physScaleScene, parentVisualR * 0.0025);
+        markerScale = isHighlightedSite
+          ? Math.max(minOrbital, parentVisualR * 0.014)
           : e.surface
-            ? Math.max(physScaleScene, parentVisualR * 0.0065)
-            : Math.max(physScaleScene, parentVisualR * 0.0068);
+            ? Math.max(minOrbital, parentVisualR * 0.0065)
+            : Math.max(minOrbital, parentVisualR * 0.0068);
+      }
       e.mesh.scale.setScalar(markerScale);
 
       // Hide glowing beacon sprite once the real 3D GLB model is focused up close

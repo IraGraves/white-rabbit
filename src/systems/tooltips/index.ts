@@ -14,7 +14,7 @@ import {
   pickAnyExtragalacticGalaxyAtScreen,
   type PickedGalaxyHit,
 } from '../../features/galaxyCloseup3D';
-import { getVisibleSpacecraftPickerEntries } from '../../features/spacecraftFleets';
+import { pickVisibleSpacecraftAtScreen } from '../../features/spacecraftFleets';
 import { escapeHtml } from '../../utils/safeHtml';
 import type {
   CelestialBodyData,
@@ -23,6 +23,7 @@ import type {
   ObjectHitResult,
   OctreePoint,
   PlanetWrapper,
+  SpacecraftTooltipData,
   StarData,
 } from '../../types';
 import { windowManager } from '../../ui/WindowManager';
@@ -146,7 +147,7 @@ export function setupTooltipSystem(
         target.closest('.mini-orrery-container') ||
         (target.closest('.ui-window') && config.objectInfoMode === 'window'))
     ) {
-      if (config.objectInfoMode === 'tooltip' && tooltip) {
+      if (tooltip) {
         tooltip.style.display = 'none';
       }
       document.body.style.cursor = 'default';
@@ -227,32 +228,23 @@ export function setupTooltipSystem(
 
     // 0b. Active Orbital Spacecraft & Surface Fleet Objects (ISS, Hubble, Tiangong, LRO, MRO, DSN, Launchpads)
     if (!closestObject) {
-      const fleetEntries = getVisibleSpacecraftPickerEntries();
-      if (fleetEntries.length > 0) {
-        let minFleetDist = 18;
-        const proj = new THREE.Vector3();
-        for (const fe of fleetEntries) {
-          fe.mesh.updateWorldMatrix(true, false);
-          fe.mesh.getWorldPosition(proj);
-          proj.project(camera);
-          if (proj.z > 1 || proj.z < -1) continue;
-          const sx = (proj.x * 0.5 + 0.5) * window.innerWidth;
-          const sy = (-(proj.y * 0.5) + 0.5) * window.innerHeight;
-          const d = Math.hypot(mouseX - sx, mouseY - sy);
-          if (d < minFleetDist) {
-            minFleetDist = d;
-            closestObject = {
-              type: 'planet',
-              data: {
-                name: fe.name,
-                type: fe.category.toUpperCase(),
-                details: {
-                  temp: fe.parentBody ? `Orbiting ${fe.parentBody}` : undefined,
-                },
-              } as CelestialBodyData,
-            };
-          }
-        }
+      const fe = pickVisibleSpacecraftAtScreen(mouseX, mouseY, camera);
+      if (fe) {
+        const scData: SpacecraftTooltipData = {
+          id: fe.id,
+          name: fe.name,
+          category: fe.category,
+          parentBody: fe.parentBody,
+          agency: fe.agency,
+          country: fe.country,
+          summary: fe.summary,
+          realSizeMeters: fe.realSizeMeters,
+          surface: fe.surface,
+        };
+        closestObject = {
+          type: 'spacecraft',
+          data: scData,
+        };
       }
     }
 
@@ -516,11 +508,18 @@ export function setupTooltipSystem(
     if (closestObject) {
       document.body.style.cursor = 'pointer';
       const content = formatTooltip(closestObject);
+      const winState = windowManager.getWindow('object-info');
+      const isInfoWindowOpen = Boolean(winState && winState.element.style.display !== 'none');
+      // Always show a floating hover tooltip for spacecraft/spaceport/DSN markers when the Object Info
+      // window is closed so users immediately see what an unfamiliar surface ring or orbiter icon is.
+      const useFloatingTooltip =
+        config.objectInfoMode === 'tooltip' ||
+        (config.objectInfoMode === 'window' && !isInfoWindowOpen && closestObject.type === 'spacecraft');
 
-      if (config.objectInfoMode === 'tooltip') {
+      if (useFloatingTooltip) {
         tooltip.innerHTML = content;
         tooltip.style.display = 'block';
-        if (infoWindow) infoWindow.style.display = 'none';
+        if (config.objectInfoMode === 'tooltip' && infoWindow) infoWindow.style.display = 'none';
 
         // Smart positioning to keep tooltip on screen
         const tooltipWidth = tooltip.offsetWidth;
@@ -550,8 +549,7 @@ export function setupTooltipSystem(
         tooltip.style.display = 'none';
 
         // Only update if window is open (Inspector mode)
-        const winState = windowManager.getWindow('object-info');
-        if (winState && winState.element.style.display !== 'none') {
+        if (isInfoWindowOpen) {
           // Window is open, we can update it.
           if (infoWindowObj?.content) {
             infoWindowObj.content.innerHTML = content;
@@ -575,6 +573,8 @@ export function setupTooltipSystem(
           title = dData.name && dData.name !== dData.id ? `${dData.id} — ${dData.name}` : dData.id;
         } else if (closestObject.type === 'asterism') {
           title = (closestObject.data as { id: string }).id;
+        } else if (closestObject.type === 'spacecraft') {
+          title = (closestObject.data as SpacecraftTooltipData).name;
         }
 
         if (infoWindowObj?.header) {

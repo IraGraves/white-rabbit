@@ -546,6 +546,16 @@ const fr: Record<string, string> = {
   'Open in Explorer →': 'Ouvrir dans l’Explorateur →',
   'Search planets, moons, stars, craters, probes, galaxies, tours…':
     'Rechercher planètes, lunes, étoiles, cratères, sondes, galaxies, visites…',
+  'Orbital Spaceport': 'Base spatiale',
+  'Deep Space Network (DSN)': 'Deep Space Network (DSN)',
+  'Surface Lander / Rover': 'Atterrisseur / Rover',
+  'Space Station': 'Station spatiale',
+  'Space Telescope': 'Télescope spatial',
+  'Orbital Spacecraft': 'Sonde orbitale',
+  Location: 'Emplacement',
+  Coordinates: 'Coordonnées',
+  'Orbiting {body}': 'En orbite autour de {body}',
+  'Click for details · Double-click to focus': 'Cliquer pour les détails · Double-cliquer pour centrer',
   ...frContent,
 };
 

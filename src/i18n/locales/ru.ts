@@ -546,6 +546,16 @@ const ru: Record<string, string> = {
   'Open in Explorer →': 'Открыть в Обозревателе →',
   'Search planets, moons, stars, craters, probes, galaxies, tours…':
     'Поиск планет, лун, звёзд, кратеров, зондов, галактик, туров…',
+  'Orbital Spaceport': 'Космодром',
+  'Deep Space Network (DSN)': 'Сеть дальней космической связи (DSN)',
+  'Surface Lander / Rover': 'Посадочный модуль / Марсоход',
+  'Space Station': 'Космическая станция',
+  'Space Telescope': 'Космический телескоп',
+  'Orbital Spacecraft': 'Орбитальный аппарат',
+  Location: 'Расположение',
+  Coordinates: 'Координаты',
+  'Orbiting {body}': 'На орбите {body}',
+  'Click for details · Double-click to focus': 'Клик для деталей · Двойной клик для фокуса',
   ...ruContent,
 };
 

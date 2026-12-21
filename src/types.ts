@@ -239,12 +239,34 @@ export interface ScreenPosition {
   z: number;
 }
 
+export interface SpacecraftTooltipData {
+  id: string;
+  name: string;
+  category: 'telescope' | 'station' | 'orbiter' | 'lander' | 'launchpad' | 'dsn';
+  parentBody: string;
+  agency?: string;
+  country?: string;
+  summary: string;
+  realSizeMeters: number;
+  surface?: {
+    latDeg: number;
+    lonDeg: number;
+  };
+}
+
 /**
  * Object hit result from raycasting/screen-space detection
  */
 export interface ObjectHitResult {
-  type: 'sun' | 'planet' | 'moon' | 'star' | 'mission' | 'asterism' | 'dso';
-  data: CelestialBodyData | MoonData | StarData | DeepSkyObjectData | MissionData | Record<string, unknown>;
+  type: 'sun' | 'planet' | 'moon' | 'star' | 'mission' | 'asterism' | 'dso' | 'spacecraft';
+  data:
+    | CelestialBodyData
+    | MoonData
+    | StarData
+    | DeepSkyObjectData
+    | MissionData
+    | SpacecraftTooltipData
+    | Record<string, unknown>;
   parentName?: string;
 }
 

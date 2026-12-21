@@ -546,6 +546,16 @@ const ar: Record<string, string> = {
   'Open in Explorer →': 'فتح في المستكشف →',
   'Search planets, moons, stars, craters, probes, galaxies, tours…':
     'ابحث عن الكواكب والأقمار والنجوم والفوهات والمسابير والمجرات والجولات…',
+  'Orbital Spaceport': 'ميناء فضائي مداري',
+  'Deep Space Network (DSN)': 'شبكة الفضاء العميق (DSN)',
+  'Surface Lander / Rover': 'مركبة هبوط / جوالة سطحية',
+  'Space Station': 'محطة فضائية',
+  'Space Telescope': 'تلسكوب فضائي',
+  'Orbital Spacecraft': 'مركبة فضائية مدارية',
+  Location: 'الموقع',
+  Coordinates: 'الإحداثيات',
+  'Orbiting {body}': 'يدور حول {body}',
+  'Click for details · Double-click to focus': 'انقر للتفاصيل · انقر مرتين للتركيز',
   ...arContent,
 };
 

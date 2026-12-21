@@ -546,6 +546,16 @@ const ja: Record<string, string> = {
   'Open in Explorer →': 'エクスプローラーで開く →',
   'Search planets, moons, stars, craters, probes, galaxies, tours…':
     '惑星・衛星・恒星・クレーター・探査機・銀河・ツアーを検索…',
+  'Orbital Spaceport': '宇宙港・射場',
+  'Deep Space Network (DSN)': '深宇宙ネットワーク (DSN)',
+  'Surface Lander / Rover': '着陸機 / ローバー',
+  'Space Station': '宇宙ステーション',
+  'Space Telescope': '宇宙望遠鏡',
+  'Orbital Spacecraft': '周回探査機',
+  Location: '所在地',
+  Coordinates: '座標',
+  'Orbiting {body}': '{body} を周回中',
+  'Click for details · Double-click to focus': 'クリックで詳細 · ダブルクリックでフォーカス',
   ...jaContent,
 };
 

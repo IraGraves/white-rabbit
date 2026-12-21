@@ -1,14 +1,21 @@
 import { CONSTELLATION_NAMES } from '../../data/constellationNames';
 import { sunData } from '../../data/sun';
+import {
+  formatFleetCategoryLabel,
+  formatSurfaceCoords,
+} from '../../features/spacecraftFleets';
+import { t } from '../../i18n';
 import type {
   CelestialBodyData,
   DeepSkyObjectData,
   MoonData,
   ObjectHitResult,
+  SpacecraftTooltipData,
   StarData,
 } from '../../types';
 import { formatDecimal, formatGravity, formatScientific } from '../../utils/formatting';
 import { Logger } from '../../utils/logger';
+import { escapeHtml } from '../../utils/safeHtml';
 import { calculatePlanetLiveData, calculateSunLiveData } from './calculations';
 import type { LiveData } from './types';
 
@@ -319,6 +326,37 @@ export function formatDSOTooltip(data: DeepSkyObjectData): string {
 }
 
 /**
+ * Formats tooltip for active spacecraft, rovers, launchpads, and NASA DSN complexes
+ */
+export function formatSpacecraftTooltip(data: SpacecraftTooltipData): string {
+  const categoryLabel = t(formatFleetCategoryLabel(data.category));
+  const parentName = t(data.parentBody);
+  const fields: { label: string; value: string }[] = [
+    { label: t('Type'), value: escapeHtml(categoryLabel) },
+  ];
+
+  if (data.surface) {
+    const location = data.country ? `${parentName} · ${data.country}` : parentName;
+    fields.push({ label: t('Location'), value: escapeHtml(location) });
+    fields.push({
+      label: t('Coordinates'),
+      value: escapeHtml(formatSurfaceCoords(data.surface.latDeg, data.surface.lonDeg)),
+    });
+  } else {
+    fields.push({
+      label: t('Orbit'),
+      value: escapeHtml(t('Orbiting {body}').replace('{body}', parentName)),
+    });
+    if (data.agency) {
+      fields.push({ label: t('Agency'), value: escapeHtml(data.agency) });
+    }
+  }
+
+  const hintHtml = `<div class="tooltip-live-section"><span class="tooltip-live-title">${escapeHtml(t('Click for details · Double-click to focus'))}</span></div>`;
+  return buildTooltip(escapeHtml(data.name), fields, hintHtml);
+}
+
+/**
  * Formats the tooltip HTML based on the object type
  * @param {Object} closestObject - Object containing data and type
  * @returns {string} HTML string for the tooltip
@@ -340,6 +378,8 @@ export function formatTooltip(closestObject: ObjectHitResult): string {
         return formatDSOTooltip(data as DeepSkyObjectData);
       case 'asterism':
         return formatAsterismTooltip(data as { id: string; type?: string; [key: string]: unknown });
+      case 'spacecraft':
+        return formatSpacecraftTooltip(data as SpacecraftTooltipData);
       default:
         return '';
     }

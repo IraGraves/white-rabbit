@@ -83,12 +83,16 @@ import {
   setSurfaceLabelsVisibleForBody,
 } from '../../features/planetaryNomenclature';
 import {
+  type FleetObjectEntry,
   focusSpacecraftFleetEntry,
+  formatFleetCategoryLabel,
+  formatSurfaceCoords,
   getSpacecraftFleetEntries,
   getSpacecraftFleetEntryWorldPos,
-  getVisibleSpacecraftPickerEntries,
   hasSpacecraftForBody,
+  INSPECT_FLEET_ENTRY_EVENT,
   isSpacecraftVisibleForBody,
+  pickVisibleSpacecraftAtScreen,
   setSpacecraftVisibleForBody,
 } from '../../features/spacecraftFleets';
 import {
@@ -687,6 +691,65 @@ export function setupFindControlsCustom(
     };
   }
 
+  function buildFleetEntryForInspector(item: FleetObjectEntry): FinderEntry {
+    const catLabel = t(formatFleetCategoryLabel(item.category));
+    const accent =
+      item.category === 'launchpad'
+        ? '#bba0ff'
+        : item.category === 'dsn'
+          ? '#6ef2a8'
+          : item.category === 'lander'
+            ? '#ff9a6e'
+            : item.category === 'telescope'
+              ? '#ffdf80'
+              : '#7ef5ff';
+    const orgOrCountry = item.country ?? item.agency;
+    return {
+      id: `fleet:${item.id}`,
+      name: item.name,
+      wikiName: item.name.replace(/\s*\(.*?\)\s*/g, '').trim(),
+      kind: 'dso',
+      badge: catLabel,
+      subtitle: `${t(item.parentBody)} · ${orgOrCountry ?? catLabel}`,
+      color: accent,
+      fallbackSummary: item.summary,
+      object: { mesh: item.mesh, data: { name: item.name, radius: 1 }, type: 'planet' },
+      getFacts: () => [
+        { label: t('Parent Body'), value: t(item.parentBody) },
+        { label: t('Category'), value: catLabel },
+        ...(orgOrCountry
+          ? [{ label: item.country ? t('Location') : t('Agency'), value: orgOrCountry }]
+          : []),
+        ...(item.surface
+          ? [
+              {
+                label: t('Coordinates'),
+                value: formatSurfaceCoords(item.surface.latDeg, item.surface.lonDeg),
+              },
+            ]
+          : []),
+        { label: t('Size'), value: `${item.realSizeMeters} m` },
+      ],
+      customGoTo: () => {
+        if (camera && controls) focusSpacecraftFleetEntry(item, camera, controls);
+      },
+      customLookAt: () => {
+        if (!camera || !controls) return;
+        const scenePos = getSpacecraftFleetEntryWorldPos(item, camera);
+        if (!scenePos) return;
+        if (isFocusModeActive()) exitFocusMode(controls);
+        const virtualPos = controls.localToWorld?.(scenePos) ?? scenePos;
+        if (controls.setVirtualTarget) {
+          controls.setVirtualTarget(virtualPos);
+        } else {
+          controls.target.copy(virtualPos);
+          camera.lookAt(virtualPos);
+        }
+        controls.update();
+      },
+    };
+  }
+
   function runSearch(rawQuery: string, category: FinderCategory): FinderEntry[] {
     const query = rawQuery.trim().toLowerCase();
     const matches: Array<{ entry: FinderEntry; rank: number }> = [];
@@ -855,43 +918,15 @@ export function setupFindControlsCustom(
         let fCount = 0;
         for (const item of fleets) {
           if (fCount >= 10) break;
-          const sc = Math.max(scoreText(item.name), scoreText(item.id), scoreText(item.parentBody) * 0.4);
+          const sc = Math.max(
+            scoreText(item.name),
+            scoreText(item.id),
+            item.country ? scoreText(item.country) * 0.7 : 0,
+            scoreText(item.parentBody) * 0.4
+          );
           if (sc >= 30) {
             matches.push({
-              entry: {
-                id: `fleet:${item.id}`,
-                name: item.name,
-                wikiName: item.name,
-                kind: 'dso',
-                badge: item.category.toUpperCase(),
-                subtitle: `${item.parentBody} · ${item.agency ?? item.category}`,
-                color: '#66f2ff',
-                fallbackSummary: item.summary,
-                object: { mesh: item.mesh, data: { name: item.name, radius: 1 }, type: 'planet' },
-                getFacts: () => [
-                  { label: 'Parent Body', value: item.parentBody },
-                  { label: 'Category', value: item.category },
-                  { label: 'Size', value: `${item.realSizeMeters} m` },
-                  { label: 'Scale Mode', value: item.requiresRealScale ? 'Auto 1:1' : 'Surface' },
-                ],
-                customGoTo: () => {
-                  if (camera && controls) focusSpacecraftFleetEntry(item, camera, controls);
-                },
-                customLookAt: () => {
-                  if (!camera || !controls) return;
-                  const scenePos = getSpacecraftFleetEntryWorldPos(item, camera);
-                  if (!scenePos) return;
-                  if (isFocusModeActive()) exitFocusMode(controls);
-                  const virtualPos = controls.localToWorld?.(scenePos) ?? scenePos;
-                  if (controls.setVirtualTarget) {
-                    controls.setVirtualTarget(virtualPos);
-                  } else {
-                    controls.target.copy(virtualPos);
-                    camera.lookAt(virtualPos);
-                  }
-                  controls.update();
-                },
-              },
+              entry: buildFleetEntryForInspector(item),
               rank: sc + 18,
             });
             fCount++;
@@ -2263,47 +2298,10 @@ export function setupFindControlsCustom(
       if (pickedExoEntry) return pickedExoEntry;
     }
 
-    // 0b. Active Orbital Spacecraft & Surface Fleet Objects (ISS, Hubble, Tiangong, etc.)
-    const fleetEntries = getVisibleSpacecraftPickerEntries();
-    if (fleetEntries.length > 0) {
-      let minFleetDist = 18;
-      let pickedFleet: (typeof fleetEntries)[number] | null = null;
-      for (const fe of fleetEntries) {
-        fe.mesh.updateWorldMatrix(true, false);
-        fe.mesh.getWorldPosition(pickStarPos);
-        pickStarPos.project(camera);
-        if (pickStarPos.z > 1 || pickStarPos.z < -1) continue;
-        const sx = (pickStarPos.x * 0.5 + 0.5) * window.innerWidth;
-        const sy = (-pickStarPos.y * 0.5 + 0.5) * window.innerHeight;
-        const d = Math.hypot(clientX - sx, clientY - sy);
-        if (d < minFleetDist) {
-          minFleetDist = d;
-          pickedFleet = fe;
-        }
-      }
-      if (pickedFleet) {
-        const fe = pickedFleet;
-        return {
-          id: `fleet:${fe.id}`,
-          name: fe.name,
-          wikiName: fe.name.replace(/\s*\(.*?\)\s*/g, '').trim(),
-          kind: 'planet',
-          badge: fe.category.toUpperCase(),
-          subtitle: `${fe.parentBody}${fe.agency ? ` · ${fe.agency}` : ''}`,
-          color: '#7ef5ff',
-          fallbackSummary: fe.summary,
-          object: { mesh: fe.mesh, data: { name: fe.name, radius: 1 }, type: 'planet' },
-          getFacts: () => [
-            { label: 'Parent Body', value: fe.parentBody },
-            { label: 'Category', value: fe.category.toUpperCase() },
-            { label: 'Size', value: `${fe.realSizeMeters} m` },
-            ...(fe.agency ? [{ label: 'Agency', value: fe.agency }] : []),
-          ],
-          customGoTo: () => {
-            if (camera && controls) focusSpacecraftFleetEntry(fe, camera, controls);
-          },
-        };
-      }
+    // 0b. Active Orbital Spacecraft & Surface Fleet Objects (ISS, Hubble, Tiangong, LRO, MRO, DSN, Launchpads)
+    const pickedFleet = pickVisibleSpacecraftAtScreen(clientX, clientY, camera);
+    if (pickedFleet) {
+      return buildFleetEntryForInspector(pickedFleet);
     }
 
     // 1. 3D non-recursive raycast on visible Sun, Planets, and Moons
@@ -2461,6 +2459,13 @@ export function setupFindControlsCustom(
     if (entry) {
       selectEntry(entry);
     }
+  });
+
+  window.addEventListener(INSPECT_FLEET_ENTRY_EVENT, (ev: Event) => {
+    const detail = (ev as CustomEvent<{ entry?: FleetObjectEntry }>).detail;
+    if (!detail?.entry) return;
+    openExplorerTab();
+    selectEntry(buildFleetEntryForInspector(detail.entry));
   });
 
   window.addEventListener(LOCALE_CHANGE_EVENT, () => {
