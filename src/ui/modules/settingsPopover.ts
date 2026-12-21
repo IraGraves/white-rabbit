@@ -104,8 +104,10 @@ function readHardwareInfo(renderer: THREE.WebGLRenderer): HardwareInfo {
 
   const debugInfo = gl.getExtension('WEBGL_debug_renderer_info');
   const gpuRaw = debugInfo ? String(gl.getParameter(debugInfo.UNMASKED_RENDERER_WEBGL)) : 'WebGL2';
-  // Extract concise GPU model out of verbose Chrome ANGLE wrapper if present
-  const angleMatch = gpuRaw.match(/ANGLE\s*\([^,]+,\s*([^,(]+)/i);
+  // Extract full GPU model out of Chrome ANGLE wrapper while keeping (TM)/(R) intact (stop at PCI ID or backend)
+  const angleMatch = gpuRaw.match(
+    /ANGLE\s*\([^,]+,\s*(.+?)(?:\s*\(0x|\s+Direct3D|\s+OpenGL|\s+Vulkan|\s+Metal|,|$)/i
+  );
   const gpuShort = angleMatch ? angleMatch[1].trim() : gpuRaw;
   const maxTexNum = Number(gl.getParameter(gl.MAX_TEXTURE_SIZE)) || 0;
   const maxTex = maxTexNum >= 1024 ? `${Math.round(maxTexNum / 1024)}K px` : `${maxTexNum} px`;
@@ -589,11 +591,19 @@ export function setupSettingsPopover(deps: SettingsPopoverDeps): void {
             .join('')
         : `<span class="settings-sys-pill is-idle">${escapeHtml(t('Idle — no active downloads'))}</span>`;
 
-    const subHtml =
+    const subText =
       snap.topSubsystems.length > 0
-        ? `<div class="settings-sys-subrow">${escapeHtml(t('Top CPU'))}: ${snap.topSubsystems
-            .map((s) => `${escapeHtml(s.name)} ${s.ms.toFixed(1)}ms`)
-            .join(' · ')}</div>`
+        ? `${t('Top CPU')}: ${snap.topSubsystems
+            .map((s) => `${s.name} ${s.ms.toFixed(1)}ms`)
+            .join(' · ')}`
+        : `${t('Top CPU')}: —`;
+    const subHtml = `<div class="settings-sys-subrow" title="${escapeHtml(subText)}">${escapeHtml(subText)}</div>`;
+    const layersText = snap.activeLayers.length > 0 ? snap.activeLayers.join(' · ') : '—';
+    const errBadgeHtml =
+      snap.errorCount > 0
+        ? `<span class="settings-sys-err-badge" title="${escapeHtml(
+            snap.recentErrors.map((e) => `[${e.time}] ${e.message}`).join('\n')
+          )}">⚠ ${snap.errorCount}</span>`
         : '';
 
     const renderW = deps.renderer.domElement.width || window.innerWidth;
@@ -670,13 +680,18 @@ export function setupSettingsPopover(deps: SettingsPopoverDeps): void {
       </div>
 
       <div class="settings-sys-block">
-        <div class="settings-sys-label">${escapeHtml(t('Active Processes'))}</div>
+        <div class="settings-sys-label-row">
+          <span class="settings-sys-label">${escapeHtml(t('Active Processes'))}</span>
+          ${errBadgeHtml}
+        </div>
+        <div class="settings-sys-subrow settings-sys-cam" title="${escapeHtml(snap.cameraContext.summary)}">${escapeHtml(snap.cameraContext.summary)}</div>
+        <div class="settings-sys-subrow" title="${escapeHtml(layersText)}">Layers: ${escapeHtml(layersText)}</div>
         <div class="settings-sys-pills">${procHtml}</div>
         ${subHtml}
       </div>
 
       <div class="settings-sys-block settings-sys-hw">
-        <div class="settings-sys-label">${escapeHtml(t('Hardware'))} · ${escapeHtml(modeLabel)}</div>
+        <div class="settings-sys-label">${escapeHtml(t('Hardware'))} · ${escapeHtml(modeLabel)} · ${escapeHtml(snap.buildHash)}</div>
         <div class="settings-sys-gpu" title="${escapeHtml(hw.gpuRaw)}">${escapeHtml(hw.gpuShort)}</div>
         <div class="settings-sys-subnote">${escapeHtml(hw.cores)} ${escapeHtml(t('cores'))} · ${renderW}×${renderH} (@${effDpr}× / ${dpr}×) · ${escapeHtml(t('Max Texture'))} ${escapeHtml(hw.maxTex)} · ${escapeHtml(hw.maxAniso)}</div>
       </div>

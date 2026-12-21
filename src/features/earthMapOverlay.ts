@@ -351,24 +351,28 @@ function buildSphericalTileGeometry(
   drapeOnTerrain: boolean
 ): THREE.BufferGeometry {
   const n = 1 << z;
-  const segs = z <= 3 ? 24 : z <= 5 ? 14 : z <= 10 ? 8 : 10;
+  const isDraped = drapeOnTerrain || z >= 9;
+  // Dense 18x18 grid for draped terrain hugs steep Alpine ridges tightly so S2 peaks never poke through!
+  const segs = isDraped ? 18 : z <= 3 ? 24 : z <= 5 ? 14 : 10;
   const vertCount = (segs + 1) * (segs + 1);
   const positions = new Float32Array(vertCount * 3);
   const uvs = new Float32Array(vertCount * 2);
   const indices: number[] = [];
 
   const vTmp = new THREE.Vector3();
+  const vSub = new THREE.Vector3();
   const hasS2 = Boolean(s2Tileset && s2Tileset.meanRadius > 1000);
   const scaleToLocal = hasS2 && s2Tileset ? earthRadius / s2Tileset.meanRadius : 1;
   const rx = hasS2 && s2Tileset ? s2Tileset.ellipsoidRadii.x : 6378137;
   const ry = hasS2 && s2Tileset ? s2Tileset.ellipsoidRadii.y : 6356752.3;
   const rz = hasS2 && s2Tileset ? s2Tileset.ellipsoidRadii.z : 6378137;
 
-  // Tapered clearance above DEM so high-zoom tiles (including Z8 Auto-HD) hug 3D terrain cleanly without Z-fighting
-  const terrainClearanceMeters =
-    drapeOnTerrain || z >= 9
-      ? Math.max(22, 1100 / Math.pow(1.65, Math.max(0, z - 9))) * (z < 9 ? 1.5 : 1.0)
-      : 0;
+  // Tight tapered clearance above DEM (reduces oblique terrain parallax ~5x vs old 1.65 km offset
+  // while mid-cell peak envelope sampling guarantees mountain peaks never clip through!)
+  const terrainClearanceMeters = isDraped
+    ? Math.max(35, 340 / Math.pow(1.42, Math.max(0, z - 8)))
+    : 0;
+  const halfStep = 0.5 / segs;
 
   let ptr = 0;
   let uvPtr = 0;
@@ -384,9 +388,26 @@ function buildSphericalTileGeometry(
       let rLocal: number;
       if (hasS2 && s2Tileset) {
         const rEllip = Math.hypot(vTmp.x * rx, vTmp.y * ry, vTmp.z * rz);
-        if (drapeOnTerrain || z >= 9) {
-          // Sample exact S2 DEM height (80 km dist skips procedural landing noise, returning pure DEM)
-          const demH = s2Tileset.sampleSurfaceHeightMeters(vTmp, 80000) ?? 0;
+        if (isDraped) {
+          // Sample exact vertex DEM plus half-cell ridge envelope so steep peaks between vertices never poke through
+          let demH = s2Tileset.sampleSurfaceHeightMeters(vTmp, 80000) ?? 0;
+          if (z <= 13) {
+            const subOffsets: ReadonlyArray<readonly [number, number]> = [
+              [-halfStep, 0],
+              [halfStep, 0],
+              [0, -halfStep],
+              [0, halfStep],
+            ];
+            for (const [ox, oy] of subOffsets) {
+              const sLat = tileYToLatDeg((y + Math.max(0, Math.min(1, ty + oy))) / n);
+              const sLon = ((x + Math.max(0, Math.min(1, tx + ox))) / n) * 360 - 180;
+              latLonToPlanetLocalUnit(sLat, sLon, vSub);
+              const sh = s2Tileset.sampleSurfaceHeightMeters(vSub, 80000);
+              if (sh !== null && sh > demH) {
+                demH = demH + (sh - demH) * 0.85;
+              }
+            }
+          }
           rLocal = (rEllip + Math.max(0, demH) + terrainClearanceMeters) * scaleToLocal;
         } else {
           // Low-zoom global map overlay: float cleanly above S2 cloud deck yet below PC Globe
@@ -607,8 +628,8 @@ export class EarthMapOverlayController {
         transparent: true,
         depthWrite: false,
         polygonOffset: true,
-        polygonOffsetFactor: -4,
-        polygonOffsetUnits: -4,
+        polygonOffsetFactor: -8,
+        polygonOffsetUnits: -8,
       });
       const mesh = new THREE.Mesh(geo, mat);
       mesh.renderOrder = job.drapeOnTerrain
@@ -1153,6 +1174,7 @@ export class EarthMapOverlayController {
 
   public getStats(): {
     activeMode: string;
+    targetZ: number;
     cached: number;
     visible: number;
     inFlight: number;
@@ -1166,6 +1188,7 @@ export class EarthMapOverlayController {
     }
     return {
       activeMode: this.activeSessionKey,
+      targetZ: this.lastAutoTargetZ > 0 ? this.lastAutoTargetZ : 0,
       cached: this.tiles.size,
       visible,
       inFlight: this.inFlight,

@@ -16,10 +16,28 @@ export interface S2BodyDiagnostic {
 
 export interface EarthHdDiagnostic {
   activeMode: string;
+  targetZ: number;
   cached: number;
   visible: number;
   inFlight: number;
   pendingBuilds: number;
+}
+
+export interface CameraContextDiagnostic {
+  focus: string;
+  altitudeKm: number | null;
+  latDeg: number | null;
+  lonDeg: number | null;
+  distAU: number;
+  distLy: number;
+  fovDeg: number;
+  simDate: string;
+  summary: string;
+}
+
+export interface RuntimeErrorEntry {
+  time: string;
+  message: string;
 }
 
 export interface ActiveProcessDiagnostic {
@@ -70,6 +88,59 @@ export interface SystemDiagnosticsSnapshot {
   };
   activeProcesses: ActiveProcessDiagnostic[];
   topSubsystems: Array<{ name: string; ms: number }>;
+  cameraContext: CameraContextDiagnostic;
+  activeLayers: string[];
+  buildHash: string;
+  buildTime: string;
+  errorCount: number;
+  recentErrors: RuntimeErrorEntry[];
+}
+
+declare const __APP_BUILD_HASH__: string | undefined;
+declare const __APP_BUILD_TIME__: string | undefined;
+
+export function getAppBuildInfo(): { hash: string; builtAt: string } {
+  const hash = typeof __APP_BUILD_HASH__ === 'string' && __APP_BUILD_HASH__ ? __APP_BUILD_HASH__ : 'dev';
+  const builtAt = typeof __APP_BUILD_TIME__ === 'string' && __APP_BUILD_TIME__ ? __APP_BUILD_TIME__ : '';
+  return { hash, builtAt };
+}
+
+const MAX_RECENT_ERRORS = 10;
+const recentRuntimeErrors: RuntimeErrorEntry[] = [];
+let errorListenersInstalled = false;
+
+function recordRuntimeError(message: string): void {
+  const clean = String(message || 'Unknown error').slice(0, 220);
+  recentRuntimeErrors.push({
+    time: new Date().toISOString().slice(11, 19),
+    message: clean,
+  });
+  if (recentRuntimeErrors.length > MAX_RECENT_ERRORS) {
+    recentRuntimeErrors.shift();
+  }
+}
+
+export function ensureRuntimeErrorCapture(): void {
+  if (errorListenersInstalled || typeof window === 'undefined') return;
+  errorListenersInstalled = true;
+  window.addEventListener('error', (ev) => {
+    const msg = ev.message || (ev.error instanceof Error ? ev.error.message : 'Script error');
+    recordRuntimeError(msg);
+  });
+  window.addEventListener('unhandledrejection', (ev) => {
+    const reason = ev.reason;
+    const msg =
+      reason instanceof Error
+        ? reason.message
+        : typeof reason === 'string'
+          ? reason
+          : 'Unhandled promise rejection';
+    recordRuntimeError(msg);
+  });
+}
+
+export function getRecentRuntimeErrors(): RuntimeErrorEntry[] {
+  return recentRuntimeErrors.slice(-MAX_RECENT_ERRORS);
 }
 
 export interface SystemDiagnosticsProvider {

@@ -1,10 +1,24 @@
+// @ts-expect-error -- Node built-in used only at Vite build time (browser tsconfig omits @types/node)
+import { execSync } from 'node:child_process';
 import { defineConfig } from 'vite';
 import fastS2TilesPlugin from './vite.plugin.fast-s2-tiles.js';
 import mcpBridgePlugin from './vite.plugin.mcp-bridge.js';
 import textureManifestPlugin from './vite.plugin.texture-manifest.js';
 
+function resolveGitShortHash(): string {
+  try {
+    return execSync('git rev-parse --short HEAD', { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+  } catch {
+    return 'dev';
+  }
+}
+
 export default defineConfig({
   base: '/',
+  define: {
+    __APP_BUILD_HASH__: JSON.stringify(resolveGitShortHash()),
+    __APP_BUILD_TIME__: JSON.stringify(new Date().toISOString()),
+  },
   plugins: [fastS2TilesPlugin(), textureManifestPlugin(), mcpBridgePlugin()],
   optimizeDeps: {
     entries: ['index.html', 'scripts/texture-pipeline/s2-viewer/index.html'],

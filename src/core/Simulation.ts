@@ -30,22 +30,31 @@ import {
 import { CameraNavigationController } from '../features/cameraNavigation';
 import { EarthConstellationsController } from '../features/earthConstellations';
 import { EarthAtmosphereFlowController } from '../features/earthAtmosphereFlow';
+import { earthAtlasState } from '../features/earthAtlasState';
 import { EarthGeoLayersController } from '../features/earthGeoLayers';
 import { EarthMapOverlayController } from '../features/earthMapOverlay';
 import { EarthPcGlobeController } from '../features/earthPcGlobe';
 import { EarthScienceLayersController } from '../features/earthScienceLayers';
 import { setupEarthAtlasWindow } from '../ui/modules/earthAtlasWindow';
-import { PlanetaryCutawaysController } from '../features/planetaryCutaways';
+import { getActiveCutawayBodies, PlanetaryCutawaysController } from '../features/planetaryCutaways';
 import { PlanetaryMeasureController } from '../features/planetaryMeasure';
 import { SolarSystemRealismController } from '../features/solarSystemRealism';
 import { ExoplanetsController, resizeExoplanetOrbits } from '../features/exoplanets';
-import { ExtragalacticUniverseController } from '../features/extragalacticUniverse';
+import {
+  ExtragalacticUniverseController,
+  getActiveDeepSpaceTarget,
+} from '../features/extragalacticUniverse';
 import {
   GalaxyCloseup3DController,
   setActiveGalaxyCloseup3D,
 } from '../features/galaxyCloseup3D';
 import { GalacticDeepSky3DController } from '../features/galacticDeepSky3D';
-import { getFocusedObject, setupFocusMode, updateFocusMode } from '../features/focusMode';
+import {
+  getFocusedObject,
+  getFocusedSurfaceMetrics,
+  setupFocusMode,
+  updateFocusMode,
+} from '../features/focusMode';
 import { PlanetaryNomenclatureController } from '../features/planetaryNomenclature';
 import { SmallBodiesController } from '../features/smallBodies';
 import { SolarBoundariesController } from '../features/solarBoundaries';
@@ -77,8 +86,12 @@ import {
   QUALITY_CHANGE_EVENT,
 } from './qualityProfile';
 import {
+  ensureRuntimeErrorCapture,
+  getAppBuildInfo,
+  getRecentRuntimeErrors,
   registerSystemDiagnosticsProvider,
   type ActiveProcessDiagnostic,
+  type CameraContextDiagnostic,
   type S2BodyDiagnostic,
   type SystemDiagnosticsSnapshot,
 } from './systemDiagnostics';
@@ -793,6 +806,7 @@ export class Simulation {
       }
 
       // Register live System Diagnostics provider (works in both dev & production; profiling turns on only when System tab is open)
+      ensureRuntimeErrorCapture();
       registerSystemDiagnosticsProvider({
         getSnapshot: () => this.buildSystemDiagnosticsSnapshot(),
         setProfilingActive: (active: boolean) => {
@@ -1387,6 +1401,7 @@ export class Simulation {
 
     const earthHd = this.earthMapOverlay?.getStats() ?? {
       activeMode: 'off',
+      targetZ: 0,
       cached: 0,
       visible: 0,
       inFlight: 0,
@@ -1457,9 +1472,10 @@ export class Simulation {
       });
     }
     if (earthHd.visible > 0) {
+      const zTag = earthHd.targetZ > 0 ? ` Z${earthHd.targetZ}` : '';
       activeProcesses.push({
-        label: 'Earth Auto-HD',
-        detail: `${earthHd.visible} tiles draped`,
+        label: earthAtlasState.mapOverlay !== 'off' ? `Map ${earthAtlasState.mapOverlay}${zTag}` : `Earth Auto-HD${zTag}`,
+        detail: `${earthHd.visible} tiles`,
         kind: 'render',
       });
     }
@@ -1483,6 +1499,96 @@ export class Simulation {
       .sort((a, b) => b[1] - a[1])
       .slice(0, 3)
       .map(([name, ms]) => ({ name, ms: Number(ms.toFixed(2)) }));
+
+    // Build compact Camera & Active Layer context for instant screenshot / bug-report debugging
+    const vCam = this.controls?.getVirtualPosition?.() ?? this.camera?.position ?? new THREE.Vector3();
+    const distScene = vCam.length();
+    const distAU = Number((distScene / AU_TO_SCENE).toFixed(3));
+    const distLy = Number(((distScene / PARSEC_TO_SCENE) * 3.261563777).toFixed(4));
+    const fovDeg = Number((this.camera?.fov ?? 60).toFixed(1));
+    const simDate = config.date.toISOString().slice(0, 10);
+
+    const focused = getFocusedObject();
+    const deepTarget = focused ? null : getActiveDeepSpaceTarget();
+    let focusName = 'Free';
+    let altitudeKm: number | null = null;
+    let latDeg: number | null = null;
+    let lonDeg: number | null = null;
+
+    if (focused) {
+      focusName = (focused.data as { name?: string })?.name || focused.type;
+      if (this.camera && this.controls) {
+        const surf = getFocusedSurfaceMetrics(this.camera, this.controls);
+        if (surf) {
+          altitudeKm = Number((surf.altitudeMeters / 1000).toFixed(1));
+          if (focused.mesh) {
+            const invQ = new THREE.Quaternion();
+            focused.mesh.getWorldQuaternion(invQ).invert();
+            const localDir = surf.surfaceNormal.clone().applyQuaternion(invQ).normalize();
+            latDeg = Number(((Math.asin(Math.max(-1, Math.min(1, localDir.y))) * 180) / Math.PI).toFixed(2));
+            lonDeg = Number(((Math.atan2(-localDir.z, localDir.x) * 180) / Math.PI).toFixed(2));
+          }
+        }
+      }
+    } else if (deepTarget) {
+      focusName = deepTarget.name;
+    }
+
+    const fmtAlt = (km: number): string =>
+      km >= 10000
+        ? `${(km / 1000).toFixed(0)}k km`
+        : km >= 100
+          ? `${Math.round(km)} km`
+          : `${km.toFixed(1)} km`;
+    const fmtLatLon = (lat: number, lon: number): string =>
+      `${Math.abs(lat).toFixed(1)}°${lat >= 0 ? 'N' : 'S'} ${Math.abs(lon).toFixed(1)}°${lon >= 0 ? 'E' : 'W'}`;
+
+    let camSummary: string;
+    if (focused && altitudeKm !== null) {
+      camSummary = `${focusName} · Alt ${fmtAlt(altitudeKm)}${latDeg !== null && lonDeg !== null ? ` · ${fmtLatLon(latDeg, lonDeg)}` : ''} · FOV ${fovDeg}°`;
+    } else if (distLy >= 0.5) {
+      const lyStr = distLy >= 1e6 ? `${(distLy / 1e6).toFixed(1)} Mly` : distLy >= 1000 ? `${(distLy / 1000).toFixed(1)} kly` : `${distLy.toFixed(1)} ly`;
+      camSummary = `${focusName} · ${lyStr} · FOV ${fovDeg}°`;
+    } else {
+      camSummary = `${focusName} · ${distAU.toFixed(2)} AU · ${simDate} · FOV ${fovDeg}°`;
+    }
+
+    const cameraContext: CameraContextDiagnostic = {
+      focus: focusName,
+      altitudeKm,
+      latDeg,
+      lonDeg,
+      distAU,
+      distLy,
+      fovDeg,
+      simDate,
+      summary: camSummary,
+    };
+
+    const activeLayers: string[] = [];
+    if (earthAtlasState.pcGlobeMetric !== 'none') {
+      activeLayers.push(`PC Globe: ${earthAtlasState.pcGlobeMetric} (${earthAtlasState.pcGlobeYear})`);
+    }
+    if (earthAtlasState.mapOverlay !== 'off') {
+      const yrTag = earthAtlasState.mapOverlay === 'nasa_pop' ? ` ${Math.round(earthAtlasState.nasaPopYear)}` : '';
+      const zTag = earthHd.targetZ > 0 ? ` Z${earthHd.targetZ}` : '';
+      activeLayers.push(`Overlay: ${earthAtlasState.mapOverlay}${yrTag}${zTag}`);
+    } else if (earthHd.visible > 0) {
+      activeLayers.push(`Auto-HD${earthHd.targetZ > 0 ? ` Z${earthHd.targetZ}` : ''}`);
+    }
+    if (config.earthSeasons && s2Bodies.some((b) => b.id === 'earth')) {
+      activeLayers.push('Seasons');
+    }
+    if (config.earthClouds && s2Bodies.some((b) => b.id === 'earth')) {
+      activeLayers.push(config.earthLiveClouds ? 'Live Clouds' : 'Clouds');
+    }
+    const cutaways = getActiveCutawayBodies();
+    if (cutaways.length > 0) {
+      activeLayers.push(`Cutaway: ${cutaways.join(',')}`);
+    }
+
+    const buildInfo = getAppBuildInfo();
+    const recentErrors = getRecentRuntimeErrors();
 
     return {
       timestamp: new Date().toISOString(),
@@ -1526,6 +1632,12 @@ export class Simulation {
       },
       activeProcesses,
       topSubsystems,
+      cameraContext,
+      activeLayers,
+      buildHash: buildInfo.hash,
+      buildTime: buildInfo.builtAt,
+      errorCount: recentErrors.length,
+      recentErrors,
     };
   }
 

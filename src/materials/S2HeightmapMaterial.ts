@@ -1364,7 +1364,11 @@ export class S2HeightmapMaterial extends THREE.ShaderMaterial {
                 seasonalLand = mix(seasonalLand, meltedAlbedo, meltCover);
               }
 
-              float landWeightS = (1.0 - waterMask) * validAtlasLand;
+              // Smoothly dissolve the coarse (~40 km/px) monthly seasonal snow atlas between 2,200 km and 550 km
+              // BEFORE Auto-HD satellite tiles begin (~560 km), preventing blurry winter patches or a cloud-like
+              // snow fade when zooming down into mountain terrain!
+              float seasonDistFade = smoothstep(550000.0, 2200000.0, vLocalDist);
+              float landWeightS = (1.0 - waterMask) * validAtlasLand * seasonDistFade;
               finalColor = mix(finalColor, seasonalLand, landWeightS);
             }
           }
