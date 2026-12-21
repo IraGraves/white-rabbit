@@ -1074,7 +1074,7 @@ export function setupDiscoveryUX(opts: DiscoveryUXOptions): void {
       const btns: string[] = [];
       if (deepTarget.refocus) {
         btns.push(
-          `<button type="button" class="wr-ctx-btn" data-ctx="refocus">${UX_ICONS.sparkle}<span>Center</span></button>`
+          `<button type="button" class="wr-ctx-btn" data-ctx="refocus">${UX_ICONS.sparkle}<span>Fly To</span></button>`
         );
       }
       btns.push(

@@ -236,6 +236,7 @@ export class ProceduralUniverseGalaxiesController implements ISimulationSubsyste
 
   private readonly tempInvQuat = new THREE.Quaternion();
   private readonly tempCamLocalMpc = new THREE.Vector3();
+  private readonly pickMat = new THREE.Matrix4();
 
   constructor(rootScene: THREE.Scene) {
     this.group = new THREE.Group();
@@ -660,6 +661,126 @@ export class ProceduralUniverseGalaxiesController implements ISimulationSubsyste
       incDeg: bestSec.incDeg[bestIdx],
       paDeg: bestSec.paDeg[bestIdx],
       mag: Number(appMag.toFixed(1)),
+    };
+  }
+
+  /**
+   * Fast screen-space picker over visible Tier-0 procedural Voronoi cosmic-web galaxies (<0.3ms).
+   */
+  pickGalaxyAtScreen(
+    clientX: number,
+    clientY: number,
+    camera: THREE.Camera,
+    maxPx = 20
+  ): { record: NamedGalaxyRecord; mpc: [number, number, number]; screenDistPx: number } | null {
+    if (!this.group.visible || config.enableProceduralGalaxies === false) return null;
+    if (typeof window === 'undefined') return null;
+
+    this.group.updateMatrixWorld(false);
+    const halfW = window.innerWidth * 0.5;
+    const halfH = window.innerHeight * 0.5;
+    const maxPxSq = maxPx * maxPx;
+
+    let bestScore = Infinity;
+    let bestPxDist = maxPx;
+    let bestSec: ProceduralGalaxySector | null = null;
+    let bestIdx = -1;
+
+    for (const sec of this.tierCaches[0].values()) {
+      if (!sec.points.visible || !sec.relMpcXYZ) continue;
+      sec.points.updateMatrixWorld(false);
+      this.pickMat.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+      this.pickMat.multiply(sec.points.matrixWorld);
+      const e = this.pickMat.elements;
+      const e0 = e[0], e1 = e[1], e3 = e[3];
+      const e4 = e[4], e5 = e[5], e7 = e[7];
+      const e8 = e[8], e9 = e[9], e11 = e[11];
+      const e12 = e[12], e13 = e[13], e15 = e[15];
+
+      const rel = sec.relMpcXYZ;
+      const count = sec.count;
+      for (let i = 0; i < count; i++) {
+        const i3 = i * 3;
+        const x = rel[i3];
+        const y = rel[i3 + 1];
+        const z = rel[i3 + 2];
+        const w = e3 * x + e7 * y + e11 * z + e15;
+        if (w <= 0.001) continue;
+        const invW = 1.0 / w;
+        const ndcX = (e0 * x + e4 * y + e8 * z + e12) * invW;
+        if (ndcX < -1.05 || ndcX > 1.05) continue;
+        const ndcY = (e1 * x + e5 * y + e9 * z + e13) * invW;
+        if (ndcY < -1.05 || ndcY > 1.05) continue;
+
+        const sx = (ndcX + 1.0) * halfW;
+        const sy = (1.0 - ndcY) * halfH;
+        const dx = clientX - sx;
+        const dy = clientY - sy;
+        const d2 = dx * dx + dy * dy;
+        if (d2 > maxPxSq) continue;
+
+        const score = Math.sqrt(d2) + Math.log10(1.0 + w * 0.001) * 2.0;
+        if (score < bestScore) {
+          bestScore = score;
+          bestPxDist = Math.sqrt(d2);
+          bestSec = sec;
+          bestIdx = i;
+        }
+      }
+    }
+
+    if (
+      !bestSec ||
+      bestIdx < 0 ||
+      !bestSec.relMpcXYZ ||
+      !bestSec.sizeKpc ||
+      !bestSec.morphs ||
+      !bestSec.incDeg ||
+      !bestSec.paDeg ||
+      !bestSec.absMags ||
+      !bestSec.hubbles
+    ) {
+      return null;
+    }
+
+    const i3 = bestIdx * 3;
+    const gx = bestSec.centerMpcX + bestSec.relMpcXYZ[i3];
+    const gy = bestSec.centerMpcY + bestSec.relMpcXYZ[i3 + 1];
+    const gz = bestSec.centerMpcZ + bestSec.relMpcXYZ[i3 + 2];
+    const distMpc = Math.max(0.1, Math.hypot(gx, gy, gz));
+    const eqX = gx;
+    const eqY = -gz;
+    const eqZ = gy;
+    let ra = Math.atan2(eqY, eqX) * RAD2DEG;
+    if (ra < 0) ra += 360;
+    const dec = Math.asin(Math.max(-1, Math.min(1, eqZ / distMpc))) * RAD2DEG;
+    const morphCode = bestSec.morphs[bestIdx];
+    const name = formatProceduralGalaxyName(
+      bestSec.tier,
+      bestSec.ix,
+      bestSec.iy,
+      bestSec.iz,
+      bestIdx,
+      morphCode
+    );
+    const appMag = bestSec.absMags[bestIdx] + 5 * Math.log10(distMpc * 1e5);
+
+    return {
+      record: {
+        id: name.toLowerCase(),
+        name,
+        hubble: bestSec.hubbles[bestIdx] || 'Sb',
+        morphCode,
+        ra,
+        dec,
+        distMly: distMpc * MPC_TO_MLY,
+        diamKly: bestSec.sizeKpc[bestIdx] * MPC_TO_MLY,
+        incDeg: bestSec.incDeg[bestIdx],
+        paDeg: bestSec.paDeg[bestIdx],
+        mag: Number(appMag.toFixed(1)),
+      },
+      mpc: [gx, gy, gz],
+      screenDistPx: bestPxDist,
     };
   }
 

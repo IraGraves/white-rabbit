@@ -928,6 +928,19 @@ export function flyToExtragalacticLandmark(
   return activeExtragalactic?.flyToLandmark(landmarkId, controls) ?? false;
 }
 
+export function selectExtragalacticLandmark(
+  landmarkId: string,
+  controls: OriginAwareControls
+): boolean {
+  return activeExtragalactic?.selectLandmark(landmarkId, controls) ?? false;
+}
+
+export function getExtragalacticGroupMatrixWorld(): THREE.Matrix4 | null {
+  if (!activeExtragalactic?.group.visible) return null;
+  activeExtragalactic.group.updateMatrixWorld(false);
+  return activeExtragalactic.group.matrixWorld;
+}
+
 export function pickExtragalacticLandmarkAtScreen(
   clientX: number,
   clientY: number,
@@ -1448,6 +1461,47 @@ export class ExtragalacticUniverseController {
     showFocusNotification(
       `🌌 ${lm.name} · ${formatLandmarkKind(lm.kind)} · ${lm.distMly < 1 ? `${Math.round(lm.distMly * 1000)}k ly` : `${lm.distMly.toFixed(1)} Mly`}`
     );
+    return true;
+  }
+
+  /** Selects an extragalactic landmark without moving the camera (shows 3D Reticle, Info, Telemetry & Fly To bar). */
+  public selectLandmark(landmarkId: string, controls: OriginAwareControls): boolean {
+    const found = this.landmarkRecords.find((x) => x.lm.id === landmarkId);
+    if (!found) return false;
+    const { lm, mpc, assembly } = found;
+    const targetScene = new THREE.Vector3(
+      mpc[0] * SCENE_PER_MPC,
+      mpc[1] * SCENE_PER_MPC,
+      mpc[2] * SCENE_PER_MPC
+    );
+    if (config.referencePlane === 'Ecliptic') {
+      targetScene.applyEuler(new THREE.Euler(THREE.MathUtils.degToRad(-23.44), 0, 0));
+    }
+    const visualScaleMpc = Math.max(
+      0.015,
+      (lm.diameterMly / 3.261563777) * (lm.tier === 'supercluster' ? 1.4 : 2.35)
+    );
+    if (isFocusModeActive()) {
+      exitFocusMode(controls, true);
+    }
+    setActiveDeepSpaceTarget({
+      id: `extragal:${lm.id}`,
+      name: lm.name,
+      kind: formatLandmarkKind(lm.kind),
+      distMly: lm.distMly,
+      diameterMly: lm.diameterMly,
+      summary: lm.summary,
+      getWorldPosition: (out: THREE.Vector3) => {
+        if (!this.group.visible) return false;
+        assembly.getWorldPosition(out);
+        return true;
+      },
+      getWorldRadius: () => visualScaleMpc * 1000 * 0.42,
+      getDistanceScene: (vCam: THREE.Vector3) => vCam.distanceTo(targetScene),
+      refocus: () => {
+        this.flyToLandmark(lm.id, controls);
+      },
+    });
     return true;
   }
 

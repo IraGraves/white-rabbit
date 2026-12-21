@@ -9,9 +9,11 @@ import { getActiveExoplanetPickerState } from '../../features/exoplanets';
 import {
   DEEP_SPACE_FOCUS_EVENT,
   type DeepSpaceFocusTarget,
-  type ExtragalacticLandmark,
-  pickExtragalacticLandmarkAtScreen,
 } from '../../features/extragalacticUniverse';
+import {
+  pickAnyExtragalacticGalaxyAtScreen,
+  type PickedGalaxyHit,
+} from '../../features/galaxyCloseup3D';
 import { getVisibleSpacecraftPickerEntries } from '../../features/spacecraftFleets';
 import { escapeHtml } from '../../utils/safeHtml';
 import type {
@@ -120,6 +122,8 @@ export function setupTooltipSystem(
 
   const raycaster = new THREE.Raycaster();
   const mouse = new THREE.Vector2();
+  let lastGalaxyPickMs = 0;
+  let lastGalaxyHit: PickedGalaxyHit | null = null;
 
   window.addEventListener('mousemove', (event) => {
     // Calculate mouse position in normalized device coordinates
@@ -300,10 +304,15 @@ export function setupTooltipSystem(
       }
     }
 
-    // 1.5 Check Deep-Sky Objects (Screen Space) when DSO markers are visible
-    let hoveredExtragalactic: ExtragalacticLandmark | null = null;
+    // 1.5 Check ALL Extragalactic Galaxies (24 Hero Landmarks + 6.5k Named + 594k Real Surveys + Procedural)
+    let hoveredExtragalactic: PickedGalaxyHit | null = null;
     if (!closestObject) {
-      hoveredExtragalactic = pickExtragalacticLandmarkAtScreen(mouseX, mouseY, camera, 24);
+      const nowMs = performance.now();
+      if (nowMs - lastGalaxyPickMs >= 32) {
+        lastGalaxyPickMs = nowMs;
+        lastGalaxyHit = pickAnyExtragalacticGalaxyAtScreen(mouseX, mouseY, camera, 20);
+      }
+      hoveredExtragalactic = lastGalaxyHit;
     }
 
     if (!closestObject && !hoveredExtragalactic && starsRef.value?.userData?.deepSkyGroup) {
@@ -469,11 +478,11 @@ export function setupTooltipSystem(
       document.body.style.cursor = 'pointer';
       const content = formatDeepSpaceCard(
         hoveredExtragalactic.name,
-        hoveredExtragalactic.kind.toUpperCase(),
+        hoveredExtragalactic.typeLabel,
         hoveredExtragalactic.distMly,
         hoveredExtragalactic.summary,
         hoveredExtragalactic.diameterMly,
-        'Double-click to fly there'
+        'Click to select · Double-click to fly there'
       );
       if (config.objectInfoMode === 'tooltip') {
         tooltip.innerHTML = content;

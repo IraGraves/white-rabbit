@@ -28,9 +28,12 @@ import type {
 import {
   cancelSmoothDeepSpaceFlight,
   clearActiveDeepSpaceTarget,
-  flyToExtragalacticLandmark,
-  pickExtragalacticLandmarkAtScreen,
 } from './extragalacticUniverse';
+import {
+  flyToPickedGalaxy,
+  pickAnyExtragalacticGalaxyAtScreen,
+  selectPickedGalaxy,
+} from './galaxyCloseup3D';
 import { getProbeWorldState } from './missions';
 
 const SCREEN_HIT_RADIUS = 24; // Pixels on screen for hit detection
@@ -80,17 +83,44 @@ export function setupFocusMode(
   planets: PlanetWrapper[],
   sun: THREE.Mesh
 ): void {
-  // Handle Right-Click Reset
+  // Handle Right-Click Reset & Left Single-Click Extragalactic Galaxy Selection
   const rightClickStartPos = new THREE.Vector2();
+  const leftClickStartPos = new THREE.Vector2();
+  let leftDownOnMainCanvas = false;
 
   window.addEventListener('mousedown', (event) => {
     if (event.button === 2) {
       rightClickStartPos.set(event.clientX, event.clientY);
+    } else if (event.button === 0) {
+      const targetEl = event.target as HTMLElement | null;
+      leftDownOnMainCanvas = Boolean(
+        targetEl &&
+          targetEl.tagName === 'CANVAS' &&
+          !targetEl.closest('.ui-window') &&
+          !targetEl.closest('.mini-orrery-container')
+      );
+      leftClickStartPos.set(event.clientX, event.clientY);
     }
   });
 
   window.addEventListener('mouseup', (event: MouseEvent) => {
     if (externalControlsOverride) return;
+    if (event.button === 0 && leftDownOnMainCanvas) {
+      leftDownOnMainCanvas = false;
+      const moveDist = leftClickStartPos.distanceTo(new THREE.Vector2(event.clientX, event.clientY));
+      if (moveDist < 5 && event.detail === 1) {
+        const galaxyHit = pickAnyExtragalacticGalaxyAtScreen(
+          event.clientX,
+          event.clientY,
+          camera,
+          22
+        );
+        if (galaxyHit) {
+          selectPickedGalaxy(galaxyHit, controls);
+        }
+      }
+      return;
+    }
     if (event.button === 2 && focusedObject) {
       const dist = rightClickStartPos.distanceTo(new THREE.Vector2(event.clientX, event.clientY));
       if (dist < 5) {
@@ -129,9 +159,14 @@ export function setupFocusMode(
     if (clickedObject) {
       focusOnObject(clickedObject, camera, controls);
     } else {
-      const galaxyHit = pickExtragalacticLandmarkAtScreen(event.clientX, event.clientY, camera, 28);
+      const galaxyHit = pickAnyExtragalacticGalaxyAtScreen(
+        event.clientX,
+        event.clientY,
+        camera,
+        26
+      );
       if (galaxyHit) {
-        flyToExtragalacticLandmark(galaxyHit.id, controls);
+        flyToPickedGalaxy(galaxyHit, controls);
       } else if (focusedObject) {
         exitFocusMode(controls);
       }
@@ -1032,7 +1067,13 @@ function findObjectAtPosition(
     return primaryHit;
   }
 
-  // Fallback: Proximity (Screen Space)
+  // Fallback: Proximity (Screen Space) — skip Solar System bodies once far into interstellar/extragalactic space
+  // (> 50 ly) so sub-pixel planets at the origin never hijack clicks on Milky Way / extragalactic galaxies!
+  const vCamPos = _controls.getVirtualPosition?.();
+  if (vCamPos && vCamPos.length() > 50 * (20626.48 / 3.261563777)) {
+    return null;
+  }
+
   let closestObject: FocusableObject | null = null;
   let closestDistance = SCREEN_HIT_RADIUS;
 

@@ -23,11 +23,16 @@ import {
   type NamedGalaxyRecord,
 } from '../core/galaxyCatalogCodec';
 import { getActiveProceduralUniverseGalaxies } from '../core/proceduralUniverseGalaxies';
+import { getActiveRealGalaxyCatalog } from '../core/realGalaxyCatalog';
 import type { FrameUpdateContext, ISimulationSubsystem } from '../core/subsystem';
 import type { OriginAwareControls } from '../types';
 import { Logger } from '../utils/logger';
 import {
+  flyToExtragalacticLandmark,
+  getExtragalacticGroupMatrixWorld,
+  pickExtragalacticLandmarkAtScreen,
   raDecDistMlyToEqMpc,
+  selectExtragalacticLandmark,
   setActiveDeepSpaceTarget,
   startSmoothDeepSpaceFlight,
 } from './extragalacticUniverse';
@@ -55,6 +60,7 @@ export interface GalaxyCloseupTelemetry {
 }
 
 let namedCache: NamedGalaxyRecord[] | null = null;
+let namedMpcXYZ: Float32Array | null = null;
 let namedPromise: Promise<NamedGalaxyRecord[]> | null = null;
 
 export function loadNamedGalaxiesCatalog(): Promise<NamedGalaxyRecord[]> {
@@ -68,6 +74,16 @@ export function loadNamedGalaxiesCatalog(): Promise<NamedGalaxyRecord[]> {
     })
     .then((data) => {
       namedCache = data.galaxies || [];
+      const coords = new Float32Array(namedCache.length * 3);
+      for (let i = 0; i < namedCache.length; i++) {
+        const g = namedCache[i];
+        const [mx, my, mz] = raDecDistMlyToEqMpc(g.ra, g.dec, g.distMly);
+        const i3 = i * 3;
+        coords[i3] = mx;
+        coords[i3 + 1] = my;
+        coords[i3 + 2] = mz;
+      }
+      namedMpcXYZ = coords;
       return namedCache;
     })
     .catch((err) => {
@@ -80,6 +96,225 @@ export function loadNamedGalaxiesCatalog(): Promise<NamedGalaxyRecord[]> {
 
 export function getLoadedNamedGalaxies(): NamedGalaxyRecord[] {
   return namedCache || [];
+}
+
+export interface PickedGalaxyHit {
+  kind: 'landmark' | 'named' | 'realSurvey' | 'procedural';
+  name: string;
+  typeLabel: string;
+  distMly: number;
+  diameterMly: number;
+  summary: string;
+  landmarkId?: string;
+  record?: NamedGalaxyRecord;
+  mpc: [number, number, number];
+  screenDistPx: number;
+}
+
+const _namedPickMat = new THREE.Matrix4();
+
+function pickNamedGalaxyAtScreen(
+  clientX: number,
+  clientY: number,
+  camera: THREE.Camera,
+  maxPx = 22
+): PickedGalaxyHit | null {
+  if (!namedCache || !namedMpcXYZ || namedCache.length === 0) return null;
+  const grpMat = getExtragalacticGroupMatrixWorld();
+  if (!grpMat || typeof window === 'undefined') return null;
+
+  _namedPickMat.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+  _namedPickMat.multiply(grpMat);
+  const e = _namedPickMat.elements;
+  const e0 = e[0], e1 = e[1], e3 = e[3];
+  const e4 = e[4], e5 = e[5], e7 = e[7];
+  const e8 = e[8], e9 = e[9], e11 = e[11];
+  const e12 = e[12], e13 = e[13], e15 = e[15];
+
+  const halfW = window.innerWidth * 0.5;
+  const halfH = window.innerHeight * 0.5;
+  const maxPxSq = maxPx * maxPx;
+
+  let bestScore = Infinity;
+  let bestPxDist = maxPx;
+  let bestIdx = -1;
+  const count = namedCache.length;
+
+  for (let i = 0; i < count; i++) {
+    const i3 = i * 3;
+    const x = namedMpcXYZ[i3];
+    const y = namedMpcXYZ[i3 + 1];
+    const z = namedMpcXYZ[i3 + 2];
+    const w = e3 * x + e7 * y + e11 * z + e15;
+    if (w <= 0.001) continue;
+    const invW = 1.0 / w;
+    const ndcX = (e0 * x + e4 * y + e8 * z + e12) * invW;
+    if (ndcX < -1.05 || ndcX > 1.05) continue;
+    const ndcY = (e1 * x + e5 * y + e9 * z + e13) * invW;
+    if (ndcY < -1.05 || ndcY > 1.05) continue;
+
+    const sx = (ndcX + 1.0) * halfW;
+    const sy = (1.0 - ndcY) * halfH;
+    const dx = clientX - sx;
+    const dy = clientY - sy;
+    const d2 = dx * dx + dy * dy;
+    if (d2 > maxPxSq) continue;
+
+    const g = namedCache[i];
+    const score = Math.sqrt(d2) + Math.log10(1.0 + w * 0.0005) * 2.0 - (g.commonName ? 2.5 : 0);
+    if (score < bestScore) {
+      bestScore = score;
+      bestPxDist = Math.sqrt(d2);
+      bestIdx = i;
+    }
+  }
+
+  if (bestIdx < 0) return null;
+  const gal = namedCache[bestIdx];
+  const i3 = bestIdx * 3;
+  const displayName = gal.commonName ? `${gal.name} (${gal.commonName})` : gal.name;
+  const diamMly = Math.max(0.02, gal.diamKly / 1000);
+  return {
+    kind: 'named',
+    name: displayName,
+    typeLabel: gal.hubble ? `Galaxy (${gal.hubble})` : 'Galaxy',
+    distMly: gal.distMly,
+    diameterMly: diamMly,
+    summary: `${displayName} is a real cataloged ${gal.hubble || ''} galaxy located ~${gal.distMly.toFixed(1)} million light-years away (apparent mag ${gal.mag.toFixed(1)}).`,
+    record: gal,
+    mpc: [namedMpcXYZ[i3], namedMpcXYZ[i3 + 1], namedMpcXYZ[i3 + 2]],
+    screenDistPx: bestPxDist,
+  };
+}
+
+/**
+ * Unified 3D viewport galaxy picker across ALL 4 extragalactic layers:
+ * 1. 24 Hero Landmarks (NASA/Hubble WebP + 3D volumetric)
+ * 2. 6,500 Real Named NGC/IC/Messier Galaxies
+ * 3. 594,000 Real Survey Galaxies & Gaia DR4 Quasars (CF4, GLADE+, SDSS, Gaia QSO)
+ * 4. Deterministic Procedural Cosmic Web Galaxies
+ */
+export function pickAnyExtragalacticGalaxyAtScreen(
+  clientX: number,
+  clientY: number,
+  camera: THREE.Camera,
+  maxPx = 22
+): PickedGalaxyHit | null {
+  if (!config.showExtragalactic) return null;
+
+  // 1. Hero Extragalactic Landmarks (M31, M33, M81, M82, Cen A, Virgo Cluster, etc.)
+  const lm = pickExtragalacticLandmarkAtScreen(clientX, clientY, camera, Math.max(maxPx, 24));
+  if (lm) {
+    return {
+      kind: 'landmark',
+      name: lm.name,
+      typeLabel: lm.kind.toUpperCase(),
+      distMly: lm.distMly,
+      diameterMly: lm.diameterMly,
+      summary: lm.summary,
+      landmarkId: lm.id,
+      mpc: raDecDistMlyToEqMpc(lm.raDeg, lm.decDeg, lm.distMly),
+      screenDistPx: 0,
+    };
+  }
+
+  // 2. Real Named NGC/IC/Messier Galaxies (6,500 galaxies)
+  const namedHit = pickNamedGalaxyAtScreen(clientX, clientY, camera, maxPx);
+  if (namedHit) return namedHit;
+
+  // 3. Real 594,000 Survey Galaxies & Gaia DR4 Quasars
+  const realHit = getActiveRealGalaxyCatalog()?.pickGalaxyAtScreen(clientX, clientY, camera, maxPx);
+  if (realHit) {
+    const g = realHit.record;
+    const isQso = g.morphCode === GalaxyMorphCode.Quasar;
+    return {
+      kind: 'realSurvey',
+      name: g.name,
+      typeLabel: isQso ? 'Gaia DR4 Quasar (AGN)' : `${realHit.surveyName} (${g.hubble})`,
+      distMly: g.distMly,
+      diameterMly: Math.max(0.02, g.diamKly / 1000),
+      summary: isQso
+        ? `Real distant quasar from the ${realHit.surveyName} catalog at ~${g.distMly >= 1000 ? `${(g.distMly / 1000).toFixed(2)} Gly` : `${g.distMly.toFixed(0)} Mly`}.`
+        : `Real ${g.hubble} galaxy from the ${realHit.surveyName} 3D survey (~${g.distMly >= 1000 ? `${(g.distMly / 1000).toFixed(2)} Gly` : `${g.distMly.toFixed(1)} Mly`}, diameter ~${Math.round(g.diamKly)} kly).`,
+      record: g,
+      mpc: realHit.mpc,
+      screenDistPx: realHit.screenDistPx,
+    };
+  }
+
+  // 4. Deterministic Procedural Cosmic Web Galaxies
+  const procHit = getActiveProceduralUniverseGalaxies()?.pickGalaxyAtScreen(
+    clientX,
+    clientY,
+    camera,
+    maxPx
+  );
+  if (procHit) {
+    const g = procHit.record;
+    return {
+      kind: 'procedural',
+      name: g.name,
+      typeLabel: `Cosmic Web Galaxy (${g.hubble})`,
+      distMly: g.distMly,
+      diameterMly: Math.max(0.02, g.diamKly / 1000),
+      summary: `Deterministic Voronoi cosmic-web ${g.hubble} galaxy at ~${g.distMly >= 1000 ? `${(g.distMly / 1000).toFixed(2)} Gly` : `${g.distMly.toFixed(1)} Mly`} (diameter ~${Math.round(g.diamKly)} kly).`,
+      record: g,
+      mpc: procHit.mpc,
+      screenDistPx: procHit.screenDistPx,
+    };
+  }
+
+  return null;
+}
+
+/** Selects ANY picked galaxy in the 3D viewport without moving the camera (Reticle + Info + Telemetry + Fly To bar). */
+export function selectPickedGalaxy(hit: PickedGalaxyHit, controls: OriginAwareControls): boolean {
+  if (hit.kind === 'landmark' && hit.landmarkId) {
+    return selectExtragalacticLandmark(hit.landmarkId, controls);
+  }
+  if (!hit.record) return false;
+  if (isFocusModeActive()) {
+    exitFocusMode(controls, true);
+  }
+  const [mx, my, mz] = hit.mpc;
+  const targetScene = new THREE.Vector3(mx * SCENE_PER_MPC, my * SCENE_PER_MPC, mz * SCENE_PER_MPC);
+  if (config.referencePlane === 'Ecliptic') {
+    targetScene.applyEuler(new THREE.Euler(THREE.MathUtils.degToRad(-23.44), 0, 0));
+  }
+  const radiusRender = Math.max(0.015, (hit.diameterMly / 3.261563777) * 0.5) * MPC_TO_RENDER;
+  const rec = hit.record;
+
+  setActiveDeepSpaceTarget({
+    id: `pickedgal:${rec.id}`,
+    name: hit.name,
+    kind: hit.typeLabel,
+    distMly: hit.distMly,
+    diameterMly: hit.diameterMly,
+    summary: hit.summary,
+    getWorldPosition: (out: THREE.Vector3) => {
+      const m = getExtragalacticGroupMatrixWorld();
+      if (!m) return false;
+      out.set(mx, my, mz).applyMatrix4(m);
+      return true;
+    },
+    getWorldRadius: () => radiusRender,
+    getDistanceScene: (vCam: THREE.Vector3) => vCam.distanceTo(targetScene),
+    refocus: () => {
+      flyToPickedGalaxy(hit, controls);
+    },
+  });
+  return true;
+}
+
+/** Materializes ANY picked galaxy in true 3D and flies the camera smoothly right to it! */
+export function flyToPickedGalaxy(hit: PickedGalaxyHit, controls: OriginAwareControls): boolean {
+  if (hit.kind === 'landmark' && hit.landmarkId) {
+    return flyToExtragalacticLandmark(hit.landmarkId, controls);
+  }
+  if (hit.record) {
+    return getActiveGalaxyCloseup3D()?.flyToNamedGalaxy(hit.record, controls) ?? false;
+  }
+  return false;
 }
 
 function mulberry32(seed: number): () => number {
@@ -658,6 +893,11 @@ export class GalaxyCloseup3DController implements ISimulationSubsystem {
     }
     const localCam = this.tempCamLocalMpc;
     const camDistFromMwMpc = Math.hypot(localCam.x, localCam.y, localCam.z);
+
+    // Lazily warm up the 6,500 real named NGC/IC/Messier galaxies as soon as user enters extragalactic space
+    if (camDistFromMwMpc > 0.35 && !namedCache && !namedPromise) {
+      void loadNamedGalaxiesCatalog();
+    }
 
     // Automatic proximity 3D materialization when freely approaching ANY procedural galaxy!
     if (
