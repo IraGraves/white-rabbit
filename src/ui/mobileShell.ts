@@ -335,6 +335,20 @@ export function setupMobileShell(options: MobileShellOptions): void {
     renderActiveSheet();
   });
 
+  window.addEventListener('whiterabbit:mobile-open-explore', () => {
+    if (!isMobile) return;
+    activeTab = 'explore';
+    isExpanded = true;
+    renderActiveSheet();
+  });
+
+  window.addEventListener('whiterabbit:mobile-open-visual', () => {
+    if (!isMobile) return;
+    activeTab = 'visual';
+    isExpanded = true;
+    renderActiveSheet();
+  });
+
   // Touch swipe on sheet header: swipe up to expand, swipe down to collapse/close
   let swipeStartY = 0;
   sheetHeader.addEventListener(

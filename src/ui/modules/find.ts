@@ -2476,7 +2476,11 @@ export function setupFindControlsCustom(
 
   // --- Register Single Authoritative Cosmic Search Provider (shared with Spotlight Ctrl+K) ---
   const openExplorerTab = () => {
-    windowManager.showWindow('explorer-window');
+    if (document.body.classList.contains('is-mobile')) {
+      window.dispatchEvent(new CustomEvent('whiterabbit:mobile-open-explore'));
+    } else {
+      windowManager.showWindow('explorer-window');
+    }
     const firstTab = document.querySelector<HTMLButtonElement>(
       '#explorer-window .tab-button:first-child, #explorer-window [data-tab="find"]'
     );

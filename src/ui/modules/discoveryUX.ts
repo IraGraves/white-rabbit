@@ -882,6 +882,8 @@ export function setupDiscoveryUX(opts: DiscoveryUXOptions): void {
   contextBar.setAttribute('aria-label', 'Focused Body Actions');
   document.body.appendChild(contextBar);
 
+  let lastFinderInfoTarget = '';
+
   const syncContextBar = () => {
     const focused = getFocusedObject();
     const deepTarget = focused ? null : getActiveDeepSpaceTarget();
@@ -899,6 +901,24 @@ export function setupDiscoveryUX(opts: DiscoveryUXOptions): void {
       const win = windowManager.getWindow(id);
       return Boolean(win && win.element.style.display !== 'none');
     };
+    const isExplorerFinderOpen = (): boolean => {
+      const win = windowManager.getWindow('explorer-window');
+      if (!win || win.element.style.display === 'none') return false;
+      const ctrl = win.controller as { activeTabId?: string | null } | undefined;
+      return !ctrl?.activeTabId || ctrl.activeTabId === 'find';
+    };
+    const toggleFinderInfoFor = (targetName: string) => {
+      const isMobile = document.body.classList.contains('is-mobile');
+      if (!isMobile && isExplorerFinderOpen() && lastFinderInfoTarget === targetName) {
+        windowManager.hideWindow('explorer-window');
+        syncTopLeftWindows();
+      } else {
+        lastFinderInfoTarget = targetName;
+        getCosmicSearchProvider()?.openObjectInExplorer(targetName);
+        syncTopLeftWindows();
+      }
+      syncContextBar();
+    };
 
     // Deep-Space / Extragalactic Galaxy Context Action Bar
     if (deepTarget) {
@@ -911,7 +931,7 @@ export function setupDiscoveryUX(opts: DiscoveryUXOptions): void {
             : deepTarget.distMly >= 0.01
               ? `${Math.round(deepTarget.distMly * 1000)}k ly`
               : `${Math.round(deepTarget.distMly * 1_000_000).toLocaleString('en-US')} ly`;
-      const infoOpen = isWinVisible('object-info');
+      const finderOpen = isExplorerFinderOpen();
       const btns: string[] = [];
       if (deepTarget.refocus) {
         btns.push(
@@ -919,7 +939,7 @@ export function setupDiscoveryUX(opts: DiscoveryUXOptions): void {
         );
       }
       btns.push(
-        `<button type="button" class="wr-ctx-btn${infoOpen ? ' active' : ''}" data-ctx="info">${UX_ICONS.info}<span>Info</span></button>`
+        `<button type="button" class="wr-ctx-btn${finderOpen ? ' active' : ''}" data-ctx="info" title="Open in Explorer">${UX_ICONS.info}<span>Info</span></button>`
       );
       btns.push(
         `<button type="button" class="wr-ctx-btn" data-ctx="home">${UX_ICONS.sun}<span>Home</span></button>`
@@ -927,21 +947,17 @@ export function setupDiscoveryUX(opts: DiscoveryUXOptions): void {
       btns.push(
         `<button type="button" class="wr-ctx-btn wr-ctx-exit" data-ctx="exit" title="Clear Target (Esc)" aria-label="Clear Target">${UX_ICONS.exit}</button>`
       );
-      contextBar.innerHTML = `<button type="button" class="wr-ctx-title-btn" data-ctx="finder" title="Open in Explorer">${UX_ICONS.search}<span class="wr-ctx-title-text">${safeName} · ${distLabel}</span></button><span class="wr-ctx-sep"></span>${btns.join('')}`;
+      contextBar.innerHTML = `<span class="wr-ctx-title">${safeName} · ${distLabel}</span><span class="wr-ctx-sep"></span>${btns.join('')}`;
       contextBar.classList.add('visible');
 
       contextBar.querySelectorAll<HTMLButtonElement>('[data-ctx]').forEach((btn) => {
         btn.addEventListener('click', (e) => {
           e.stopPropagation();
           const act = btn.dataset.ctx;
-          if (act === 'finder') {
-            getCosmicSearchProvider()?.openObjectInExplorer(deepTarget.name);
-            syncTopLeftWindows();
-          } else if (act === 'refocus') {
+          if (act === 'refocus') {
             deepTarget.refocus?.();
           } else if (act === 'info') {
-            windowManager.toggleWindow('object-info');
-            syncTopLeftWindows();
+            toggleFinderInfoFor(deepTarget.name);
           } else if (act === 'home') {
             clearActiveDeepSpaceTarget();
             focusSun();
@@ -985,7 +1001,7 @@ export function setupDiscoveryUX(opts: DiscoveryUXOptions): void {
         visualWin.element.style.display !== 'none' &&
         (visualWin.controller as { activeTabId?: string | null } | undefined)?.activeTabId === 'earth'
     );
-    const infoOpen = isWinVisible('object-info');
+    const finderOpen = isExplorerFinderOpen();
 
     const buttons: string[] = [];
     if (canCutaway) {
@@ -1016,29 +1032,26 @@ export function setupDiscoveryUX(opts: DiscoveryUXOptions): void {
       `<button type="button" class="wr-ctx-btn${measureActive ? ' active' : ''}" data-ctx="measure">${UX_ICONS.measure}<span>Measure</span></button>`
     );
     buttons.push(
-      `<button type="button" class="wr-ctx-btn${infoOpen ? ' active' : ''}" data-ctx="info">${UX_ICONS.info}<span>Info</span></button>`
+      `<button type="button" class="wr-ctx-btn${finderOpen ? ' active' : ''}" data-ctx="info" title="Open in Explorer">${UX_ICONS.info}<span>Info</span></button>`
     );
     buttons.push(
       `<button type="button" class="wr-ctx-btn wr-ctx-exit" data-ctx="exit" title="Exit Focus (Esc)" aria-label="Exit Focus">${UX_ICONS.exit}</button>`
     );
 
-    contextBar.innerHTML = `<button type="button" class="wr-ctx-title-btn" data-ctx="finder" title="Open in Explorer">${UX_ICONS.search}<span class="wr-ctx-title-text">${escapeHtml(bodyName)}</span></button><span class="wr-ctx-sep"></span>${buttons.join('')}`;
+    contextBar.innerHTML = `<span class="wr-ctx-title">${escapeHtml(bodyName)}</span><span class="wr-ctx-sep"></span>${buttons.join('')}`;
     contextBar.classList.add('visible');
 
     contextBar.querySelectorAll<HTMLButtonElement>('[data-ctx]').forEach((btn) => {
       btn.addEventListener('click', (e) => {
         e.stopPropagation();
         const act = btn.dataset.ctx;
-        if (act === 'finder') {
-          getCosmicSearchProvider()?.openObjectInExplorer(bodyName);
-          syncTopLeftWindows();
-        } else if (act === 'cutaway') {
+        if (act === 'cutaway') {
           setCutawayActiveForBody(bodyName, !isCutawayActiveForBody(bodyName));
           syncContextBar();
         } else if (act === 'land') {
           setCameraMode('surface');
         } else if (act === 'atlas') {
-          if (isWinVisible('earth-atlas-window')) {
+          if (!document.body.classList.contains('is-mobile') && isWinVisible('earth-atlas-window')) {
             windowManager.hideWindow('earth-atlas-window');
           } else {
             openEarthAtlasWindow();
@@ -1049,7 +1062,10 @@ export function setupDiscoveryUX(opts: DiscoveryUXOptions): void {
           const ctrl = vw?.controller as
             | { activeTabId?: string | null; selectTab?: (id: string) => void }
             | undefined;
-          if (vw && vw.element.style.display !== 'none' && ctrl?.activeTabId === 'earth') {
+          if (document.body.classList.contains('is-mobile')) {
+            window.dispatchEvent(new CustomEvent('whiterabbit:mobile-open-visual', { detail: { tab: 'earth' } }));
+            ctrl?.selectTab?.('earth');
+          } else if (vw && vw.element.style.display !== 'none' && ctrl?.activeTabId === 'earth') {
             windowManager.hideWindow('visual-tools');
           } else {
             windowManager.showWindow('visual-tools');
@@ -1063,9 +1079,7 @@ export function setupDiscoveryUX(opts: DiscoveryUXOptions): void {
           togglePlanetaryMeasureMode();
           syncContextBar();
         } else if (act === 'info') {
-          windowManager.toggleWindow('object-info');
-          syncTopLeftWindows();
-          syncContextBar();
+          toggleFinderInfoFor(bodyName);
         } else if (act === 'exit') {
           exitFocusMode(controls, false);
         }
@@ -1095,7 +1109,7 @@ export function setupDiscoveryUX(opts: DiscoveryUXOptions): void {
   window.addEventListener(MEASURE_STATE_EVENT, syncContextBar);
   window.addEventListener(WINDOW_VISIBILITY_EVENT, (ev: Event) => {
     const id = (ev as CustomEvent<{ id?: string }>).detail?.id;
-    if (id === 'object-info' || id === 'earth-atlas-window' || id === 'visual-tools') {
+    if (id === 'explorer-window' || id === 'earth-atlas-window' || id === 'visual-tools') {
       syncContextBar();
     }
   });
