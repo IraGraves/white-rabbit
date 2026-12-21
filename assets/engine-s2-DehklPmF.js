@@ -3851,7 +3851,7 @@ float wrErfBox2D(vec2 pPx, float sigmaPx) {
       // A minimum 5.2 physical-pixel quad guarantees Nyquist-safe Gaussian sampling (sigma >= 0.68 px)
       // so stars glide smoothly across pixel centers during camera rotation (<1.7% flux variance).
       float fovFactor = mix(1.0, uFovScale, smoothstep(2.0, 7.5, starMag));
-      float desiredPt = clamp(starSize * uSizeScale * fovFactor * uPixelRatio, 1.0, 26.0 * uPixelRatio);
+      float desiredPt = clamp(starSize * uSizeScale * fovFactor * uPixelRatio, 0.48, 26.0 * uPixelRatio);
       float renderPt = max(desiredPt, 5.2);
       vDesiredPt = desiredPt;
       vRenderPt = renderPt;
@@ -3916,11 +3916,14 @@ float wrErfBox2D(vec2 pPx, float sigmaPx) {
 
     float psf = clamp(psfBase + spike, 0.0, 1.5);
 
-    // Preserve bimodal saturation pop for visually distinct blue/gold/red star colors
+    // Preserve bimodal saturation pop on bright stars while keeping faint K/M dwarfs naturally crisp & neutral
     vec3 col = vColor * uBrightness * uExposureBoost;
-    if (uSaturation > 0.05) {
+    float satWeight = 1.0 - smoothstep(5.5, 10.5, vMag) * 0.85;
+    float effSat = uSaturation * satWeight;
+    if (effSat > 0.03) {
       float bias = col.r - col.b;
-      float strength = uSaturation * 0.5;
+      float biasWeight = smoothstep(0.015, 0.20, abs(bias));
+      float strength = effSat * 0.5 * biasWeight;
       vec3 orig = col;
       if (bias > 0.0) {
         col.r *= (1.0 + strength * 0.6);
@@ -3932,13 +3935,13 @@ float wrErfBox2D(vec2 pPx, float sigmaPx) {
         col.g *= (1.0 - strength * 0.2);
       }
       float lum = dot(col, vec3(0.299, 0.587, 0.114));
-      col = mix(vec3(lum), col, 1.0 + uSaturation * 0.3);
+      col = mix(vec3(lum), col, 1.0 + effSat * 0.3);
       float oldMax = max(orig.r, max(orig.g, orig.b));
       float newMax = max(col.r, max(col.g, col.b));
       if (newMax > 0.001) {
         col *= (oldMax / newMax);
       }
-      col *= 1.08;
+      col *= (1.0 + 0.08 * satWeight);
     }
 
     // White-hot saturation in the very center of bright stars (realistic sensor/eye blooming)
