@@ -15,6 +15,7 @@ import { UX_ICONS } from '../dockIcons';
 import { windowManager } from '../WindowManager';
 import { isZoomToCursorEnabled, setZoomToCursorEnabled } from '../../features/cameraNavigation';
 import { DISPLAY_SYNC_EVENT } from './visual';
+import { getUIPreferences, setUIPreference, UI_PREFS_CHANGE_EVENT } from './uiPreferences';
 
 interface SettingsPopoverDeps {
   renderer: THREE.WebGLRenderer;
@@ -121,8 +122,9 @@ export function setupSettingsPopover(deps: SettingsPopoverDeps): void {
   // --- Tabs header ---
   const tabBar = document.createElement('div');
   tabBar.className = 'settings-tab-bar';
-  const tabs: Array<{ id: 'settings' | 'system' | 'about'; label: string }> = [
+  const tabs: Array<{ id: 'settings' | 'ui' | 'system' | 'about'; label: string }> = [
     { id: 'settings', label: 'Settings' },
+    { id: 'ui', label: 'UI' },
     { id: 'system', label: 'System' },
     { id: 'about', label: 'About' },
   ];
@@ -194,7 +196,12 @@ export function setupSettingsPopover(deps: SettingsPopoverDeps): void {
     return sync;
   };
 
-  const makeToggle = (label: string, getVal: () => boolean, onToggle: (v: boolean) => void) => {
+  const makeToggle = (
+    label: string,
+    getVal: () => boolean,
+    onToggle: (v: boolean) => void,
+    targetPanel: HTMLElement = settingsPanel
+  ) => {
     const row = document.createElement('label');
     row.className = 'settings-toggle-row';
     const lbl = document.createElement('span');
@@ -208,7 +215,7 @@ export function setupSettingsPopover(deps: SettingsPopoverDeps): void {
     sync();
     sw.addEventListener('change', () => onToggle(sw.checked));
     row.append(lbl, sw);
-    settingsPanel.appendChild(row);
+    targetPanel.appendChild(row);
     return sync;
   };
 
@@ -276,6 +283,59 @@ export function setupSettingsPopover(deps: SettingsPopoverDeps): void {
     )
   );
 
+  // --- Tab 2: Dedicated Optional UI / Interface Section ---
+  const uiPanel = document.createElement('div');
+  uiPanel.className = 'settings-panel';
+
+  syncFns.push(
+    makeToggle(
+      'Telemetry Strip',
+      () => getUIPreferences().showTelemetryStrip,
+      (v) => setUIPreference('showTelemetryStrip', v),
+      uiPanel
+    )
+  );
+  syncFns.push(
+    makeToggle(
+      '3D Target Reticle',
+      () => getUIPreferences().showSelectionReticle,
+      (v) => setUIPreference('showSelectionReticle', v),
+      uiPanel
+    )
+  );
+  syncFns.push(
+    makeToggle(
+      'Quick Search Bar',
+      () => getUIPreferences().showQuickbar,
+      (v) => setUIPreference('showQuickbar', v),
+      uiPanel
+    )
+  );
+  syncFns.push(
+    makeToggle(
+      'Context Action Bar',
+      () => getUIPreferences().showContextBar,
+      (v) => setUIPreference('showContextBar', v),
+      uiPanel
+    )
+  );
+  syncFns.push(
+    makeToggle(
+      'Explore Welcome Chips',
+      () => getUIPreferences().showWelcomeChips,
+      (v) => setUIPreference('showWelcomeChips', v),
+      uiPanel
+    )
+  );
+  syncFns.push(
+    makeToggle(
+      'Photo Mission Stamp',
+      () => getUIPreferences().showPhotoStamp,
+      (v) => setUIPreference('showPhotoStamp', v),
+      uiPanel
+    )
+  );
+
   // 1-click Reset Window Layout button (restores all dragged/resized windows & Radar to clean 4-corner defaults)
   const resetLayoutBtn = document.createElement('button');
   resetLayoutBtn.type = 'button';
@@ -286,7 +346,11 @@ export function setupSettingsPopover(deps: SettingsPopoverDeps): void {
     resetLayoutBtn.classList.add('done');
     window.setTimeout(() => resetLayoutBtn.classList.remove('done'), 900);
   });
-  settingsPanel.appendChild(resetLayoutBtn);
+  uiPanel.appendChild(resetLayoutBtn);
+
+  window.addEventListener(UI_PREFS_CHANGE_EVENT, () => {
+    for (const fn of syncFns) fn();
+  });
 
   // --- Tab 2: System Diagnostics ---
   const systemPanel = document.createElement('div');
@@ -386,10 +450,11 @@ export function setupSettingsPopover(deps: SettingsPopoverDeps): void {
   });
 
   tabPanels.set('settings', settingsPanel);
+  tabPanels.set('ui', uiPanel);
   tabPanels.set('system', systemPanel);
   tabPanels.set('about', aboutPanel);
 
-  card.append(tabBar, settingsPanel, systemPanel, aboutPanel);
+  card.append(tabBar, settingsPanel, uiPanel, systemPanel, aboutPanel);
   setActiveTab('settings');
 
   const closePopover = () => {

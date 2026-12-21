@@ -174,6 +174,7 @@ export function attachMcpClientBridge(
             '#wr-quickbar',
             '#wr-welcome-strip',
             '#wr-context-bar',
+            '#wr-telemetry-strip',
             '#visual-tools',
             '#radar-window',
             '#explorer-window',

@@ -69,8 +69,8 @@ body.cinema-mode .settings-popover-root {
 
 .settings-tab-bar {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 4px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 3px;
   padding: 3px;
   border-radius: 9px;
   background: rgba(255, 255, 255, 0.04);
@@ -80,13 +80,16 @@ body.cinema-mode .settings-popover-root {
 
 .settings-tab-btn {
   appearance: none;
-  padding: 5px 6px;
+  padding: 5px 4px;
   border: none;
   border-radius: 7px;
   background: transparent;
   color: rgba(200, 225, 250, 0.72);
-  font-size: 11.5px;
+  font-size: 11px;
   font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   cursor: pointer;
   transition: background 0.15s ease, color 0.15s ease;
 }

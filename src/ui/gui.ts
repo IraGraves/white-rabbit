@@ -28,6 +28,7 @@ import { DOCK_ICONS, TAB_ICONS } from './dockIcons';
 import { menuDock } from './MenuDock';
 import { setupMobileShell } from './mobileShell';
 import { setupDiscoveryUX } from './modules/discoveryUX';
+import { setupGaiaHud } from './modules/gaiaHud';
 import { setupEventsControlsCustom } from './modules/events';
 import { setupFindControlsCustom } from './modules/find';
 import { setupMiniOrreryTab } from './modules/miniOrreryTab';
@@ -106,6 +107,7 @@ export function setupGUI(
     visualWindow: false,
     explorerWindow: false,
     updateMiniOrrery: null as (() => void) | null,
+    updateGaiaHud: null as (() => void) | null,
   };
 
   let scaleCtrl: { setScalePreset: (_preset: string) => void } = {
@@ -701,6 +703,10 @@ export function setupGUI(
     syncTopLeftWindows,
   });
 
+  // --- GAIA-STYLE OPTIONAL HUD SUITE (Telemetry Strip, 3D Reticle, Photo Mode, Shortcuts) ---
+  const gaiaHud = setupGaiaHud({ renderer, camera, controls, sun });
+  uiState.updateGaiaHud = gaiaHud.update;
+
   // --- COMPACT MOBILE BOTTOM-SHEET SHELL (active automatically on viewports <= 768px) ---
   setupMobileShell({ onResetHome: resetHomeView });
 
@@ -824,6 +830,11 @@ export function updateUI(uiState: UIState, controls: GUIControls): void {
     if (uiState.explorerWindow) {
       updateMissionTimeline(config);
     }
+  }
+
+  const updateGaia = (uiState as unknown as { updateGaiaHud?: (() => void) | null }).updateGaiaHud;
+  if (typeof updateGaia === 'function') {
+    updateGaia();
   }
 
   const radarWin = windowManager.getWindow('radar-window');

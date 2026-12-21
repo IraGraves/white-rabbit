@@ -57,6 +57,7 @@ import type { FocusableObject, OriginAwareControls, PlanetWrapper } from '../../
 import { UX_ICONS } from '../dockIcons';
 import { WINDOW_VISIBILITY_EVENT, windowManager } from '../WindowManager';
 import { openEarthAtlasWindow } from './earthAtlasWindow';
+import { getUIPreferences, UI_PREFS_CHANGE_EVENT } from './uiPreferences';
 
 const PASSPORT_STORAGE_KEY = 'whiterabbit_passport_v1';
 
@@ -1050,7 +1051,7 @@ export function setupDiscoveryUX(opts: DiscoveryUXOptions): void {
     const camMode = getCameraMode();
     const tourActive = getActiveTourState().active;
 
-    if (!focused || camMode === 'surface' || tourActive) {
+    if (!getUIPreferences().showContextBar || !focused || camMode === 'surface' || tourActive) {
       contextBar.classList.remove('visible');
       return;
     }
@@ -1132,9 +1133,24 @@ export function setupDiscoveryUX(opts: DiscoveryUXOptions): void {
     });
   };
 
+  const syncDiscoveryPrefs = () => {
+    const prefs = getUIPreferences();
+    quickbar.style.display = prefs.showQuickbar ? '' : 'none';
+    if (!prefs.showQuickbar) {
+      closePassport();
+    }
+    if (!prefs.showWelcomeChips) {
+      welcomeStrip.classList.add('hidden');
+    } else if (!welcomeDismissed && !getFocusedObject()) {
+      welcomeStrip.classList.remove('hidden');
+    }
+    syncContextBar();
+  };
+
+  window.addEventListener(UI_PREFS_CHANGE_EVENT, syncDiscoveryPrefs);
   window.addEventListener(FOCUS_CHANGE_EVENT, syncContextBar);
   window.addEventListener(CAMERA_MODE_CHANGE_EVENT, syncContextBar);
 
   syncPassportUI();
-  syncContextBar();
+  syncDiscoveryPrefs();
 }
