@@ -24,8 +24,10 @@ import {
 } from '../features/cameraNavigation';
 import { exitFocusMode, isFocusModeActive } from '../features/focusMode';
 import type { GUIControls, PlanetWrapper, UIState } from '../types';
+import { DOCK_ICONS } from './dockIcons';
 import { menuDock } from './MenuDock';
 import { setupMobileShell } from './mobileShell';
+import { setupDiscoveryUX } from './modules/discoveryUX';
 import { setupEventsControlsCustom } from './modules/events';
 import { setupFindControlsCustom } from './modules/find';
 import { setupMiniOrreryTab } from './modules/miniOrreryTab';
@@ -122,19 +124,7 @@ export function setupGUI(
     }
   };
 
-  // --- SETUP DOCK ---
-  menuDock.addItem('objects', '👆', 'Object Info', () => {
-    windowManager.toggleWindow('object-info');
-    syncTopLeftWindows();
-  });
-
-  menuDock.addItem('time', '⏱️', 'Time & Speed', () => {
-    windowManager.toggleWindow('time-window');
-  });
-
-  menuDock.addItem('music', '🎵', 'Music', () => {
-    windowManager.toggleWindow('music-window');
-  });
+  // --- SETUP DOCK (grouped into Discover | Control | View & Audio below once windows exist) ---
 
   // --- FIND SECTION ---
   // setupFindFolder removed from here
@@ -446,20 +436,32 @@ export function setupGUI(
   windowManager.hideWindow('radar-window');
   syncRightSideWindows();
 
-  menuDock.addItem('explorer', '🔍', 'Explorer & Finder', () => {
+  // --- UNIFIED PRO-SVG DOCK (Discover | Control | View & Audio) ---
+  menuDock.addItem('explorer', DOCK_ICONS.explorer, 'Explorer & Finder', () => {
     explorerWindow.toggle();
     syncTopLeftWindows();
   });
 
-  menuDock.addItem('radar', '🧭', 'Radar (Mini-Orrery)', () => {
+  menuDock.addItem('radar', DOCK_ICONS.radar, 'Radar (Mini-Orrery)', () => {
     windowManager.toggleWindow('radar-window');
   });
 
-  menuDock.addItem('visuals', '👁️', 'Visual Tools', () => {
+  menuDock.addItem('objects', DOCK_ICONS.objects, 'Object Info', () => {
+    windowManager.toggleWindow('object-info');
+    syncTopLeftWindows();
+  });
+
+  menuDock.addSeparator();
+
+  menuDock.addItem('time', DOCK_ICONS.time, 'Time & Speed', () => {
+    windowManager.toggleWindow('time-window');
+  });
+
+  menuDock.addItem('visuals', DOCK_ICONS.visuals, 'Visual Tools', () => {
     visualWindow.toggle();
   });
 
-  menuDock.addItem('navigation', '🕹️', 'Navigation Panel (Orbit / Free-Fly / Surface)', () => {
+  menuDock.addItem('navigation', DOCK_ICONS.navigation, 'Navigation Panel', () => {
     const visible = toggleFlightHud();
     menuDock.setActive('navigation', visible);
   });
@@ -467,6 +469,8 @@ export function setupGUI(
   window.addEventListener(FLIGHT_HUD_CHANGE_EVENT, () => {
     menuDock.setActive('navigation', isFlightHudVisible());
   });
+
+  menuDock.addSeparator();
 
   const resetHomeView = () => {
     setCameraMode('orbit');
@@ -487,9 +491,13 @@ export function setupGUI(
     controls.update();
   };
 
-  menuDock.addItem('home', '🏠', 'Reset View (Home)', resetHomeView);
+  menuDock.addItem('home', DOCK_ICONS.home, 'Reset View', resetHomeView, 'Home');
 
-  menuDock.addItem('vr', '🥽', 'VR Mode (Pico 4 / WebXR)', () => {
+  menuDock.addItem('music', DOCK_ICONS.music, 'Music', () => {
+    windowManager.toggleWindow('music-window');
+  });
+
+  menuDock.addItem('vr', DOCK_ICONS.vr, 'VR Mode', () => {
     window.dispatchEvent(new CustomEvent('toggle-vr-mode'));
   });
 
@@ -501,34 +509,40 @@ export function setupGUI(
     resetHomeView();
   });
 
-  menuDock.addItem('fullscreen', '⛶', 'Full Screen', () => {
-    const doc = document;
-    const docEl = document.documentElement as HTMLElement & {
-      requestFullscreen(): Promise<void>;
-      webkitRequestFullscreen(): Promise<void>;
-    };
+  menuDock.addItem(
+    'fullscreen',
+    DOCK_ICONS.fullscreen,
+    'Full Screen',
+    () => {
+      const doc = document;
+      const docEl = document.documentElement as HTMLElement & {
+        requestFullscreen(): Promise<void>;
+        webkitRequestFullscreen(): Promise<void>;
+      };
 
-    const docAny = doc as Document & {
-      fullscreenElement: Element | null;
-      webkitFullscreenElement: Element | null;
-      exitFullscreen(): Promise<void>;
-      webkitExitFullscreen(): Promise<void>;
-    };
+      const docAny = doc as Document & {
+        fullscreenElement: Element | null;
+        webkitFullscreenElement: Element | null;
+        exitFullscreen(): Promise<void>;
+        webkitExitFullscreen(): Promise<void>;
+      };
 
-    if (!docAny.fullscreenElement && !docAny.webkitFullscreenElement) {
-      if (docEl.requestFullscreen) {
-        docEl.requestFullscreen();
-      } else if (docEl.webkitRequestFullscreen) {
-        docEl.webkitRequestFullscreen();
+      if (!docAny.fullscreenElement && !docAny.webkitFullscreenElement) {
+        if (docEl.requestFullscreen) {
+          docEl.requestFullscreen();
+        } else if (docEl.webkitRequestFullscreen) {
+          docEl.webkitRequestFullscreen();
+        }
+      } else {
+        if (docAny.exitFullscreen) {
+          docAny.exitFullscreen();
+        } else if (docAny.webkitExitFullscreen) {
+          docAny.webkitExitFullscreen();
+        }
       }
-    } else {
-      if (docAny.exitFullscreen) {
-        docAny.exitFullscreen();
-      } else if (docAny.webkitExitFullscreen) {
-        docAny.webkitExitFullscreen();
-      }
-    }
-  });
+    },
+    'F11'
+  );
 
   // Unified subtle active-state sync for all toggleable Dock items
   const windowToDockId: Record<string, string> = {
@@ -588,6 +602,15 @@ export function setupGUI(
 
   // --- SLEEK GLASS SETTINGS / SYSTEM / ABOUT POPOVER (replaces legacy lil-gui) ---
   setupSettingsPopover({ renderer, ambientLight, starsRef });
+
+  // --- DISCOVERY UX LAYER (Quick Search, Surprise Me, Cosmic Passport, Context Bar, Welcome Chips) ---
+  setupDiscoveryUX({
+    planets,
+    sun,
+    camera,
+    controls,
+    syncTopLeftWindows,
+  });
 
   // --- COMPACT MOBILE BOTTOM-SHEET SHELL (active automatically on viewports <= 768px) ---
   setupMobileShell({ onResetHome: resetHomeView });

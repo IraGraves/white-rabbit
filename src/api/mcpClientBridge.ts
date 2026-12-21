@@ -171,6 +171,9 @@ export function attachMcpClientBridge(
           const defaultSelectors = [
             '#lang-switcher',
             '#settings-popover-root',
+            '#wr-quickbar',
+            '#wr-welcome-strip',
+            '#wr-context-bar',
             '#visual-tools',
             '#radar-window',
             '#explorer-window',

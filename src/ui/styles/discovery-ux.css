@@ -1,0 +1,625 @@
+/* ============================================================================
+ * White Rabbit — Unified Discovery UX Stylesheet
+ *  - Floating Top-Center Quick Search + Surprise Me + Cosmic Passport Pill
+ *  - Instant Command Palette (Ctrl/Cmd+K)
+ *  - Focused-Object Context Action Bar (above Dock)
+ *  - Self-Dismissing Welcome Discovery Chips
+ *  - Cosmic Discovery Passport Popover & Subtle Milestone Toast
+ * ============================================================================ */
+
+/* --- 1. Floating Top-Center Command / Discovery Pill --- */
+.wr-quickbar {
+  position: fixed;
+  top: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 6px;
+  background: rgba(6, 9, 16, 0.36);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border: 1px solid rgba(255, 255, 255, 0.085);
+  border-radius: 999px;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.36);
+  z-index: 2100;
+  font-family: var(--font-family);
+  transition: background 0.22s ease, border-color 0.22s ease, opacity 0.25s ease;
+  user-select: none;
+}
+
+.wr-quickbar:hover {
+  background: rgba(9, 13, 22, 0.62);
+  border-color: rgba(120, 215, 255, 0.24);
+}
+
+.wr-qb-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: rgba(235, 245, 255, 0.84);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.16s ease, color 0.16s ease;
+}
+
+.wr-qb-btn:hover {
+  background: rgba(255, 255, 255, 0.09);
+  color: #ffffff;
+}
+
+.wr-qb-search {
+  padding-right: 8px;
+  color: rgba(220, 236, 252, 0.78);
+}
+
+.wr-qb-kbd {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 5px;
+  margin-left: 4px;
+  font-family: var(--font-family);
+  font-size: 10px;
+  font-weight: 600;
+  color: rgba(180, 220, 255, 0.72);
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 5px;
+}
+
+.wr-qb-sep {
+  width: 1px;
+  height: 16px;
+  background: rgba(255, 255, 255, 0.12);
+  flex-shrink: 0;
+}
+
+.wr-qb-surprise {
+  color: rgba(145, 225, 255, 0.92);
+}
+
+.wr-qb-surprise:hover {
+  background: rgba(0, 200, 255, 0.14);
+  color: #b8f2ff;
+}
+
+.wr-qb-passport {
+  color: rgba(255, 218, 130, 0.92);
+}
+
+.wr-qb-passport:hover,
+.wr-qb-passport.active {
+  background: rgba(255, 200, 80, 0.14);
+  color: #ffe299;
+}
+
+.wr-qb-count {
+  font-variant-numeric: tabular-nums;
+  font-size: 11px;
+  opacity: 0.9;
+}
+
+/* --- 2. Instant Command Palette Modal (Ctrl/Cmd+K) --- */
+.wr-cmd-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(2, 4, 10, 0.52);
+  backdrop-filter: blur(5px);
+  -webkit-backdrop-filter: blur(5px);
+  z-index: 4200;
+  display: none;
+  align-items: flex-start;
+  justify-content: center;
+  padding-top: min(14vh, 110px);
+}
+
+.wr-cmd-backdrop.open {
+  display: flex;
+}
+
+.wr-cmd-dialog {
+  width: min(560px, calc(100vw - 32px));
+  max-height: min(520px, calc(100vh - 160px));
+  display: flex;
+  flex-direction: column;
+  background: rgba(8, 12, 22, 0.92);
+  border: 1px solid rgba(120, 215, 255, 0.24);
+  border-radius: 16px;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(255, 255, 255, 0.04) inset;
+  overflow: hidden;
+  font-family: var(--font-family);
+}
+
+.wr-cmd-input-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 13px 16px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  color: rgba(145, 225, 255, 0.85);
+}
+
+.wr-cmd-input {
+  flex: 1;
+  background: transparent;
+  border: none;
+  outline: none;
+  color: #f4f8ff;
+  font-family: inherit;
+  font-size: 14px;
+}
+
+.wr-cmd-input::placeholder {
+  color: rgba(185, 205, 230, 0.45);
+}
+
+.wr-cmd-results {
+  overflow-y: auto;
+  padding: 6px;
+  flex: 1;
+}
+
+.wr-cmd-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px 12px;
+  border: none;
+  border-radius: 10px;
+  background: transparent;
+  color: #eaf3ff;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.12s ease;
+}
+
+.wr-cmd-item:hover,
+.wr-cmd-item.selected {
+  background: rgba(0, 195, 255, 0.16);
+}
+
+.wr-cmd-item-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.wr-cmd-item-name {
+  font-size: 13px;
+  font-weight: 500;
+  color: #f4f9ff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.wr-cmd-item-sub {
+  font-size: 11px;
+  color: rgba(185, 210, 235, 0.65);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.wr-cmd-item-tag {
+  flex-shrink: 0;
+  font-size: 10px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.07);
+  color: rgba(155, 222, 255, 0.88);
+}
+
+.wr-cmd-empty {
+  padding: 22px 16px;
+  text-align: center;
+  font-size: 12px;
+  color: rgba(190, 210, 232, 0.55);
+}
+
+.wr-cmd-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 14px;
+  border-top: 1px solid rgba(255, 255, 255, 0.07);
+  font-size: 11px;
+  color: rgba(180, 202, 226, 0.55);
+}
+
+/* --- 3. Self-Dismissing Welcome Discovery Chips (above Dock) --- */
+.wr-welcome-strip {
+  position: fixed;
+  bottom: 76px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px 5px 12px;
+  background: rgba(6, 9, 16, 0.48);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid rgba(120, 215, 255, 0.16);
+  border-radius: 999px;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.42);
+  z-index: 1990;
+  font-family: var(--font-family);
+  max-width: calc(100vw - 32px);
+  transition: opacity 0.3s ease, transform 0.3s ease;
+  user-select: none;
+}
+
+.wr-welcome-strip.hidden {
+  opacity: 0;
+  transform: translateX(-50%) translateY(8px);
+  pointer-events: none;
+}
+
+.wr-welcome-label {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: rgba(150, 220, 255, 0.78);
+  margin-right: 4px;
+  white-space: nowrap;
+}
+
+.wr-welcome-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  background: rgba(255, 255, 255, 0.05);
+  color: rgba(240, 248, 255, 0.90);
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.16s ease, border-color 0.16s ease, transform 0.16s ease;
+}
+
+.wr-welcome-chip:hover {
+  background: rgba(0, 200, 255, 0.16);
+  border-color: rgba(120, 220, 255, 0.45);
+  color: #ffffff;
+  transform: translateY(-1px);
+}
+
+.wr-welcome-close {
+  width: 22px;
+  height: 22px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: rgba(210, 228, 248, 0.55);
+  cursor: pointer;
+  margin-left: 2px;
+  transition: background 0.14s ease, color 0.14s ease;
+}
+
+.wr-welcome-close:hover {
+  background: rgba(255, 255, 255, 0.10);
+  color: #ffffff;
+}
+
+/* --- 4. Focused-Object Context Action Bar (above Dock) --- */
+.wr-context-bar {
+  position: fixed;
+  bottom: 76px;
+  left: 50%;
+  transform: translateX(-50%) translateY(8px);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 8px 5px 12px;
+  background: rgba(7, 11, 20, 0.58);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid rgba(120, 215, 255, 0.22);
+  border-radius: 999px;
+  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.46);
+  z-index: 1995;
+  font-family: var(--font-family);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.22s ease, transform 0.22s ease;
+  user-select: none;
+  max-width: calc(100vw - 32px);
+}
+
+.wr-context-bar.visible {
+  opacity: 1;
+  transform: translateX(-50%) translateY(0);
+  pointer-events: auto;
+}
+
+.wr-ctx-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: #f4f9ff;
+  margin-right: 4px;
+  white-space: nowrap;
+}
+
+.wr-ctx-sep {
+  width: 1px;
+  height: 16px;
+  background: rgba(255, 255, 255, 0.14);
+  margin: 0 3px;
+}
+
+.wr-ctx-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 9px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  background: rgba(255, 255, 255, 0.05);
+  color: rgba(232, 244, 255, 0.88);
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.wr-ctx-btn:hover {
+  background: rgba(255, 255, 255, 0.12);
+  border-color: rgba(255, 255, 255, 0.22);
+  color: #ffffff;
+}
+
+.wr-ctx-btn.active {
+  background: rgba(0, 200, 255, 0.22);
+  border-color: rgba(100, 225, 255, 0.62);
+  color: #c8f6ff;
+}
+
+.wr-ctx-exit {
+  width: 26px;
+  padding: 0;
+  justify-content: center;
+  color: rgba(220, 232, 245, 0.65);
+}
+
+/* --- 5. Cosmic Discovery Passport Popover --- */
+.wr-passport-popover {
+  position: fixed;
+  top: 58px;
+  left: 50%;
+  transform: translateX(-50%) translateY(-6px);
+  width: min(440px, calc(100vw - 32px));
+  max-height: min(500px, calc(100vh - 150px));
+  display: flex;
+  flex-direction: column;
+  background: rgba(8, 12, 22, 0.90);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid rgba(255, 212, 115, 0.24);
+  border-radius: 14px;
+  box-shadow: 0 20px 54px rgba(0, 0, 0, 0.62);
+  z-index: 3500;
+  font-family: var(--font-family);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.2s ease, transform 0.2s ease;
+  overflow: hidden;
+}
+
+.wr-passport-popover.open {
+  opacity: 1;
+  transform: translateX(-50%) translateY(0);
+  pointer-events: auto;
+}
+
+.wr-passport-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 14px 10px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.wr-passport-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #ffe39d;
+}
+
+.wr-passport-progress {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: rgba(215, 230, 245, 0.72);
+}
+
+.wr-passport-bar-track {
+  height: 3px;
+  background: rgba(255, 255, 255, 0.07);
+}
+
+.wr-passport-bar-fill {
+  height: 100%;
+  width: 0%;
+  background: linear-gradient(90deg, #54d4ff, #ffd573);
+  transition: width 0.35s ease;
+}
+
+.wr-passport-list {
+  overflow-y: auto;
+  padding: 10px 12px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.wr-passport-group-title {
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: rgba(155, 205, 240, 0.62);
+  margin-bottom: 5px;
+}
+
+.wr-passport-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.wr-passport-card {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 9px;
+  border-radius: 9px;
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  background: rgba(255, 255, 255, 0.03);
+  color: rgba(210, 224, 240, 0.64);
+  font-family: inherit;
+  font-size: 11.5px;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.wr-passport-card:hover {
+  background: rgba(0, 195, 255, 0.13);
+  border-color: rgba(120, 215, 255, 0.35);
+  color: #ffffff;
+}
+
+.wr-passport-card.unlocked {
+  background: rgba(255, 210, 100, 0.08);
+  border-color: rgba(255, 212, 115, 0.28);
+  color: #f6f9ff;
+}
+
+.wr-passport-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: rgba(255, 255, 255, 0.18);
+}
+
+.wr-passport-card.unlocked .wr-passport-dot {
+  background: #ffd670;
+  box-shadow: 0 0 6px rgba(255, 214, 112, 0.8);
+}
+
+.wr-passport-name {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* --- 6. Subtle Wonder / Discovery Toast Banner --- */
+.wr-discovery-toast {
+  position: fixed;
+  top: 58px;
+  left: 50%;
+  transform: translateX(-50%) translateY(-8px);
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 14px;
+  background: rgba(8, 12, 22, 0.84);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid rgba(255, 212, 115, 0.34);
+  border-radius: 999px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.48);
+  color: #f4f9ff;
+  font-family: var(--font-family);
+  font-size: 12px;
+  z-index: 3400;
+  opacity: 0;
+  pointer-events: none;
+  max-width: min(560px, calc(100vw - 36px));
+  transition: opacity 0.28s ease, transform 0.28s ease;
+}
+
+.wr-discovery-toast.visible {
+  opacity: 1;
+  transform: translateX(-50%) translateY(0);
+}
+
+.wr-toast-accent {
+  color: #ffd670;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.wr-toast-text {
+  color: rgba(232, 243, 255, 0.88);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* --- Cinema Mode & Mobile Harmony --- */
+body.cinema-mode .wr-quickbar,
+body.cinema-mode .wr-welcome-strip,
+body.cinema-mode .wr-context-bar,
+body.cinema-mode .wr-passport-popover {
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+
+body.is-mobile .wr-quickbar {
+  top: 10px;
+  left: 10px;
+  transform: none;
+  padding: 3px 5px;
+}
+
+body.is-mobile .wr-qb-kbd,
+body.is-mobile .wr-qb-search-label,
+body.is-mobile .wr-welcome-label {
+  display: none;
+}
+
+body.is-mobile .wr-welcome-strip,
+body.is-mobile .wr-context-bar {
+  bottom: 70px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+body.is-mobile .wr-welcome-strip::-webkit-scrollbar,
+body.is-mobile .wr-context-bar::-webkit-scrollbar {
+  display: none;
+}
