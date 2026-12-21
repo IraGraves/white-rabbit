@@ -91,6 +91,7 @@ export interface SimDebugContext {
   subsystems?: SubsystemRegistry;
   lazySubsystems?: LazySubsystemHub | null;
   getStarStreamingTelemetry?: () => Record<string, unknown>;
+  getSolarSystemRealismTelemetry?: () => unknown;
 }
 
 export interface SimDebugCheckResult {
@@ -239,6 +240,7 @@ export function attachSimDebugHarness(ctx: SimDebugContext): SimDebugApi {
       focusTarget: focusName,
       zodiac: { total: ctx.zodiacSignsGroup.children.length, positioned: zodiacNonZero },
       starStreaming: ctx.getStarStreamingTelemetry?.() ?? null,
+      solarSystemRealism: ctx.getSolarSystemRealismTelemetry?.() ?? null,
       s2Globes,
       music: {
         enabled: config.music.enabled,
@@ -264,6 +266,23 @@ export function attachSimDebugHarness(ctx: SimDebugContext): SimDebugApi {
   };
 
   const focusBody = (name: string, distMul?: number): boolean => {
+    const trimmedLower = name.trim().toLowerCase();
+    if (trimmedLower === 'sun') {
+      focusOnObject(
+        { type: 'sun', mesh: ctx.sun, data: { name: 'Sun', radius: 4.65 } } as unknown as FocusableObject,
+        ctx.camera,
+        ctx.controls
+      );
+      if (distMul && Number.isFinite(distMul) && distMul > 1.0) {
+        const sunPos = new THREE.Vector3();
+        ctx.sun.getWorldPosition(sunPos);
+        const effR = 4.65 * config.sunScale;
+        const dir = new THREE.Vector3(0.45, 0.28, 0.85).normalize();
+        ctx.controls.setVirtualTarget?.(sunPos);
+        ctx.controls.setVirtualPosition?.(sunPos.clone().addScaledVector(dir, effR * distMul));
+      }
+      return true;
+    }
     const found = findBodyByName(ctx.planets, name);
     if (!found) {
       // Allow focusing any Gaia DR4 Binary or Black Hole (e.g., "Sirius A / B", "Gaia-BH1", "Gaia-BH3")

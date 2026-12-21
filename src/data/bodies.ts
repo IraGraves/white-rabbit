@@ -194,8 +194,8 @@ export const planetData: CelestialBodyData[] = [
     rotationPeriod: 10.7,
     axialTilt: 26.7,
     ring: {
-      inner: 11,
-      outer: 18,
+      inner: 11.0,
+      outer: 21.2,
       color: 0xaa8866,
       texture: `${import.meta.env.BASE_URL}assets/textures/saturn_ring.png`,
     },
@@ -224,6 +224,11 @@ export const planetData: CelestialBodyData[] = [
     texture: `${import.meta.env.BASE_URL}assets/textures/uranus.jpg`,
     rotationPeriod: 17.2,
     axialTilt: 97.8,
+    ring: {
+      inner: 6.2,
+      outer: 8.6,
+      color: 0x99b8cc,
+    },
     details: {
       mass: 86.8e24,
       density: '1271 kg/m³',
@@ -249,6 +254,11 @@ export const planetData: CelestialBodyData[] = [
     texture: `${import.meta.env.BASE_URL}assets/textures/neptune.jpg`,
     rotationPeriod: 16.1,
     axialTilt: 28.3,
+    ring: {
+      inner: 6.5,
+      outer: 9.8,
+      color: 0x7799cc,
+    },
     details: {
       mass: 102e24,
       density: '1638 kg/m³',
