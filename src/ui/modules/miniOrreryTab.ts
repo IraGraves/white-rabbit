@@ -83,13 +83,20 @@ export function setupMiniOrreryTab(
   // 2. Lazy-loaded MiniOrrery instance (only downloaded & initialized when Radar window is visible!)
   let miniOrrery: MiniOrrery | null = null;
   let orreryLoading: Promise<void> | null = null;
+  let orreryFailedUntilMs = 0;
+  let errorNoticeEl: HTMLDivElement | null = null;
   let pendingShowSphere = false;
   let pendingShowGrid = true;
 
   const ensureMiniOrrery = () => {
     if (miniOrrery || orreryLoading) return;
+    if (performance.now() < orreryFailedUntilMs) return;
     orreryLoading = import('../components/MiniOrrery')
       .then(({ MiniOrrery: Ctor }) => {
+        if (errorNoticeEl) {
+          errorNoticeEl.remove();
+          errorNoticeEl = null;
+        }
         const inst = new Ctor();
         inst.init(container);
         inst.setShowSphere(pendingShowSphere);
@@ -113,6 +120,27 @@ export function setupMiniOrreryTab(
       .catch((err) => {
         console.warn('[MiniOrrery] Failed to lazy-load:', err);
         orreryLoading = null;
+        orreryFailedUntilMs = performance.now() + 8000;
+        if (!errorNoticeEl) {
+          errorNoticeEl = document.createElement('div');
+          errorNoticeEl.style.position = 'absolute';
+          errorNoticeEl.style.inset = '0';
+          errorNoticeEl.style.display = 'flex';
+          errorNoticeEl.style.alignItems = 'center';
+          errorNoticeEl.style.justifyContent = 'center';
+          errorNoticeEl.style.padding = '16px';
+          errorNoticeEl.style.textAlign = 'center';
+          errorNoticeEl.style.fontFamily = "'Courier New', monospace";
+          errorNoticeEl.style.fontSize = '11px';
+          errorNoticeEl.style.color = 'rgba(140, 235, 255, 0.85)';
+          errorNoticeEl.innerHTML =
+            '<button type="button" style="background:rgba(0,220,255,0.14);border:1px solid rgba(0,220,255,0.45);color:#bdf4ff;border-radius:6px;padding:6px 12px;cursor:pointer;font-family:inherit;font-size:11px;">Update available — Reload Radar</button>';
+          errorNoticeEl.querySelector('button')?.addEventListener('click', (e) => {
+            e.stopPropagation();
+            window.location.reload();
+          });
+          container.appendChild(errorNoticeEl);
+        }
       });
   };
 

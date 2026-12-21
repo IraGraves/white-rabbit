@@ -305,6 +305,15 @@ export class MiniOrrery {
       document.body.appendChild(tooltip);
     }
 
+    const isVisibleInTree = (obj: THREE.Object3D | null): boolean => {
+      let cur: THREE.Object3D | null = obj;
+      while (cur) {
+        if (!cur.visible) return false;
+        cur = cur.parent;
+      }
+      return true;
+    };
+
     // Mousemove handler for radar hover
     this.renderer.domElement.addEventListener('mousemove', (event) => {
       const rect = this.renderer.domElement.getBoundingClientRect();
@@ -313,10 +322,14 @@ export class MiniOrrery {
 
       raycaster.setFromCamera(mouse, this.camera);
 
-      // Get all interactable objects: sun + planets + ship + heliosphere
-      const interactables: THREE.Object3D[] = [this.sunMesh];
-      for (const mesh of this.planetsMap.values()) {
-        interactables.push(mesh);
+      // Only include Sun & planet meshes on scales where systemGroup is actually visible
+      // (THREE.Raycaster ignores .visible=false, which otherwise lets hidden planets hijack deep-space center hovers!)
+      const interactables: THREE.Object3D[] = [];
+      if (this.currentScale === 'terrestrial' || this.currentScale === 'planetary') {
+        interactables.push(this.sunMesh);
+        for (const mesh of this.planetsMap.values()) {
+          interactables.push(mesh);
+        }
       }
       if (this.shipMesh) interactables.push(this.shipMesh);
 
@@ -382,7 +395,9 @@ export class MiniOrrery {
         if (this.kuiperBelt) interactables.push(this.kuiperBelt);
       }
 
-      const intersects = raycaster.intersectObjects(interactables, true);
+      const intersects = raycaster
+        .intersectObjects(interactables, true)
+        .filter((i) => isVisibleInTree(i.object));
 
       if (intersects.length > 0 && tooltip) {
         const hit = intersects[0].object;
@@ -470,7 +485,9 @@ export class MiniOrrery {
                   : null;
 
       if (activeExtraGroup) {
-        const hits = raycaster.intersectObjects(activeExtraGroup.children, true);
+        const hits = raycaster
+          .intersectObjects(activeExtraGroup.children, true)
+          .filter((i) => isVisibleInTree(i.object));
         if (hits.length > 0) {
           const ud = hits[0].object.userData;
           if (ud?.landmarkId && this.onSelectExtragalacticLandmark) {

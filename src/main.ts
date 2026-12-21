@@ -8,6 +8,22 @@
 import { Simulation } from './core/Simulation';
 import './ui/styles/ui.css'; // Import UI styles
 
+// Auto-recover once if a lazy chunk hash became stale after a new live deployment
+window.addEventListener('vite:preloadError', (event) => {
+  try {
+    const key = 'wr_chunk_reload_ts';
+    const last = Number(sessionStorage.getItem(key) || '0');
+    const now = Date.now();
+    if (now - last > 15_000) {
+      sessionStorage.setItem(key, String(now));
+      event.preventDefault();
+      window.location.reload();
+    }
+  } catch {
+    // Ignore storage restrictions
+  }
+});
+
 // --- Init ---
 window.onerror = (
   message: string | Event,
