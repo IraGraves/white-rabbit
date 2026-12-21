@@ -1,7 +1,7 @@
 # White Rabbit — Zentrale Ideen- & Aufgaben-Roadmap
 
 > Zentrales Backlog aller offenen Features, Ausbaustufen, Qualitätsverbesserungen und Aufräumpunkte.  
-> **Stand:** 20.12.2026 · **Projekt-Root:** `E:\WhiteRabbit\` (`repo/` + `data/`)
+> **Stand:** 22.12.2026 · **Projekt-Root:** `E:\WhiteRabbit\` (`repo/` + `data/`)
 
 ---
 
@@ -12,6 +12,7 @@
 4. [Planetariums-Touren (Skript-Engine + MCP-Regie + Stories)](#4-planetariums-touren-skript-engine--mcp-regie--stories)
 5. [Raumschiff „Alice“, Cockpit-, Flug- & VR-Modus (Pico 4)](#5-raumschiff-alice-cockpit--flug---vr-modus-pico-4)
 6. [Wartung, Git & Speicherplatz-Aufräumen](#6-wartung-git--speicherplatz-aufräumen)
+7. [Moderne Three.js-Engine & Rendering-Upgrades (r187+)](#7-moderne-threejs-engine--rendering-upgrades-r187)
 
 ---
 
@@ -118,3 +119,19 @@ Einheitliches deklaratives Tour-Format (`.tour.json`), das sowohl eigenständig 
   - S2-Pipeline, Erde (8K-Wolken, Jahreszeiten, Live-Wetter, Cron-Worker), Navigation, Mobile-UX & i18n sauber committet, gepusht und live ausgerollt.
 - [x] **Alte Backup-Kopien auf `C:` und `E:` aufgeräumt**
   - `C:\Users\Bernhard\.gemini\antigravity\scratch\white-rabbit` (`10,7 GB`), `scratch\Justinian` (`7,1 GB`) und defektes `E:\Mars_Tianwen` (`81 GB`) gelöscht.
+
+---
+
+## 7. Moderne Three.js-Engine & Rendering-Upgrades (r187+)
+
+Gezielte Nutzung neuer Three.js-r187- und WebGL2-/WebGPU-Fähigkeiten für mehr GPU-Leistung (besonders auf integrierten GPUs & Ultrawide/4K), noch natürlichere Astronomie-Farben und geringere Draw-Call-Last.
+
+- [x] **1. Reversed Depth Buffer (`reversedDepthBuffer: true` + `DEPTH_COMPONENT32F`)**
+  - Ersetzt `logarithmicDepthBuffer` überall dort, wo `EXT_clip_control` verfügbar ist (mit automatischem Fallback auf `logarithmicDepthBuffer` auf älteren Treibern).
+  - Stellt hardwareseitiges **Early-Z-Culling** wieder her (kein `gl_FragDepth`-Write pro Fragment mehr) und liefert über 32-Bit-Float-Tiefe (`DEPTH_COMPONENT32F`) maximale Tiefenpräzision über 24 Größenordnungen (`1e-10` bis `1e14`) ohne Z-Fighting.
+- [x] **2. `AgXToneMapping` (SDR + Filmic-AgX-HDR ODT)**
+  - Löst `ACESFilmicToneMapping` im gesamten SDR- und Extended-HDR-Pfad ab – originalgetreue Blender-4-/Three.js-r187-AgX-Kurve mit sauberem Farbton-Erhalt in hellen Sternen, Nebeln (z. B. M42), blauen Ozeanen, Orbits und Sonnen-Spitzlichtern.
+- [x] **3. `THREE.BatchedMesh` (WebGL2 Multi-Draw) für heterogene 3D-Meshes**
+  - Bündelt die 28 einzigartig geformten 3D-Kleinkörper, Doppelasteroiden-Monde & SL9-Fragmente in `src/features/smallBodies.ts` in **einen einzigen Multi-Draw-Call** mit individueller Geometrie, Farbe, Frustum-Culling & Kepler-Animation.
+- [ ] **4. `WebGPURenderer` + TSL (Three Shading Language & GPU Compute Shaders)**
+  - Langfristiges Next-Gen-Upgrade: Migration der eigenen GLSL-Shader auf TSL + GPU-Compute-Shader für prozedurale Galaxien-Sterne, 100.000+ Wind-/Meeresströmungspartikel, Satelliten-Propagierung & Atmosphären-LUTs direkt auf der GPU (mit automatischem WebGL2-Backend-Fallback).

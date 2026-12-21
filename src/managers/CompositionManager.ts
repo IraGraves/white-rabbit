@@ -154,8 +154,9 @@ export class CompositionManager {
     const info = this.renderer.info.render;
     const stats = this.lastFrameStats;
 
-    // Opt-in 16-bit float HDR + selective bloom pipeline (zero overhead when disabled)
-    if (isHdrEnabled()) {
+    // Unified linear RGBA16F + 32-bit float Reversed-Z depth + AgX pipeline
+    // (used for BOTH HDR mode and hardware Reversed-Z SDR mode; skips bloom when HDR is off)
+    if (isHdrEnabled() || this.hdrPipeline.usesReversedDepthFloatTarget) {
       let totalCalls = 0;
       let totalTriangles = 0;
       let totalPoints = 0;

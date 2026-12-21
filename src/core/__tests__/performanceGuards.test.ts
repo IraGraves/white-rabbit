@@ -7,7 +7,10 @@ import { CompositionManager } from '../../managers/CompositionManager';
 import {
   classifyGpuRenderer,
   computeEffectivePixelRatio,
+  computeIdlePixelRatio,
   setGraphicsQualityMode,
+  setIdleSuperResEnabled,
+  setResolutionScaleOverride,
 } from '../qualityProfile';
 import {
   getHdrRuntimeStatus,
@@ -93,6 +96,20 @@ describe('Performance & Resource Regression Guards', () => {
     const perfDpr = computeEffectivePixelRatio(3392, 1280, 1.0);
     expect(perfDpr).toBeLessThan(0.65);
     expect(perfDpr).toBeGreaterThanOrEqual(0.5);
+
+    // Dynamic Idle Super-Resolution promotes ultrawide iGPU cleanly to full 1.0x when stationary
+    setIdleSuperResEnabled(true);
+    const idleDpr = computeIdlePixelRatio(3392, 1280, 1.0);
+    expect(idleDpr).toBe(1.0);
+    setIdleSuperResEnabled(false);
+    expect(computeIdlePixelRatio(3392, 1280, 1.0)).toBe(perfDpr);
+    setIdleSuperResEnabled(true);
+
+    // Manual resolution scale override (50%-100%) and Auto reset
+    setResolutionScaleOverride(0.75);
+    expect(computeEffectivePixelRatio(3392, 1280, 1.0)).toBe(0.75);
+    setResolutionScaleOverride(null);
+    expect(computeEffectivePixelRatio(3392, 1280, 1.0)).toBe(perfDpr);
     setGraphicsQualityMode('auto');
   });
 

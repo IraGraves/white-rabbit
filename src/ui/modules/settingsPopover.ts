@@ -764,6 +764,9 @@ export function setupSettingsPopover(deps: SettingsPopoverDeps): void {
         ? `${t('Auto')} (${tierLabel(getDetectedQualityTier())})`
         : tierLabel(resolvedTier);
 
+    const depthMode = deps.renderer.capabilities?.reversedDepthBuffer ? 'Rev-Z 32F' : 'Log-Z';
+    const tmLabel = deps.renderer.toneMapping === 6 ? 'AgX' : 'ACES'; // THREE.AgXToneMapping === 6
+
     liveMetricsContainer.innerHTML = `
       <div class="settings-sys-block settings-sys-perf-hero">
         <div class="settings-sys-hero-top">
@@ -843,7 +846,7 @@ export function setupSettingsPopover(deps: SettingsPopoverDeps): void {
         <div class="settings-sys-label">${escapeHtml(t('Hardware'))} · ${escapeHtml(modeLabel)} · ${escapeHtml(snap.buildHash)}</div>
         <div class="settings-sys-gpu" title="${escapeHtml(hw.gpuRaw)}">${escapeHtml(hw.gpuShort)}</div>
         <div class="settings-sys-subnote">${escapeHtml(hw.cores)} ${escapeHtml(t('cores'))} · ${renderW}×${renderH} (@${effDpr}× / ${dpr}×) · ${escapeHtml(t('Max Texture'))} ${escapeHtml(hw.maxTex)} · ${escapeHtml(hw.maxAniso)}</div>
-        <div class="settings-sys-subnote">${escapeHtml(t('Display'))}: ${snap.hdr.displaySupportsHdr ? 'HDR' : 'SDR'} · ${escapeHtml(snap.hdr.modeLabel)}</div>
+        <div class="settings-sys-subnote">${escapeHtml(t('Display'))}: ${snap.hdr.displaySupportsHdr ? 'HDR' : 'SDR'} · ${escapeHtml(snap.hdr.modeLabel)} · ${depthMode} · ${tmLabel}</div>
       </div>
     `;
   };

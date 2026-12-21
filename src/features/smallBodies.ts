@@ -678,6 +678,10 @@ export class SmallBodiesController {
   private swarmPoints: THREE.Points | null = null;
   private iconicBodies: IconicSmallBody[] = [];
   private iconicMeshes = new Map<string, THREE.Mesh>();
+  private iconicBatchedMesh: THREE.BatchedMesh | null = null;
+  private iconicBatchIds = new Map<string, number>();
+  private moonletBatchIds = new Map<string, number>();
+  private sl9FragBatch: Array<{ instanceId: number; offset: THREE.Vector3; scale: number }> = [];
   private cometTails = new Map<string, CometTailEntry>();
   private binaryMoonlets = new Map<string, BinaryMoonletEntry>();
   private iconicGroup: THREE.Group;
@@ -685,6 +689,11 @@ export class SmallBodiesController {
   private readonly tmpPos = new THREE.Vector3();
   private readonly tmpAntiSun = new THREE.Vector3();
   private readonly tmpLookTarget = new THREE.Vector3();
+  private readonly tmpMat4 = new THREE.Matrix4();
+  private readonly tmpQuat = new THREE.Quaternion();
+  private readonly tmpScale = new THREE.Vector3(1, 1, 1);
+  private readonly tmpEuler = new THREE.Euler();
+  private readonly tmpColor = new THREE.Color();
 
   constructor(universeGroup: THREE.Group) {
     activeSmallBodiesController = this;
@@ -880,6 +889,27 @@ export class SmallBodiesController {
     };
     const entries = Object.entries(merged);
 
+    // Stage 1: Build all unique procedural sculpted geometries and calculate exact BatchedMesh capacity
+    // so ALL ~28 heterogeneous 3D asteroids, comets, binary moonlets & SL9 fragments render in 1 single draw call!
+    interface StagedBody {
+      id: string;
+      lowerId: string;
+      info: IconicSmallBody;
+      isComet: boolean;
+      isInterstellar: boolean;
+      orbitColorHex: number;
+      rockColorHex: number;
+      baseRadius: number;
+      geo: THREE.BufferGeometry;
+      moonGeo?: THREE.BufferGeometry;
+    }
+
+    const staged: StagedBody[] = [];
+    let totalVertices = 0;
+    let totalInstances = 0;
+    let hasSl9 = false;
+    let sl9FragGeo: THREE.BufferGeometry | null = null;
+
     for (const [id, raw] of entries) {
       const info: IconicSmallBody = { id, ...raw };
       this.iconicBodies.push(info);
@@ -903,49 +933,102 @@ export class SmallBodiesController {
               : 0xb9a890;
 
       const baseRadius = isComet ? 0.16 : 0.17;
-      const shapeGeo = buildIconicShapeGeometry(id, baseRadius);
-      shapeGeo.userData.preserveCustomShape = true;
-      const shapeMat = new THREE.MeshStandardMaterial({
-        color: rockColorHex,
-        roughness: isMetallic ? 0.36 : 0.92,
-        metalness: isMetallic ? 0.68 : 0.05,
-        emissive: isComet ? 0x1a3f54 : 0x14110e,
-        emissiveIntensity: isComet ? 0.45 : 0.22,
-      });
+      const geo = buildIconicShapeGeometry(id, baseRadius);
+      totalVertices += geo.attributes.position.count;
+      totalInstances += 1;
 
-      const mesh = new THREE.Mesh(shapeGeo, shapeMat);
+      let moonGeo: THREE.BufferGeometry | undefined;
+      if (lowerId === 'didymos' || lowerId === 'ida') {
+        const moonRadius = lowerId === 'didymos' ? baseRadius * 0.28 : baseRadius * 0.18;
+        moonGeo = buildIconicShapeGeometry(`${id}_moon`, moonRadius);
+        totalVertices += moonGeo.attributes.position.count;
+        totalInstances += 1;
+      }
+
+      if (lowerId === 'sl9') {
+        hasSl9 = true;
+        sl9FragGeo = new THREE.IcosahedronGeometry(baseRadius * 0.48, 2);
+        totalVertices += sl9FragGeo.attributes.position.count;
+        totalInstances += 10; // 10 luminous pearl-necklace fragments
+      }
+
+      staged.push({
+        id,
+        lowerId,
+        info,
+        isComet,
+        isInterstellar,
+        orbitColorHex,
+        rockColorHex,
+        baseRadius,
+        geo,
+        moonGeo,
+      });
+    }
+
+    // Stage 2: Create ONE WebGL2 Multi-Draw THREE.BatchedMesh for all 28 heterogeneous 3D small bodies!
+    const sharedBatchMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff, // Tinted per-instance via BatchedMesh.setColorAt()
+      roughness: 0.84,
+      metalness: 0.14,
+      emissive: 0x202630,
+      emissiveIntensity: 0.36,
+    });
+    const batchedMesh = new THREE.BatchedMesh(
+      Math.max(totalInstances, 1),
+      Math.max(totalVertices, 3),
+      0,
+      sharedBatchMat
+    );
+    batchedMesh.name = 'IconicSmallBodiesBatchedMesh';
+    batchedMesh.frustumCulled = false; // Individual instances are culled per-object by BatchedMesh
+    batchedMesh.perObjectFrustumCulled = true;
+    batchedMesh.sortObjects = false; // All opaque rocks -> skip per-frame JS sort
+    this.iconicBatchedMesh = batchedMesh;
+    this.iconicGroup.add(batchedMesh);
+
+    const sl9FragGeoId = hasSl9 && sl9FragGeo ? batchedMesh.addGeometry(sl9FragGeo) : -1;
+    sl9FragGeo?.dispose();
+
+    // Stage 3: Register geometries/instances + lightweight anchor nodes for focus/tails/orbits
+    for (const item of staged) {
+      const { id, lowerId, info, isComet, isInterstellar, orbitColorHex, rockColorHex, baseRadius, geo, moonGeo } = item;
+
+      const geoId = batchedMesh.addGeometry(geo);
+      const instanceId = batchedMesh.addInstance(geoId);
+      this.tmpColor.setHex(rockColorHex);
+      batchedMesh.setColorAt(instanceId, this.tmpColor);
+      this.iconicBatchIds.set(id, instanceId);
+      geo.dispose();
+
+      // Lightweight zero-draw anchor Mesh for focusOnObject(), camera tracking, and SL9 coma sprites
+      const mesh = new THREE.Mesh();
       mesh.name = `SmallBody_${id}`;
-      mesh.userData = { smallBody: info };
+      mesh.userData = { smallBody: info, preserveCustomShape: true, batchedInstanceId: instanceId };
       this.iconicGroup.add(mesh);
       this.iconicMeshes.set(id, mesh);
 
-      // Attach orbiting binary moonlets for Didymos (Dimorphos) & Ida (Dactyl)
-      if (lowerId === 'didymos' || lowerId === 'ida') {
-        const moonRadius = lowerId === 'didymos' ? baseRadius * 0.28 : baseRadius * 0.18;
-        const moonGeo = buildIconicShapeGeometry(`${id}_moon`, moonRadius);
-        const moonMesh = new THREE.Mesh(
-          moonGeo,
-          new THREE.MeshStandardMaterial({
-            color: 0xcfc2ae,
-            roughness: 0.92,
-            metalness: 0.04,
-            emissive: 0x1a1610,
-            emissiveIntensity: 0.25,
-          })
-        );
-        moonMesh.name = lowerId === 'didymos' ? 'Dimorphos' : 'Dactyl';
-        this.iconicGroup.add(moonMesh);
+      // Attach orbiting binary moonlets for Didymos (Dimorphos) & Ida (Dactyl) inside the same BatchedMesh
+      if (moonGeo && (lowerId === 'didymos' || lowerId === 'ida')) {
+        const moonGeoId = batchedMesh.addGeometry(moonGeo);
+        const moonInstId = batchedMesh.addInstance(moonGeoId);
+        this.tmpColor.setHex(0xcfc2ae);
+        batchedMesh.setColorAt(moonInstId, this.tmpColor);
+        this.moonletBatchIds.set(id, moonInstId);
+        moonGeo.dispose();
+
+        const moonAnchor = new THREE.Mesh();
+        moonAnchor.name = lowerId === 'didymos' ? 'Dimorphos' : 'Dactyl';
+        this.iconicGroup.add(moonAnchor);
         this.binaryMoonlets.set(id, {
-          mesh: moonMesh,
+          mesh: moonAnchor,
           orbitRadius: lowerId === 'didymos' ? baseRadius * 3.4 : baseRadius * 4.8,
           periodDays: lowerId === 'didymos' ? 0.4967 : 1.54,
         });
       }
 
-      // Pearl-necklace fragment train for historic Comet Shoemaker-Levy 9 (21 fragments -> 11 luminous hero pearls + coma halos)
-      if (lowerId === 'sl9') {
-        const fragGeo = new THREE.SphereGeometry(baseRadius * 0.48, 12, 10);
-        const fragMat = new THREE.MeshBasicMaterial({ color: 0xe6f8ff });
+      // Pearl-necklace fragment train for historic Comet Shoemaker-Levy 9 (10 BatchedMesh pearls + coma halos)
+      if (lowerId === 'sl9' && sl9FragGeoId >= 0) {
         const comaTex = getComaSpriteTexture();
         const comaMat = new THREE.SpriteMaterial({
           map: comaTex,
@@ -955,16 +1038,20 @@ export class SmallBodiesController {
           depthWrite: false,
           blending: THREE.AdditiveBlending,
         });
+        this.tmpColor.setHex(0xe6f8ff);
         for (let f = -5; f <= 5; f++) {
           if (f === 0) continue;
           const sz = 1.0 - Math.abs(f) * 0.08;
           const fx = f * baseRadius * 2.15;
           const fy = f * baseRadius * 0.22;
           const fz = f * baseRadius * 0.52 + f * f * baseRadius * 0.04;
-          const frag = new THREE.Mesh(fragGeo, fragMat);
-          frag.scale.setScalar(sz);
-          frag.position.set(fx, fy, fz);
-          mesh.add(frag);
+          const fragInstId = batchedMesh.addInstance(sl9FragGeoId);
+          batchedMesh.setColorAt(fragInstId, this.tmpColor);
+          this.sl9FragBatch.push({
+            instanceId: fragInstId,
+            offset: new THREE.Vector3(fx, fy, fz),
+            scale: sz,
+          });
           const puff = new THREE.Sprite(comaMat);
           puff.scale.setScalar(baseRadius * 3.8 * sz);
           puff.position.set(fx, fy, fz);
@@ -1060,6 +1147,24 @@ export class SmallBodiesController {
         // Gentle physical spin of 3D sculpted small bodies
         mesh.rotation.y = (jd * 3.1) % (Math.PI * 2);
         mesh.rotation.x = (jd * 0.7) % (Math.PI * 2);
+        mesh.updateMatrix();
+
+        // Sync BatchedMesh multi-draw instance matrix (0 allocations)
+        const batchId = this.iconicBatchIds.get(info.id);
+        if (this.iconicBatchedMesh && batchId !== undefined) {
+          this.iconicBatchedMesh.setMatrixAt(batchId, mesh.matrix);
+        }
+
+        // Sync Shoemaker-Levy 9 pearl-necklace fragments in the same BatchedMesh
+        if (info.id.toLowerCase() === 'sl9' && this.iconicBatchedMesh && this.sl9FragBatch.length > 0) {
+          for (let f = 0; f < this.sl9FragBatch.length; f++) {
+            const frag = this.sl9FragBatch[f];
+            this.tmpScale.setScalar(frag.scale);
+            this.tmpMat4.compose(frag.offset, this.tmpQuat.identity(), this.tmpScale);
+            this.tmpMat4.premultiply(mesh.matrix);
+            this.iconicBatchedMesh.setMatrixAt(frag.instanceId, this.tmpMat4);
+          }
+        }
 
         // Update binary moonlet orbit (Dimorphos around Didymos, Dactyl around Ida)
         const moonlet = this.binaryMoonlets.get(info.id);
@@ -1071,6 +1176,15 @@ export class SmallBodiesController {
             this.tmpPos.z + Math.sin(ang) * moonlet.orbitRadius
           );
           moonlet.mesh.rotation.y = -ang;
+          moonlet.mesh.updateMatrix();
+          const moonBatchId = this.moonletBatchIds.get(info.id);
+          if (this.iconicBatchedMesh && moonBatchId !== undefined) {
+            this.tmpEuler.set(0, -ang, 0);
+            this.tmpQuat.setFromEuler(this.tmpEuler);
+            this.tmpScale.set(1, 1, 1);
+            this.tmpMat4.compose(moonlet.mesh.position, this.tmpQuat, this.tmpScale);
+            this.iconicBatchedMesh.setMatrixAt(moonBatchId, this.tmpMat4);
+          }
         }
 
         // Orient & scale dynamic sun-opposed comet tails (always point directly away from Sun!)

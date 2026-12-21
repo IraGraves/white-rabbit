@@ -45,6 +45,27 @@ import { appEvents } from './eventBus';
  * @returns {THREE.Group} returns.orbitGroup - Group for planet orbit lines
  * @returns {THREE.Group} returns.zodiacGroup - Group for zodiac constellation lines
  */
+/**
+ * Probes WebGL2 EXT_clip_control support cleanly before creating the main WebGLRenderer
+ * so we can enable hardware Reversed-Z depth (restoring GPU Early-Z culling!) without any
+ * fallback warning, and gracefully fall back to logarithmicDepthBuffer on older drivers.
+ */
+function probeReversedDepthSupport(): boolean {
+  if (typeof document === 'undefined') return false;
+  try {
+    const probeCanvas = document.createElement('canvas');
+    probeCanvas.width = 1;
+    probeCanvas.height = 1;
+    const gl = probeCanvas.getContext('webgl2');
+    if (!gl) return false;
+    const supported = Boolean(gl.getExtension('EXT_clip_control'));
+    gl.getExtension('WEBGL_lose_context')?.loseContext();
+    return supported;
+  } catch {
+    return false;
+  }
+}
+
 export function createScene(): {
   scene: THREE.Scene;
   camera: THREE.PerspectiveCamera;
@@ -67,11 +88,16 @@ export function createScene(): {
   camera.up.set(0, 1, 0); // Explicitly set up vector to prevent any inversion assumptions
   camera.lookAt(0, 0, 0); // Orient camera toward origin - required for ArcballControls in Three.js 0.174+
 
-  const renderer = new THREE.WebGLRenderer({ antialias: true, logarithmicDepthBuffer: true });
+  const useReversedDepth = probeReversedDepthSupport();
+  const renderer = new THREE.WebGLRenderer({
+    antialias: true,
+    reversedDepthBuffer: useReversedDepth,
+    logarithmicDepthBuffer: !useReversedDepth,
+  });
   renderer.setSize(window.innerWidth, window.innerHeight);
   // Cap pixel ratio at 2x: razor-sharp Retina/HiDPI without burning 9x-12x GPU fillrate on DPR 3x-4x phones
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMapping = THREE.AgXToneMapping;
   renderer.toneMappingExposure = 1.0;
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFShadowMap;

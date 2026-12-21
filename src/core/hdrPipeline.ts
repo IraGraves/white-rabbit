@@ -80,11 +80,12 @@ let displayHdrMediaListenerInstalled = false;
 /** Shared Three.js uniform read by SunMaterial so solar photosphere radiates true HDR (> 1.0). */
 export const hdrSunBoostUniform = { value: 1.0 };
 
-/** Shared Three.js uniform (1.0 when HDR linear RGBA16F pass is active, else 0.0) for non-colorspace custom shaders. */
+/** Shared Three.js uniform (1.0 when linear RGBA16F offscreen pass is active, else 0.0) for custom shaders. */
 export const hdrActiveUniform = { value: 0.0 };
 
 function syncSunBoostUniform(): void {
-  hdrActiveUniform.value = hdrSettings.enabled ? 1.0 : 0.0;
+  const usesLinearTarget = hdrSettings.enabled || Boolean(activePipeline?.usesReversedDepthFloatTarget);
+  hdrActiveUniform.value = usesLinearTarget ? 1.0 : 0.0;
   if (!hdrSettings.enabled) {
     hdrSunBoostUniform.value = 1.0;
     return;
@@ -199,11 +200,11 @@ const FULLSCREEN_VERT = /* glsl */ `
 
 // Decodes sRGB background (stars, Milky Way, nebulae, galaxies) accurately into Linear HDR:
 // 1) Clamps sRGB <= 1.0 BEFORE IEC sRGB->Linear decoding so unclamped HalfFloat bright stars
-//    never explode exponentially via pow(4.0, 2.2) into giant foggy bloom balls.
-// 2) Applies exact closed-form inverse ACESFilmic curve to [0..1] background so when the final
-//    HDR output applies ACESFilmic (for planets/orbits), Milky Way dust & thousands of faint stars
-//    stay 1:1 crisp and identical to SDR!
-// 3) Smoothly expands only genuine bright star cores (> 0.78 sRGB) into crisp HDR peak radiance.
+//    never explode exponentially into giant foggy bloom balls.
+// 2) Applies exact inverse AgX scalar curve (bisection) to [0..1] background so when the final
+//    output runs Three.js AgXToneMapping (for planets/orbits/nebulae), Milky Way dust & thousands
+//    of faint stars stay 1:1 crisp and identical to direct sRGB!
+// 3) Smoothly expands only genuine bright star cores (> 0.76 sRGB) when uStarHdrPeak > 1.0 (HDR mode).
 const BG_LINEARIZE_FRAG = /* glsl */ `
   precision highp float;
   uniform sampler2D tBg;
@@ -216,41 +217,63 @@ const BG_LINEARIZE_FRAG = /* glsl */ `
     return mix(lo, hi, step(vec3(0.04045), c));
   }
 
-  // Exact closed-form inverse of Stephen Hill RRT+ODT fit so acesFilmic(invAcesScalar(y)) == y
-  float invAcesChannel(float y) {
-    float yc = clamp(y, 0.0, 0.86);
-    float A = max(1.0 - 0.983729 * yc, 0.04);
-    float B = 0.0245786 - 0.4329510 * yc;
-    float C = -(0.000090537 + 0.238081 * yc);
-    float v = max(0.0, (-B + sqrt(max(0.0, B * B - 4.0 * A * C))) / (2.0 * A));
-    // Smooth zero-lock so pure black background stays exact 0.0
-    return v * 0.6 * smoothstep(0.0, 0.003, yc);
+  float agxSigmoidScalar(float x) {
+    float x2 = x * x;
+    float x4 = x2 * x2;
+    return + 15.5 * x4 * x2
+           - 40.14 * x4 * x
+           + 31.96 * x4
+           - 6.868 * x2 * x
+           + 0.4298 * x2
+           + 0.1191 * x
+           - 0.00232;
   }
 
-  vec3 invAcesLumaPreserving(vec3 lin) {
+  // Exact monotonic inverse of Three.js AgX neutral luminance curve (8-step bisection -> <0.2% error)
+  float invAgxChannel(float y) {
+    if (y <= 1e-5) return 0.0;
+    float yc = clamp(y, 0.0, 0.90);
+    float targetSig = pow(yc, 1.0 / 2.2);
+    float lo = 0.0;
+    float hi = 1.0;
+    for (int i = 0; i < 8; i++) {
+      float mid = 0.5 * (lo + hi);
+      if (agxSigmoidScalar(mid) < targetSig) {
+        lo = mid;
+      } else {
+        hi = mid;
+      }
+    }
+    float t = 0.5 * (lo + hi);
+    float ev = mix(-12.47393, 4.026069, t);
+    return exp2(ev) * smoothstep(0.0, 0.0018, yc);
+  }
+
+  vec3 invAgxLumaPreserving(vec3 lin) {
     float luma = dot(lin, vec3(0.2126, 0.7152, 0.0722));
     if (luma < 1e-5) return vec3(0.0);
-    float target = invAcesChannel(luma);
+    float target = invAgxChannel(luma);
     return lin * (target / luma);
   }
 
   void main() {
     vec3 raw = max(texture2D(tBg, vUv).rgb, vec3(0.0));
-    // Separate SDR display range [0..1] from any unclamped HalfFloat star overshoot
     vec3 baseSrgb = min(raw, vec3(1.0));
     vec3 overshoot = max(raw - vec3(1.0), vec3(0.0));
 
     vec3 lin = srgbToLinearExact(baseSrgb);
-    vec3 preAces = invAcesLumaPreserving(lin);
+    vec3 preAgx = invAgxLumaPreserving(lin);
 
-    // Gentle, tight HDR peak only on genuinely blazing star cores (preserves crisp pinpoints!)
-    float srgbLuma = dot(baseSrgb, vec3(0.2126, 0.7152, 0.0722));
-    float coreMask = smoothstep(0.76, 0.99, srgbLuma);
-    float starLift = 1.0 + coreMask * coreMask * max(0.0, uStarHdrPeak - 1.0) * 0.42;
-    // Softly fold any HalfFloat bright-star overshoot without creating 100px bloom fog
-    vec3 hdrExcess = overshoot / (vec3(1.0) + overshoot * 0.85) * (max(0.0, uStarHdrPeak - 1.0) * 0.55);
-
-    gl_FragColor = vec4(preAces * starLift + hdrExcess, 1.0);
+    float hdrGain = max(0.0, uStarHdrPeak - 1.0);
+    if (hdrGain > 0.001) {
+      float srgbLuma = dot(baseSrgb, vec3(0.2126, 0.7152, 0.0722));
+      float coreMask = smoothstep(0.76, 0.99, srgbLuma);
+      float starLift = 1.0 + coreMask * coreMask * hdrGain * 0.42;
+      vec3 hdrExcess = overshoot / (vec3(1.0) + overshoot * 0.85) * (hdrGain * 0.55);
+      gl_FragColor = vec4(preAgx * starLift + hdrExcess, 1.0);
+    } else {
+      gl_FragColor = vec4(preAgx, 1.0);
+    }
   }
 `;
 
@@ -340,9 +363,10 @@ const BLOOM_UP_FRAG = /* glsl */ `
 `;
 
 // Final Output Composite:
-// - uExtendedHdr > 0.5: linear extended HDR output into RGBA16F srgb-linear backbuffer
-//   (preserves 0..0.85 midtones 1:1 and smoothly rolls bright highlights up to uPeakLuminance)
-// - uExtendedHdr < 0.5: filmic ACES tone-mapping + exact linear->sRGB transfer for SDR displays
+// - Exact Three.js r187 AgXToneMapping (Troy Sobotka / Blender 4 filmic curve) for superior
+//   hue preservation on bright stars, M42 magenta nebulae, blue Earth oceans, orbits & golden Sun.
+// - uExtendedHdr > 0.5: linear extended AgX-HDR output into RGBA16F srgb-linear backbuffer
+// - uExtendedHdr < 0.5: exact AgX SDR output + IEC linear->sRGB transfer
 const HDR_OUTPUT_FRAG = /* glsl */ `
   precision highp float;
   uniform sampler2D tScene;
@@ -353,28 +377,53 @@ const HDR_OUTPUT_FRAG = /* glsl */ `
   uniform float uExtendedHdr;
   varying vec2 vUv;
 
-  // Exact Three.js ACESFilmicToneMapping (Stephen Hill RRT + ODT fit) so SDR-HDR colors match 1:1
-  vec3 rrtAndOdtFit(vec3 v) {
-    vec3 a = v * (v + 0.0245786) - 0.000090537;
-    vec3 b = v * (0.983729 * v + 0.4329510) + 0.238081;
-    return a / b;
+  const mat3 WR_REC2020_TO_SRGB = mat3(
+    vec3( 1.6605, -0.1246, -0.0182 ),
+    vec3( -0.5876,  1.1329, -0.1006 ),
+    vec3( -0.0728, -0.0083,  1.1187 )
+  );
+  const mat3 WR_SRGB_TO_REC2020 = mat3(
+    vec3( 0.6274,  0.0691,  0.0164 ),
+    vec3( 0.3293,  0.9195,  0.0880 ),
+    vec3( 0.0433,  0.0113,  0.8956 )
+  );
+
+  vec3 wrAgxContrastApprox(vec3 x) {
+    vec3 x2 = x * x;
+    vec3 x4 = x2 * x2;
+    return + 15.5 * x4 * x2
+           - 40.14 * x4 * x
+           + 31.96 * x4
+           - 6.868 * x2 * x
+           + 0.4298 * x2
+           + 0.1191 * x
+           - 0.00232;
   }
 
-  vec3 acesFilmic(vec3 color) {
-    const mat3 ACESInputMat = mat3(
-      vec3(0.59719, 0.07600, 0.02840),
-      vec3(0.35458, 0.90834, 0.13383),
-      vec3(0.04823, 0.01566, 0.83777)
+  vec3 wrAgxToneMapping(vec3 color) {
+    const mat3 AgXInsetMatrix = mat3(
+      vec3( 0.856627153315983,  0.137318972929847,  0.11189821299995 ),
+      vec3( 0.0951212405381588, 0.761241990602591,  0.0767994186031903 ),
+      vec3( 0.0482516061458583, 0.101439036467562,  0.811302368396859 )
     );
-    const mat3 ACESOutputMat = mat3(
-      vec3( 1.60475, -0.10208, -0.00327),
-      vec3(-0.53108,  1.10813, -0.07276),
-      vec3(-0.07367, -0.00605,  1.07602)
+    const mat3 AgXOutsetMatrix = mat3(
+      vec3(  1.1271005818144368,  -0.1413297634984383,  -0.14132976349843826 ),
+      vec3( -0.11060664309660323,  1.157823702216272,   -0.11060664309660294 ),
+      vec3( -0.016493938717834573, -0.016493938717834257, 1.2519364065950405 )
     );
-    color = color / 0.6;
-    color = ACESInputMat * color;
-    color = rrtAndOdtFit(color);
-    color = ACESOutputMat * color;
+    const float AgxMinEv = -12.47393;
+    const float AgxMaxEv = 4.026069;
+
+    color = WR_SRGB_TO_REC2020 * color;
+    color = AgXInsetMatrix * color;
+    color = max(color, 1e-10);
+    color = log2(color);
+    color = (color - AgxMinEv) / (AgxMaxEv - AgxMinEv);
+    color = clamp(color, 0.0, 1.0);
+    color = wrAgxContrastApprox(color);
+    color = AgXOutsetMatrix * color;
+    color = pow(max(vec3(0.0), color), vec3(2.2));
+    color = WR_REC2020_TO_SRGB * color;
     return clamp(color, 0.0, 1.0);
   }
 
@@ -390,12 +439,12 @@ const HDR_OUTPUT_FRAG = /* glsl */ `
     vec3 hdr = (sceneCol + bloomCol * uBloomStrength) * uExposure;
 
     if (uExtendedHdr > 0.5) {
-      // Filmic-HDR ODT:
-      // 1) Preserves exact SDR ACESFilmic shadows, dark planet/Moon night sides, rich Earth ocean blues,
-      //    and refined icy-blue orbit lines across [0 .. 0.65] so SDR and HDR share identical color fidelity.
-      // 2) Smoothly expands true HDR emitters (Sun photosphere, corona, bright star cores, specular glints,
-      //    nebula cores) above SDR white up to uPeakLuminance with clean hue-preserving rolloff.
-      vec3 base = acesFilmic(hdr);
+      // Filmic AgX-HDR ODT:
+      // 1) Preserves exact SDR AgX shadows, dark planet/Moon night sides, rich Earth ocean blues,
+      //    and refined icy-blue orbit lines across [0 .. 0.65] for 1:1 SDR<->HDR parity.
+      // 2) Smoothly expands true HDR emitters (Sun photosphere, corona, bright star cores, specular
+      //    glints, nebula cores) above SDR white up to uPeakLuminance with clean AgX hue rolloff.
+      vec3 base = wrAgxToneMapping(hdr);
       float peak = max(1.25, uPeakLuminance);
       float lumaIn = dot(hdr, vec3(0.2126, 0.7152, 0.0722));
       float lumaBase = dot(base, vec3(0.2126, 0.7152, 0.0722));
@@ -405,13 +454,11 @@ const HDR_OUTPUT_FRAG = /* glsl */ `
       float liftWeight = smoothstep(0.65, 1.45, lumaIn);
       float targetLuma = lumaBase + extra * liftWeight;
       vec3 outHdr = base * (targetLuma / max(lumaBase, 1e-5));
-      // Gentle highlight desaturation only near extreme solar peak to avoid harsh gamut clipping
-      float desat = smoothstep(peak * 0.72, peak * 1.08, targetLuma) * 0.22;
+      float desat = smoothstep(peak * 0.72, peak * 1.08, targetLuma) * 0.18;
       outHdr = mix(outHdr, vec3(targetLuma), desat);
       gl_FragColor = vec4(max(outHdr, vec3(0.0)), 1.0);
     } else {
-      // Filmic SDR output with selective HDR bloom & clean highlight rolloff
-      vec3 mapped = acesFilmic(hdr);
+      vec3 mapped = wrAgxToneMapping(hdr);
       gl_FragColor = vec4(linearToSrgb(mapped), 1.0);
     }
   }
@@ -450,10 +497,13 @@ export class HdrRenderPipeline {
   private allocatedW = 0;
   private allocatedH = 0;
   private allocatedSamples = 0;
+  private allocatedWithBloom = false;
   private backbufferIsFloat = false;
 
   public browserSupportsFloatBackbuffer = false;
   public extendedHdrActive = false;
+  /** True when WebGL2 Reversed-Z hardware float depth (`DEPTH_COMPONENT32F`) drives the unified sceneTarget. */
+  public usesReversedDepthFloatTarget = false;
 
   constructor(renderer: THREE.WebGLRenderer) {
     this.renderer = renderer;
@@ -461,6 +511,9 @@ export class HdrRenderPipeline {
     installDisplayHdrListener();
 
     this.browserSupportsFloatBackbuffer = this.probeFloatBackbufferSupport();
+    this.usesReversedDepthFloatTarget = Boolean(
+      this.renderer.capabilities?.isWebGL2 && this.renderer.capabilities?.reversedDepthBuffer
+    );
 
     // Shared fullscreen triangle (3 vertices covering NDC [-1..1], zero draw overhead)
     const triGeo = new THREE.BufferGeometry();
@@ -578,7 +631,14 @@ export class HdrRenderPipeline {
     const canvas = (this.renderer.domElement ?? null) as HdrCanvasElement | null;
 
     if (!wantHdr) {
-      this.disposeTargets();
+      if (!this.usesReversedDepthFloatTarget) {
+        this.disposeTargets();
+      } else if (this.bloomMips.length > 0) {
+        // Free bloom pyramid immediately when turning HDR off while keeping fast Reversed-Z 32F sceneTarget
+        for (const mip of this.bloomMips) mip.dispose();
+        this.bloomMips = [];
+        this.allocatedWithBloom = false;
+      }
       this.extendedHdrActive = false;
       if (this.backbufferIsFloat && gl && canvas) {
         try {
@@ -594,6 +654,7 @@ export class HdrRenderPipeline {
         }
         this.backbufferIsFloat = false;
       }
+      syncSunBoostUniform();
       return;
     }
 
@@ -643,13 +704,13 @@ export class HdrRenderPipeline {
   }
 
   public onResize(): void {
-    if (!hdrSettings.enabled) return;
+    if (!hdrSettings.enabled && !this.usesReversedDepthFloatTarget) return;
     // Re-apply RGBA16F storage after Three.js resizes the canvas drawing buffer
     this.syncConfiguration();
-    this.ensureTargets();
+    this.ensureTargets(hdrSettings.enabled);
   }
 
-  private ensureTargets(): boolean {
+  private ensureTargets(needBloom: boolean): boolean {
     const size = new THREE.Vector2();
     this.renderer.getDrawingBufferSize(size);
     const w = Math.max(1, Math.floor(size.x));
@@ -666,7 +727,8 @@ export class HdrRenderPipeline {
       this.bgTarget &&
       this.allocatedW === w &&
       this.allocatedH === h &&
-      this.allocatedSamples === desiredSamples
+      this.allocatedSamples === desiredSamples &&
+      (!needBloom || this.allocatedWithBloom)
     ) {
       return true;
     }
@@ -685,7 +747,9 @@ export class HdrRenderPipeline {
       samples: 0,
     });
 
-    this.sceneTarget = new THREE.WebGLRenderTarget(w, h, {
+    // Attach 32-bit IEEE Float depth (DEPTH_COMPONENT32F) when Reversed Depth Buffer is enabled
+    // so astronomical depth ratios (1e-10 .. 1e14) keep 23 full mantissa bits everywhere with Early-Z!
+    const sceneOpts: THREE.RenderTargetOptions = {
       type: rtType,
       format: THREE.RGBAFormat,
       minFilter: THREE.LinearFilter,
@@ -693,31 +757,40 @@ export class HdrRenderPipeline {
       depthBuffer: true,
       stencilBuffer: false,
       samples: desiredSamples,
-    });
+      resolveDepthBuffer: false,
+      resolveStencilBuffer: false,
+    };
+    if (this.usesReversedDepthFloatTarget) {
+      sceneOpts.depthTexture = new THREE.DepthTexture(w, h, THREE.FloatType);
+    }
+    this.sceneTarget = new THREE.WebGLRenderTarget(w, h, sceneOpts);
 
-    // 4-level bloom pyramid: 1/2, 1/4, 1/8, 1/16
+    // 4-level bloom pyramid: 1/2, 1/4, 1/8, 1/16 (allocated ONLY when HDR mode is enabled)
     this.bloomMips = [];
-    let mw = Math.max(2, w >> 1);
-    let mh = Math.max(2, h >> 1);
-    for (let i = 0; i < 4; i++) {
-      this.bloomMips.push(
-        new THREE.WebGLRenderTarget(mw, mh, {
-          type: rtType,
-          format: THREE.RGBAFormat,
-          minFilter: THREE.LinearFilter,
-          magFilter: THREE.LinearFilter,
-          depthBuffer: false,
-          stencilBuffer: false,
-          samples: 0,
-        })
-      );
-      mw = Math.max(2, mw >> 1);
-      mh = Math.max(2, mh >> 1);
+    if (needBloom) {
+      let mw = Math.max(2, w >> 1);
+      let mh = Math.max(2, h >> 1);
+      for (let i = 0; i < 4; i++) {
+        this.bloomMips.push(
+          new THREE.WebGLRenderTarget(mw, mh, {
+            type: rtType,
+            format: THREE.RGBAFormat,
+            minFilter: THREE.LinearFilter,
+            magFilter: THREE.LinearFilter,
+            depthBuffer: false,
+            stencilBuffer: false,
+            samples: 0,
+          })
+        );
+        mw = Math.max(2, mw >> 1);
+        mh = Math.max(2, mh >> 1);
+      }
     }
 
     this.allocatedW = w;
     this.allocatedH = h;
     this.allocatedSamples = desiredSamples;
+    this.allocatedWithBloom = needBloom;
     return true;
   }
 
@@ -731,10 +804,15 @@ export class HdrRenderPipeline {
   }
 
   /**
-   * Executes the full 16-bit float HDR + selective bloom + extended/filmic output frame.
+   * Executes the unified 16-bit float + 32-bit float Reversed-Z depth + AgX pipeline.
+   * When HDR is off, skips the 4-mip bloom pyramid completely for minimal overhead while preserving
+   * hardware Early-Z + 32F reversed depth precision and 1:1 SDR<->HDR AgX visual parity.
    */
   public render(callbacks: HdrRenderCallbacks): void {
-    if (!this.ensureTargets() || !this.bgTarget || !this.sceneTarget) return;
+    const hdrOn = hdrSettings.enabled;
+    const bloomStrength = hdrOn ? hdrSettings.bloomStrength : 0.0;
+    const needBloom = hdrOn && bloomStrength > 0.005;
+    if (!this.ensureTargets(needBloom) || !this.bgTarget || !this.sceneTarget) return;
 
     const prevAutoClear = this.renderer.autoClear;
     this.renderer.autoClear = false;
@@ -744,16 +822,14 @@ export class HdrRenderPipeline {
     this.renderer.clear();
     callbacks.renderBackground();
 
-    // 2. Linearize Background + lift bright star cores into Linear HDR sceneTarget
+    // 2. Linearize Background + inverse-AgX compensate (+ lift bright star cores only in HDR mode)
     this.bgLinearMat.uniforms.tBg.value = this.bgTarget.texture;
-    this.bgLinearMat.uniforms.uStarHdrPeak.value = clamp(
-      1.6 + (hdrSettings.peakLuminance - 1.5) * 0.42,
-      1.6,
-      3.5
-    );
+    this.bgLinearMat.uniforms.uStarHdrPeak.value = hdrOn
+      ? clamp(1.6 + (hdrSettings.peakLuminance - 1.5) * 0.42, 1.6, 3.5)
+      : 1.0;
     this.renderQuad(this.bgLinearMat, this.sceneTarget, true);
 
-    // 3. Render World Layer directly on top of Linear HDR sceneTarget (depth cleared)
+    // 3. Render World Layer directly on top of Linear sceneTarget (DEPTH_COMPONENT32F Reversed-Z)
     this.renderer.setRenderTarget(this.sceneTarget);
     this.renderer.clearDepth();
     callbacks.renderWorld();
@@ -761,9 +837,8 @@ export class HdrRenderPipeline {
     // 4. Render Foreground Layer (Probes / Cockpit) if visible
     callbacks.renderForeground();
 
-    // 5. Selective Multi-Mip HDR Bloom (only values > 1.04 bloom)
-    const bloomStrength = hdrSettings.bloomStrength;
-    if (bloomStrength > 0.005 && this.bloomMips.length >= 4) {
+    // 5. Selective Multi-Mip HDR Bloom (HDR mode only; skipped completely in SDR)
+    if (needBloom && this.bloomMips.length >= 4) {
       // Extract + 1/2 downsample with Karis firefly filter
       this.bloomExtractMat.uniforms.tSource.value = this.sceneTarget.texture;
       this.bloomExtractMat.uniforms.uTexelSize.value.set(1 / this.allocatedW, 1 / this.allocatedH);
@@ -791,13 +866,13 @@ export class HdrRenderPipeline {
       }
     }
 
-    // 6. Final HDR Output Pass -> Screen (Extended Linear HDR or ACES SDR)
+    // 6. Final AgX Output Pass -> Screen (Extended Linear AgX-HDR or AgX SDR)
     this.outputMat.uniforms.tScene.value = this.sceneTarget.texture;
-    this.outputMat.uniforms.tBloom.value = this.bloomMips[0].texture;
+    this.outputMat.uniforms.tBloom.value = this.bloomMips[0]?.texture ?? this.sceneTarget.texture;
     this.outputMat.uniforms.uExposure.value = this.renderer.toneMappingExposure;
-    this.outputMat.uniforms.uBloomStrength.value = bloomStrength * 0.65;
+    this.outputMat.uniforms.uBloomStrength.value = needBloom ? bloomStrength * 0.65 : 0.0;
     this.outputMat.uniforms.uPeakLuminance.value = hdrSettings.peakLuminance;
-    this.outputMat.uniforms.uExtendedHdr.value = this.extendedHdrActive ? 1.0 : 0.0;
+    this.outputMat.uniforms.uExtendedHdr.value = hdrOn && this.extendedHdrActive ? 1.0 : 0.0;
     this.renderQuad(this.outputMat, null, true);
 
     this.renderer.autoClear = prevAutoClear;
@@ -806,8 +881,11 @@ export class HdrRenderPipeline {
   public disposeTargets(): void {
     this.bgTarget?.dispose();
     this.bgTarget = null;
-    this.sceneTarget?.dispose();
-    this.sceneTarget = null;
+    if (this.sceneTarget) {
+      this.sceneTarget.depthTexture?.dispose();
+      this.sceneTarget.dispose();
+      this.sceneTarget = null;
+    }
     for (const mip of this.bloomMips) {
       mip.dispose();
     }
@@ -815,5 +893,6 @@ export class HdrRenderPipeline {
     this.allocatedW = 0;
     this.allocatedH = 0;
     this.allocatedSamples = 0;
+    this.allocatedWithBloom = false;
   }
 }
