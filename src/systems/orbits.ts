@@ -437,7 +437,7 @@ export function updateAllOrbitGradients(orbitGroup: THREE.Group, planets: Planet
     if (mat.uniforms?.uHeadClearance) {
       const visualR = (planet.data.radius || 0.01) * Math.max(planet.mesh.scale.x, 1e-5);
       const hasRings = Boolean(planet.data.rings);
-      mat.uniforms.uHeadClearance.value = visualR * (hasRings ? 2.65 : 1.45);
+      mat.uniforms.uHeadClearance.value = visualR * (hasRings ? 3.2 : 2.4);
     }
     const isDwarf = data.type === 'dwarf';
     const isTesla = data.name === 'Tesla Roadster';

@@ -591,7 +591,6 @@ const _moonPNext = new THREE.Vector3();
 const _moonTangent = new THREE.Vector3();
 const _moonVecToMoon = new THREE.Vector3();
 const _moonTargetColor = new THREE.Color();
-const _moonConnectorBuf = [0, 0, 0, 0, 0, 0];
 
 /**
  * Updates the orbit line gradient (uniforms) based on the moon's actual position.
@@ -690,34 +689,29 @@ function updateOrbitGeometry(moonData: MoonData, moonMesh?: THREE.Mesh): void {
   _moonVecToMoon.subVectors(_moonLocalPos, _moonPCurrent);
   const projection = _moonVecToMoon.dot(_moonTangent);
 
-  // Determine closest vertex "behind" moon
-  let k = i;
-  if (projection < 0) {
-    k = k - 1 < 0 ? numPoints - 2 : k - 1;
-  }
-
-  // Snap main line to vertex k (hiding segment k -> k+1)
+  // Smooth continuous arc distance along moon orbit + head clearance fade (eliminates 90° connector kinks!)
   const distances = moonData.cumulativeDistances;
-  if (distances && k >= 0 && k < distances.length) {
-    const currentDist = distances[k];
+  if (distances && i >= 0 && i < distances.length) {
+    const totalLen =
+      (orbitLine.material.uniforms.uTotalLength?.value as number) ||
+      distances[distances.length - 1] ||
+      1.0;
+    let smoothDist = distances[i] + projection;
+    if (smoothDist < 0) smoothDist += totalLen;
+    if (smoothDist > totalLen) smoothDist -= totalLen;
     if (orbitLine.material.uniforms.uCenterDistance) {
-      orbitLine.material.uniforms.uCenterDistance.value = currentDist;
+      orbitLine.material.uniforms.uCenterDistance.value = smoothDist;
+    }
+    if (orbitLine.material.uniforms.uHeadClearance) {
+      const visualR = (moonData.radius || 0.005) * Math.max(moonMesh.scale.x, 1e-5);
+      orbitLine.material.uniforms.uHeadClearance.value = visualR * 2.4;
     }
   }
 
-  // Update Connector (Moon -> Vertex[k])
+  // Hide legacy straight-line connector (smooth continuous gradient + uHeadClearance replaces it cleanly)
   const connector = orbitLine.userData.connector as Line2 | undefined;
-  if (connector) {
-    connector.visible = true;
-    const idxK = k * 3;
-    _moonConnectorBuf[0] = _moonLocalPos.x;
-    _moonConnectorBuf[1] = _moonLocalPos.y;
-    _moonConnectorBuf[2] = _moonLocalPos.z;
-    _moonConnectorBuf[3] = points[idxK];
-    _moonConnectorBuf[4] = points[idxK + 1];
-    _moonConnectorBuf[5] = points[idxK + 2];
-    connector.geometry.setPositions(_moonConnectorBuf);
-    (connector.material as LineMaterial).color.setHex(0xffffff);
+  if (connector && connector.visible) {
+    connector.visible = false;
   }
 
   moonData.lastOrbitUpdate = config.date.getTime();

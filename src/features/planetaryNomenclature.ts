@@ -377,10 +377,17 @@ export function flyToSurfaceLatLon(
   mesh.getWorldPosition(scenePos);
   const center = controls.localToWorld ? controls.localToWorld(scenePos) : scenePos;
 
-  const dirWorld = latLonToPlanetLocalUnit(latDeg, lonDeg).applyQuaternion(quat).normalize();
+  const safeLat = Number.isFinite(latDeg) ? latDeg : 0;
+  const safeLon = Number.isFinite(lonDeg) ? lonDeg : 0;
+  const safeAltMult = Number.isFinite(altitudeMult) && altitudeMult > 1.0001 ? altitudeMult : 1.45;
+
+  const dirWorld = latLonToPlanetLocalUnit(safeLat, safeLon).applyQuaternion(quat).normalize();
   const northWorld = new THREE.Vector3(0, 1, 0).applyQuaternion(quat).normalize();
 
-  const camPos = center.clone().addScaledVector(dirWorld, visualRadius * altitudeMult);
+  const camPos = center.clone().addScaledVector(dirWorld, visualRadius * safeAltMult);
+  if (!Number.isFinite(camPos.x) || !Number.isFinite(camPos.y) || !Number.isFinite(camPos.z)) {
+    return;
+  }
   const fwd = dirWorld.clone().negate();
   const right = new THREE.Vector3().crossVectors(fwd, northWorld);
   if (right.lengthSq() < 1e-8) right.set(1, 0, 0);

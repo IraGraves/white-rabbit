@@ -293,9 +293,11 @@ export class GalacticDeepSky3DController {
     const viewDir =
       spec.kind === 'blackhole'
         ? new THREE.Vector3(0.15, 0.24, 0.96).normalize()
-        : spec.kind === 'planetary_ring' || spec.kind === 'planetary_helix'
-          ? new THREE.Vector3(0.28, 0.22, 0.93).normalize()
-          : new THREE.Vector3(0.32, 0.24, 0.91).normalize();
+        : spec.kind === 'pinwheel_wr'
+          ? new THREE.Vector3(0.22, 0.88, 0.42).normalize()
+          : spec.kind === 'planetary_ring' || spec.kind === 'planetary_helix'
+            ? new THREE.Vector3(0.28, 0.22, 0.93).normalize()
+            : new THREE.Vector3(0.32, 0.24, 0.91).normalize();
 
     const camPos = targetVirtual.clone().addScaledVector(viewDir, viewDist);
     setActiveDeepSpaceTarget(this.buildDeepSpaceTarget(spec, controls));
@@ -514,11 +516,46 @@ export class GalacticDeepSky3DController {
       }
       node.orbiters = orbiters;
     } else if (spec.kind === 'pulsar') {
-      // Blazing neutron star / magnetar core + sweeping tilted lighthouse beams + dipole field lines
-      const coreMesh = new THREE.Mesh(
-        new THREE.SphereGeometry(0.11, 24, 24),
-        new THREE.MeshBasicMaterial({ color: spec.coreColor })
-      );
+      // Blazing limb-darkened neutron star / magnetar core with glowing magnetic polar caps + sweeping lighthouse beams
+      const nsCoreMat = new THREE.ShaderMaterial({
+        uniforms: {
+          uCoreColor: { value: new THREE.Color(spec.coreColor) },
+          uPrimaryColor: { value: new THREE.Color(spec.primaryColor) },
+        },
+        vertexShader: /* glsl */ `
+          #include <common>
+          #include <logdepthbuf_pars_vertex>
+          varying vec3 vLocalN;
+          varying vec3 vViewN;
+          varying vec3 vViewDir;
+          void main() {
+            vLocalN = normalize(position);
+            vViewN = normalize(normalMatrix * normal);
+            vec4 mv = modelViewMatrix * vec4(position, 1.0);
+            vViewDir = normalize(-mv.xyz);
+            gl_Position = projectionMatrix * mv;
+            #include <logdepthbuf_vertex>
+          }
+        `,
+        fragmentShader: /* glsl */ `
+          #include <logdepthbuf_pars_fragment>
+          uniform vec3 uCoreColor;
+          uniform vec3 uPrimaryColor;
+          varying vec3 vLocalN;
+          varying vec3 vViewN;
+          varying vec3 vViewDir;
+          void main() {
+            #include <logdepthbuf_fragment>
+            float mu = clamp(dot(normalize(vViewN), normalize(vViewDir)), 0.0, 1.0);
+            float polarCap = smoothstep(0.62, 0.96, abs(vLocalN.y));
+            float limb = 0.38 + 0.62 * pow(mu, 0.6);
+            vec3 col = mix(uPrimaryColor, uCoreColor, clamp(pow(mu, 0.65) * 0.72 + polarCap * 0.65, 0.0, 1.0));
+            col *= limb * (1.05 + polarCap * 0.35);
+            gl_FragColor = vec4(col, 1.0);
+          }
+        `,
+      });
+      const coreMesh = new THREE.Mesh(new THREE.SphereGeometry(0.11, 32, 32), nsCoreMat);
       group.add(coreMesh);
       if (this.softGlowTex) {
         const coreGlow = new THREE.Sprite(
@@ -625,18 +662,78 @@ export class GalacticDeepSky3DController {
       node.rotators = [{ obj: rotorGroup, speedX: 0, speedY: spinSpeed, speedZ: 0 }];
     } else if (spec.kind === 'binary_system') {
       const orbiters: BuiltDsoNode['orbiters'] = [];
-      const makeStar = (r: number, colHex: number, glowScale: number) => {
-        const m = new THREE.Mesh(
-          new THREE.SphereGeometry(r, 24, 24),
-          new THREE.MeshBasicMaterial({ color: colHex })
-        );
+      const makeStar = (r: number, colHex: number, glowScale: number, starSeed: number) => {
+        const limbCol = new THREE.Color(colHex);
+        const coreCol = limbCol.clone().lerp(new THREE.Color(0xffffff), 0.48);
+        const starMat = new THREE.ShaderMaterial({
+          uniforms: {
+            uTime: { value: 0 },
+            uCoreColor: { value: coreCol },
+            uLimbColor: { value: limbCol },
+            uSeed: { value: starSeed },
+          },
+          vertexShader: /* glsl */ `
+            #include <common>
+            #include <logdepthbuf_pars_vertex>
+            varying vec3 vPos;
+            varying vec3 vN;
+            varying vec3 vV;
+            void main() {
+              vPos = normalize(position);
+              vN = normalize(normalMatrix * normal);
+              vec4 mv = modelViewMatrix * vec4(position, 1.0);
+              vV = normalize(-mv.xyz);
+              gl_Position = projectionMatrix * mv;
+              #include <logdepthbuf_vertex>
+            }
+          `,
+          fragmentShader: /* glsl */ `
+            #include <logdepthbuf_pars_fragment>
+            uniform float uTime;
+            uniform vec3 uCoreColor;
+            uniform vec3 uLimbColor;
+            uniform float uSeed;
+            varying vec3 vPos;
+            varying vec3 vN;
+            varying vec3 vV;
+            float h3(vec3 p) {
+              p = fract(p * 0.3183099 + 0.1);
+              p *= 17.0;
+              return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
+            }
+            float n3(vec3 x) {
+              vec3 i = floor(x);
+              vec3 f = fract(x);
+              f = f * f * (3.0 - 2.0 * f);
+              return mix(
+                mix(mix(h3(i+vec3(0,0,0)), h3(i+vec3(1,0,0)), f.x),
+                    mix(h3(i+vec3(0,1,0)), h3(i+vec3(1,1,0)), f.x), f.y),
+                mix(mix(h3(i+vec3(0,0,1)), h3(i+vec3(1,0,1)), f.x),
+                    mix(h3(i+vec3(0,1,1)), h3(i+vec3(1,1,1)), f.x), f.y),
+                f.z
+              );
+            }
+            void main() {
+              #include <logdepthbuf_fragment>
+              float mu = clamp(dot(normalize(vN), normalize(vV)), 0.0, 1.0);
+              vec3 p = vPos * 9.5 + vec3(uSeed, uTime * 0.14, -uSeed * 0.7);
+              float gran = 0.55 * n3(p) + 0.30 * n3(p * 2.2) + 0.15 * n3(p * 4.6);
+              float limb = 0.36 + 0.64 * pow(mu, 0.58);
+              vec3 col = mix(uLimbColor * 0.78, uCoreColor, clamp(pow(mu, 0.62) * 0.75 + (gran - 0.35) * 0.55, 0.0, 1.0));
+              col *= limb * (0.95 + 0.25 * gran);
+              gl_FragColor = vec4(col, 1.0);
+            }
+          `,
+        });
+        timeUniforms.push(starMat.uniforms.uTime);
+        const m = new THREE.Mesh(new THREE.SphereGeometry(r, 32, 32), starMat);
         if (this.softGlowTex) {
           const spr = new THREE.Sprite(
             new THREE.SpriteMaterial({
               map: this.softGlowTex,
               color: colHex,
               transparent: true,
-              opacity: 0.88,
+              opacity: 0.78,
               depthWrite: false,
               blending: THREE.AdditiveBlending,
             })
@@ -646,11 +743,12 @@ export class GalacticDeepSky3DController {
         }
         return m;
       };
-      const addOrbitTrace = (a: number, b: number, colHex: number) => {
+      const addOrbitTrace = (a: number, b: number, colHex: number, tiltX = 0, tiltZ = 0) => {
         const pts: THREE.Vector3[] = [];
-        for (let s = 0; s <= 64; s++) {
-          const th = (s / 64) * Math.PI * 2;
-          pts.push(new THREE.Vector3(Math.cos(th) * a, 0, Math.sin(th) * b));
+        const qTilt = new THREE.Quaternion().setFromEuler(new THREE.Euler(tiltX, 0, tiltZ));
+        for (let s = 0; s <= 96; s++) {
+          const th = (s / 96) * Math.PI * 2;
+          pts.push(new THREE.Vector3(Math.cos(th) * a, 0, Math.sin(th) * b).applyQuaternion(qTilt));
         }
         group.add(
           new THREE.Line(
@@ -658,7 +756,7 @@ export class GalacticDeepSky3DController {
             new THREE.LineBasicMaterial({
               color: colHex,
               transparent: true,
-              opacity: 0.28,
+              opacity: 0.32,
               depthWrite: false,
               blending: THREE.AdditiveBlending,
             })
@@ -666,8 +764,8 @@ export class GalacticDeepSky3DController {
         );
       };
 
-      const starA = makeStar(spec.id === 'sirius_ab' ? 0.24 : 0.2, spec.primaryColor, 5.2);
-      const starB = makeStar(spec.id === 'sirius_ab' ? 0.065 : 0.15, spec.secondaryColor, 5.0);
+      const starA = makeStar(spec.id === 'sirius_ab' ? 0.24 : 0.2, spec.primaryColor, 5.2, 1.7);
+      const starB = makeStar(spec.id === 'sirius_ab' ? 0.065 : 0.15, spec.secondaryColor, 5.0, 4.3);
       group.add(starA, starB);
       addOrbitTrace(0.45, 0.38, spec.primaryColor);
       addOrbitTrace(0.75, 0.63, spec.secondaryColor);
@@ -676,9 +774,9 @@ export class GalacticDeepSky3DController {
         { mesh: starB, a: 0.75, b: 0.63, speed: 0.55, phase: Math.PI, tiltX: 0, tiltZ: 0 }
       );
       if (spec.id === 'alpha_centauri') {
-        const prox = makeStar(0.06, spec.coreColor, 5.8);
+        const prox = makeStar(0.06, spec.coreColor, 5.8, 7.9);
         group.add(prox);
-        addOrbitTrace(1.38, 1.32, 0xff5a3c);
+        addOrbitTrace(1.38, 1.32, 0xff5a3c, 0.22, 0.12);
         orbiters.push({ mesh: prox, a: 1.38, b: 1.32, speed: 0.14, phase: 1.1, tiltX: 0.22, tiltZ: 0.12 });
       }
       node.orbiters = orbiters;
@@ -714,21 +812,67 @@ export class GalacticDeepSky3DController {
           varying vec3 vPos;
           varying vec3 vNorm;
           varying vec3 vView;
+
+          float h3(vec3 p) {
+            p = fract(p * 0.3183099 + 0.1);
+            p *= 17.0;
+            return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
+          }
+          float n3(vec3 x) {
+            vec3 i = floor(x);
+            vec3 f = fract(x);
+            f = f * f * (3.0 - 2.0 * f);
+            return mix(
+              mix(mix(h3(i+vec3(0,0,0)), h3(i+vec3(1,0,0)), f.x),
+                  mix(h3(i+vec3(0,1,0)), h3(i+vec3(1,1,0)), f.x), f.y),
+              mix(mix(h3(i+vec3(0,0,1)), h3(i+vec3(1,0,1)), f.x),
+                  mix(h3(i+vec3(0,1,1)), h3(i+vec3(1,1,1)), f.x), f.y),
+              f.z
+            );
+          }
+          float fbm(vec3 p) {
+            float v = 0.0;
+            float a = 0.5;
+            for (int i = 0; i < 5; i++) {
+              v += a * n3(p);
+              p = p * 2.08 + vec3(1.9, -1.4, 2.3);
+              a *= 0.5;
+            }
+            return v;
+          }
+
           void main() {
             #include <logdepthbuf_fragment>
-            float n1 = sin(vPos.x * 7.5 + uTime * 0.45) * cos(vPos.y * 6.8 - uTime * 0.35) * sin(vPos.z * 7.2 + uTime * 0.28);
-            float n2 = cos(vPos.x * 16.0 - vPos.z * 14.0 + uTime * 0.7) * 0.5;
-            float cell = clamp(0.5 + 0.42 * n1 + 0.22 * n2, 0.0, 1.0);
-            float limb = pow(clamp(dot(vNorm, vView), 0.0, 1.0), 0.55);
-            vec3 col = mix(uCol1 * 0.45, uCol2, cell);
-            col = mix(col, uCore, smoothstep(0.65, 1.0, cell) * limb);
-            col *= 0.45 + 0.75 * limb;
+            // Boiling multi-scale convective supergranulation (VLT/Betelgeuse-grade red hypergiant surface)
+            vec3 drift = vec3(uTime * 0.06, -uTime * 0.04, uTime * 0.05);
+            vec3 warp = vec3(
+              fbm(vPos * 3.8 + drift),
+              fbm(vPos * 3.8 + vec3(4.1, -2.7, 1.3) - drift * 0.7),
+              fbm(vPos * 3.8 + vec3(-1.8, 3.2, -4.4) + drift * 0.5)
+            );
+            float superCell = fbm(vPos * 5.2 + warp * 1.45);
+            float fineGran = fbm(vPos * 15.0 - warp * 0.8 + drift * 1.6);
+            // Dark cool magnetic convection lanes + blazing upwelling plasma plumes
+            float lanes = smoothstep(0.26, 0.72, superCell * 0.72 + fineGran * 0.34);
+            float hotspots = smoothstep(0.64, 0.92, superCell * 0.65 + fineGran * 0.45);
+
+            float mu = clamp(dot(normalize(vNorm), normalize(vView)), 0.0, 1.0);
+            float limb = pow(mu, 0.52);
+            float chromoRim = pow(1.0 - mu, 3.2) * (0.55 + 0.45 * fineGran);
+
+            vec3 darkSpot = uCol1 * 0.22;
+            vec3 col = mix(darkSpot, uCol1, smoothstep(0.05, 0.55, lanes));
+            col = mix(col, uCol2, smoothstep(0.42, 0.85, lanes));
+            col = mix(col, uCore, hotspots * (0.45 + 0.55 * limb));
+            col *= 0.38 + 0.82 * limb;
+            // Fiery chromospheric limb glow
+            col += mix(uCol1, uCol2, 0.5) * chromoRim * 0.85;
             gl_FragColor = vec4(col, 1.0);
           }
         `,
       });
       timeUniforms.push(hgMat.uniforms.uTime);
-      const starMesh = new THREE.Mesh(new THREE.SphereGeometry(0.68, 48, 48), hgMat);
+      const starMesh = new THREE.Mesh(new THREE.SphereGeometry(0.68, 64, 64), hgMat);
       group.add(starMesh);
       if (this.softGlowTex) {
         const dustShell = new THREE.Sprite(
@@ -736,18 +880,18 @@ export class GalacticDeepSky3DController {
             map: this.softGlowTex,
             color: spec.primaryColor,
             transparent: true,
-            opacity: 0.62,
+            opacity: 0.56,
             depthWrite: false,
             blending: THREE.AdditiveBlending,
           })
         );
-        dustShell.scale.setScalar(2.6);
+        dustShell.scale.setScalar(2.65);
         group.add(dustShell);
       }
-      node.rotators = [{ obj: starMesh, speedX: 0, speedY: 0.08, speedZ: 0 }];
+      node.rotators = [{ obj: starMesh, speedX: 0, speedY: 0.06, speedZ: 0 }];
     } else if (spec.kind === 'pinwheel_wr') {
       const spiralGroup = new THREE.Group();
-      const count = 2400;
+      const count = 3200;
       const pos = new Float32Array(count * 3);
       const col = new Float32Array(count * 3);
       const rand = seededRand(seed);
@@ -757,14 +901,14 @@ export class GalacticDeepSky3DController {
       const tmpC = new THREE.Color();
       for (let i = 0; i < count; i++) {
         const t = i / count;
-        const theta = t * Math.PI * 5.2;
-        const r = 0.08 + t * 0.96 + (rand() - 0.5) * (0.04 + t * 0.14);
-        const y = (rand() - 0.5) * (0.04 + t * 0.18);
+        const theta = t * Math.PI * 5.6;
+        const r = 0.06 + t * 0.96 + (rand() - 0.5) * (0.03 + t * 0.12);
+        const y = (rand() - 0.5) * (0.03 + t * 0.14);
         pos[i * 3] = Math.cos(theta) * r;
         pos[i * 3 + 1] = y;
         pos[i * 3 + 2] = Math.sin(theta) * r;
-        tmpC.copy(cHot).lerp(cMid, Math.min(1, t * 1.6)).lerp(cOuter, Math.max(0, t * 1.4 - 0.4));
-        const b = 1.0 - t * 0.62;
+        tmpC.copy(cHot).lerp(cMid, Math.min(1, t * 1.55)).lerp(cOuter, Math.max(0, t * 1.35 - 0.35));
+        const b = 1.0 - t * 0.55;
         col[i * 3] = tmpC.r * b;
         col[i * 3 + 1] = tmpC.g * b;
         col[i * 3 + 2] = tmpC.b * b;
@@ -773,12 +917,12 @@ export class GalacticDeepSky3DController {
       pGeo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
       pGeo.setAttribute('color', new THREE.BufferAttribute(col, 3));
       const pMat = new THREE.PointsMaterial({
-        size: 5.5,
+        size: 7.0,
         sizeAttenuation: false,
         vertexColors: true,
         map: this.softGlowTex ?? undefined,
         transparent: true,
-        opacity: 0.85,
+        opacity: 0.88,
         depthWrite: false,
         blending: THREE.AdditiveBlending,
       });

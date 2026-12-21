@@ -1020,8 +1020,31 @@ export function attachSimDebugHarness(ctx: SimDebugContext): SimDebugApi {
         const globe = getRegisteredS2Globes().find(
           (g) => g.planetId === bodyName.toLowerCase()
         );
+        const s2MeanR = globe ? (globe.getDetailedStats(ctx.camera).meanRadiusMeters as number | undefined) : undefined;
+        const knownRadiiKm: Record<string, number> = {
+          earth: 6371.0,
+          moon: 1737.4,
+          mars: 3389.5,
+          mercury: 2439.7,
+          venus: 6051.8,
+          io: 1821.6,
+          europa: 1560.8,
+          ganymede: 2634.1,
+          callisto: 2410.3,
+          titan: 2574.7,
+          enceladus: 252.1,
+          triton: 1353.4,
+          pluto: 1188.3,
+          ceres: 469.7,
+          vesta: 262.7,
+        };
+        const dataRadiusKm = (found.target.data as { realRadiusKm?: number } | undefined)?.realRadiusKm;
         const radiusKm =
-          globe ? (globe.getDetailedStats(ctx.camera).meanRadiusMeters as number) / 1000 : 6371;
+          typeof s2MeanR === 'number' && Number.isFinite(s2MeanR) && s2MeanR > 0
+            ? s2MeanR / 1000
+            : typeof dataRadiusKm === 'number' && Number.isFinite(dataRadiusKm) && dataRadiusKm > 0
+              ? dataRadiusKm
+              : (knownRadiiKm[bodyName.toLowerCase()] ?? 6371);
         altMult = 1.0 + args.altKm / Math.max(radiusKm, 1);
       }
 
