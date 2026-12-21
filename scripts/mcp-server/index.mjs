@@ -165,6 +165,22 @@ server.registerTool(
         .array(z.record(z.string(), z.unknown()))
         .optional()
         .describe('Set live 3D body, surface beacon, spacecraft or UI highlights (pass [] to clear)'),
+      guides: z
+        .record(z.string(), z.boolean())
+        .optional()
+        .describe('Toggle visual guide layers (showSmallBodies, showEarthConstellations, showEarthDebris, showHeliosphere, showOortCloud, showSpacecraftFleets, showExoplanets, showExtragalactic, showCosmicWeb)'),
+      missions: z
+        .record(z.string(), z.boolean())
+        .optional()
+        .describe('Toggle any mission trajectory on/off lazily by id (e.g. { apollo11: true, voyager1: true })'),
+      flyGalactic3D: z
+        .string()
+        .optional()
+        .describe('Fly directly to a 3D Galactic Deep-Sky Object by id or alias (e.g. "Sgr A*", "M1", "Cygnus X-1")'),
+      resetHome: z
+        .boolean()
+        .optional()
+        .describe('Exit focus/surface mode and return cleanly to the Solar System overview'),
       clientId: z.string().optional(),
     },
   },
@@ -268,6 +284,133 @@ server.registerTool(
       clientId: args.clientId,
       action: 'sim_tour_control',
       args,
+    });
+    return jsonToolResult(res.result);
+  }
+);
+
+// 4e. Main Simulation: Stellarium Ground-Observer Sky View Controller
+server.registerTool(
+  'sim_sky_view',
+  {
+    description:
+      'Control Stellarium Sky View (lazy-loaded): enter Sky View on any solid planet/moon, jump to a named preset (e.g. "eclipse_2026", "eclipse_2027", "berlin", "atacama", "mars_jezero"), or exit cleanly back to orbit.',
+    inputSchema: {
+      action: z.enum(['enter', 'preset', 'exit']).default('enter'),
+      body: z.string().optional().describe('Target body name for action="enter" (e.g. "Earth", "Moon", "Mars")'),
+      presetId: z.string().optional().describe('Preset id for action="preset" (e.g. "eclipse_2026", "berlin")'),
+      waitMs: z.number().min(0).max(6000).optional(),
+      clientId: z.string().optional(),
+    },
+  },
+  async (args) => {
+    const res = await bridgeCommand({
+      kind: 'main-sim',
+      clientId: args.clientId,
+      action: 'sim_sky_view',
+      args,
+      timeoutMs: (args.waitMs || 800) + 8000,
+    });
+    return jsonToolResult(res.result);
+  }
+);
+
+// 4f. Main Simulation: Full Earth Atlas Controller
+server.registerTool(
+  'sim_earth_atlas',
+  {
+    description:
+      'Read, update, or reset all Earth Atlas layers (PC Globe choropleth metric/year/palette, Street/Hybrid/GIBS/Auto-HD map overlays, NOAA Aurora, Global Winds, Ocean Currents, Tectonic Plates, Volcanoes, USGS Earthquakes, Submarine Cables, Impact Craters).',
+    inputSchema: {
+      reset: z.boolean().optional().describe('Reset all Earth Atlas overlays back to defaults'),
+      pcGlobeMetric: z.string().optional(),
+      pcGlobeYear: z.number().int().min(1960).max(2025).optional(),
+      pcGlobePalette: z.string().optional(),
+      pcGlobeOpacity: z.number().min(0).max(1).optional(),
+      mapOverlay: z.string().optional(),
+      mapOpacity: z.number().min(0).max(1).optional(),
+      autoHdSatellite: z.boolean().optional(),
+      hdSatelliteSource: z.string().optional(),
+      showAuroraOval: z.boolean().optional(),
+      showGlobalWinds: z.boolean().optional(),
+      showOceanCurrents: z.boolean().optional(),
+      showTectonicPlates: z.boolean().optional(),
+      showVolcanoes: z.boolean().optional(),
+      showEarthquakes: z.boolean().optional(),
+      showSubmarineCables: z.boolean().optional(),
+      showImpactCraters: z.boolean().optional(),
+      clientId: z.string().optional(),
+    },
+  },
+  async (args) => {
+    const res = await bridgeCommand({
+      kind: 'main-sim',
+      clientId: args.clientId,
+      action: 'sim_earth_atlas',
+      args,
+    });
+    return jsonToolResult(res.result);
+  }
+);
+
+// 4g. Main Simulation: Scene Graph & Subsystem Introspection
+server.registerTool(
+  'sim_scene_graph',
+  {
+    description:
+      'Inspect live Three.js scene graph counts (background/world/foreground visible meshes, points, lines), WebGL error state, GPU memory, registered & lazy-loaded subsystems, per-subsystem CPU timings, and active feature flags.',
+    inputSchema: {
+      clientId: z.string().optional(),
+    },
+  },
+  async ({ clientId }) => {
+    const res = await bridgeCommand({ kind: 'main-sim', clientId, action: 'sim_scene_graph' });
+    return jsonToolResult(res.result);
+  }
+);
+
+// 4h. Main Simulation: State Snapshot Save / Restore (for isolated automated testing)
+server.registerTool(
+  'sim_snapshot',
+  {
+    description:
+      'Save or restore a complete simulation state snapshot (date, speed, scale, camera pose, focus, Earth Atlas, guides, missions, cutaways) into a named slot so tests and demos leave zero side effects.',
+    inputSchema: {
+      action: z.enum(['save', 'restore', 'list']).default('save'),
+      slot: z.string().optional().describe('Optional slot name (default "default")'),
+      clientId: z.string().optional(),
+    },
+  },
+  async (args) => {
+    const res = await bridgeCommand({
+      kind: 'main-sim',
+      clientId: args.clientId,
+      action: 'sim_snapshot',
+      args,
+    });
+    return jsonToolResult(res.result);
+  }
+);
+
+// 4i. Main Simulation: Automated Performance & VRAM Benchmark
+server.registerTool(
+  'sim_benchmark',
+  {
+    description:
+      'Run a live multi-frame performance & VRAM benchmark in the connected simulation tab (scenarios: "current", "overview", "earth_s2", "multi_planet_lru", or "suite") and return rAF p50/p95/max ms, CPU update ms, GPU submit ms, draw calls, textures, heap MB, and S2 LRU eviction counts.',
+    inputSchema: {
+      scenario: z.enum(['current', 'overview', 'earth_s2', 'multi_planet_lru', 'suite']).default('current'),
+      frames: z.number().int().min(15).max(180).optional(),
+      clientId: z.string().optional(),
+    },
+  },
+  async (args) => {
+    const res = await bridgeCommand({
+      kind: 'main-sim',
+      clientId: args.clientId,
+      action: 'sim_benchmark',
+      args,
+      timeoutMs: 28_000,
     });
     return jsonToolResult(res.result);
   }
@@ -541,9 +684,15 @@ server.registerTool(
       'Perform allowlisted DOM interactions in a connected dev tab: click a selector, type into an input, scroll a container, or smoothly drag a handle (e.g. .radar-resize-handle or .window-drag-handle) by (dx, dy) pixels.',
     inputSchema: {
       kind: z.enum(['main-sim', 's2-viewer']).default('main-sim'),
-      op: z.enum(['click', 'input', 'drag', 'scroll']),
-      selector: z.string().describe('CSS selector of the target DOM element'),
+      op: z.enum(['click', 'input', 'drag', 'scroll', 'key']),
+      selector: z.string().optional().describe('CSS selector of the target DOM element (optional for op="key")'),
       value: z.string().optional().describe('Text value for op="input"'),
+      key: z.string().optional().describe('KeyboardEvent.key for op="key" (e.g. "k", "Escape")'),
+      code: z.string().optional().describe('KeyboardEvent.code for op="key" (e.g. "KeyK", "Escape")'),
+      sequence: z.string().optional().describe('Character sequence to type globally for op="key" (e.g. "farah")'),
+      ctrlKey: z.boolean().optional(),
+      shiftKey: z.boolean().optional(),
+      altKey: z.boolean().optional(),
       dx: z.number().optional().describe('Horizontal drag delta in px for op="drag"'),
       dy: z.number().optional().describe('Vertical drag delta in px for op="drag"'),
       steps: z.number().int().min(2).max(30).optional().describe('Mousemove interpolation steps for op="drag"'),

@@ -14,8 +14,17 @@ interface LogEntry {
   message: string;
 }
 
+interface NetworkErrorEntry {
+  ts: number;
+  url: string;
+  status: number | null;
+  error: string;
+}
+
 const LOG_BUFFER_MAX = 80;
+const NET_ERROR_MAX = 40;
 const capturedLogs: LogEntry[] = [];
+const capturedNetworkErrors: NetworkErrorEntry[] = [];
 let logHookInstalled = false;
 
 function installConsoleCapture(): void {
@@ -54,11 +63,49 @@ function installConsoleCapture(): void {
   window.addEventListener('unhandledrejection', (ev) => {
     push('error', [`UnhandledRejection: ${String(ev.reason)}`]);
   });
+
+  // Dev-only fetch wrapper to record HTTP 4xx/5xx & network failures for automated QA
+  if (typeof window.fetch === 'function') {
+    const origFetch = window.fetch.bind(window);
+    window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      try {
+        const res = await origFetch(input, init);
+        if (!res.ok && res.status >= 400 && !url.includes('__mcp_bridge')) {
+          capturedNetworkErrors.push({
+            ts: Date.now(),
+            url: url.slice(0, 300),
+            status: res.status,
+            error: res.statusText || `HTTP ${res.status}`,
+          });
+          if (capturedNetworkErrors.length > NET_ERROR_MAX) capturedNetworkErrors.shift();
+        }
+        return res;
+      } catch (err) {
+        if (!url.includes('__mcp_bridge') && (err as { name?: string })?.name !== 'AbortError') {
+          capturedNetworkErrors.push({
+            ts: Date.now(),
+            url: url.slice(0, 300),
+            status: null,
+            error: err instanceof Error ? err.message : String(err),
+          });
+          if (capturedNetworkErrors.length > NET_ERROR_MAX) capturedNetworkErrors.shift();
+        }
+        throw err;
+      }
+    };
+  }
 }
 
 export function getCapturedConsoleLogs(clear = false): LogEntry[] {
   const out = capturedLogs.slice();
   if (clear) capturedLogs.length = 0;
+  return out;
+}
+
+export function getCapturedNetworkErrors(clear = false): NetworkErrorEntry[] {
+  const out = capturedNetworkErrors.slice();
+  if (clear) capturedNetworkErrors.length = 0;
   return out;
 }
 
@@ -109,8 +156,14 @@ export function attachMcpClientBridge(
       const { requestId, action, args = {} } = msg;
       try {
         if (action === 'get_console_logs') {
-          const logs = getCapturedConsoleLogs(Boolean(args.clear));
-          hot.send('wr:mcp:response', { requestId, clientId, result: { logs } });
+          const clear = Boolean(args.clear);
+          const logs = getCapturedConsoleLogs(clear);
+          const networkErrors = getCapturedNetworkErrors(clear);
+          hot.send('wr:mcp:response', {
+            requestId,
+            clientId,
+            result: { logs, networkErrors },
+          });
           return;
         }
 
@@ -219,6 +272,46 @@ export function attachMcpClientBridge(
 
         if (action === 'ui_action') {
           const op = String(args.op || '');
+          if (op === 'key') {
+            const targetEl =
+              typeof args.selector === 'string' && args.selector
+                ? (document.querySelector(args.selector) as HTMLElement | null) || window
+                : window;
+            const seq = typeof args.sequence === 'string' ? args.sequence : '';
+            if (seq.length > 0) {
+              for (const ch of seq) {
+                const code = /^[a-zA-Z]$/.test(ch) ? `Key${ch.toUpperCase()}` : '';
+                targetEl.dispatchEvent(
+                  new KeyboardEvent('keydown', { key: ch, code, bubbles: true, cancelable: true })
+                );
+                targetEl.dispatchEvent(
+                  new KeyboardEvent('keyup', { key: ch, code, bubbles: true, cancelable: true })
+                );
+              }
+            } else {
+              const key = String(args.key || '');
+              const code = String(args.code || '');
+              const init: KeyboardEventInit = {
+                key,
+                code,
+                ctrlKey: Boolean(args.ctrlKey),
+                shiftKey: Boolean(args.shiftKey),
+                altKey: Boolean(args.altKey),
+                bubbles: true,
+                cancelable: true,
+              };
+              targetEl.dispatchEvent(new KeyboardEvent('keydown', init));
+              targetEl.dispatchEvent(new KeyboardEvent('keyup', init));
+            }
+            await new Promise((r) => requestAnimationFrame(r));
+            hot.send('wr:mcp:response', {
+              requestId,
+              clientId,
+              result: { ok: true, op: 'key', key: args.key ?? null, sequence: seq || null },
+            });
+            return;
+          }
+
           const sel = typeof args.selector === 'string' ? args.selector : '';
           const el = sel ? (document.querySelector(sel) as HTMLElement | null) : null;
           if (!el) {

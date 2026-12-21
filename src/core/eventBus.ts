@@ -14,8 +14,13 @@ export interface AppEventMap {
   'whiterabbit:earth-atlas-changed': unknown;
   'whiterabbit:autoscale-changed': { active: boolean };
   'whiterabbit:cockpit-changed': { active: boolean; headlamp: boolean };
+  'whiterabbit:toggle-cockpit': undefined;
+  'whiterabbit:toggle-headlamp': undefined;
+  'whiterabbit:enter-sky-view': { bodyName: string };
+  'whiterabbit:stars-changed': undefined;
   'whiterabbit:webgl-context-lost': undefined;
   'whiterabbit:webgl-context-restored': undefined;
+  'toggle-vr-mode': undefined;
   'mission-visibility-changed': { missionId: string };
 }
 

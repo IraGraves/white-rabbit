@@ -22,9 +22,6 @@ import * as THREE from 'three';
 import { SimulationControl } from '../api/SimulationControl';
 import { AU_TO_SCENE, config, PARSEC_TO_SCENE } from '../config';
 import { OriginAwareArcballControls } from '../controls/OriginAwareArcballControls';
-import type { AliceCockpitController } from '../features/aliceCockpit';
-import type { FarahEasterEggController } from '../features/farahEasterEgg';
-import type { StellariumSkyController } from '../features/stellariumSky';
 import { initAutoRealScaleListener } from '../features/autoScale';
 import { CameraNavigationController } from '../features/cameraNavigation';
 import { EarthConstellationsController } from '../features/earthConstellations';
@@ -44,7 +41,6 @@ import { SmallBodiesController } from '../features/smallBodies';
 import { SolarBoundariesController } from '../features/solarBoundaries';
 import { SpacecraftFleetsController } from '../features/spacecraftFleets';
 import { TourEngine } from '../features/tourEngine';
-import type { VRModeController } from '../features/vrMode';
 import {
   initializeMissions,
   resizeMissionVisuals,
@@ -75,23 +71,7 @@ import { alignZodiacSigns, createZodiacSigns } from '../systems/zodiacSigns';
 import type { GUIControls, PlanetWrapper, RabbitSystem } from '../types';
 import { initI18n } from '../i18n';
 import { setupGUI, updateUI } from '../ui/gui';
-import {
-  updateAsterismsVisibility,
-  updateAxesVisibility,
-  updateConstellationsBoundariesVisibility,
-  updateDwarfVisibility,
-  updateHabitableZoneVisibility,
-  updateMagneticFieldScales,
-  updateMagneticFieldsVisibility,
-  updateMoonVisibility,
-  updateOrbitColors,
-  updateOrbitsVisibility,
-  updatePlanetVisibility,
-  updateReferencePlane,
-  updateSunMagneticFieldScale,
-  updateSunVisibility,
-  updateZodiacSignsVisibility,
-} from '../ui/modules/visual/sceneUpdates';
+import { updateReferencePlane } from '../ui/modules/visual/sceneUpdates';
 import { Logger } from '../utils/logger';
 import { createDeepSkyObjects } from './deepSky';
 import { createMilkyWayBackdrop, type MilkyWayController } from './milkyWay';
@@ -105,6 +85,8 @@ import { createPlanets, resizePlanets, updatePlanets } from './planets';
 import { createScene } from './scene';
 import { createAsterisms, createConstellations, createStarfield } from './stars';
 import { appEvents } from './eventBus';
+import { LazySubsystemHub } from './lazySubsystems';
+import { syncFullSceneFromConfig } from './sceneSync';
 import { simStore } from './simulationStore';
 import { type FrameUpdateContext, SubsystemRegistry } from './subsystem';
 import { CompositionManager } from '../managers/CompositionManager'; // Import CompositionManager
@@ -132,7 +114,6 @@ export class Simulation {
   deepSkyGroup: THREE.Group | null;
   uiControls: GUIControls | null;
   rabbit: RabbitSystem | null;
-  vrMode: VRModeController | null;
   cameraNavigation: CameraNavigationController | null;
   nomenclature: PlanetaryNomenclatureController | null;
   smallBodies: SmallBodiesController | null;
@@ -149,9 +130,6 @@ export class Simulation {
   extragalactic: ExtragalacticUniverseController | null;
   galacticDeepSky3D: GalacticDeepSky3DController | null;
   tourEngine: TourEngine | null;
-  aliceCockpit: AliceCockpitController | null;
-  farahEasterEgg: FarahEasterEggController | null;
-  stellariumSky: StellariumSkyController | null;
   clock: THREE.Clock;
   magneticFieldTime: number;
   shadowLight: THREE.SpotLight | null;
@@ -181,6 +159,7 @@ export class Simulation {
   private sunFieldBasicCache: THREE.Object3D | null;
   readonly subsystems: SubsystemRegistry;
   readonly store: typeof simStore;
+  lazySubsystems: LazySubsystemHub | null;
   private readonly cleanups: Array<() => void>;
   private frameCtx: FrameUpdateContext | null;
   private tempSunWorldPos: THREE.Vector3;
@@ -210,7 +189,6 @@ export class Simulation {
     this.deepSkyGroup = null;
     this.uiControls = null;
     this.rabbit = null;
-    this.vrMode = null;
     this.cameraNavigation = null;
     this.nomenclature = null;
     this.smallBodies = null;
@@ -227,9 +205,6 @@ export class Simulation {
     this.extragalactic = null;
     this.galacticDeepSky3D = null;
     this.tourEngine = null;
-    this.aliceCockpit = null;
-    this.farahEasterEgg = null;
-    this.stellariumSky = null;
     this.clock = new THREE.Clock();
     this.magneticFieldTime = 0;
     this.shadowLight = null;
@@ -259,6 +234,7 @@ export class Simulation {
     this.sunFieldBasicCache = null;
     this.subsystems = new SubsystemRegistry();
     this.store = simStore;
+    this.lazySubsystems = null;
     this.cleanups = [];
     this.frameCtx = null;
     this.tempSunWorldPos = new THREE.Vector3();
@@ -439,89 +415,41 @@ export class Simulation {
       }
 
       setupTooltipSystem(camera, planets, sun, this.starsRef, zodiacGroup, asterismsGroup);
+      const syncScene = () =>
+        syncFullSceneFromConfig({
+          sun,
+          planets,
+          orbitGroup: this.orbitGroup,
+          relativeOrbitGroup: this.relativeOrbitGroup,
+          universeGroup: this.universeGroup,
+          magneticFieldsGroup: this.magneticFieldsGroup,
+          habitableZone,
+          zodiacGroup,
+          asterismsGroup,
+          constellationsGroup,
+          zodiacSignsGroup,
+          starsRef: this.starsRef,
+          renderer: this.renderer,
+          getMilkyWay: () => this.milkyWay,
+          getMilkyWay3D: () => this.milkyWay3D,
+          getDeepSkyGroup: () => this.deepSkyGroup,
+          getSmallBodies: () => this.smallBodies,
+          getEarthConstellations: () => this.earthConstellations,
+          getSolarBoundaries: () => this.solarBoundaries,
+          getSpacecraftFleets: () => this.spacecraftFleets,
+          getExoplanets: () => this.exoplanets,
+        });
+
       if (this.controls) {
         setupFocusMode(camera, this.controls, planets, sun);
         initAutoRealScaleListener();
-        const syncFullSceneFromConfig = () => {
-          // Apply full 1:1 scene state from restored #s=<id> share links or TourEngine chapters
-          sun.scale.setScalar(config.sunScale);
-          for (const p of planets) {
-            p.mesh.scale.setScalar(config.planetScale);
-            for (const m of p.moons ?? []) {
-              m.mesh.scale.setScalar(config.planetScale);
-            }
-          }
-          if (this.orbitGroup && this.relativeOrbitGroup) {
-            updateRelativeOrbits(this.orbitGroup, this.relativeOrbitGroup, planets, sun);
-            updateOrbitsVisibility(this.orbitGroup, planets, null);
-            updateOrbitColors(this.orbitGroup, this.relativeOrbitGroup, planets);
-          }
-          if (this.universeGroup) {
-            updateReferencePlane(config.referencePlane, this.universeGroup);
-            updateSunMagneticFieldScale(this.universeGroup, config.sunScale);
-          }
-          updateMagneticFieldScales(planets);
-          updateMagneticFieldsVisibility(
-            config.showMagneticFields,
-            this.magneticFieldsGroup,
-            planets,
-            null
-          );
-          const sunParent = sun.parent;
-          const sunFieldBasic = sunParent?.getObjectByName('SunMagneticFieldBasic');
-          if (sunFieldBasic) sunFieldBasic.visible = config.showSunMagneticFieldBasic;
-          const solarWind = sunParent?.getObjectByName('MagneticField');
-          if (solarWind) solarWind.visible = config.showSunMagneticField;
-
-          updateAxesVisibility(
-            config.showAxes,
-            sun as unknown as { axisLine?: THREE.Object3D },
-            planets
-          );
-          updateHabitableZoneVisibility(config.showHabitableZone, habitableZone);
-          updateSunVisibility(config.showSun, sun);
-          updatePlanetVisibility(config.showPlanets, planets);
-          updateDwarfVisibility(config.showDwarfPlanets, planets);
-          updateMoonVisibility(config.showLargestMoons, planets, 'largest');
-          updateMoonVisibility(config.showMajorMoons, planets, 'major');
-          updateMoonVisibility(config.showSmallMoons, planets, 'small');
-          updateAsterismsVisibility(zodiacGroup, asterismsGroup);
-          updateConstellationsBoundariesVisibility(constellationsGroup);
-          updateZodiacSignsVisibility(config.showZodiacSigns, zodiacSignsGroup);
-
-          const stars = this.starsRef.value;
-          if (stars?.userData.manager) {
-            stars.userData.manager.setBrightness(config.starBrightness);
-            stars.userData.manager.setSaturation(config.starSaturation);
-            stars.userData.manager.setMagnitudeLimit(config.magnitudeLimit);
-          }
-          this.milkyWay?.setVisible(config.showMilkyWay);
-          this.milkyWay3D?.setVisible(config.showMilkyWay);
-          this.milkyWay?.setBrightness(config.milkyWayBrightness ?? 0.45);
-          this.milkyWay3D?.setBrightness(config.milkyWayBrightness ?? 0.45);
-          if (this.deepSkyGroup) this.deepSkyGroup.visible = config.showDeepSky;
-          if (this.renderer) this.renderer.toneMappingExposure = config.gamma;
-
-          this.smallBodies?.setVisible(config.showSmallBodies);
-          this.earthConstellations?.setVisible(config.showEarthConstellations);
-          this.exoplanets?.setVisible(config.showExoplanets);
-
-          updateMissions();
-          syncMissionProbes();
-          const roadster = planets.find((p) => p.data.name === 'Tesla Roadster');
-          if (roadster) {
-            const showR = config.showMissions.teslaRoadster;
-            if (roadster.group) roadster.group.visible = showR;
-            if (roadster.orbitLine) roadster.orbitLine.visible = showR;
-          }
-        };
         this.cameraNavigation = new CameraNavigationController({
           camera,
           controls: this.controls,
           domElement: renderer.domElement,
           planets,
           sun,
-          onShareStateRestored: syncFullSceneFromConfig,
+          onShareStateRestored: syncScene,
         });
         this.nomenclature = new PlanetaryNomenclatureController(planets, this.controls);
         this.subsystems.register({
@@ -618,184 +546,28 @@ export class Simulation {
               },
             });
 
-          // Lazy-load ALICE Cockpit & Headlamp on first K/L press or UI toggle
-          let aliceLoading: Promise<AliceCockpitController | null> | null = null;
-          const onAliceBootstrapKey = (e: KeyboardEvent) => {
-            if (e.ctrlKey || e.metaKey || e.repeat) return;
-            const tag = (e.target as HTMLElement | null)?.tagName;
-            if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
-            if (e.code === 'KeyK') {
-              e.preventDefault();
-              void ensureAliceCockpit().then((ctrl) => ctrl?.toggleCockpit());
-            } else if (e.code === 'KeyL') {
-              e.preventDefault();
-              void ensureAliceCockpit().then((ctrl) => ctrl?.toggleHeadlamp());
-            }
-          };
-          const ensureAliceCockpit = (): Promise<AliceCockpitController | null> => {
-            if (this.aliceCockpit) return Promise.resolve(this.aliceCockpit);
-            if (aliceLoading) return aliceLoading;
-            window.removeEventListener('keydown', onAliceBootstrapKey);
-            aliceLoading = import('../features/aliceCockpit')
-              .then(({ AliceCockpitController: Ctor }) => {
-                if (!this.controls || !this.scene) return null;
-                this.aliceCockpit = new Ctor(camera, this.controls, this.scene);
-                this.subsystems.register({
-                  name: 'aliceCockpit',
-                  update: () => this.aliceCockpit?.update(),
-                });
-                return this.aliceCockpit;
-              })
-              .catch((err) => {
-                Logger.error('Failed to lazy-load AliceCockpitController:', err);
-                aliceLoading = null;
-                return null;
-              });
-            return aliceLoading;
-          };
-          const onToggleCockpit = () => {
-            void ensureAliceCockpit().then((ctrl) => ctrl?.toggleCockpit());
-          };
-          const onToggleHeadlamp = () => {
-            void ensureAliceCockpit().then((ctrl) => ctrl?.toggleHeadlamp());
-          };
-          window.addEventListener('keydown', onAliceBootstrapKey);
-          window.addEventListener('whiterabbit:toggle-cockpit', onToggleCockpit);
-          window.addEventListener('whiterabbit:toggle-headlamp', onToggleHeadlamp);
-          this.cleanups.push(() => {
-            window.removeEventListener('keydown', onAliceBootstrapKey);
-            window.removeEventListener('whiterabbit:toggle-cockpit', onToggleCockpit);
-            window.removeEventListener('whiterabbit:toggle-headlamp', onToggleHeadlamp);
+          // Centralized lazy loader hub for Stellarium Sky View, ALICE Cockpit, Farah Easter Egg & VR Mode
+          this.lazySubsystems = new LazySubsystemHub({
+            renderer,
+            scene: this.scene,
+            composition: this.composition,
+            camera,
+            controls: this.controls,
+            planets,
+            sun,
+            starsRef: this.starsRef,
+            subsystems: this.subsystems,
+            getHideableSkyGroups: () => [
+              this.missionGroup,
+              this.orbitGroup,
+              this.relativeOrbitGroup,
+              this.spacecraftFleets?.group,
+              this.earthConstellations?.group,
+              this.smallBodies?.group,
+            ],
+            onSceneSync: syncScene,
           });
-
-          // Lazy-load Farah Cosmic Heart -> Cat Easter Egg on `#farah` hash or typing `farah`
-          let farahLoading: Promise<FarahEasterEggController | null> | null = null;
-          let farahKeyBuf = '';
-          let farahLastKey = 0;
-          const isFarahHash = (h: string) => {
-            const c = h.trim().toLowerCase();
-            return c === '#farah' || c.startsWith('#farah&') || c.startsWith('#farah/');
-          };
-          const ensureFarahAndTrigger = (triggerNow: boolean) => {
-            if (this.farahEasterEgg) {
-              if (triggerNow) this.farahEasterEgg.trigger();
-              return;
-            }
-            if (farahLoading) return;
-            window.removeEventListener('keydown', onFarahBootstrapKey);
-            window.removeEventListener('hashchange', onFarahBootstrapHash);
-            farahLoading = import('../features/farahEasterEgg')
-              .then(({ FarahEasterEggController: Ctor }) => {
-                if (!this.composition) return null;
-                this.farahEasterEgg = new Ctor(this.composition.foregroundScene, camera);
-                this.subsystems.register({
-                  name: 'farahEasterEgg',
-                  update: (ctx) => this.farahEasterEgg?.update(ctx.delta),
-                });
-                if (triggerNow && !isFarahHash(window.location.hash)) {
-                  this.farahEasterEgg.trigger();
-                }
-                return this.farahEasterEgg;
-              })
-              .catch((err) => {
-                Logger.error('Failed to lazy-load FarahEasterEggController:', err);
-                farahLoading = null;
-                return null;
-              });
-          };
-          const onFarahBootstrapKey = (e: KeyboardEvent) => {
-            if (e.ctrlKey || e.metaKey || e.altKey || e.key.length !== 1) return;
-            const target = e.target as HTMLElement | null;
-            if (
-              target &&
-              (target.tagName === 'INPUT' ||
-                target.tagName === 'TEXTAREA' ||
-                target.tagName === 'SELECT' ||
-                target.isContentEditable)
-            ) {
-              return;
-            }
-            const ch = e.key.toLowerCase();
-            if (ch < 'a' || ch > 'z') {
-              farahKeyBuf = '';
-              return;
-            }
-            const now = performance.now();
-            if (now - farahLastKey > 3000) farahKeyBuf = '';
-            farahLastKey = now;
-            farahKeyBuf = (farahKeyBuf + ch).slice(-5);
-            if (farahKeyBuf === 'farah') {
-              farahKeyBuf = '';
-              ensureFarahAndTrigger(true);
-            }
-          };
-          const onFarahBootstrapHash = () => {
-            if (isFarahHash(window.location.hash)) ensureFarahAndTrigger(true);
-          };
-          window.addEventListener('keydown', onFarahBootstrapKey);
-          window.addEventListener('hashchange', onFarahBootstrapHash);
-          this.cleanups.push(() => {
-            window.removeEventListener('keydown', onFarahBootstrapKey);
-            window.removeEventListener('hashchange', onFarahBootstrapHash);
-          });
-          if (isFarahHash(window.location.hash)) {
-            ensureFarahAndTrigger(false);
-          }
-
-          // Lazy-load Stellarium Sky View (2,400+ LOC) on Sky View click or Surface Landing entry
-          let stellariumLoading: Promise<StellariumSkyController | null> | null = null;
-          const ensureStellariumSky = (): Promise<StellariumSkyController | null> => {
-            if (this.stellariumSky) return Promise.resolve(this.stellariumSky);
-            if (stellariumLoading) return stellariumLoading;
-            stellariumLoading = import('../features/stellariumSky')
-              .then(({ StellariumSkyController: Ctor }) => {
-                if (!this.composition || !this.controls) return null;
-                this.stellariumSky = new Ctor({
-                  worldScene: this.composition.worldScene,
-                  camera,
-                  controls: this.controls,
-                  planets,
-                  sun,
-                  starsRef: this.starsRef,
-                  getHideableSkyGroups: () => [
-                    this.missionGroup,
-                    this.orbitGroup,
-                    this.relativeOrbitGroup,
-                    this.spacecraftFleets?.group,
-                    this.earthConstellations?.group,
-                    this.smallBodies?.group,
-                  ],
-                  onSceneSync: syncFullSceneFromConfig,
-                });
-                this.subsystems.register({
-                  name: 'stellariumSky',
-                  update: (ctx) => this.stellariumSky?.update(ctx.delta),
-                });
-                return this.stellariumSky;
-              })
-              .catch((err) => {
-                Logger.error('Failed to lazy-load StellariumSkyController:', err);
-                stellariumLoading = null;
-                return null;
-              });
-            return stellariumLoading;
-          };
-          const onEnterSkyView = (ev: Event) => {
-            const bodyName = (ev as CustomEvent<{ bodyName?: string }>).detail?.bodyName;
-            if (!bodyName) return;
-            void ensureStellariumSky().then((ctrl) => ctrl?.enterForBody(bodyName));
-          };
-          window.addEventListener('whiterabbit:enter-sky-view', onEnterSkyView);
-          this.cleanups.push(() => {
-            window.removeEventListener('whiterabbit:enter-sky-view', onEnterSkyView);
-          });
-          this.cleanups.push(
-            appEvents.on('whiterabbit:camera-mode-changed', (detail) => {
-              if (detail?.mode === 'surface') {
-                void ensureStellariumSky();
-              }
-            })
-          );
+          this.cleanups.push(() => this.lazySubsystems?.dispose());
         }
         if (this.universeGroup && this.orbitGroup && this.relativeOrbitGroup) {
           this.tourEngine = new TourEngine({
@@ -807,7 +579,7 @@ export class Simulation {
             orbitGroup: this.orbitGroup,
             relativeOrbitGroup: this.relativeOrbitGroup,
             ambientLight: this.ambientLight,
-            onSceneSync: syncFullSceneFromConfig,
+            onSceneSync: syncScene,
           });
           this.subsystems.register({
             name: 'tourEngine',
@@ -945,46 +717,18 @@ export class Simulation {
           getFrameCount: () => this.frameCount,
           getFps: () => this.currentFps,
           getPerfSnapshot: () => this.getPerfSnapshot(),
+          syncScene,
+          composition: this.composition,
+          subsystems: this.subsystems,
+          lazySubsystems: this.lazySubsystems,
         };
         void import('../api/debugHarness').then(({ attachSimDebugHarness }) => {
           attachSimDebugHarness(harnessCtx);
         });
       }
 
-      // 3.5 Setup Rabbit Intro & Lazy-Loaded Pico 4 WebXR VR Mode
+      // 3.5 Setup Rabbit Intro (VR Mode is handled lazily by LazySubsystemHub)
       this.rabbit = createRabbit(renderer);
-      if (this.controls && this.composition && this.sun) {
-        let vrLoading: Promise<VRModeController | null> | null = null;
-        const onToggleVr = () => {
-          if (this.vrMode) {
-            void this.vrMode.toggleVR();
-            return;
-          }
-          if (!vrLoading) {
-            vrLoading = import('../features/vrMode')
-              .then(({ VRModeController: Ctor }) => {
-                if (!this.controls || !this.composition || !this.sun) return null;
-                this.vrMode = new Ctor({
-                  renderer,
-                  worldScene: this.composition.worldScene,
-                  camera,
-                  controls: this.controls,
-                  planets,
-                  sun: this.sun,
-                });
-                return this.vrMode;
-              })
-              .catch((err) => {
-                Logger.error('Failed to lazy-load VRModeController:', err);
-                vrLoading = null;
-                return null;
-              });
-          }
-          void vrLoading.then((ctrl) => ctrl?.toggleVR());
-        };
-        window.addEventListener('toggle-vr-mode', onToggleVr);
-        this.cleanups.push(() => window.removeEventListener('toggle-vr-mode', onToggleVr));
-      }
 
       // 4. Remove Loading Screen (Immediate)
       if (loading) {
@@ -1146,7 +890,7 @@ export class Simulation {
     }
     updateAllMoonOrbitGradients(this.planets);
     this.rabbit?.update(delta);
-    this.vrMode?.update(delta);
+    this.lazySubsystems?.vrMode?.update(delta);
 
     // Update controls first to ensure universe position is final for this frame
     this.controls?.update();

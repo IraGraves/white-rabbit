@@ -113,6 +113,26 @@ export const earthAtlasState: EarthAtlasState = {
   hdSatelliteSource: readPersistedHdSource(),
 };
 
+export function resetEarthAtlasState(): void {
+  updateEarthAtlasState({
+    pcGlobeMetric: 'none',
+    pcGlobeYear: 2023,
+    pcGlobeOpacity: 0.72,
+    pcGlobePalette: 'thermal',
+    showTectonicPlates: false,
+    showVolcanoes: false,
+    showEarthquakes: false,
+    showSubmarineCables: false,
+    showImpactCraters: false,
+    showAuroraOval: false,
+    showGlobalWinds: false,
+    showOceanCurrents: false,
+    mapOverlay: 'off',
+    mapOpacity: 0.88,
+    mapAutoFadeOnZoom: false,
+  });
+}
+
 export function updateEarthAtlasState(patch: Partial<EarthAtlasState>): void {
   Object.assign(earthAtlasState, patch);
   if (typeof window !== 'undefined') {

@@ -1,5 +1,8 @@
 import * as THREE from 'three';
 import { AU_TO_SCENE, config, PARSEC_TO_SCENE } from '../config';
+import { appEvents } from '../core/eventBus';
+import type { LazySubsystemHub } from '../core/lazySubsystems';
+import type { SubsystemRegistry } from '../core/subsystem';
 import {
   getCameraMode,
   setCameraMode,
@@ -7,12 +10,21 @@ import {
   type CameraMode,
 } from '../features/cameraNavigation';
 import {
+  earthAtlasState,
+  resetEarthAtlasState,
+  updateEarthAtlasState,
+  type EarthAtlasState,
+} from '../features/earthAtlasState';
+import {
+  exitFocusMode,
   focusOnObject,
   getFocusedObject,
   setStationaryFocus,
 } from '../features/focusMode';
-import { updateMissionTrajectories } from '../features/missions';
-import { setCutawayActiveForBody } from '../features/planetaryCutaways';
+import { flyToGalacticDso3D } from '../features/galacticDeepSky3D';
+import { ensureMissionLoaded, updateMissionTrajectories, updateMissions } from '../features/missions';
+import { clearAllCutaways, getActiveCutawayBodies, setCutawayActiveForBody } from '../features/planetaryCutaways';
+import type { CompositionManager } from '../managers/CompositionManager';
 import {
   flyToSurfaceLatLon,
   setSurfaceLabelsVisibleForBody,
@@ -63,6 +75,10 @@ export interface SimDebugContext {
   getFrameCount: () => number;
   getFps: () => number;
   getPerfSnapshot?: () => Record<string, unknown>;
+  syncScene?: () => void;
+  composition?: CompositionManager | null;
+  subsystems?: SubsystemRegistry;
+  lazySubsystems?: LazySubsystemHub | null;
 }
 
 export interface SimDebugCheckResult {
@@ -260,88 +276,330 @@ export function attachSimDebugHarness(ctx: SimDebugContext): SimDebugApi {
     updateMissionTrajectories({} as THREE.Scene, true);
   };
 
-  const runSelfTest = async () => {
-    const checks: SimDebugCheckResult[] = [];
+  interface SimSnapshot {
+    dateMs: number;
+    stop: boolean;
+    simulationSpeed: number;
+    planetScale: number;
+    sunScale: number;
+    coordinateSystem: typeof config.coordinateSystem;
+    referencePlane: typeof config.referencePlane;
+    enableS2Terrain: boolean;
+    showPlanetColors: boolean;
+    showSmallBodies: boolean;
+    showEarthConstellations: boolean;
+    showEarthDebris: boolean;
+    showSpacecraftFleets: boolean;
+    showExoplanets: boolean;
+    showExtragalactic: boolean;
+    showCosmicWeb: boolean;
+    showHeliosphere: boolean;
+    showOortCloud: boolean;
+    showMissions: Record<string, boolean>;
+    earthAtlas: EarthAtlasState;
+    cutawayBodies: string[];
+    focusBodyName: string | null;
+    camPos: [number, number, number] | null;
+    camTarget: [number, number, number] | null;
+  }
 
-    // 1. Reference plane matches initial universeGroup tilt
-    const expectedTiltDeg = config.referencePlane === 'Ecliptic' ? -23.44 : 0;
-    const actualTiltDeg = THREE.MathUtils.radToDeg(ctx.universeGroup.rotation.x);
-    checks.push({
-      name: 'referencePlaneInit',
-      ok: Math.abs(actualTiltDeg - expectedTiltDeg) < 0.25,
-      detail: `plane=${config.referencePlane} rotX=${actualTiltDeg.toFixed(2)}deg`,
-    });
+  const snapshots = new Map<string, SimSnapshot>();
 
-    // 2. Orbit color toggle without TypeError
-    try {
-      const prevColors = config.showPlanetColors;
-      config.showPlanetColors = !prevColors;
-      updateOrbitColors(ctx.orbitGroup, ctx.relativeOrbitGroup, ctx.planets);
-      config.showPlanetColors = prevColors;
-      updateOrbitColors(ctx.orbitGroup, ctx.relativeOrbitGroup, ctx.planets);
-      checks.push({ name: 'orbitColorToggle', ok: true, detail: 'toggled cleanly' });
-    } catch (e) {
-      checks.push({ name: 'orbitColorToggle', ok: false, detail: String(e) });
+  const resetHomeView = () => {
+    if (getCameraMode() === 'surface') {
+      setCameraMode('orbit');
     }
+    exitFocusMode(ctx.controls, true);
+    ctx.controls.resetMomentum?.();
+    ctx.controls.setVirtualTarget?.(new THREE.Vector3(0, 0, 0));
+    ctx.controls.setVirtualPosition?.(new THREE.Vector3(0, 200, 400));
+  };
 
-    // 3. Window resize triggers composition & Line2 updates cleanly
-    try {
-      window.dispatchEvent(new Event('resize'));
-      await nextFrames(2);
-      checks.push({
-        name: 'windowResize',
-        ok: true,
-        detail: `${window.innerWidth}x${window.innerHeight}`,
+  const saveSnapshot = (slot = 'default'): SimSnapshot => {
+    const focus = getFocusedObject();
+    const focusBodyName =
+      focus?.data && 'name' in focus.data && typeof focus.data.name === 'string'
+        ? focus.data.name
+        : null;
+    const vPos = ctx.controls.getVirtualPosition?.();
+    const vTarget = ctx.controls.getVirtualTarget?.();
+    const snap: SimSnapshot = {
+      dateMs: config.date.getTime(),
+      stop: config.stop,
+      simulationSpeed: config.simulationSpeed,
+      planetScale: config.planetScale,
+      sunScale: config.sunScale,
+      coordinateSystem: config.coordinateSystem,
+      referencePlane: config.referencePlane,
+      enableS2Terrain: config.enableS2Terrain,
+      showPlanetColors: config.showPlanetColors,
+      showSmallBodies: config.showSmallBodies,
+      showEarthConstellations: config.showEarthConstellations,
+      showEarthDebris: config.showEarthDebris,
+      showSpacecraftFleets: config.showSpacecraftFleets,
+      showExoplanets: config.showExoplanets,
+      showExtragalactic: config.showExtragalactic,
+      showCosmicWeb: config.showCosmicWeb,
+      showHeliosphere: config.showHeliosphere,
+      showOortCloud: config.showOortCloud,
+      showMissions: { ...config.showMissions },
+      earthAtlas: { ...earthAtlasState },
+      cutawayBodies: getActiveCutawayBodies(),
+      focusBodyName,
+      camPos: vPos ? [vPos.x, vPos.y, vPos.z] : null,
+      camTarget: vTarget ? [vTarget.x, vTarget.y, vTarget.z] : null,
+    };
+    snapshots.set(slot, snap);
+    return snap;
+  };
+
+  const restoreSnapshot = (slot = 'default'): boolean => {
+    const snap = snapshots.get(slot);
+    if (!snap) return false;
+    if (getCameraMode() === 'surface') {
+      setCameraMode('orbit');
+    }
+    config.date.setTime(snap.dateMs);
+    config.stop = snap.stop;
+    config.simulationSpeed = snap.simulationSpeed;
+    config.planetScale = snap.planetScale;
+    config.sunScale = snap.sunScale;
+    config.coordinateSystem = snap.coordinateSystem;
+    config.referencePlane = snap.referencePlane;
+    config.enableS2Terrain = snap.enableS2Terrain;
+    config.showPlanetColors = snap.showPlanetColors;
+    config.showSmallBodies = snap.showSmallBodies;
+    config.showEarthConstellations = snap.showEarthConstellations;
+    config.showEarthDebris = snap.showEarthDebris;
+    config.showSpacecraftFleets = snap.showSpacecraftFleets;
+    config.showExoplanets = snap.showExoplanets;
+    config.showExtragalactic = snap.showExtragalactic;
+    config.showCosmicWeb = snap.showCosmicWeb;
+    config.showHeliosphere = snap.showHeliosphere;
+    config.showOortCloud = snap.showOortCloud;
+    for (const [k, v] of Object.entries(snap.showMissions)) {
+      config.showMissions[k] = v;
+    }
+    clearAllCutaways();
+    for (const b of snap.cutawayBodies) setCutawayActiveForBody(b, true);
+    updateEarthAtlasState(snap.earthAtlas);
+    ctx.syncScene?.();
+    if (snap.focusBodyName) {
+      focusBody(snap.focusBodyName);
+    } else {
+      exitFocusMode(ctx.controls, true);
+      if (snap.camTarget) {
+        ctx.controls.setVirtualTarget?.(new THREE.Vector3(...snap.camTarget));
+      }
+      if (snap.camPos) {
+        ctx.controls.setVirtualPosition?.(new THREE.Vector3(...snap.camPos));
+      }
+    }
+    return true;
+  };
+
+  const inspectSceneGraph = () => {
+    const countScene = (root: THREE.Object3D | undefined) => {
+      if (!root) return { nodes: 0, visibleMeshes: 0, visiblePoints: 0, visibleLines: 0 };
+      let nodes = 0;
+      let visibleMeshes = 0;
+      let visiblePoints = 0;
+      let visibleLines = 0;
+      root.traverseVisible((obj) => {
+        nodes++;
+        if ((obj as THREE.Mesh).isMesh) visibleMeshes++;
+        else if ((obj as THREE.Points).isPoints) visiblePoints++;
+        else if ((obj as THREE.Line).isLine) visibleLines++;
       });
-    } catch (e) {
-      checks.push({ name: 'windowResize', ok: false, detail: String(e) });
-    }
+      return { nodes, visibleMeshes, visiblePoints, visibleLines };
+    };
+    const comp = ctx.composition;
+    const gl = ctx.renderer.getContext();
+    const glErr = gl.getError();
+    return {
+      glError: glErr === gl.NO_ERROR ? 'NO_ERROR' : `0x${glErr.toString(16)}`,
+      scenes: {
+        background: countScene(comp?.backgroundScene),
+        world: countScene(comp?.worldScene ?? ctx.universeGroup),
+        foreground: countScene(comp?.foregroundScene),
+      },
+      memory: {
+        geometries: ctx.renderer.info.memory.geometries,
+        textures: ctx.renderer.info.memory.textures,
+        programs: ctx.renderer.info.programs?.length ?? 0,
+      },
+      subsystems: {
+        registered: ctx.subsystems?.listNames() ?? [],
+        timingsMs: ctx.subsystems?.getTimingsSnapshot() ?? {},
+        lazyLoaded: ctx.lazySubsystems?.getLoadedStatus() ?? {},
+      },
+      activeFeatures: {
+        cameraMode: getCameraMode(),
+        cutaways: getActiveCutawayBodies(),
+        tour: getActiveTourState(),
+        earthAtlas: { ...earthAtlasState },
+        activeMissions: Object.entries(config.showMissions)
+          .filter(([, on]) => on)
+          .map(([id]) => id),
+        guides: {
+          smallBodies: config.showSmallBodies,
+          earthConstellations: config.showEarthConstellations,
+          earthDebris: config.showEarthDebris,
+          spacecraftFleets: config.showSpacecraftFleets,
+          exoplanets: config.showExoplanets,
+          extragalactic: config.showExtragalactic,
+          cosmicWeb: config.showCosmicWeb,
+          heliosphere: config.showHeliosphere,
+          oortCloud: config.showOortCloud,
+        },
+      },
+    };
+  };
 
-    // 4. Coordinate system switch leak & finite shadow light angle check
-    const geomBefore = ctx.renderer.info.memory.geometries;
-    setCoordinateSystem('Geocentric');
-    await nextFrames(4);
-    const shadowAngle = ctx.shadowLight ? ctx.shadowLight.angle : 0;
-    const finiteShadows = Number.isFinite(shadowAngle) && shadowAngle < 1.5;
-    setCoordinateSystem('Heliocentric');
-    await nextFrames(4);
-    const geomAfter = ctx.renderer.info.memory.geometries;
-    const geomDelta = geomAfter - geomBefore;
-    checks.push({
-      name: 'geocentricSwitchAndShadows',
-      ok: finiteShadows && geomDelta <= 4,
-      detail: `finiteShadows=${finiteShadows} angle=${shadowAngle.toFixed(4)} geomDelta=${geomDelta}`,
-    });
+  const runSelfTest = async () => {
+    saveSnapshot('__selftest__');
+    const checks: SimDebugCheckResult[] = [];
+    try {
+      // 1. Reference plane matches initial universeGroup tilt
+      const expectedTiltDeg = config.referencePlane === 'Ecliptic' ? -23.44 : 0;
+      const actualTiltDeg = THREE.MathUtils.radToDeg(ctx.universeGroup.rotation.x);
+      checks.push({
+        name: 'referencePlaneInit',
+        ok: Math.abs(actualTiltDeg - expectedTiltDeg) < 0.25,
+        detail: `plane=${config.referencePlane} rotX=${actualTiltDeg.toFixed(2)}deg`,
+      });
 
-    // 5. Zodiac signs alignment check (once sprites exist)
-    const zCount = ctx.zodiacSignsGroup.children.length;
-    const zPositioned = ctx.zodiacSignsGroup.children.filter(
-      (c) => c.position.lengthSq() > 1
-    ).length;
-    checks.push({
-      name: 'zodiacAlignment',
-      ok: zCount === 0 || zPositioned === zCount,
-      detail: `positioned=${zPositioned}/${zCount}`,
-    });
+      // 2. Orbit color toggle without TypeError
+      try {
+        const prevColors = config.showPlanetColors;
+        config.showPlanetColors = !prevColors;
+        updateOrbitColors(ctx.orbitGroup, ctx.relativeOrbitGroup, ctx.planets);
+        config.showPlanetColors = prevColors;
+        updateOrbitColors(ctx.orbitGroup, ctx.relativeOrbitGroup, ctx.planets);
+        checks.push({ name: 'orbitColorToggle', ok: true, detail: 'toggled cleanly' });
+      } catch (e) {
+        checks.push({ name: 'orbitColorToggle', ok: false, detail: String(e) });
+      }
 
-    // 6. Close focus on Moon activates S2 3D Tiles cleanly (wait up to 3.5s for 2s fly-in animation)
-    const prevS2 = config.enableS2Terrain;
-    config.enableS2Terrain = true;
-    const focused = focusBody('Moon', 4.0);
-    const tFocus = performance.now();
-    let moonS2: { active?: boolean; loaded?: number } | undefined;
-    while (performance.now() - tFocus < 3500) {
+      // 3. Window resize triggers composition & Line2 updates cleanly
+      try {
+        window.dispatchEvent(new Event('resize'));
+        await nextFrames(2);
+        checks.push({
+          name: 'windowResize',
+          ok: true,
+          detail: `${window.innerWidth}x${window.innerHeight}`,
+        });
+      } catch (e) {
+        checks.push({ name: 'windowResize', ok: false, detail: String(e) });
+      }
+
+      // 4. Coordinate system switch leak & finite shadow light angle check
+      const geomBefore = ctx.renderer.info.memory.geometries;
+      setCoordinateSystem('Geocentric');
       await nextFrames(4);
-      const tel = getTelemetry();
-      moonS2 = (tel.s2Globes as Record<string, { active?: boolean; loaded?: number }>).moon;
-      if (moonS2?.active) break;
+      const shadowAngle = ctx.shadowLight ? ctx.shadowLight.angle : 0;
+      const finiteShadows = Number.isFinite(shadowAngle) && shadowAngle < 1.5;
+      setCoordinateSystem('Heliocentric');
+      await nextFrames(4);
+      const geomAfter = ctx.renderer.info.memory.geometries;
+      const geomDelta = geomAfter - geomBefore;
+      checks.push({
+        name: 'geocentricSwitchAndShadows',
+        ok: finiteShadows && geomDelta <= 4,
+        detail: `finiteShadows=${finiteShadows} angle=${shadowAngle.toFixed(4)} geomDelta=${geomDelta}`,
+      });
+
+      // 5. Zodiac signs alignment check (once sprites exist)
+      const zCount = ctx.zodiacSignsGroup.children.length;
+      const zPositioned = ctx.zodiacSignsGroup.children.filter(
+        (c) => c.position.lengthSq() > 1
+      ).length;
+      checks.push({
+        name: 'zodiacAlignment',
+        ok: zCount === 0 || zPositioned === zCount,
+        detail: `positioned=${zPositioned}/${zCount}`,
+      });
+
+      // 6. Close focus on Moon activates S2 3D Tiles cleanly
+      config.enableS2Terrain = true;
+      const focused = focusBody('Moon', 3.2);
+      const tFocus = performance.now();
+      let moonS2: { active?: boolean; loaded?: number } | undefined;
+      while (performance.now() - tFocus < 3500) {
+        await nextFrames(4);
+        const tel = getTelemetry();
+        moonS2 = (tel.s2Globes as Record<string, { active?: boolean; loaded?: number }>).moon;
+        if (moonS2?.active) break;
+      }
+      checks.push({
+        name: 'moonS2Focus',
+        ok: focused && !!moonS2?.active,
+        detail: `focused=${focused} active=${moonS2?.active} loaded=${moonS2?.loaded}`,
+      });
+
+      // 7. S2 Inactive L0 Trim check (switching Moon -> Mars trims inactive Moon to <= 6 L0 tiles)
+      focusBody('Mars', 3.2);
+      const tMars = performance.now();
+      let moonAfter: { active?: boolean; loaded?: number } | undefined;
+      let marsAfter: { active?: boolean; loaded?: number } | undefined;
+      while (performance.now() - tMars < 4000) {
+        await nextFrames(4);
+        const globes = getTelemetry().s2Globes as Record<
+          string,
+          { active?: boolean; loaded?: number }
+        >;
+        moonAfter = globes.moon;
+        marsAfter = globes.mars;
+        if (!moonAfter?.active && marsAfter?.active) break;
+      }
+      checks.push({
+        name: 's2InactiveL0Trim',
+        ok: !moonAfter?.active && (moonAfter?.loaded ?? 0) <= 6,
+        detail: `moonActive=${moonAfter?.active} moonLoaded=${moonAfter?.loaded} marsActive=${marsAfter?.active}`,
+      });
+
+      // 8. Lazy mission on-demand loading (Apollo 11)
+      try {
+        const line = await ensureMissionLoaded('apollo11');
+        checks.push({
+          name: 'lazyMissionLoad',
+          ok: Boolean(line),
+          detail: line ? `loaded=${line.name}` : 'null',
+        });
+      } catch (e) {
+        checks.push({ name: 'lazyMissionLoad', ok: false, detail: String(e) });
+      }
+
+      // 9. Earth Atlas + Cutaway toggle & clean reset
+      try {
+        updateEarthAtlasState({ pcGlobeMetric: 'life', showAuroraOval: true });
+        setCutawayActiveForBody('earth', true);
+        await nextFrames(2);
+        const activeCut = getActiveCutawayBodies().includes('earth');
+        setCutawayActiveForBody('earth', false);
+        resetEarthAtlasState();
+        checks.push({
+          name: 'earthAtlasAndCutaway',
+          ok: activeCut && earthAtlasState.pcGlobeMetric === 'none',
+          detail: `cutawayWasActive=${activeCut} resetMetric=${earthAtlasState.pcGlobeMetric}`,
+        });
+      } catch (e) {
+        checks.push({ name: 'earthAtlasAndCutaway', ok: false, detail: String(e) });
+      }
+
+      // 10. WebGL error status check
+      const gl = ctx.renderer.getContext();
+      const glErr = gl.getError();
+      checks.push({
+        name: 'webglNoError',
+        ok: glErr === gl.NO_ERROR,
+        detail: glErr === gl.NO_ERROR ? 'NO_ERROR' : `0x${glErr.toString(16)}`,
+      });
+    } finally {
+      restoreSnapshot('__selftest__');
+      await nextFrames(2);
     }
-    checks.push({
-      name: 'moonS2Focus',
-      ok: focused && !!moonS2?.active,
-      detail: `focused=${focused} active=${moonS2?.active} loaded=${moonS2?.loaded}`,
-    });
-    config.enableS2Terrain = prevS2;
 
     const passed = checks.filter((c) => c.ok).length;
     const failed = checks.length - passed;
@@ -464,11 +722,174 @@ export function attachSimDebugHarness(ctx: SimDebugContext): SimDebugApi {
       if (Array.isArray(args.highlights)) {
         setActiveTourHighlights(args.highlights as TourHighlightSpec[]);
       }
+      if (args.guides && typeof args.guides === 'object') {
+        const g = args.guides as Record<string, unknown>;
+        const layerKeys = [
+          'showSmallBodies',
+          'showEarthConstellations',
+          'showEarthDebris',
+          'showHeliosphere',
+          'showOortCloud',
+          'showSpacecraftFleets',
+          'showExoplanets',
+        ] as const;
+        for (const key of layerKeys) {
+          if (typeof g[key] === 'boolean') {
+            (config as unknown as Record<string, unknown>)[key] = g[key];
+            appEvents.emit('whiterabbit:layer-toggle', { key, visible: g[key] as boolean });
+          }
+        }
+        if (typeof g.showExtragalactic === 'boolean') config.showExtragalactic = g.showExtragalactic;
+        if (typeof g.showCosmicWeb === 'boolean') config.showCosmicWeb = g.showCosmicWeb;
+        appEvents.emit('whiterabbit:display-sync');
+      }
+      if (args.missions && typeof args.missions === 'object') {
+        for (const [mId, visible] of Object.entries(args.missions as Record<string, unknown>)) {
+          if (typeof visible === 'boolean') {
+            config.showMissions[mId] = visible;
+            appEvents.emit('mission-visibility-changed', { missionId: mId });
+          }
+        }
+        updateMissions();
+      }
+      if (typeof args.flyGalactic3D === 'string' && args.flyGalactic3D.trim()) {
+        flyToGalacticDso3D(args.flyGalactic3D.trim(), ctx.controls);
+      }
+      if (args.resetHome === true) {
+        resetHomeView();
+      }
       return {
         ...getTelemetry(),
         locale: getLocale(),
         cameraMode: getCameraMode(),
       };
+    },
+    sim_sky_view: async (args) => {
+      const action = String(args.action || 'enter');
+      if (action === 'exit') {
+        setCameraMode('orbit');
+        await nextFrames(3);
+        return { ok: true, cameraMode: getCameraMode() };
+      }
+      const ctrl = await ctx.lazySubsystems?.ensureStellariumSky();
+      if (!ctrl) return { ok: false, error: 'StellariumSkyController unavailable' };
+      if (action === 'preset' && typeof args.presetId === 'string') {
+        ctrl.applyPreset(args.presetId);
+      } else {
+        ctrl.enterForBody(String(args.body || 'Earth'));
+      }
+      const waitMs = Math.min(6000, Math.max(0, Number(args.waitMs ?? 800)));
+      if (waitMs > 0) await new Promise((r) => setTimeout(r, waitMs));
+      return { ok: true, cameraMode: getCameraMode(), telemetry: getTelemetry() };
+    },
+    sim_earth_atlas: (args) => {
+      if (args.reset === true) {
+        resetEarthAtlasState();
+      } else {
+        const patch: Partial<EarthAtlasState> = {};
+        for (const key of Object.keys(earthAtlasState) as Array<keyof EarthAtlasState>) {
+          if (args[key] !== undefined) {
+            (patch as Record<string, unknown>)[key] = args[key];
+          }
+        }
+        if (Object.keys(patch).length > 0) {
+          updateEarthAtlasState(patch);
+        }
+      }
+      return { ok: true, state: { ...earthAtlasState } };
+    },
+    sim_scene_graph: () => inspectSceneGraph(),
+    sim_snapshot: (args) => {
+      const act = String(args.action || 'save');
+      const slot = typeof args.slot === 'string' && args.slot ? args.slot : 'default';
+      if (act === 'restore') {
+        const ok = restoreSnapshot(slot);
+        return { ok, slot, slots: Array.from(snapshots.keys()) };
+      }
+      if (act === 'list') {
+        return { ok: true, slots: Array.from(snapshots.keys()) };
+      }
+      const snap = saveSnapshot(slot);
+      return { ok: true, slot, saved: snap, slots: Array.from(snapshots.keys()) };
+    },
+    sim_benchmark: async (args) => {
+      const scenario = String(args.scenario || 'current');
+      const frames = Math.max(15, Math.min(180, Number(args.frames ?? 60)));
+      const sampleScenario = async (label: string) => {
+        const deltas: number[] = [];
+        let last = performance.now();
+        for (let i = 0; i < frames; i++) {
+          await nextFrames(1);
+          const now = performance.now();
+          deltas.push(now - last);
+          last = now;
+        }
+        deltas.sort((a, b) => a - b);
+        const avg = deltas.reduce((s, v) => s + v, 0) / deltas.length;
+        const p95 = deltas[Math.min(deltas.length - 1, Math.floor(deltas.length * 0.95))];
+        const tel = getTelemetry();
+        return {
+          scenario: label,
+          frames,
+          rafAvgMs: Number(avg.toFixed(2)),
+          rafP95Ms: Number(p95.toFixed(2)),
+          rafMaxMs: Number(deltas[deltas.length - 1].toFixed(2)),
+          fps: tel.fps,
+          memory: tel.memory,
+          render: tel.render,
+          perf: tel.perf,
+        };
+      };
+      if (scenario === 'current') {
+        return sampleScenario('current');
+      }
+      saveSnapshot('__bench__');
+      try {
+        const results: Array<Record<string, unknown>> = [];
+        const waitForGlobeActive = async (planetId: string, maxMs = 4000) => {
+          const t0 = performance.now();
+          while (performance.now() - t0 < maxMs) {
+            await nextFrames(4);
+            const g = (
+              getTelemetry().s2Globes as Record<string, { active?: boolean; loaded?: number }>
+            )[planetId];
+            if (g?.active) break;
+          }
+          await new Promise((r) => setTimeout(r, 600));
+        };
+        if (scenario === 'overview' || scenario === 'suite') {
+          resetHomeView();
+          await new Promise((r) => setTimeout(r, 400));
+          results.push(await sampleScenario('overview'));
+        }
+        if (scenario === 'earth_s2' || scenario === 'suite') {
+          focusBody('Earth', 2.2);
+          await waitForGlobeActive('earth');
+          results.push(await sampleScenario('earth_s2'));
+        }
+        if (scenario === 'multi_planet_lru' || scenario === 'suite') {
+          focusBody('Moon', 2.2);
+          await waitForGlobeActive('moon');
+          focusBody('Mars', 2.2);
+          await waitForGlobeActive('mars');
+          const marsRes = await sampleScenario('mars_after_earth_moon');
+          const globes = (getTelemetry().s2Globes ?? {}) as Record<
+            string,
+            { active?: boolean; loaded?: number }
+          >;
+          results.push({
+            ...marsRes,
+            s2LoadedSummary: {
+              earth: globes.earth?.loaded ?? 0,
+              moon: globes.moon?.loaded ?? 0,
+              mars: globes.mars?.loaded ?? 0,
+            },
+          });
+        }
+        return { ok: true, scenario, results };
+      } finally {
+        restoreSnapshot('__bench__');
+      }
     },
     sim_fly_latlon: async (args) => {
       const bodyName = String(args.body || 'Earth');

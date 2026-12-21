@@ -158,6 +158,8 @@ export class S2Tileset {
   private dracoLoader: DRACOLoader;
   private ktx2Loader: KTX2Loader;
   private disposed: boolean = false;
+  private paused: boolean = false;
+  private pausedMaxZoom: number = 0;
   // Per-face real max zoom & subtree depth read dynamically from tileset.json (defaults Z0..6, subtree=5)
   public faceMaxZoom: number[] = [6, 6, 6, 6, 6, 6];
   public faceSubtreeLevels: number[] = [5, 5, 5, 5, 5, 5];
@@ -761,6 +763,8 @@ export class S2Tileset {
   private lruCache: Set<S2Tile> = new Set();
 
   public update() {
+    if (this.disposed) return;
+    this.paused = false;
     this.frameCount++;
     this.virtualBuildsThisFrame = 0;
     this.patchScoreCache.clear();
@@ -942,25 +946,40 @@ export class S2Tileset {
   }
 
   public pauseAndTrimFineTiles(maxRetainedZoom = this.persistence.unloadThreshold) {
+    this.paused = true;
+    this.pausedMaxZoom = maxRetainedZoom;
     this.scheduler.beginBatch();
     this.scheduler.flush();
     for (const root of this.rootTiles) {
       this.setTileVisible(root, false, true);
     }
-    const toRemove: S2Tile[] = [];
-    for (const tile of this.lruCache) {
+
+    // Walk full tile tree (catches BOTH lruCache tiles AND any virtual/in-flight tiles outside lruCache)
+    let remainingLoaded = 0;
+    const walkTrim = (tile: S2Tile) => {
+      for (const child of tile.children) {
+        walkTrim(child);
+      }
       if (tile.zoom > maxRetainedZoom) {
-        toRemove.push(tile);
+        this.scheduler.cancel(tile);
+        tile.dispose();
+        this.lruCache.delete(tile);
+      } else if (tile.state === TILE_STATE.LOADED) {
+        remainingLoaded++;
+      }
+    };
+    for (const root of this.rootTiles) {
+      walkTrim(root);
+    }
+    // Also sweep any orphaned lruCache entries just in case
+    for (const tile of Array.from(this.lruCache)) {
+      if (tile.zoom > maxRetainedZoom) {
+        this.scheduler.cancel(tile);
+        tile.dispose();
+        this.lruCache.delete(tile);
       }
     }
-    for (const tile of toRemove) {
-      this.scheduler.cancel(tile);
-      if (tile.state === TILE_STATE.LOADED) {
-        this.stats.loaded--;
-      }
-      tile.dispose();
-      this.lruCache.delete(tile);
-    }
+    this.stats.loaded = remainingLoaded;
   }
 
   /** Trims an inactive planet's tileset down to its 6 tiny L0 root tiles (~12 textures vs ~120+). */
@@ -1935,6 +1954,12 @@ export class S2Tileset {
   }
 
   public onTileLoaded(tile: S2Tile) {
+    // Drop any in-flight async tiles whose Basis/glTF decode completed AFTER this planet deactivated!
+    if (this.disposed || (this.paused && tile.zoom > this.pausedMaxZoom)) {
+      tile.dispose();
+      this.lruCache.delete(tile);
+      return;
+    }
     this.stats.loaded++;
     if (this.debug.consoleOutput) {
       console.log('Loaded tile', tile.id);

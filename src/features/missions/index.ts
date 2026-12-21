@@ -27,7 +27,7 @@
  */
 
 // Re-export from geometry
-export { initializeMissions, resizeMissionVisuals } from './geometry';
+export { ensureMissionLoaded, initializeMissions, resizeMissionVisuals } from './geometry';
 // Re-export from interaction
 export { setupMissionInteraction } from './interaction';
 // Re-export from probes

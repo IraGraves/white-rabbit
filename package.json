@@ -10,6 +10,7 @@
     "deploy": "tsc --noEmit && vite build && gh-pages -d dist",
     "typecheck": "tsc --noEmit",
     "test": "vitest run src",
+    "qa:live": "node scripts/qa-live-runner.mjs",
     "lint": "biome lint src/",
     "lint:fix": "biome lint --write src/",
     "format": "biome format --write src/",

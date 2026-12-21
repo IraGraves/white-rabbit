@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { config } from '../../config';
+import { getFocusedObject } from '../../features/focusMode';
 import { isCutawayActiveForBody } from '../../features/planetaryCutaways';
 import { getS2TilesetUrl, type S2PlanetId } from '../../config/tilesetUrls';
 import { S2Tileset } from '../../core/tiles/S2Tileset';
@@ -544,10 +545,22 @@ export class S2BodyGlobe {
     const camDist = tempCamPos.distanceTo(tempBodyPos);
     const distInRadii = camDist / Math.max(visualRadius, 1e-12);
 
-    const activateMult =
-      this.planetId === 'earth' ? EARTH_ACTIVATE_RADIUS_MULT : ACTIVATE_RADIUS_MULT;
-    const deactivateMult =
-      this.planetId === 'earth' ? EARTH_DEACTIVATE_RADIUS_MULT : DEACTIVATE_RADIUS_MULT;
+    const focused = getFocusedObject();
+    const isUnrelatedBackgroundBody =
+      Boolean(focused) &&
+      focused?.mesh !== this.parentMesh &&
+      focused?.mesh?.parent !== this.parentMesh.parent;
+
+    const activateMult = isUnrelatedBackgroundBody
+      ? 12
+      : this.planetId === 'earth'
+        ? EARTH_ACTIVATE_RADIUS_MULT
+        : ACTIVATE_RADIUS_MULT;
+    const deactivateMult = isUnrelatedBackgroundBody
+      ? 16
+      : this.planetId === 'earth'
+        ? EARTH_DEACTIVATE_RADIUS_MULT
+        : DEACTIVATE_RADIUS_MULT;
 
     if (!this.isActive) {
       if (distInRadii > activateMult) {
