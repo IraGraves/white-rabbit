@@ -1,4 +1,4 @@
-import{Mn as e,P as t,ct as n,f as r,fn as i,h as a,kt as o,l as s,u as c}from"./vendor-three-core-BTzO6H3i.js";var l=`farah`,u=2.4,d=8,f=3.1,p=19.6,m=23.5,h=`
+import{Mn as e,P as t,ct as n,f as r,fn as i,h as a,kt as o,l as s,u as c}from"./vendor-three-core-C1EbS-Cq.js";var l=`farah`,u=2.4,d=8,f=3.1,p=19.6,m=23.5,h=`
   attribute vec3 aStartPos;
   attribute vec3 aCatPos;
   attribute vec3 aScatterDir;
