@@ -11,6 +11,7 @@
 
 import * as THREE from 'three';
 import { AU_TO_SCENE, config, PARSEC_TO_SCENE } from '../config';
+import { getActiveBinaryStarOrbits } from '../features/binaryStarOrbits';
 import type { StarData } from '../types';
 
 export interface SpectralProfile {
@@ -540,6 +541,15 @@ export function createStarCloseup(rootScene: THREE.Scene): StarCloseupController
       lastUniverseRot.copy(universeRotation);
 
       // Automatic proximity materialization when flying freely through interstellar space (> 0.2 ly from Sun)
+      // Skip if a 3D Binary Star / Gaia Black Hole system is currently active!
+      const binaryActive = Boolean(getActiveBinaryStarOrbits()?.getTelemetry().activeSystemId);
+      if (binaryActive) {
+        if (activeStar) {
+          activeStar = null;
+          group.visible = false;
+        }
+        return;
+      }
       if (!activeStar && catalogStars && catalogStars.length > 0 && ++proximityFrameCounter % 20 === 0) {
         const camDistScene = virtualCamPos.length();
         const minInterstellarScene = PARSEC_TO_SCENE * 0.06; // ~0.2 ly (outside Oort Cloud)

@@ -97,6 +97,10 @@ export const config: Config = {
   showEarthDebris: false,
   showCosmicWeb: true,
   showCmbHorizon: true,
+  enableDr4SkyStreaming: true,
+  enableDr4LiveCone: true,
+  enableDr4Octree: true,
+  enableBinaryStarOrbits: true,
   showFPS: false,
   showMissions: {
     voyager1: false,

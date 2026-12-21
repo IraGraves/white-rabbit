@@ -3,9 +3,15 @@ import { AU_TO_SCENE, config, PARSEC_TO_SCENE } from '../config';
 import { appEvents } from '../core/eventBus';
 import type { LazySubsystemHub } from '../core/lazySubsystems';
 import type { SubsystemRegistry } from '../core/subsystem';
+import { getActiveStarCloseup } from '../core/starCloseup';
+import {
+  getActiveBinaryStarOrbits,
+  loadGaiaDr4Binaries,
+} from '../features/binaryStarOrbits';
 import {
   getCameraMode,
   setCameraMode,
+  setSurfaceFovDeg,
   toggleCinemaMode,
   type CameraMode,
 } from '../features/cameraNavigation';
@@ -79,6 +85,7 @@ export interface SimDebugContext {
   composition?: CompositionManager | null;
   subsystems?: SubsystemRegistry;
   lazySubsystems?: LazySubsystemHub | null;
+  getStarStreamingTelemetry?: () => Record<string, unknown>;
 }
 
 export interface SimDebugCheckResult {
@@ -226,6 +233,7 @@ export function attachSimDebugHarness(ctx: SimDebugContext): SimDebugApi {
       ),
       focusTarget: focusName,
       zodiac: { total: ctx.zodiacSignsGroup.children.length, positioned: zodiacNonZero },
+      starStreaming: ctx.getStarStreamingTelemetry?.() ?? null,
       s2Globes,
       music: {
         enabled: config.music.enabled,
@@ -252,7 +260,34 @@ export function attachSimDebugHarness(ctx: SimDebugContext): SimDebugApi {
 
   const focusBody = (name: string, distMul?: number): boolean => {
     const found = findBodyByName(ctx.planets, name);
-    if (!found) return false;
+    if (!found) {
+      // Allow focusing any Gaia DR4 Binary or Black Hole (e.g., "Sirius A / B", "Gaia-BH1", "Gaia-BH3")
+      const binCtrl = getActiveBinaryStarOrbits();
+      const lower = name.trim().toLowerCase();
+      if (
+        binCtrl &&
+        /^(gaia[\s-]?bh|sirius|alpha centauri|procyon|61 cygni|albireo|castor|achird|porrima|dr4-pair)/.test(
+          lower
+        )
+      ) {
+        void loadGaiaDr4Binaries().then((list) => {
+          const match = list.find(
+            (b) =>
+              b.id.toLowerCase() === lower ||
+              b.name.toLowerCase() === lower ||
+              b.matchStarName?.toLowerCase() === lower ||
+              b.candidateId?.toLowerCase() === lower
+          );
+          if (match) {
+            getActiveStarCloseup()?.clear();
+            const target = binCtrl.activateSystem(match);
+            focusOnObject(target as FocusableObject, ctx.camera, ctx.controls);
+          }
+        });
+        return true;
+      }
+      return false;
+    }
     focusOnObject(found.target, ctx.camera, ctx.controls);
     if (distMul && Number.isFinite(distMul) && distMul > 1.0 && found.target.mesh) {
       const worldPos = new THREE.Vector3();
@@ -777,6 +812,9 @@ export function attachSimDebugHarness(ctx: SimDebugContext): SimDebugApi {
         ctrl.applyPreset(args.presetId);
       } else {
         ctrl.enterForBody(String(args.body || 'Earth'));
+      }
+      if (typeof args.fovDeg === 'number' && Number.isFinite(args.fovDeg)) {
+        setSurfaceFovDeg(args.fovDeg);
       }
       const waitMs = Math.min(6000, Math.max(0, Number(args.waitMs ?? 800)));
       if (waitMs > 0) await new Promise((r) => setTimeout(r, waitMs));

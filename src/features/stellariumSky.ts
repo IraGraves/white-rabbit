@@ -1603,8 +1603,18 @@ export class StellariumSkyController {
         const mag = 60 / Math.max(0.35, curFov);
         const isZoomed = Math.abs(curFov - 60) > 2.5;
         fovBadge.classList.toggle('zoomed', isZoomed);
-        fovBadge.textContent =
+        const skyTel = this.deps.starsRef?.value?.userData?.skyTileStreamer?.getTelemetry?.() as
+          | { active?: boolean; starsVisible?: number; maxMagVisible?: number; loadingCount?: number }
+          | undefined;
+        const baseFovText =
           curFov < 10 ? `FOV ${curFov.toFixed(1)}° (${Math.round(mag)}×)` : `FOV ${Math.round(curFov)}°`;
+        if (skyTel?.active && (skyTel.starsVisible ?? 0) > 0) {
+          fovBadge.textContent = `${baseFovText} · DR4 +${(skyTel.starsVisible ?? 0).toLocaleString('en-US')} ★ (Mag ${(skyTel.maxMagVisible ?? 15).toFixed(1)})`;
+        } else if (skyTel?.active && (skyTel.loadingCount ?? 0) > 0) {
+          fovBadge.textContent = `${baseFovText} · DR4…`;
+        } else {
+          fovBadge.textContent = baseFovText;
+        }
       }
       if (this.inspectedTarget) {
         this.renderInfoCard(atmoType);

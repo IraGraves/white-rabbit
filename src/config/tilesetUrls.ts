@@ -159,11 +159,56 @@ export function getS2TilesetUrl(planet: S2PlanetId): string {
 }
 
 /**
- * Resolves remote Deep Gaia DR3 binary star chunks hosted on Cloudflare R2 (`tiles.whiterabbit.vision/stars/`).
+ * Resolves remote Deep Gaia binary star chunks hosted on Cloudflare R2 (`tiles.whiterabbit.vision/stars/`).
  * Works identically in local dev and production without bloating the GitHub Pages bundle.
  */
 export function getDeepStarChunkUrl(filename: string): string {
   const envBase = (import.meta.env.VITE_TILESET_BASE_URL as string | undefined)?.trim();
   const base = (envBase || DEFAULT_R2_BASE_URL).replace(/\/+$/, '');
   return `${base}/stars/${filename}`;
+}
+
+/** Resolves the Gaia DR4 S2 pre-packed sky tile index on Cloudflare R2 (`stars/dr4/sky/`). */
+export function getDr4SkyIndexUrl(): string {
+  const envBase = (import.meta.env.VITE_TILESET_BASE_URL as string | undefined)?.trim();
+  const base = (envBase || DEFAULT_R2_BASE_URL).replace(/\/+$/, '');
+  return `${base}/stars/dr4/sky/sky_index.json`;
+}
+
+/** Resolves a pre-packed Gaia DR4 `WRST-SKY-v1` S2 sky tile binary on Cloudflare R2. */
+export function getDr4SkyTileUrl(filename: string): string {
+  const envBase = (import.meta.env.VITE_TILESET_BASE_URL as string | undefined)?.trim();
+  const base = (envBase || DEFAULT_R2_BASE_URL).replace(/\/+$/, '');
+  return `${base}/stars/dr4/sky/${filename}`;
+}
+
+/** Resolves the Gaia DR4 3D interstellar octree & star cluster index on Cloudflare R2 (`stars/dr4/octree/`). */
+export function getDr4OctreeIndexUrl(): string {
+  const envBase = (import.meta.env.VITE_TILESET_BASE_URL as string | undefined)?.trim();
+  const base = (envBase || DEFAULT_R2_BASE_URL).replace(/\/+$/, '');
+  return `${base}/stars/dr4/octree/octree_index.json`;
+}
+
+/** Resolves a Gaia DR4 3D octree / star-cluster cell binary (`WRST-v2-rel`) on Cloudflare R2. */
+export function getDr4OctreeCellUrl(filename: string): string {
+  const envBase = (import.meta.env.VITE_TILESET_BASE_URL as string | undefined)?.trim();
+  const base = (envBase || DEFAULT_R2_BASE_URL).replace(/\/+$/, '');
+  return `${base}/stars/dr4/octree/${filename}`;
+}
+
+const DEFAULT_GAIA_CONE_WORKER =
+  'https://whiterabbit-share-links.live-clouds-mirror.workers.dev/gaia-cone';
+
+/** Resolves the CORS-enabled, R2-cached live ESA Gaia DR4 ultra-deep cone proxy (Mag 15.2 - 20.0). */
+export function getGaiaConeTileUrl(
+  face: number,
+  z: number,
+  x: number,
+  y: number,
+  minMag: number,
+  maxMag: number
+): string {
+  const envUrl = (import.meta.env.VITE_GAIA_CONE_URL as string | undefined)?.trim();
+  const base = (envUrl || DEFAULT_GAIA_CONE_WORKER).replace(/\/+$/, '');
+  return `${base}?face=${face}&z=${z}&x=${x}&y=${y}&minMag=${minMag.toFixed(1)}&maxMag=${maxMag.toFixed(1)}`;
 }

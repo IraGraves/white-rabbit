@@ -10,6 +10,7 @@
 
 interface R2ObjectBody {
   text(): Promise<string>;
+  arrayBuffer(): Promise<ArrayBuffer>;
 }
 
 interface R2BucketBinding {
@@ -21,7 +22,7 @@ interface R2BucketBinding {
   }>;
   put(
     key: string,
-    value: string,
+    value: string | ArrayBuffer | Uint8Array,
     options?: {
       httpMetadata?: {
         contentType?: string;
@@ -207,6 +208,305 @@ function validateTourPayload(raw: unknown): Record<string, unknown> | null {
   };
 }
 
+// ============================================================================
+// ESA Gaia DR4 Live S2 Cone Proxy (/gaia-cone -> WRST-SKY-v1 binary + R2 Cache)
+// ============================================================================
+
+const WSKY_MAGIC = 0x594b5357; // 'WSKY' little-endian
+const WSKY_VERSION = 1;
+const WSKY_STRIDE = 12;
+const WSKY_HEADER_BYTES = 16;
+const WSKY_CI_UNKNOWN = -32768;
+const ESA_TAP_SYNC_URL = 'https://gea.esac.esa.int/tap-server/tap/sync';
+const DEG2RAD = Math.PI / 180;
+const RAD2DEG = 180 / Math.PI;
+
+function s2UvToSt(u: number): number {
+  return u >= 0 ? 0.5 * Math.sqrt(1 + 3 * u) : 1 - 0.5 * Math.sqrt(1 - 3 * u);
+}
+
+function s2StToUv(s: number): number {
+  return s >= 0.5 ? (4 * s * s - 1) / 3 : (1 - 4 * (1 - s) * (1 - s)) / 3;
+}
+
+function s2FaceUvToUnitXyz(face: number, u: number, v: number): [number, number, number] {
+  let x = 0;
+  let y = 0;
+  let z = 0;
+  switch (face) {
+    case 0:
+      x = 1; y = u; z = v;
+      break;
+    case 1:
+      x = -u; y = 1; z = v;
+      break;
+    case 2:
+      x = -u; y = -v; z = 1;
+      break;
+    case 3:
+      x = -1; y = -v; z = -u;
+      break;
+    case 4:
+      x = v; y = -1; z = -u;
+      break;
+    default:
+      x = v; y = u; z = -1;
+      break;
+  }
+  const invLen = 1 / Math.hypot(x, y, z);
+  return [x * invLen, y * invLen, z * invLen];
+}
+
+function s2RaDecToCell(raDeg: number, decDeg: number, level: number): [number, number, number] {
+  const ra = raDeg * DEG2RAD;
+  const dec = decDeg * DEG2RAD;
+  const cosDec = Math.cos(dec);
+  const x = cosDec * Math.cos(ra);
+  const y = cosDec * Math.sin(ra);
+  const z = Math.sin(dec);
+  const ax = Math.abs(x);
+  const ay = Math.abs(y);
+  const az = Math.abs(z);
+
+  let face = 0;
+  let u = 0;
+  let v = 0;
+  if (ax >= ay && ax >= az) {
+    if (x >= 0) {
+      face = 0; u = y / x; v = z / x;
+    } else {
+      face = 3; u = z / x; v = y / x;
+    }
+  } else if (ay >= az) {
+    if (y >= 0) {
+      face = 1; u = -x / y; v = z / y;
+    } else {
+      face = 4; u = z / y; v = -x / y;
+    }
+  } else {
+    if (z >= 0) {
+      face = 2; u = -x / z; v = -y / z;
+    } else {
+      face = 5; u = -y / z; v = -x / z;
+    }
+  }
+  const n = 1 << level;
+  const ix = Math.max(0, Math.min(n - 1, Math.floor(s2UvToSt(u) * n)));
+  const iy = Math.max(0, Math.min(n - 1, Math.floor(s2UvToSt(v) * n)));
+  return [face, ix, iy];
+}
+
+function s2CellBounds(
+  face: number,
+  level: number,
+  ix: number,
+  iy: number
+): { raDeg: number; decDeg: number; radiusDeg: number } {
+  const n = 1 << level;
+  const [cx, cy, cz] = s2FaceUvToUnitXyz(
+    face,
+    s2StToUv((ix + 0.5) / n),
+    s2StToUv((iy + 0.5) / n)
+  );
+  let raDeg = Math.atan2(cy, cx) * RAD2DEG;
+  if (raDeg < 0) raDeg += 360;
+  const decDeg = Math.asin(Math.max(-1, Math.min(1, cz))) * RAD2DEG;
+
+  let maxAngle = 0;
+  for (const dx of [0, 1]) {
+    for (const dy of [0, 1]) {
+      const [kx, ky, kz] = s2FaceUvToUnitXyz(
+        face,
+        s2StToUv((ix + dx) / n),
+        s2StToUv((iy + dy) / n)
+      );
+      const dot = Math.max(-1, Math.min(1, cx * kx + cy * ky + cz * kz));
+      const ang = Math.acos(dot) * RAD2DEG;
+      if (ang > maxAngle) maxAngle = ang;
+    }
+  }
+  return { raDeg, decDeg, radiusDeg: maxAngle * 1.05 };
+}
+
+function gaiaToJohnson(gMag: number, bpRp: number | null): { vMag: number; bv: number } {
+  if (bpRp !== null && Number.isFinite(bpRp)) {
+    const x = Math.max(-0.5, Math.min(4.5, bpRp));
+    const gMinusV = -0.02704 + 0.01424 * x - 0.2156 * x * x + 0.01426 * x * x * x;
+    const vMag = gMag - gMinusV;
+    // Calibrated Gaia BP-RP -> Johnson B-V cubic
+    const bv = Math.max(-0.45, Math.min(2.6, ((0.0082 * x - 0.0562) * x + 0.809) * x - 0.048));
+    return { vMag, bv };
+  }
+  return { vMag: gMag + 0.14, bv: Number.NaN };
+}
+
+function packWskyBinary(
+  stars: Array<{ ra: number; dec: number; vMag: number; bv: number }>,
+  flags: number
+): ArrayBuffer {
+  stars.sort((a, b) => a.vMag - b.vMag);
+  const count = stars.length;
+  const buf = new ArrayBuffer(WSKY_HEADER_BYTES + count * WSKY_STRIDE);
+  const view = new DataView(buf);
+  view.setUint32(0, WSKY_MAGIC, true);
+  view.setUint16(4, WSKY_VERSION, true);
+  view.setUint16(6, WSKY_STRIDE, true);
+  view.setUint32(8, count, true);
+  view.setUint32(12, flags, true);
+
+  let off = WSKY_HEADER_BYTES;
+  for (let i = 0; i < count; i++) {
+    const s = stars[i];
+    view.setFloat32(off, s.ra, true);
+    view.setFloat32(off + 4, s.dec, true);
+    view.setInt16(off + 8, Math.max(-32767, Math.min(32767, Math.round(s.vMag * 1000))), true);
+    const ciVal = Number.isFinite(s.bv)
+      ? Math.max(-32767, Math.min(32767, Math.round(s.bv * 1000)))
+      : WSKY_CI_UNKNOWN;
+    view.setInt16(off + 10, ciVal, true);
+    off += WSKY_STRIDE;
+  }
+  return buf;
+}
+
+async function handleGaiaCone(request: Request, env: Env, url: URL): Promise<Response> {
+  const face = Number(url.searchParams.get('face'));
+  const z = Number(url.searchParams.get('z'));
+  const ix = Number(url.searchParams.get('x'));
+  const iy = Number(url.searchParams.get('y'));
+  const minMag = Number(url.searchParams.get('minMag') ?? '15.2');
+  const maxMag = Number(url.searchParams.get('maxMag') ?? '20.0');
+
+  if (
+    !Number.isInteger(face) || face < 0 || face > 5 ||
+    !Number.isInteger(z) || z < 5 || z > 8 ||
+    !Number.isInteger(ix) || ix < 0 || ix >= (1 << z) ||
+    !Number.isInteger(iy) || iy < 0 || iy >= (1 << z) ||
+    !Number.isFinite(minMag) || !Number.isFinite(maxMag) ||
+    minMag < 10 || maxMag > 21 || maxMag <= minMag
+  ) {
+    return jsonResponse(
+      { error: 'Invalid gaia-cone S2 parameters (face=0..5, z=5..8, x,y in range, 10<=minMag<maxMag<=21)' },
+      400,
+      request
+    );
+  }
+
+  const minKey = Math.round(minMag * 10);
+  const maxKey = Math.round(maxMag * 10);
+  const r2Key = `stars/dr4/live/v1/z${z}_f${face}_x${ix}_y${iy}_m${minKey}_${maxKey}.bin`;
+
+  // 1. Fast path: permanent R2 cache hit
+  const cached = await env.TILES_BUCKET.get(r2Key);
+  if (cached) {
+    const bin = await cached.arrayBuffer();
+    return new Response(bin, {
+      status: 200,
+      headers: {
+        'Content-Type': 'application/octet-stream',
+        'Cache-Control': 'public, max-age=31536000, immutable',
+        'X-Gaia-Cache': 'HIT',
+        ...corsHeaders(request),
+      },
+    });
+  }
+
+  // 2. Cache miss: query live ESA Gaia DR4 TAP sync
+  const { raDeg, decDeg, radiusDeg } = s2CellBounds(face, z, ix, iy);
+  const gMin = Math.max(8.0, minMag - 0.55);
+  const gMax = Math.min(21.5, maxMag + 0.35);
+  const topLimit = z >= 7 ? 7000 : 5000;
+
+  const adql =
+    `SELECT TOP ${topLimit} ra, dec, phot_g_mean_mag, bp_rp ` +
+    `FROM gaiadr4.gaia_source ` +
+    `WHERE 1 = CONTAINS(POINT('ICRS', ra, dec), CIRCLE('ICRS', ${raDeg.toFixed(6)}, ${decDeg.toFixed(6)}, ${radiusDeg.toFixed(5)})) ` +
+    `AND phot_g_mean_mag >= ${gMin.toFixed(2)} AND phot_g_mean_mag <= ${gMax.toFixed(2)} ` +
+    `ORDER BY phot_g_mean_mag ASC`;
+
+  const body = new URLSearchParams({
+    REQUEST: 'doQuery',
+    LANG: 'ADQL',
+    FORMAT: 'csv',
+    QUERY: adql,
+  });
+
+  let tapRes: Response;
+  try {
+    tapRes = await fetch(ESA_TAP_SYNC_URL, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded',
+        'User-Agent': 'WhiteRabbit-SolarSystem/1.4 (https://whiterabbit.vision)',
+      },
+      body: body.toString(),
+    });
+  } catch (err) {
+    return jsonResponse(
+      { error: 'ESA Gaia DR4 TAP unreachable', detail: String(err) },
+      502,
+      request
+    );
+  }
+
+  if (!tapRes.ok) {
+    return jsonResponse(
+      { error: `ESA Gaia DR4 TAP HTTP ${tapRes.status}` },
+      502,
+      request
+    );
+  }
+
+  const csvText = await tapRes.text();
+  const lines = csvText.split('\n');
+  const stars: Array<{ ra: number; dec: number; vMag: number; bv: number }> = [];
+
+  for (let i = 1; i < lines.length; i++) {
+    const line = lines[i].trim();
+    if (!line) continue;
+    const parts = line.split(',');
+    if (parts.length < 3) continue;
+    const ra = Number(parts[0]);
+    const dec = Number(parts[1]);
+    const gMag = Number(parts[2]);
+    const bpRp = parts.length >= 4 && parts[3] !== '' ? Number(parts[3]) : null;
+    if (!Number.isFinite(ra) || !Number.isFinite(dec) || !Number.isFinite(gMag)) continue;
+
+    // Exact S2 cell membership filter guarantees zero duplicates across adjacent tiles
+    const [cf, cx, cy] = s2RaDecToCell(ra, dec, z);
+    if (cf !== face || cx !== ix || cy !== iy) continue;
+
+    const { vMag, bv } = gaiaToJohnson(gMag, bpRp);
+    if (vMag <= minMag || vMag > maxMag) continue;
+    stars.push({ ra, dec, vMag, bv });
+  }
+
+  const packed = packWskyBinary(stars, 1);
+
+  // Store permanently in R2 for instant 20ms global cache hits
+  try {
+    await env.TILES_BUCKET.put(r2Key, packed, {
+      httpMetadata: {
+        contentType: 'application/octet-stream',
+        cacheControl: 'public, max-age=31536000, immutable',
+      },
+    });
+  } catch {
+    // Non-fatal: still return the freshly packed tile to the caller
+  }
+
+  return new Response(packed, {
+    status: 200,
+    headers: {
+      'Content-Type': 'application/octet-stream',
+      'Cache-Control': 'public, max-age=31536000, immutable',
+      'X-Gaia-Cache': 'MISS',
+      'X-Gaia-Count': String(stars.length),
+      ...corsHeaders(request),
+    },
+  });
+}
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
@@ -218,6 +518,11 @@ export default {
 
     if (request.method === 'GET' && path === '/health') {
       return jsonResponse({ ok: true, service: 'whiterabbit-share-links' }, 200, request);
+    }
+
+    // GET /gaia-cone?face=0..5&z=5..8&x=..&y=..&minMag=15.2&maxMag=20.0 -> Live ESA Gaia DR4 WRST-SKY-v1 tile + R2 cache
+    if (request.method === 'GET' && path === '/gaia-cone') {
+      return handleGaiaCone(request, env, url);
     }
 
     // GET /geo -> zero-tracker Cloudflare edge IP country -> default locale fallback

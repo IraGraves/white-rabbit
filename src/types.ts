@@ -365,6 +365,10 @@ export interface Config {
   showEarthDebris: boolean;
   showCosmicWeb: boolean;
   showCmbHorizon: boolean;
+  enableDr4SkyStreaming: boolean;
+  enableDr4LiveCone: boolean;
+  enableDr4Octree: boolean;
+  enableBinaryStarOrbits: boolean;
   showFPS: boolean;
   showMissions: MissionVisibility;
   date: Date;

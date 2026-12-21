@@ -23,6 +23,10 @@ import { SimulationControl } from '../api/SimulationControl';
 import { AU_TO_SCENE, config, PARSEC_TO_SCENE } from '../config';
 import { OriginAwareArcballControls } from '../controls/OriginAwareArcballControls';
 import { initAutoRealScaleListener } from '../features/autoScale';
+import {
+  BinaryStarOrbitsController,
+  setActiveBinaryStarOrbits,
+} from '../features/binaryStarOrbits';
 import { CameraNavigationController } from '../features/cameraNavigation';
 import { EarthConstellationsController } from '../features/earthConstellations';
 import { EarthAtmosphereFlowController } from '../features/earthAtmosphereFlow';
@@ -81,6 +85,8 @@ import {
   type MilkyWay3DController,
 } from './milkyWay3D';
 import { createStarCloseup, type StarCloseupController } from './starCloseup';
+import { StarOctreeStreamer } from './starOctreeStreamer';
+import { StarSkyTileStreamer } from './starSkyTileStreamer';
 import { createPlanets, resizePlanets, updatePlanets } from './planets';
 import { createScene } from './scene';
 import { createAsterisms, createConstellations, createStarfield } from './stars';
@@ -111,6 +117,9 @@ export class Simulation {
   milkyWay: MilkyWayController | null;
   milkyWay3D: MilkyWay3DController | null;
   starCloseup: StarCloseupController | null;
+  skyTileStreamer: StarSkyTileStreamer | null;
+  starOctreeStreamer: StarOctreeStreamer | null;
+  binaryStarOrbits: BinaryStarOrbitsController | null;
   deepSkyGroup: THREE.Group | null;
   uiControls: GUIControls | null;
   rabbit: RabbitSystem | null;
@@ -186,6 +195,9 @@ export class Simulation {
     this.milkyWay = null;
     this.milkyWay3D = null;
     this.starCloseup = null;
+    this.skyTileStreamer = null;
+    this.starOctreeStreamer = null;
+    this.binaryStarOrbits = null;
     this.deepSkyGroup = null;
     this.uiControls = null;
     this.rabbit = null;
@@ -528,7 +540,10 @@ export class Simulation {
         if (this.scene) {
           this.extragalactic = new ExtragalacticUniverseController(this.scene);
           this.galacticDeepSky3D = new GalacticDeepSky3DController(this.scene);
+          this.binaryStarOrbits = new BinaryStarOrbitsController(this.scene);
+          setActiveBinaryStarOrbits(this.binaryStarOrbits);
           this.subsystems
+            .register(this.binaryStarOrbits)
             .register({
               name: 'extragalactic',
               update: (ctx) => {
@@ -545,6 +560,17 @@ export class Simulation {
                 }
               },
             });
+          if (this.skyBackdropGroup) {
+            this.skyTileStreamer = new StarSkyTileStreamer(this.skyBackdropGroup, this.starsRef);
+            this.subsystems.register(this.skyTileStreamer);
+          }
+          if (this.composition) {
+            this.starOctreeStreamer = new StarOctreeStreamer(
+              this.composition.backgroundScene,
+              this.starsRef
+            );
+            this.subsystems.register(this.starOctreeStreamer);
+          }
 
           // Centralized lazy loader hub for Stellarium Sky View, ALICE Cockpit, Farah Easter Egg & VR Mode
           this.lazySubsystems = new LazySubsystemHub({
@@ -721,6 +747,11 @@ export class Simulation {
           composition: this.composition,
           subsystems: this.subsystems,
           lazySubsystems: this.lazySubsystems,
+          getStarStreamingTelemetry: () => ({
+            skyTiles: this.skyTileStreamer?.getTelemetry() ?? null,
+            octree: this.starOctreeStreamer?.getTelemetry() ?? null,
+            binaryOrbits: this.binaryStarOrbits?.getTelemetry() ?? null,
+          }),
         };
         void import('../api/debugHarness').then(({ attachSimDebugHarness }) => {
           attachSimDebugHarness(harnessCtx);
@@ -753,6 +784,9 @@ export class Simulation {
             stars.userData.milkyWay = this.milkyWay;
             stars.userData.milkyWay3D = this.milkyWay3D;
             stars.userData.deepSkyGroup = deepSkyGroup;
+            stars.userData.skyTileStreamer = this.skyTileStreamer;
+            stars.userData.starOctreeStreamer = this.starOctreeStreamer;
+            stars.userData.binaryStarOrbits = this.binaryStarOrbits;
             this.starsRef.value = stars;
             window.dispatchEvent(new CustomEvent('whiterabbit:stars-changed'));
             manager.setEpoch(config.date);

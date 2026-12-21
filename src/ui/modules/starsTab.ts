@@ -259,11 +259,29 @@ export function setupStarsTab(
     const mgr = starsRef.value?.userData?.manager as
       | { getCounts: () => { total: number; visible: number; loading?: number } }
       | undefined;
+    const skyTel = starsRef.value?.userData?.skyTileStreamer?.getTelemetry?.() as
+      | { active?: boolean; starsVisible?: number; maxMagVisible?: number; loadingCount?: number }
+      | undefined;
+    const octTel = starsRef.value?.userData?.starOctreeStreamer?.getTelemetry?.() as
+      | { active?: boolean; starsVisible?: number; loadingCount?: number }
+      | undefined;
     if (mgr) {
       const counts = mgr.getCounts();
-      const visStr = counts.visible.toLocaleString('en-US');
-      statusVal.textContent =
-        counts.loading && counts.loading > 0 ? `${visStr} (Loading Gaia…)` : visStr;
+      const extraSky = skyTel?.active ? skyTel.starsVisible ?? 0 : 0;
+      const extraOct = octTel?.active ? octTel.starsVisible ?? 0 : 0;
+      const grandVis = counts.visible + extraSky + extraOct;
+      const visStr = grandVis.toLocaleString('en-US');
+      const anyLoading =
+        (counts.loading ?? 0) + (skyTel?.loadingCount ?? 0) + (octTel?.loadingCount ?? 0);
+      if (anyLoading > 0) {
+        statusVal.textContent = `${visStr} (Streaming DR4…)`;
+      } else if (extraSky > 0 && (skyTel?.maxMagVisible ?? 0) > 12.8) {
+        statusVal.textContent = `${visStr} (DR4 Mag ${skyTel?.maxMagVisible?.toFixed(1)})`;
+      } else if (extraOct > 0) {
+        statusVal.textContent = `${visStr} (+3D Octree)`;
+      } else {
+        statusVal.textContent = visStr;
+      }
     } else {
       statusVal.textContent = '—';
     }
@@ -371,6 +389,51 @@ export function setupStarsTab(
     (active) => {
       config.enableProperMotion = active;
       starsRef.value?.userData?.manager?.setEpoch(config.date);
+    }
+  );
+
+  // --- ESA GAIA DR4 STREAMING & BINARIES ---
+  const dr4Sec = createSection('Gaia DR4 Streaming');
+
+  createToggleRow(
+    dr4Sec,
+    'Sky Tiles (Mag 15.2)',
+    () => config.enableDr4SkyStreaming !== false,
+    (active) => {
+      config.enableDr4SkyStreaming = active;
+      syncStarStatus();
+    }
+  );
+
+  createToggleRow(
+    dr4Sec,
+    'Live Telescope (Mag 20)',
+    () => config.enableDr4LiveCone !== false,
+    (active) => {
+      config.enableDr4LiveCone = active;
+      syncStarStatus();
+    }
+  );
+
+  createToggleRow(
+    dr4Sec,
+    '3D Interstellar Octree',
+    () => config.enableDr4Octree !== false,
+    (active) => {
+      config.enableDr4Octree = active;
+      syncStarStatus();
+    }
+  );
+
+  createToggleRow(
+    dr4Sec,
+    '3D Binary & BH Orbits',
+    () => config.enableBinaryStarOrbits !== false,
+    (active) => {
+      config.enableBinaryStarOrbits = active;
+      if (!active) {
+        starsRef.value?.userData?.binaryStarOrbits?.clear?.();
+      }
     }
   );
 }

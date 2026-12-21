@@ -8,6 +8,7 @@ calibrated seamlessly to AT-HYG, and packs 4 progressive WRST-v2 binary chunks
 (stars_data_5..8.bin, 16 bytes/star, strictly sorted by magnitude) for Cloudflare R2.
 """
 
+import argparse
 import concurrent.futures
 import csv
 import gzip
@@ -71,16 +72,19 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def download_gaia_slice(lo: float, hi: float) -> Path:
-    SLICE_DIR.mkdir(parents=True, exist_ok=True)
-    out_path = SLICE_DIR / f"gaia_g_{lo:.2f}_{hi:.2f}.csv.gz"
+def download_gaia_slice(lo: float, hi: float, dr4: bool = False) -> Path:
+    slice_dir = WORK_DIR / ("dr4_chunks_slices" if dr4 else "gaia_slices")
+    slice_dir.mkdir(parents=True, exist_ok=True)
+    prefix = "gaia_dr4_g" if dr4 else "gaia_g"
+    out_path = slice_dir / f"{prefix}_{lo:.2f}_{hi:.2f}.csv.gz"
     if out_path.exists() and out_path.stat().st_size > 100_000:
         print(f"[CACHE] {out_path.name} ({out_path.stat().st_size / 1e6:.2f} MB)", flush=True)
         return out_path
 
+    table = "gaiadr4.gaia_source" if dr4 else "gaiadr3.gaia_source"
     query = (
         "SELECT source_id, ra, dec, parallax, phot_g_mean_mag, bp_rp "
-        "FROM gaiadr3.gaia_source "
+        f"FROM {table} "
         f"WHERE phot_g_mean_mag >= {lo:.2f} AND phot_g_mean_mag < {hi:.2f} "
         "AND parallax > 0.04"
     )
@@ -295,7 +299,7 @@ def write_wrst_v2_chunk(
     arr["ci"] = ci_i16
 
     header = struct.pack("<IHHII", WRST_MAGIC, WRST_VERSION, WRST_STRIDE_BASE, count, 0)
-    CHUNK_OUT_DIR.mkdir(parents=True, exist_ok=True)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
     with open(out_path, "wb") as f:
         f.write(header)
         arr.tofile(f)
@@ -310,17 +314,24 @@ def write_wrst_v2_chunk(
 
 
 def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--dr4", action="store_true", help="Build from ESA Gaia DR4 into E:\\WhiteRabbit\\data\\stars\\dr4_chunks")
+    args = parser.parse_args()
+    use_dr4 = bool(args.dr4)
+    rel_label = "Gaia DR4" if use_dr4 else "Gaia DR3"
+    out_dir = WORK_DIR / ("dr4_chunks" if use_dr4 else "chunks")
+
     t_start = time.time()
     WORK_DIR.mkdir(parents=True, exist_ok=True)
 
     # 1. Load existing AT-HYG Gaia IDs for exact deduplication
     existing_ids, id_to_ci = load_existing_athyg_ids_and_ci()
 
-    # 2. Download all 12 Gaia DR3 slices with 3 polite concurrent workers
-    print(f"\nDownloading {len(GAIA_SLICES)} ESA Gaia DR3 slices (3 concurrent jobs)...", flush=True)
+    # 2. Download all 12 Gaia slices with 3 polite concurrent workers
+    print(f"\nDownloading {len(GAIA_SLICES)} ESA {rel_label} slices (3 concurrent jobs)...", flush=True)
     slice_paths: list[Path] = []
     with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
-        futs = {pool.submit(download_gaia_slice, lo, hi): (lo, hi) for lo, hi in GAIA_SLICES}
+        futs = {pool.submit(download_gaia_slice, lo, hi, use_dr4): (lo, hi) for lo, hi in GAIA_SLICES}
         for fut in concurrent.futures.as_completed(futs):
             slice_paths.append(fut.result())
     slice_paths.sort()
@@ -446,7 +457,7 @@ def main() -> None:
     for cfg in DEEP_CHUNKS:
         cid = cfg["id"]
         b = buckets[cid]
-        out_file = CHUNK_OUT_DIR / f"stars_data_{cid}.bin"
+        out_file = out_dir / f"stars_data_{cid}.bin"
         meta = write_wrst_v2_chunk(
             out_file,
             np.asarray(b["x"], dtype=np.float32),
@@ -480,11 +491,13 @@ def main() -> None:
     all_chunks = base_chunks + deep_manifest_chunks
     grand_total = base_total + kept_total
 
-    sources = list(manifest.get("sources", []))
-    gaia_deep_src = "ESA Gaia DR3 Deep Extension (Mag 11.0 - 12.8 via Cloudflare R2)"
-    if gaia_deep_src not in sources:
-        sources.append(gaia_deep_src)
+    sources = [s for s in manifest.get("sources", []) if "Deep Extension" not in s]
+    gaia_deep_src = f"ESA {rel_label} Deep Extension (Mag 11.0 - 12.8 via Cloudflare R2)"
+    sources.append(gaia_deep_src)
 
+    manifest["catalogVersion"] = rel_label
+    if use_dr4:
+        manifest["deepRemotePrefix"] = "stars/dr4/chunks"
     manifest["sources"] = sources
     manifest["baseStars"] = base_total
     manifest["deepGaiaStars"] = kept_total

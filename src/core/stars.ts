@@ -36,7 +36,7 @@ import {
 const VEL_KM_S_TO_SCENE_PER_YR = KM_S_TO_PC_PER_YR * PARSEC_TO_SCENE;
 
 // Planetarium-grade Moffat/Airy PSF Star Shaders + Zero-CPU GPU 3D Proper Motion
-function buildStarVertexShader(hasVelocity: boolean): string {
+export function buildStarVertexShader(hasVelocity: boolean): string {
   return /* glsl */ `
     attribute float starSize;
     attribute float starMag;
@@ -51,6 +51,7 @@ function buildStarVertexShader(hasVelocity: boolean): string {
     uniform float uSkyAtmoStrength;
     uniform float uSkyBortle;
     uniform float uSkyTime;
+    uniform float uTelescopeMagGain;
 
     varying vec3 vColor;
     varying float vMag;
@@ -77,8 +78,9 @@ function buildStarVertexShader(hasVelocity: boolean): string {
         float extFactor = exp(-extMag * 0.65) * smoothstep(-0.04, 0.03, sinAlt);
 
         // 2) Bortle light-pollution limiting magnitude (Bortle 1 dark sky -> Bortle 9 bright city)
+        // Telescopic aperture zoom shifts limiting magnitude deeper seamlessly.
         float bortleT = clamp((uSkyBortle - 1.0) / 8.0, 0.0, 1.0);
-        float limMag = mix(9.8, 3.3, bortleT);
+        float limMag = mix(9.8, 3.3, bortleT) + uTelescopeMagGain;
         float bortleFade = smoothstep(limMag + 0.9, limMag - 0.8, starMag + extMag * 0.5);
         float bortleFactor = mix(1.0, bortleFade, uSkyAtmoStrength * smoothstep(0.0, 0.15, bortleT));
 
@@ -102,10 +104,11 @@ function buildStarVertexShader(hasVelocity: boolean): string {
   `;
 }
 
-const STAR_FRAGMENT_SHADER = /* glsl */ `
+export const STAR_FRAGMENT_SHADER = /* glsl */ `
   uniform float uBrightness;
   uniform float uOpacity;
   uniform float uSaturation;
+  uniform float uExposureBoost;
 
   varying vec3 vColor;
   varying float vMag;
@@ -139,7 +142,7 @@ const STAR_FRAGMENT_SHADER = /* glsl */ `
     float psf = clamp(core + halo + spike, 0.0, 1.5);
 
     // Preserve bimodal saturation pop for visually distinct blue/gold/red star colors
-    vec3 col = vColor * uBrightness;
+    vec3 col = vColor * uBrightness * uExposureBoost;
     if (uSaturation > 0.05) {
       float bias = col.r - col.b;
       float strength = uSaturation * 0.5;
@@ -249,6 +252,8 @@ class StarManager {
   skyAtmoStrengthUniform: { value: number };
   skyBortleUniform: { value: number };
   skyTimeUniform: { value: number };
+  telescopeMagGainUniform: { value: number };
+  exposureBoostUniform: { value: number };
   private lastFov: number = 60;
   private lastEpochMs: number = Number.NaN;
   private lastProperMotionEnabled: boolean = true;
@@ -289,6 +294,8 @@ class StarManager {
     this.skyAtmoStrengthUniform = { value: 0.0 };
     this.skyBortleUniform = { value: 3.0 };
     this.skyTimeUniform = { value: 0.0 };
+    this.telescopeMagGainUniform = { value: 0.0 };
+    this.exposureBoostUniform = { value: 1.0 };
 
     this.applyBrightness(this.currentBrightness);
     this.setEpoch(config.date);
@@ -693,6 +700,8 @@ class StarManager {
           uSkyAtmoStrength: this.skyAtmoStrengthUniform,
           uSkyBortle: this.skyBortleUniform,
           uSkyTime: this.skyTimeUniform,
+          uTelescopeMagGain: this.telescopeMagGainUniform,
+          uExposureBoost: this.exposureBoostUniform,
         },
         vertexShader: buildStarVertexShader(Boolean(velocitiesScene)),
         fragmentShader: STAR_FRAGMENT_SHADER,
@@ -735,6 +744,39 @@ class StarManager {
         window.dispatchEvent(new CustomEvent(STARS_CHANGED_EVENT));
       }
     }
+  }
+
+  /**
+   * Creates a ShaderMaterial linked directly to StarManager's live brightness, saturation,
+   * FOV, and Stellarium atmospheric uniforms — used by Gaia DR4 Sky Tiles & 3D Octree streamers
+   * for 100% seamless optical parity.
+   */
+  createLinkedStarMaterial(options?: {
+    exposureBoostUniform?: { value: number };
+    telescopeMagGainUniform?: { value: number };
+  }): THREE.ShaderMaterial {
+    return new THREE.ShaderMaterial({
+      uniforms: {
+        uBrightness: this.brightnessUniform,
+        uOpacity: this.opacityUniform,
+        uSizeScale: this.sizeScaleUniform,
+        uSaturation: this.saturationUniform,
+        uFovScale: this.fovScaleUniform,
+        uPixelRatio: this.pixelRatioUniform,
+        uDeltaYears: this.deltaYearsUniform,
+        uSkyZenith: this.skyZenithUniform,
+        uSkyAtmoStrength: this.skyAtmoStrengthUniform,
+        uSkyBortle: this.skyBortleUniform,
+        uSkyTime: this.skyTimeUniform,
+        uTelescopeMagGain: options?.telescopeMagGainUniform ?? this.telescopeMagGainUniform,
+        uExposureBoost: options?.exposureBoostUniform ?? this.exposureBoostUniform,
+      },
+      vertexShader: buildStarVertexShader(false),
+      fragmentShader: STAR_FRAGMENT_SHADER,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
   }
 
   // New method to unload chunks for memory management if needed

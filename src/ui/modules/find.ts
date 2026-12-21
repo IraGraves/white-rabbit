@@ -10,6 +10,11 @@ import * as THREE from 'three';
 import { config, PARSEC_TO_SCENE } from '../../config';
 import { DSO_SHELL_RADIUS } from '../../core/deepSky';
 import { getActiveStarCloseup } from '../../core/starCloseup';
+import {
+  type BinaryStarSystemRecord,
+  getActiveBinaryStarOrbits,
+  loadGaiaDr4Binaries,
+} from '../../features/binaryStarOrbits';
 import { CONSTELLATION_NAMES } from '../../data/constellationNames';
 import { sunData } from '../../data/sun';
 import { applyScalePreset, getScalePreset } from '../../features/autoScale';
@@ -151,6 +156,8 @@ let cachedExoSystems: ExoplanetSystem[] | null = null;
 let exoLoadStarted = false;
 let cachedNomenclature: Record<string, SurfaceFeature[]> | null = null;
 let nomLoadStarted = false;
+let cachedDr4Binaries: BinaryStarSystemRecord[] | null = null;
+let dr4BinariesLoadStarted = false;
 
 function escapeHtml(str: string): string {
   return str
@@ -598,6 +605,69 @@ export function setupFindControlsCustom(
     };
   }
 
+  function buildBinaryEntry(sys: BinaryStarSystemRecord): FinderEntry {
+    const isBh = sys.kind === 'black_hole';
+    const x = sys.x * PARSEC_TO_SCENE;
+    const y = sys.z * PARSEC_TO_SCENE;
+    const z = -sys.y * PARSEC_TO_SCENE;
+    const dummyMesh = new THREE.Mesh();
+    dummyMesh.position.set(x, y, z);
+
+    const ly = sys.distPc * 3.26156;
+    const distStr = `${ly.toLocaleString('en-US', { maximumFractionDigits: ly < 30 ? 2 : 0 })} ly`;
+    const periodStr =
+      sys.periodDays >= 730
+        ? `${(sys.periodDays / 365.25).toFixed(1)} yr`
+        : `${sys.periodDays.toFixed(1)} d`;
+
+    return {
+      id: `dr4bin:${sys.id}`,
+      name: sys.name,
+      wikiName: sys.name.replace(/\s*A\s*\/\s*B/i, '').replace(/^Gaia-BH(\d+)/i, 'Gaia BH$1'),
+      kind: 'star',
+      badge: isBh ? `Gaia DR4 BH (${sys.secondary.mass.toFixed(1)} M☉)` : '3D Binary · DR4',
+      subtitle: isBh
+        ? `Black Hole Binary · ${distStr} · P=${periodStr}`
+        : `${sys.primary.spec} + ${sys.secondary.spec} · ${distStr} · P=${periodStr}`,
+      color: isBh ? '#b68cff' : getSpectralColor(sys.primary.spec),
+      fallbackSummary: sys.summary,
+      object: {
+        mesh: dummyMesh,
+        data: { name: sys.name, radius: 5 },
+        type: 'star',
+      },
+      spectralType: sys.primary.spec,
+      getFacts: () => [
+        { label: 'Distance', value: distStr },
+        { label: 'Primary', value: `${sys.primary.spec} (${sys.primary.mass.toFixed(2)} M☉)` },
+        {
+          label: isBh ? 'Black Hole' : 'Companion',
+          value: isBh
+            ? `${sys.secondary.mass.toFixed(1)} M☉ (Dormant BH)`
+            : `${sys.secondary.spec} (${sys.secondary.mass.toFixed(2)} M☉)`,
+        },
+        { label: 'Orbital Period', value: periodStr },
+        { label: 'Eccentricity', value: sys.ecc.toFixed(3) },
+        { label: 'Semi-Major Axis', value: `${sys.semiMajorAxisAU.toFixed(2)} AU` },
+        { label: 'Catalog', value: sys.catalog },
+      ],
+      customGoTo: () => {
+        if (!camera || !controls) return;
+        const binCtrl = getActiveBinaryStarOrbits();
+        if (!binCtrl) return;
+        config.enableBinaryStarOrbits = true;
+        getActiveStarCloseup()?.clear();
+        const target = binCtrl.activateSystem(sys);
+        focusOnObject(target as FocusableObject, camera, controls);
+        showFocusNotification(
+          isBh
+            ? `🕳️ ${sys.name} · ${sys.secondary.mass.toFixed(1)} M☉ Gaia DR4 Black Hole Binary`
+            : `✨ ${sys.name} · 3D Keplerian Binary Orbit`
+        );
+      },
+    };
+  }
+
   function runSearch(rawQuery: string, category: FinderCategory): FinderEntry[] {
     const query = rawQuery.trim().toLowerCase();
     const matches: Array<{ entry: FinderEntry; rank: number }> = [];
@@ -716,6 +786,50 @@ export function setupFindControlsCustom(
           });
           count++;
         }
+      }
+    }
+
+    // 5b. ESA Gaia DR4 3D Binary Stars & Dormant Black Hole Binaries (Gaia BH1..BHn, Sirius A/B, Alpha Cen A/B...)
+    if (category === 'all' || category === 'stars') {
+      if (cachedDr4Binaries) {
+        let binCount = 0;
+        const binLimit = !query && category === 'stars' ? 6 : 16;
+        for (const sys of cachedDr4Binaries) {
+          if (binCount >= binLimit) break;
+          if (!query) {
+            if (
+              sys.id === 'sirius' ||
+              sys.id === 'alpha-centauri' ||
+              sys.name === 'Gaia-BH1' ||
+              sys.name === 'Gaia-BH2' ||
+              sys.name === 'Gaia-BH3'
+            ) {
+              matches.push({ entry: buildBinaryEntry(sys), rank: sys.kind === 'black_hole' ? 42 : 38 });
+              binCount++;
+            }
+            continue;
+          }
+          const kindKeywords =
+            sys.kind === 'black_hole' ? 'black hole gaia bh dark companion' : 'binary double star orbit';
+          const sc = Math.max(
+            scoreText(sys.name),
+            scoreText(sys.id),
+            scoreText(sys.matchStarName || ''),
+            scoreText(sys.candidateId || ''),
+            scoreText(kindKeywords) * 0.72
+          );
+          if (sc >= 35) {
+            const boost = sys.kind === 'black_hole' ? 28 : sys.matchStarName ? 24 : 10;
+            matches.push({ entry: buildBinaryEntry(sys), rank: sc + boost });
+            binCount++;
+          }
+        }
+      } else if (!dr4BinariesLoadStarted) {
+        dr4BinariesLoadStarted = true;
+        void loadGaiaDr4Binaries().then((list) => {
+          cachedDr4Binaries = list;
+          if (searchInput.value.trim() || activeCategory === 'stars') renderResultsList();
+        });
       }
     }
 
@@ -1197,6 +1311,24 @@ export function setupFindControlsCustom(
     if (!camera || !controls) return;
     ensureEntryVisible(entry);
     if (entry.kind === 'star' && entry.starData) {
+      // Automatically upgrade iconic/DR4 binaries (e.g. Sirius, Alpha Centauri, Procyon, Albireo) to full 3D Keplerian binary orbits!
+      const binCtrl = getActiveBinaryStarOrbits();
+      if (binCtrl && config.enableBinaryStarOrbits !== false && cachedDr4Binaries) {
+        const norm = entry.name.trim().toLowerCase();
+        const hip = entry.starData.hip;
+        const binMatch = cachedDr4Binaries.find(
+          (b) =>
+            (hip && b.hip === hip) ||
+            (norm && (b.matchStarName?.toLowerCase() === norm || b.name.toLowerCase() === norm))
+        );
+        if (binMatch) {
+          getActiveStarCloseup()?.clear();
+          const binTarget = binCtrl.activateSystem(binMatch);
+          focusOnObject(binTarget as FocusableObject, camera, controls);
+          return;
+        }
+      }
+      binCtrl?.clear();
       const closeup = getActiveStarCloseup();
       if (closeup) {
         const starTarget = closeup.activateStar(entry.starData, entry.name);
@@ -1204,6 +1336,7 @@ export function setupFindControlsCustom(
         return;
       }
     }
+    getActiveBinaryStarOrbits()?.clear();
     focusOnObject(entry.object as FocusableObject, camera, controls);
   }
 

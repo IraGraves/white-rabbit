@@ -91,7 +91,17 @@ async function main() {
   const skyExit = await cmd('sim_sky_view', { action: 'exit' });
   const skyOk = Boolean(skyEnter.ok && skyEnter.cameraMode === 'surface' && skyExit.ok && skyExit.cameraMode === 'orbit');
   await cmd('sim_snapshot', { action: 'restore', slot: '__qa_ctrl__' });
-  log(`    ${atlasOk ? '✅' : '❌'} Control API sim_earth_atlas | ${skyOk ? '✅' : '❌'} Control API sim_sky_view`);
+  const telSnap = await cmd('sim_telemetry');
+  const dr4Tel = telSnap?.starStreaming;
+  const dr4IdleOk = Boolean(
+    dr4Tel &&
+      dr4Tel.skyTiles?.active === false &&
+      dr4Tel.octree?.active === false &&
+      dr4Tel.binaryOrbits?.visible === false
+  );
+  log(
+    `    ${atlasOk ? '✅' : '❌'} Control API sim_earth_atlas | ${skyOk ? '✅' : '❌'} Control API sim_sky_view | ${dr4IdleOk ? '✅' : '❌'} Gaia DR4 0-cost Solar System idle`
+  );
 
   // 3. Multi-scenario Performance & S2 VRAM LRU benchmark
   let bench = null;
@@ -152,6 +162,7 @@ async function main() {
     { name: 'sceneGraphGlOk', ok: glOk, detail: sceneGraph.glError },
     { name: 'controlApiEarthAtlas', ok: atlasOk, detail: `ok=${atlasOk}` },
     { name: 'controlApiSkyView', ok: skyOk, detail: `enter=${skyEnter.cameraMode} exit=${skyExit.cameraMode}` },
+    { name: 'gaiaDr4ZeroCostIdle', ok: dr4IdleOk, detail: `sky=${dr4Tel?.skyTiles?.active} octree=${dr4Tel?.octree?.active} bin=${dr4Tel?.binaryOrbits?.visible}` },
     { name: 'zeroConsoleErrors', ok: consoleErrors.length === 0, detail: `${consoleErrors.length} errors` },
     { name: 'zeroNetworkErrors', ok: networkErrors.length === 0, detail: `${networkErrors.length} errors` },
     ...budgetChecks,
