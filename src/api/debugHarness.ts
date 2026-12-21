@@ -41,6 +41,7 @@ import {
 } from '../features/galaxyCloseup3D';
 import { ensureMissionLoaded, updateMissionTrajectories, updateMissions } from '../features/missions';
 import { clearAllCutaways, getActiveCutawayBodies, setCutawayActiveForBody } from '../features/planetaryCutaways';
+import { getActivePlanetaryMeasure, type MeasureSubMode } from '../features/planetaryMeasure';
 import type { CompositionManager } from '../managers/CompositionManager';
 import {
   flyToSurfaceLatLon,
@@ -247,6 +248,7 @@ export function attachSimDebugHarness(ctx: SimDebugContext): SimDebugApi {
       zodiac: { total: ctx.zodiacSignsGroup.children.length, positioned: zodiacNonZero },
       starStreaming: ctx.getStarStreamingTelemetry?.() ?? null,
       solarSystemRealism: ctx.getSolarSystemRealismTelemetry?.() ?? null,
+      planetaryMeasure: getActivePlanetaryMeasure()?.getTelemetry() ?? null,
       s2Globes,
       music: {
         enabled: config.music.enabled,
@@ -882,6 +884,30 @@ export function attachSimDebugHarness(ctx: SimDebugContext): SimDebugApi {
         }
       }
       return { ok: true, state: { ...earthAtlasState } };
+    },
+    sim_measure: (args) => {
+      const ctrl = getActivePlanetaryMeasure();
+      if (!ctrl) return { ok: false, error: 'PlanetaryMeasureController not initialized' };
+      const op = String(args.op ?? 'status');
+      if (op === 'open' || op === 'enable') {
+        const mode = args.mode as MeasureSubMode | undefined;
+        if (mode === 'distance' || mode === 'area') ctrl.setSubMode(mode);
+        ctrl.setMeasureActive(true);
+      } else if (op === 'close' || op === 'disable') {
+        ctrl.setMeasureActive(false);
+      } else if (op === 'toggle') {
+        ctrl.toggleMeasureMode(args.mode as MeasureSubMode | undefined);
+      } else if (op === 'mode') {
+        const mode = args.mode as MeasureSubMode;
+        if (mode === 'distance' || mode === 'area') ctrl.setSubMode(mode);
+      } else if (op === 'add_point') {
+        ctrl.addPointByLatLon(Number(args.lat ?? 0), Number(args.lon ?? 0));
+      } else if (op === 'undo') {
+        ctrl.undoPoint();
+      } else if (op === 'clear') {
+        ctrl.clearPoints();
+      }
+      return { ok: true, telemetry: ctrl.getTelemetry() };
     },
     sim_scene_graph: () => inspectSceneGraph(),
     sim_snapshot: (args) => {

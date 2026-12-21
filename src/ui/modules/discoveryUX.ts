@@ -50,6 +50,11 @@ import {
   setCutawayActiveForBody,
 } from '../../features/planetaryCutaways';
 import {
+  isPlanetaryMeasureActive,
+  MEASURE_STATE_EVENT,
+  togglePlanetaryMeasureMode,
+} from '../../features/planetaryMeasure';
+import {
   hasSurfaceLabelsForBody,
   isSurfaceLabelsVisibleForBody,
   setSurfaceLabelsVisibleForBody,
@@ -1171,6 +1176,10 @@ export function setupDiscoveryUX(opts: DiscoveryUXOptions): void {
         `<button type="button" class="wr-ctx-btn${labelsActive ? ' active' : ''}" data-ctx="labels">${UX_ICONS.labels}<span>Labels</span></button>`
       );
     }
+    const measureActive = isPlanetaryMeasureActive();
+    buttons.push(
+      `<button type="button" class="wr-ctx-btn${measureActive ? ' active' : ''}" data-ctx="measure">${UX_ICONS.measure}<span>Measure</span></button>`
+    );
     buttons.push(
       `<button type="button" class="wr-ctx-btn" data-ctx="info">${UX_ICONS.info}<span>Info</span></button>`
     );
@@ -1194,6 +1203,9 @@ export function setupDiscoveryUX(opts: DiscoveryUXOptions): void {
           openEarthAtlasWindow();
         } else if (act === 'labels') {
           setSurfaceLabelsVisibleForBody(bodyName, !isSurfaceLabelsVisibleForBody(bodyName));
+          syncContextBar();
+        } else if (act === 'measure') {
+          togglePlanetaryMeasureMode();
           syncContextBar();
         } else if (act === 'info') {
           windowManager.toggleWindow('object-info');
@@ -1224,6 +1236,7 @@ export function setupDiscoveryUX(opts: DiscoveryUXOptions): void {
   window.addEventListener(FOCUS_CHANGE_EVENT, syncContextBar);
   window.addEventListener(DEEP_SPACE_FOCUS_EVENT, syncContextBar);
   window.addEventListener(CAMERA_MODE_CHANGE_EVENT, syncContextBar);
+  window.addEventListener(MEASURE_STATE_EVENT, syncContextBar);
   window.addEventListener('whiterabbit:display-sync', syncContextBar);
 
   syncPassportUI();

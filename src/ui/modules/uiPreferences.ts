@@ -20,6 +20,8 @@ export interface UIPreferences {
   showContextBar: boolean;
   /** Include subtle NASA-style mission caption stamp on 1-click Photo Mode PNG snapshots */
   showPhotoStamp: boolean;
+  /** Dynamic cartographic surface scale bar when zoomed closely onto a planet or moon */
+  showScaleBar: boolean;
 }
 
 export const DEFAULT_UI_PREFERENCES: Readonly<UIPreferences> = {
@@ -29,6 +31,7 @@ export const DEFAULT_UI_PREFERENCES: Readonly<UIPreferences> = {
   showWelcomeChips: true,
   showContextBar: true,
   showPhotoStamp: true,
+  showScaleBar: true,
 };
 
 let currentPrefs: UIPreferences | null = null;

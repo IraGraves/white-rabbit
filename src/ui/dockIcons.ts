@@ -71,6 +71,10 @@ export const UX_ICONS = {
     '<path d="M20.5 11.5l-8.5 8.5a2 2 0 0 1-2.8 0L3.5 14.3a2 2 0 0 1 0-2.8L12 3h6.5a2 2 0 0 1 2 2v6.5z"/><circle cx="16.2" cy="7.8" r="1.2" fill="currentColor" stroke="none"/>',
     14
   ),
+  measure: svg(
+    '<path d="M3.5 16.5l13-13 4 4-13 13-4-4z"/><line x1="8" y1="12" x2="10.2" y2="14.2"/><line x1="11.5" y1="8.5" x2="13.2" y2="10.2"/><line x1="15" y1="5" x2="17.2" y2="7.2"/>',
+    14
+  ),
   info: svg(
     '<circle cx="12" cy="12" r="9"/><line x1="12" y1="16" x2="12" y2="11"/><circle cx="12" cy="8" r="0.8" fill="currentColor" stroke="none"/>',
     14

@@ -335,6 +335,14 @@ export function setupSettingsPopover(deps: SettingsPopoverDeps): void {
       uiPanel
     )
   );
+  syncFns.push(
+    makeToggle(
+      'Surface Scale Bar',
+      () => getUIPreferences().showScaleBar,
+      (v) => setUIPreference('showScaleBar', v),
+      uiPanel
+    )
+  );
 
   // 1-click Reset Window Layout button (restores all dragged/resized windows & Radar to clean 4-corner defaults)
   const resetLayoutBtn = document.createElement('button');

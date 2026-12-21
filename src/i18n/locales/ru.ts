@@ -536,6 +536,13 @@ const ru: Record<string, string> = {
   'Ring Galaxy': 'Кольцеобразная галактика',
   'Interacting Galaxies': 'Взаимодействующие галактики',
   'Planck CMB Horizon': 'Горизонт реликтового излучения Planck',
+  // Surface Scale Bar & 3D Geodesic Measurement
+  Measure: 'Измерить',
+  'Surface Scale Bar': 'Масштабная линейка',
+  Area: 'Площадь',
+  Undo: 'Отмена',
+  Clear: 'Очистить',
+  'Click surface to measure': 'Нажмите на поверхность для измерения',
   ...ruContent,
 };
 

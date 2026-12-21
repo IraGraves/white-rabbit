@@ -34,6 +34,7 @@ import { isCutawayActiveForBody } from './planetaryCutaways';
 export interface SolarSystemRealismTelemetry {
   sunCloseupFactor: number;
   sunFlaresVisible: boolean;
+  activeSolarFlaresCount: number;
   sunCoronaVisible: boolean;
   saturnCloseupFactor: number;
   saturnRingBouldersVisible: boolean;
@@ -41,6 +42,154 @@ export interface SolarSystemRealismTelemetry {
   activeAtmospheres: string[];
   activeAuroras: string[];
   activeMoonEffects: string[];
+}
+
+export interface SolarFlareLifecycleState {
+  active: boolean;
+  epoch: number;
+  /** Normalized progress 0..1 within the active lifetime */
+  progress: number;
+  /** Physical radial arch growth 0..1 (rises from photosphere, peaks, settles) */
+  growth: number;
+  /** Opacity / plasma density envelope 0..1 */
+  opacity: number;
+  /** Impulsive white-hot flare heat surge 0..1 (peaks sharply on eruptive flares) */
+  heatSurge: number;
+  /** Solar active-belt latitude in degrees (±7°..±38°) */
+  latDeg: number;
+  /** Solar heliographic longitude in degrees (0°..360°) */
+  lonDeg: number;
+  /** Local magnetic dipole orientation angle in radians */
+  azimuthRad: number;
+  /** Deterministic phase seed 0..1 for plasma filament turbulence */
+  phaseSeed: number;
+  /** Flare brightness gain (higher for M/X-class eruptive flares) */
+  flareGain: number;
+  /** Active duration in simulation seconds */
+  activeDurationSec: number;
+  /** Quiet dormancy interval before next eruption in simulation seconds */
+  quietDurationSec: number;
+}
+
+function hashFlareSeed(slotIndex: number, epoch: number, salt: number): number {
+  let h = (Math.imul(slotIndex + 1, 374761393) + Math.imul(epoch | 0, 668265263) + Math.imul(salt, 2147483647)) | 0;
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+}
+
+function clamp01(v: number): number {
+  return v <= 0 ? 0 : v >= 1 ? 1 : v;
+}
+
+function smooth01(edge0: number, edge1: number, x: number): number {
+  const t = clamp01((x - edge0) / (edge1 - edge0));
+  return t * t * (3 - 2 * t);
+}
+
+/**
+ * Evaluates the deterministic, astrophysically-paced lifecycle of a single solar flare or
+ * quiescent prominence slot at an arbitrary simulation timestamp (`simTimeSec`, Unix seconds).
+ *
+ * - Eruptive flares: 25–95 min active lifetime (fast impulsive reconnection rise, white-hot peak,
+ *   gradual exponential cooling/decay), 40–130 min quiet interval before spawning at a new active region.
+ * - Quiescent prominences: 8–36 h active lifetime (slow growth, long luminous plateau, gradual
+ *   dissolution), 4–14 h quiet interval.
+ */
+export function evaluateSolarFlareLifecycle(
+  simTimeSec: number,
+  slotIndex: number,
+  isEruptive: boolean
+): SolarFlareLifecycleState {
+  const s1 = hashFlareSeed(slotIndex, 0, 11);
+  const s2 = hashFlareSeed(slotIndex, 0, 23);
+  const s3 = hashFlareSeed(slotIndex, 0, 37);
+
+  // Realistic astrophysical timescales (in simulation seconds)
+  const activeDurationSec = isEruptive
+    ? 1500 + s1 * 4200 // 25 min .. 95 min (C/M/X-class solar flares)
+    : 28800 + s1 * 100800; // 8 h .. 36 h (quiescent magnetic prominences)
+  const quietDurationSec = isEruptive
+    ? 2400 + s2 * 5400 // 40 min .. 130 min
+    : 14400 + s2 * 36000; // 4 h .. 14 h
+
+  const cycleSec = activeDurationSec + quietDurationSec;
+  const phaseOffsetSec = s3 * cycleSec;
+  const shifted = simTimeSec + phaseOffsetSec;
+  const epoch = Math.floor(shifted / cycleSec);
+  const ageSec = shifted - epoch * cycleSec;
+
+  // Deterministic spawn position & magnetic dipole orientation for this (slot, epoch)
+  const rHemi = hashFlareSeed(slotIndex, epoch, 101);
+  const rLat = hashFlareSeed(slotIndex, epoch, 107);
+  const rLon = hashFlareSeed(slotIndex, epoch, 113);
+  const rAz = hashFlareSeed(slotIndex, epoch, 127);
+  const rPhase = hashFlareSeed(slotIndex, epoch, 131);
+  const rGain = hashFlareSeed(slotIndex, epoch, 137);
+
+  const hemi = rHemi < 0.5 ? 1 : -1;
+  // Active sunspot / butterfly-diagram latitude belts (±7°..±38°)
+  const latDeg = hemi * (7 + rLat * 31);
+  const lonDeg = rLon * 360;
+  const azimuthRad = rAz * Math.PI * 2;
+  const flareGain = isEruptive ? 0.72 + rGain * 0.58 : 0.22 + rGain * 0.25;
+
+  if (ageSec < 0 || ageSec >= activeDurationSec) {
+    return {
+      active: false,
+      epoch,
+      progress: 0,
+      growth: 0,
+      opacity: 0,
+      heatSurge: 0,
+      latDeg,
+      lonDeg,
+      azimuthRad,
+      phaseSeed: rPhase,
+      flareGain,
+      activeDurationSec,
+      quietDurationSec,
+    };
+  }
+
+  const u = clamp01(ageSec / activeDurationSec);
+  let growth: number;
+  let opacity: number;
+  let heatSurge: number;
+
+  if (isEruptive) {
+    // Classic GOES / SDO eruptive flare curve: fast impulsive rise (0..0.18), gradual exponential decay
+    const rise = smooth01(0.0, 0.16, u);
+    const decay = u <= 0.18 ? 1.0 : Math.exp(-3.4 * ((u - 0.18) / 0.82)) * (1.0 - smooth01(0.84, 1.0, u));
+    growth = smooth01(0.0, 0.22, u) * (1.0 - 0.42 * smooth01(0.45, 1.0, u));
+    opacity = clamp01(rise * decay * 1.15);
+    // Sharp white-hot flash right around peak magnetic reconnection (u ≈ 0.12..0.28)
+    const flashRise = smooth01(0.03, 0.14, u);
+    const flashFall = 1.0 - smooth01(0.18, 0.56, u);
+    heatSurge = clamp01(flashRise * flashFall * (0.65 + 0.35 * rGain));
+  } else {
+    // Quiescent coronal prominence: gentle emergence, long steady arch, gradual fade-out
+    const rise = smooth01(0.0, 0.22, u);
+    const fall = 1.0 - smooth01(0.72, 1.0, u);
+    growth = smooth01(0.0, 0.26, u) * (1.0 - 0.35 * smooth01(0.76, 1.0, u));
+    opacity = clamp01(rise * fall);
+    heatSurge = clamp01(Math.sin(u * Math.PI) * 0.22);
+  }
+
+  return {
+    active: opacity > 0.008,
+    epoch,
+    progress: u,
+    growth,
+    opacity,
+    heatSurge,
+    latDeg,
+    lonDeg,
+    azimuthRad,
+    phaseSeed: rPhase,
+    flareGain,
+    activeDurationSec,
+    quietDurationSec,
+  };
 }
 
 interface AtmosphereEntry {
@@ -83,7 +232,11 @@ interface RingEntry {
 }
 
 interface ProminenceEntry {
+  slotIndex: number;
+  isEruptive: boolean;
   mesh: THREE.Mesh;
+  mat: THREE.ShaderMaterial;
+  lastEpoch: number;
   inCutawayOctant: boolean;
 }
 
@@ -179,8 +332,10 @@ export class SolarSystemRealismController implements ISimulationSubsystem {
   private sunCoronaMat: THREE.ShaderMaterial | null = null;
   private sunProminencesGroup: THREE.Group | null = null;
   private sunProminenceEntries: ProminenceEntry[] = [];
+  private sunProminenceGeos: THREE.BufferGeometry[] = [];
   private sunProminenceMat: THREE.ShaderMaterial | null = null;
   private sunCloseupFactor = 0;
+  private activeSolarFlaresCount = 0;
 
   // --- Planetary Rings & Saturn Close-Up ---
   private ringEntries: RingEntry[] = [];
@@ -222,6 +377,8 @@ export class SolarSystemRealismController implements ISimulationSubsystem {
   private readonly tmpCamWorld = new THREE.Vector3();
   private readonly tmpVec = new THREE.Vector3();
   private readonly tmpVec2 = new THREE.Vector3();
+  private readonly tmpUpAxis = new THREE.Vector3(0, 1, 0);
+  private readonly tmpQuatSpin = new THREE.Quaternion();
   private readonly tmpInvQuat = new THREE.Quaternion();
   private readonly tmpWorldQuat = new THREE.Quaternion();
   private readonly tmpWorldScale = new THREE.Vector3();
@@ -343,7 +500,9 @@ export class SolarSystemRealismController implements ISimulationSubsystem {
     this.sunCoronaPlane.frustumCulled = false;
     this.sun.add(this.sunCoronaPlane);
 
-    // 1B. 3D Arched Magnetic Solar Prominences, Coronal Loops & Eruptive Flares
+    // 1B. Dynamic Time-Evolving 3D Solar Prominences & Eruptive Flares
+    // 20 active slots (10 eruptive flares + 10 quiescent prominences) that realistically emerge,
+    // erupt radially outward, flash white-hot, decay, and respawn at new active regions over sim time!
     this.sunProminencesGroup = new THREE.Group();
     this.sunProminencesGroup.name = 'SunSolarProminences';
     this.sunProminencesGroup.visible = false;
@@ -353,30 +512,43 @@ export class SolarSystemRealismController implements ISimulationSubsystem {
       uniforms: {
         uTime: { value: 0 },
         uCloseup: { value: 0 },
+        uSunRadius: { value: this.sunBaseRadius },
+        uPhase: { value: 0 },
+        uFlareGain: { value: 0.5 },
+        uGrowth: { value: 1.0 },
+        uLifecycle: { value: 1.0 },
+        uHeatSurge: { value: 0.0 },
       },
       vertexShader: /* glsl */ `
         #include <common>
         #include <logdepthbuf_pars_vertex>
         uniform float uTime;
-        attribute float aPhase;
-        attribute float aFlareGain;
+        uniform float uSunRadius;
+        uniform float uPhase;
+        uniform float uGrowth;
+        uniform float uHeatSurge;
         varying vec2 vUv;
-        varying float vPhase;
-        varying float vFlareGain;
         varying vec3 vNormalView;
         varying vec3 vViewDir;
         varying vec3 vRadialView;
 
         void main() {
           vUv = uv;
-          vPhase = aPhase;
-          vFlareGain = aFlareGain;
+          // Radial physical eruption growth: arches emerge out of the photosphere, expand at peak
+          // flare reconnection, and settle smoothly back as the plasma cools and drains.
+          float rBase = uSunRadius * 0.982;
+          float rOrig = length(position);
+          float lift = max(0.0, rOrig - rBase);
+          float growScale = mix(0.12, 1.0 + 0.24 * uHeatSurge, clamp(uGrowth, 0.0, 1.0));
+          vec3 dirPos = normalize(position);
+          vec3 grownPos = dirPos * (rBase + lift * growScale);
+
           // Subtle living MHD magnetic plasma oscillation along the arch apex
           float apexMask = sin(uv.x * 3.14159265);
-          vec3 displaced = position + normal * (sin(uv.x * 10.0 - uTime * 1.4 + aPhase * 6.2831) * 0.055 * apexMask);
+          vec3 displaced = grownPos + normal * (sin(uv.x * 10.0 - uTime * 1.4 + uPhase * 6.2831) * 0.055 * apexMask * clamp(uGrowth, 0.15, 1.0));
           vec4 mvPosition = modelViewMatrix * vec4(displaced, 1.0);
           vNormalView = normalize(normalMatrix * normal);
-          vRadialView = normalize(normalMatrix * normalize(position));
+          vRadialView = normalize(normalMatrix * dirPos);
           vViewDir = normalize(-mvPosition.xyz);
           gl_Position = projectionMatrix * mvPosition;
           #include <logdepthbuf_vertex>
@@ -389,9 +561,11 @@ export class SolarSystemRealismController implements ISimulationSubsystem {
 
         uniform float uTime;
         uniform float uCloseup;
+        uniform float uPhase;
+        uniform float uFlareGain;
+        uniform float uLifecycle;
+        uniform float uHeatSurge;
         varying vec2 vUv;
-        varying float vPhase;
-        varying float vFlareGain;
         varying vec3 vNormalView;
         varying vec3 vViewDir;
         varying vec3 vRadialView;
@@ -415,6 +589,8 @@ export class SolarSystemRealismController implements ISimulationSubsystem {
 
         void main() {
           #include <logdepthbuf_fragment>
+          if (uLifecycle < 0.005) discard;
+
           // Smooth fade at both photosphere footpoints so loops root organically into boiling plasma
           float along = vUv.x;
           float footFade = smoothstep(0.0, 0.18, along) * smoothstep(1.0, 0.82, along);
@@ -425,30 +601,32 @@ export class SolarSystemRealismController implements ISimulationSubsystem {
 
           // Feathered multi-strand plasma sheet profile (breaks up tube geometry into wispy flames!)
           float ndotv = abs(dot(normalize(vNormalView), normalize(vViewDir)));
-          float wispy = pNoise(vec2(along * 16.0 - uTime * 0.55 + vPhase * 19.0, vUv.y * 7.0 + vPhase * 5.0)) * 0.65
+          float wispy = pNoise(vec2(along * 16.0 - uTime * 0.55 + uPhase * 19.0, vUv.y * 7.0 + uPhase * 5.0)) * 0.65
                       + pNoise(vec2(along * 34.0 + uTime * 0.9, vUv.y * 14.0 - uTime * 0.3)) * 0.35;
           float coreProfile = pow(clamp(ndotv, 0.0, 1.0), 2.15) * (0.38 + 0.95 * wispy);
 
           // Flowing magnetic plasma strands streaming along the flux tube
-          float flow1 = sin(along * 14.0 - uTime * (1.1 + vFlareGain * 0.7) + vPhase * 25.0) * 0.5 + 0.5;
-          float flow2 = sin(along * 29.0 + uTime * 1.6 - vPhase * 17.0) * 0.5 + 0.5;
+          float flow1 = sin(along * 14.0 - uTime * (1.1 + uFlareGain * 0.7) + uPhase * 25.0) * 0.5 + 0.5;
+          float flow2 = sin(along * 29.0 + uTime * 1.6 - uPhase * 17.0) * 0.5 + 0.5;
           float filament = 0.35 + 0.65 * pow(flow1 * 0.62 + flow2 * 0.38, 1.35);
 
-          // Periodic solar flare eruption pulse on active loops
-          float flareWave = pow(0.5 + 0.5 * sin(uTime * 0.42 + vPhase * 6.2831), 5.0) * vFlareGain;
+          // Impulsive solar flare heat surge + subtle real-time MHD shimmer
+          float shimmer = (0.5 + 0.5 * sin(uTime * 0.85 + uPhase * 6.2831)) * 0.18 * uFlareGain;
+          float flareWave = uHeatSurge * (0.85 + 0.45 * uFlareGain) + shimmer;
 
           vec3 colCrimson = vec3(0.98, 0.16, 0.03);
           vec3 colFlame   = vec3(1.00, 0.46, 0.08);
-          vec3 colHot     = vec3(1.00, 0.88, 0.55);
+          vec3 colHot     = vec3(1.00, 0.93, 0.68);
 
-          float heat = clamp(wispy * 0.55 + filament * 0.45 + flareWave * 0.48, 0.0, 1.2);
-          vec3 col = heat < 0.68
-            ? mix(colCrimson, colFlame, heat / 0.68)
-            : mix(colFlame, colHot, clamp((heat - 0.68) / 0.48, 0.0, 1.0));
+          float heat = clamp(wispy * 0.52 + filament * 0.42 + flareWave * 0.62, 0.0, 1.35);
+          vec3 col = heat < 0.65
+            ? mix(colCrimson, colFlame, heat / 0.65)
+            : mix(colFlame, colHot, clamp((heat - 0.65) / 0.55, 0.0, 1.0));
 
-          float alpha = footFade * coreProfile * (0.14 + 0.86 * limbWeight) * (0.48 + 0.42 * filament + 0.35 * flareWave) * uCloseup;
+          float alpha = footFade * coreProfile * (0.14 + 0.86 * limbWeight)
+                      * (0.48 + 0.42 * filament + 0.42 * flareWave) * uLifecycle * uCloseup;
           if (alpha < 0.004) discard;
-          gl_FragColor = vec4(col * (0.85 + 0.55 * flareWave), clamp(alpha, 0.0, 0.88));
+          gl_FragColor = vec4(col * (0.88 + 0.68 * flareWave), clamp(alpha, 0.0, 0.92));
         }
       `,
       transparent: true,
@@ -457,79 +635,70 @@ export class SolarSystemRealismController implements ISimulationSubsystem {
       side: THREE.DoubleSide,
     });
 
+    // Build 6 varied canonical arch geometries anchored around local North Pole (0, R, 0).
+    // Each of the 20 dynamic slots shares one canonical shape and rotates cleanly onto any
+    // (lat, lon, azimuth) via quaternion whenever a new flare epoch spawns — 0 runtime geometry allocs!
     const rng = createSeededRng(20260711);
     const R = this.sunBaseRadius;
-    const loopCount = 16;
+    const shapeSpecs = [
+      { spanDeg: 13, heightRatio: 0.14, tubeRatio: 0.028, skew: 0.12, lean: -0.08 },
+      { spanDeg: 17, heightRatio: 0.20, tubeRatio: 0.034, skew: -0.18, lean: 0.14 },
+      { spanDeg: 22, heightRatio: 0.28, tubeRatio: 0.044, skew: 0.16, lean: 0.12 },
+      { spanDeg: 25, heightRatio: 0.36, tubeRatio: 0.050, skew: -0.14, lean: -0.16 },
+      { spanDeg: 15, heightRatio: 0.18, tubeRatio: 0.032, skew: 0.22, lean: -0.10 },
+      { spanDeg: 20, heightRatio: 0.31, tubeRatio: 0.046, skew: -0.20, lean: 0.18 },
+    ];
 
-    for (let i = 0; i < loopCount; i++) {
-      // Distribute prominences mostly in active solar latitude belts (±6°..±38°) plus 2 dramatic limb arches
-      const hemi = i % 2 === 0 ? 1 : -1;
-      const latDeg = hemi * (7 + rng() * 32);
-      const lonDeg = (i / loopCount) * 360 + (rng() - 0.5) * 24;
-      const lat = THREE.MathUtils.degToRad(latDeg);
-      const lon = THREE.MathUtils.degToRad(lonDeg);
+    const poleNormal = new THREE.Vector3(0, 1, 0);
+    const archAxis = new THREE.Vector3(1, 0, 0);
+    const archTilt = new THREE.Vector3(0, 0, 1);
 
-      const spanAngle = THREE.MathUtils.degToRad(11 + rng() * 16);
-      const isBigFlare = i % 4 === 0;
-      const archHeight = R * (isBigFlare ? 0.24 + rng() * 0.16 : 0.10 + rng() * 0.10);
-      const tubeRadius = R * (isBigFlare ? 0.042 + rng() * 0.018 : 0.025 + rng() * 0.014);
-      const orientAngle = rng() * Math.PI * 2;
-
-      // Local tangent frame on the Sun sphere at (lat, lon)
-      const normal = new THREE.Vector3(
-        Math.cos(lat) * Math.cos(lon),
-        Math.sin(lat),
-        Math.cos(lat) * Math.sin(lon)
-      ).normalize();
-      const upRef = Math.abs(normal.y) > 0.9 ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3(0, 1, 0);
-      const tang1 = new THREE.Vector3().crossVectors(upRef, normal).normalize();
-      const tang2 = new THREE.Vector3().crossVectors(normal, tang1).normalize();
-      const archAxis = tang1
-        .clone()
-        .multiplyScalar(Math.cos(orientAngle))
-        .addScaledVector(tang2, Math.sin(orientAngle))
-        .normalize();
-      const archTilt = tang1
-        .clone()
-        .multiplyScalar(-Math.sin(orientAngle))
-        .addScaledVector(tang2, Math.cos(orientAngle))
-        .normalize();
-
-      // Build organic skewed magnetic dipole loop curve anchored slightly below R=0.985
+    for (const spec of shapeSpecs) {
+      const spanAngle = THREE.MathUtils.degToRad(spec.spanDeg);
+      const archHeight = R * spec.heightRatio;
+      const tubeRadius = R * spec.tubeRatio;
       const ctrlPts: THREE.Vector3[] = [];
       const steps = 9;
-      let inCutawayOctant = false;
-      const skew = (rng() - 0.5) * 0.35;
-      const lean = (rng() - 0.5) * 0.28;
-
       for (let s = 0; s <= steps; s++) {
-        const t = s / steps; // 0..1
+        const t = s / steps;
         const theta = (t - 0.5) * spanAngle;
         const lift = Math.sin(t * Math.PI) ** 0.85 * archHeight;
         const rHere = R * 0.982 + lift;
-        const dir = normal
+        const dir = poleNormal
           .clone()
           .multiplyScalar(Math.cos(theta))
-          .addScaledVector(archAxis, Math.sin(theta) + skew * Math.sin(t * Math.PI) * 0.12)
-          .addScaledVector(archTilt, lean * Math.sin(t * Math.PI) * 0.16)
+          .addScaledVector(archAxis, Math.sin(theta) + spec.skew * Math.sin(t * Math.PI) * 0.12)
+          .addScaledVector(archTilt, spec.lean * Math.sin(t * Math.PI) * 0.16)
           .normalize();
-        const pt = dir.multiplyScalar(rHere);
-        if (pt.x > 0 && pt.y > 0 && pt.z > 0) inCutawayOctant = true;
-        ctrlPts.push(pt);
+        ctrlPts.push(dir.multiplyScalar(rHere));
       }
-
       const curve = new THREE.CatmullRomCurve3(ctrlPts);
       const tubeGeo = new THREE.TubeGeometry(curve, 32, tubeRadius, 8, false);
-      const vertCount = tubeGeo.attributes.position.count;
-      const phaseArr = new Float32Array(vertCount).fill(rng());
-      const gainArr = new Float32Array(vertCount).fill(isBigFlare ? 1.0 : 0.35);
-      tubeGeo.setAttribute('aPhase', new THREE.BufferAttribute(phaseArr, 1));
-      tubeGeo.setAttribute('aFlareGain', new THREE.BufferAttribute(gainArr, 1));
+      this.sunProminenceGeos.push(tubeGeo);
+    }
 
-      const loopMesh = new THREE.Mesh(tubeGeo, this.sunProminenceMat);
+    const slotCount = 20;
+    for (let i = 0; i < slotCount; i++) {
+      const isEruptive = i % 2 === 0;
+      const geoIdx = isEruptive
+        ? [2, 3, 5, 1, 3][Math.floor(i / 2) % 5]
+        : [0, 1, 4, 2, 0][Math.floor(i / 2) % 5];
+      const mat = this.sunProminenceMat.clone();
+      mat.uniforms.uPhase.value = rng();
+      mat.uniforms.uFlareGain.value = isEruptive ? 1.0 : 0.35;
+
+      const loopMesh = new THREE.Mesh(this.sunProminenceGeos[geoIdx], mat);
       loopMesh.raycast = () => {};
+      loopMesh.visible = false;
       this.sunProminencesGroup.add(loopMesh);
-      this.sunProminenceEntries.push({ mesh: loopMesh, inCutawayOctant });
+      this.sunProminenceEntries.push({
+        slotIndex: i,
+        isEruptive,
+        mesh: loopMesh,
+        mat,
+        lastEpoch: Number.NaN,
+        inCutawayOctant: false,
+      });
     }
   }
 
@@ -1297,8 +1466,8 @@ export class SolarSystemRealismController implements ISimulationSubsystem {
     ctx.camera.getWorldPosition(this.tmpCamWorld);
     this.sun.getWorldPosition(this.tmpSunWorld);
 
-    // 1. Update Sun Photosphere, Corona & 3D Prominences/Flares
-    this.updateSun(ctx.camera);
+    // 1. Update Sun Photosphere, Corona & Dynamic Time-Evolving 3D Prominences/Flares
+    this.updateSun(ctx.camera, ctx.date);
 
     // 2. Update Physical Planetary Rings (Saturn, Uranus, Neptune) & Saturn Close-Up
     this.updateRingsAndSaturn(ctx.ambientLight?.intensity ?? 0.2);
@@ -1310,10 +1479,11 @@ export class SolarSystemRealismController implements ISimulationSubsystem {
     this.updateActiveMoons();
   }
 
-  private updateSun(camera: THREE.Camera): void {
+  private updateSun(camera: THREE.Camera, simDate: Date): void {
     if (!this.sun.visible) {
       if (this.sunCoronaPlane) this.sunCoronaPlane.visible = false;
       if (this.sunProminencesGroup) this.sunProminencesGroup.visible = false;
+      this.activeSolarFlaresCount = 0;
       return;
     }
 
@@ -1349,17 +1519,49 @@ export class SolarSystemRealismController implements ISimulationSubsystem {
       }
     }
 
-    // 3D Arched Solar Prominences & Flares: strictly close-up (< 24 R_sun)
+    // 3D Dynamic Time-Evolving Solar Prominences & Eruptive Flares: strictly close-up (< 24 R_sun)
     if (this.sunProminencesGroup && this.sunProminenceMat) {
       const flareFade = THREE.MathUtils.clamp(1 - (distInRadii - 4.0) / 18.0, 0, 1);
       const showFlares = flareFade > 0.01 && config.showPlanets;
       this.sunProminencesGroup.visible = showFlares;
       if (showFlares) {
-        this.sunProminenceMat.uniforms.uTime.value = this.elapsedRealTime;
-        this.sunProminenceMat.uniforms.uCloseup.value = flareFade;
+        const simTimeSec = simDate.getTime() * 0.001;
+        let activeCount = 0;
+
         for (const entry of this.sunProminenceEntries) {
-          entry.mesh.visible = !(sunCutaway && entry.inCutawayOctant);
+          const state = evaluateSolarFlareLifecycle(simTimeSec, entry.slotIndex, entry.isEruptive);
+
+          // Respawn flare at its deterministic active-belt coordinates whenever a new epoch begins
+          if (state.epoch !== entry.lastEpoch) {
+            entry.lastEpoch = state.epoch;
+            const lat = THREE.MathUtils.degToRad(state.latDeg);
+            const lon = THREE.MathUtils.degToRad(state.lonDeg);
+            this.tmpVec
+              .set(Math.cos(lat) * Math.cos(lon), Math.sin(lat), Math.cos(lat) * Math.sin(lon))
+              .normalize();
+            this.tmpQuatSpin.setFromAxisAngle(this.tmpUpAxis, state.azimuthRad);
+            entry.mesh.quaternion
+              .setFromUnitVectors(this.tmpUpAxis, this.tmpVec)
+              .multiply(this.tmpQuatSpin);
+            entry.inCutawayOctant = this.tmpVec.x > 0 && this.tmpVec.y > 0 && this.tmpVec.z > 0;
+            entry.mat.uniforms.uPhase.value = state.phaseSeed;
+            entry.mat.uniforms.uFlareGain.value = state.flareGain;
+          }
+
+          const visible = state.active && !(sunCutaway && entry.inCutawayOctant);
+          entry.mesh.visible = visible;
+          if (visible) {
+            activeCount++;
+            entry.mat.uniforms.uTime.value = this.elapsedRealTime;
+            entry.mat.uniforms.uCloseup.value = flareFade;
+            entry.mat.uniforms.uGrowth.value = state.growth;
+            entry.mat.uniforms.uLifecycle.value = state.opacity;
+            entry.mat.uniforms.uHeatSurge.value = state.heatSurge;
+          }
         }
+        this.activeSolarFlaresCount = activeCount;
+      } else {
+        this.activeSolarFlaresCount = 0;
       }
     }
   }
@@ -1553,6 +1755,7 @@ export class SolarSystemRealismController implements ISimulationSubsystem {
     return {
       sunCloseupFactor: Number(this.sunCloseupFactor.toFixed(3)),
       sunFlaresVisible: Boolean(this.sunProminencesGroup?.visible),
+      activeSolarFlaresCount: this.activeSolarFlaresCount,
       sunCoronaVisible: Boolean(this.sunCoronaPlane?.visible),
       saturnCloseupFactor: Number(this.saturnCloseupFactor.toFixed(3)),
       saturnRingBouldersVisible: Boolean(this.saturnBouldersPoints?.visible),
@@ -1569,7 +1772,10 @@ export class SolarSystemRealismController implements ISimulationSubsystem {
     this.sunCoronaPlane?.parent?.remove(this.sunCoronaPlane);
 
     for (const e of this.sunProminenceEntries) {
-      e.mesh.geometry.dispose();
+      e.mat.dispose();
+    }
+    for (const g of this.sunProminenceGeos) {
+      g.dispose();
     }
     this.sunProminenceMat?.dispose();
     this.sunProminencesGroup?.parent?.remove(this.sunProminencesGroup);

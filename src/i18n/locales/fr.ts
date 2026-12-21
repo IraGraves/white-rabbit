@@ -536,6 +536,13 @@ const fr: Record<string, string> = {
   'Ring Galaxy': 'Galaxie annulaire',
   'Interacting Galaxies': 'Galaxies en interaction',
   'Planck CMB Horizon': 'Horizon CMB de Planck (Écho du Big Bang)',
+  // Surface Scale Bar & 3D Geodesic Measurement
+  Measure: 'Mesurer',
+  'Surface Scale Bar': 'Échelle de surface',
+  Area: 'Surface',
+  Undo: 'Annuler',
+  Clear: 'Effacer',
+  'Click surface to measure': 'Cliquez sur la surface pour mesurer',
   ...frContent,
 };
 

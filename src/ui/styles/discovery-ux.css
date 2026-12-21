@@ -985,7 +985,10 @@ body.is-mobile .wm-resize-badge {
 }
 
 body.cinema-mode .wr-telemetry-strip,
-body.cinema-mode .wr-selection-reticle {
+body.cinema-mode .wr-selection-reticle,
+body.cinema-mode .wr-scale-bar,
+body.cinema-mode .wr-measure-hud,
+body.cinema-mode .wr-measure-labels {
   opacity: 0 !important;
   pointer-events: none !important;
 }
@@ -993,5 +996,267 @@ body.cinema-mode .wr-selection-reticle {
 body.is-mobile .wr-telemetry-strip {
   display: none !important;
 }
+
+/* =========================================================================
+   PLANETARY SURFACE SCALE BAR & 3D GEODESIC MEASUREMENT HUD
+   ========================================================================= */
+
+body.wr-measuring canvas {
+  cursor: crosshair !important;
+}
+
+.wr-scale-bar {
+  position: fixed;
+  right: 20px;
+  bottom: 20px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+  padding: 6px 11px 7px;
+  background: rgba(8, 12, 22, 0.72);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid rgba(130, 210, 255, 0.22);
+  border-radius: 10px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.42);
+  color: #eaf6ff;
+  font-family: 'Space Mono', 'Courier New', monospace;
+  font-size: 11px;
+  z-index: 3200;
+  cursor: pointer;
+  user-select: none;
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(8px);
+  transition: opacity 0.22s ease, transform 0.22s ease, border-color 0.16s ease, background 0.16s ease;
+}
+
+.wr-scale-bar.visible {
+  opacity: 1;
+  pointer-events: auto;
+  transform: translateY(0);
+}
+
+.wr-scale-bar:hover,
+.wr-scale-bar.measuring {
+  background: rgba(12, 22, 38, 0.86);
+  border-color: rgba(82, 242, 255, 0.55);
+}
+
+.wr-scale-bar-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+}
+
+.wr-scale-bar-val {
+  font-weight: 700;
+  color: #79f2ff;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
+.wr-scale-bar-alt {
+  font-size: 10px;
+  color: rgba(200, 228, 248, 0.72);
+  white-space: nowrap;
+}
+
+.wr-scale-bar-rule {
+  position: relative;
+  height: 7px;
+  min-width: 52px;
+  border-bottom: 2px solid rgba(125, 242, 255, 0.92);
+  box-shadow: 0 1px 6px rgba(72, 232, 255, 0.45);
+  transition: width 0.08s linear;
+}
+
+.wr-scale-tick {
+  position: absolute;
+  bottom: 0;
+  width: 1.5px;
+  background: rgba(125, 242, 255, 0.92);
+}
+
+.wr-scale-tick.left {
+  left: 0;
+  height: 7px;
+}
+
+.wr-scale-tick.mid {
+  left: 50%;
+  height: 4px;
+  opacity: 0.72;
+}
+
+.wr-scale-tick.right {
+  right: 0;
+  height: 7px;
+}
+
+/* Measure Mode Pill (top-center, safely below #wr-quickbar) */
+.wr-measure-hud {
+  position: fixed;
+  top: 60px;
+  left: 50%;
+  transform: translateX(-50%) translateY(-8px);
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 10px;
+  background: rgba(8, 14, 26, 0.84);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid rgba(82, 242, 255, 0.42);
+  border-radius: 999px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.52), 0 0 16px rgba(56, 230, 255, 0.14);
+  color: #eef7ff;
+  font-family: var(--font-family);
+  font-size: 12px;
+  z-index: 3350;
+  opacity: 0;
+  pointer-events: none;
+  max-width: calc(100vw - 24px);
+  transition: opacity 0.2s ease, transform 0.2s ease;
+}
+
+.wr-measure-hud.visible {
+  opacity: 1;
+  pointer-events: auto;
+  transform: translateX(-50%) translateY(0);
+}
+
+.wr-measure-modes {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  background: rgba(255, 255, 255, 0.05);
+  border-radius: 999px;
+}
+
+.wr-measure-tab {
+  border: 0;
+  background: transparent;
+  color: rgba(206, 228, 248, 0.75);
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 4px 10px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background 0.14s ease, color 0.14s ease;
+}
+
+.wr-measure-tab:hover {
+  color: #ffffff;
+}
+
+.wr-measure-tab.active {
+  background: rgba(68, 226, 255, 0.22);
+  color: #82f4ff;
+  box-shadow: inset 0 0 0 1px rgba(102, 236, 255, 0.42);
+}
+
+.wr-measure-sep {
+  width: 1px;
+  height: 18px;
+  background: rgba(255, 255, 255, 0.14);
+  flex-shrink: 0;
+}
+
+.wr-measure-readout {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 0 4px;
+  white-space: nowrap;
+}
+
+.wr-measure-main {
+  font-family: 'Space Mono', 'Courier New', monospace;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #84f5ff;
+}
+
+.wr-measure-sub {
+  font-size: 11px;
+  color: rgba(210, 232, 250, 0.78);
+}
+
+.wr-measure-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.wr-measure-btn {
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.05);
+  color: rgba(226, 240, 255, 0.88);
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 500;
+  padding: 4px 9px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.wr-measure-btn:hover {
+  background: rgba(82, 242, 255, 0.16);
+  border-color: rgba(120, 235, 255, 0.42);
+  color: #ffffff;
+}
+
+.wr-measure-close {
+  padding: 3px 8px;
+  font-size: 14px;
+  line-height: 1;
+}
+
+/* Floating Screen-Space Geodesic Segment Distance Badges */
+.wr-measure-labels {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 3180;
+  overflow: hidden;
+}
+
+.wr-measure-seg-badge {
+  position: fixed;
+  top: 0;
+  left: 0;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(6, 12, 24, 0.82);
+  border: 1px solid rgba(88, 242, 255, 0.45);
+  color: #aaf7ff;
+  font-family: 'Space Mono', 'Courier New', monospace;
+  font-size: 10.5px;
+  font-weight: 700;
+  white-space: nowrap;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45);
+  will-change: transform;
+}
+
+body.is-mobile .wr-scale-bar {
+  right: 10px;
+  bottom: 66px;
+  padding: 4px 8px 5px;
+  font-size: 10px;
+}
+
+body.is-mobile .wr-measure-hud {
+  top: 52px;
+  flex-wrap: wrap;
+  justify-content: center;
+  border-radius: 14px;
+}
+
 
 

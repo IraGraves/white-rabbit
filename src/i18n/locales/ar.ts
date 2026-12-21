@@ -536,6 +536,13 @@ const ar: Record<string, string> = {
   'Ring Galaxy': 'مجرة حلقية',
   'Interacting Galaxies': 'مجرات متفاعلة',
   'Planck CMB Horizon': 'أفق الخلفية الكونية الميكروية بلانك',
+  // Surface Scale Bar & 3D Geodesic Measurement
+  Measure: 'قياس',
+  'Surface Scale Bar': 'مقياس السطح',
+  Area: 'المساحة',
+  Undo: 'تراجع',
+  Clear: 'مسح',
+  'Click surface to measure': 'انقر على السطح للقياس',
   ...arContent,
 };
 

@@ -36,6 +36,7 @@ import { EarthPcGlobeController } from '../features/earthPcGlobe';
 import { EarthScienceLayersController } from '../features/earthScienceLayers';
 import { setupEarthAtlasWindow } from '../ui/modules/earthAtlasWindow';
 import { PlanetaryCutawaysController } from '../features/planetaryCutaways';
+import { PlanetaryMeasureController } from '../features/planetaryMeasure';
 import { SolarSystemRealismController } from '../features/solarSystemRealism';
 import { ExoplanetsController, resizeExoplanetOrbits } from '../features/exoplanets';
 import { ExtragalacticUniverseController } from '../features/extragalacticUniverse';
@@ -149,6 +150,7 @@ export class Simulation {
   earthAtmosphereFlow: EarthAtmosphereFlowController | null;
   earthMapOverlay: EarthMapOverlayController | null;
   planetaryCutaways: PlanetaryCutawaysController | null;
+  planetaryMeasure: PlanetaryMeasureController | null;
   solarSystemRealism: SolarSystemRealismController | null;
   spacecraftFleets: SpacecraftFleetsController | null;
   exoplanets: ExoplanetsController | null;
@@ -232,6 +234,7 @@ export class Simulation {
     this.earthAtmosphereFlow = null;
     this.earthMapOverlay = null;
     this.planetaryCutaways = null;
+    this.planetaryMeasure = null;
     this.solarSystemRealism = null;
     this.spacecraftFleets = null;
     this.exoplanets = null;
@@ -518,6 +521,9 @@ export class Simulation {
           this.earthMapOverlay = new EarthMapOverlayController(planets);
           setupEarthAtlasWindow(planets);
           this.planetaryCutaways = new PlanetaryCutawaysController(planets, sun, 4.65);
+          this.planetaryMeasure = this.renderer
+            ? new PlanetaryMeasureController(this.renderer.domElement)
+            : null;
           this.solarSystemRealism = new SolarSystemRealismController(sun, planets);
 
           this.subsystems
@@ -546,6 +552,11 @@ export class Simulation {
               update: (ctx) => this.planetaryCutaways?.update(ctx.camera, ctx.sun, ctx.date),
             })
             .register(this.solarSystemRealism)
+            .register({
+              name: 'planetaryMeasure',
+              update: (ctx) => this.planetaryMeasure?.update(ctx),
+              dispose: () => this.planetaryMeasure?.dispose(),
+            })
             .register({
               name: 'smallBodies',
               update: (ctx) => this.smallBodies?.update(ctx.date),

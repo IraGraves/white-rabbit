@@ -536,6 +536,13 @@ const ja: Record<string, string> = {
   'Ring Galaxy': '環状銀河',
   'Interacting Galaxies': '相互作用銀河',
   'Planck CMB Horizon': 'プランク宇宙マイクロ波背景放射地平線',
+  // Surface Scale Bar & 3D Geodesic Measurement
+  Measure: '計測',
+  'Surface Scale Bar': '地表スケールバー',
+  Area: '面積',
+  Undo: '戻す',
+  Clear: 'クリア',
+  'Click surface to measure': '地表をクリックして計測',
   ...jaContent,
 };
 

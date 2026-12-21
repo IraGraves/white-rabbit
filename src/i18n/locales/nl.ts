@@ -536,6 +536,13 @@ const nl: Record<string, string> = {
   'Ring Galaxy': 'Ringstelsel',
   'Interacting Galaxies': 'Wisselwerkende stelsels',
   'Planck CMB Horizon': 'Planck CMB-horizon (Oerknal-echo)',
+  // Surface Scale Bar & 3D Geodesic Measurement
+  Measure: 'Meten',
+  'Surface Scale Bar': 'Oppervlakteschaalbalk',
+  Area: 'Oppervlakte',
+  Undo: 'Ongedaan',
+  Clear: 'Wissen',
+  'Click surface to measure': 'Klik op het oppervlak om te meten',
   ...nlContent,
 };
 

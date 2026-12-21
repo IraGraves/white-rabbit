@@ -536,6 +536,13 @@ const zh: Record<string, string> = {
   'Ring Galaxy': '环状星系',
   'Interacting Galaxies': '相互作用星系',
   'Planck CMB Horizon': '普朗克宇宙微波背景视界',
+  // Surface Scale Bar & 3D Geodesic Measurement
+  Measure: '测量',
+  'Surface Scale Bar': '地表比例尺',
+  Area: '面积',
+  Undo: '撤销',
+  Clear: '清除',
+  'Click surface to measure': '点击地表开始测量',
   ...zhContent,
 };
 
