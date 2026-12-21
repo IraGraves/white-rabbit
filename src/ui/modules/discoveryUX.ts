@@ -56,6 +56,7 @@ import {
 } from '../../features/planetaryNomenclature';
 import { getActiveTourState, startBuiltinTour } from '../../features/tourEngine';
 import { BUILTIN_TOURS } from '../../features/tours/builtinTours';
+import { getLocale, t } from '../../i18n';
 import type { FocusableObject, OriginAwareControls, PlanetWrapper } from '../../types';
 import { UX_ICONS } from '../dockIcons';
 import { WINDOW_VISIBILITY_EVENT, windowManager } from '../WindowManager';
@@ -834,17 +835,30 @@ export function setupDiscoveryUX(opts: DiscoveryUXOptions): void {
         .map((id) => baseSearchEntries.find((e) => e.id === id))
         .filter((e): e is SearchEntry => Boolean(e));
     } else {
+      const useI18n = getLocale() !== 'en';
+      const exact: SearchEntry[] = [];
       const starts: SearchEntry[] = [];
       const contains: SearchEntry[] = [];
       for (const e of all) {
-        if (e.name.toLowerCase().startsWith(q)) {
-          starts.push(e);
-        } else if (e.searchKey.includes(q)) {
+        const nameLow = e.name.toLowerCase();
+        const locNameLow = useI18n ? t(e.name).toLowerCase() : nameLow;
+        if (nameLow === q || locNameLow === q) {
+          exact.push(e);
+          if (exact.length >= 18) break;
+        } else if (nameLow.startsWith(q) || locNameLow.startsWith(q)) {
+          if (starts.length < 18) starts.push(e);
+        } else if (
+          contains.length < 18 &&
+          (e.searchKey.includes(q) ||
+            (useI18n &&
+              (locNameLow.includes(q) ||
+                t(e.sub).toLowerCase().includes(q) ||
+                t(e.tag).toLowerCase().includes(q))))
+        ) {
           contains.push(e);
         }
-        if (starts.length + contains.length >= 60) break;
       }
-      matches = [...starts, ...contains].slice(0, 18);
+      matches = [...exact, ...starts, ...contains].slice(0, 18);
     }
 
     currentMatches = matches;

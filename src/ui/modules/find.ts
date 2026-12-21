@@ -114,7 +114,7 @@ import {
   getLocalTextureUrl,
   getSpectralColor,
 } from './finderMedia';
-import { LOCALE_CHANGE_EVENT } from '../../i18n';
+import { getLocale, LOCALE_CHANGE_EVENT, t } from '../../i18n';
 import { DISPLAY_SYNC_EVENT, emitDisplaySyncEvent, updateEarthDisplay } from './visual';
 
 type FinderCategory = 'all' | 'planets' | 'moons' | 'stars' | 'dso';
@@ -682,13 +682,22 @@ export function setupFindControlsCustom(
     const query = rawQuery.trim().toLowerCase();
     const matches: Array<{ entry: FinderEntry; rank: number }> = [];
 
-    const scoreText = (text: string): number => {
-      if (!query) return 10;
+    const useI18n = getLocale() !== 'en';
+    const scoreSingle = (text: string): number => {
       const lower = text.toLowerCase();
       if (lower === query) return 100;
       if (lower.startsWith(query)) return 70;
       if (lower.includes(query)) return 40;
       return 0;
+    };
+    const scoreText = (text: string): number => {
+      if (!query) return 10;
+      if (!text) return 0;
+      const base = scoreSingle(text);
+      if (!useI18n || base === 100) return base;
+      const translated = t(text);
+      if (translated === text) return base;
+      return Math.max(base, scoreSingle(translated));
     };
 
     // 1. Sun
@@ -782,7 +791,8 @@ export function setupFindControlsCustom(
         const hd = s.hd ? `hd ${s.hd}` : '';
 
         let sc = 0;
-        if (name) sc = Math.max(sc, scoreText(name) + 15);
+        const nameSc = name ? scoreText(name) : 0;
+        if (nameSc > 0) sc = Math.max(sc, nameSc + 15);
         if (bayerFull) sc = Math.max(sc, scoreText(bayerFull));
         if (flam) sc = Math.max(sc, scoreText(flam));
         if (hip && hip.includes(query)) sc = Math.max(sc, 50);

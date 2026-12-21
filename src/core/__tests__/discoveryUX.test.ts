@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { setLocale, t } from '../../i18n';
 import { DOCK_ICONS, UX_ICONS } from '../../ui/dockIcons';
 import { COSMIC_MILESTONES } from '../../ui/modules/discoveryUX';
 
@@ -32,5 +33,21 @@ describe('Discovery UX, Pro-SVG Dock & Cosmic Passport', () => {
     expect(ids.has('gaia_bh1')).toBe(true);
     expect(ids.has('m31')).toBe(true);
     expect(ids.has('cmb_horizon')).toBe(true);
+  });
+
+  it('resolves German celestial names for localized search (Erde, Sonne, Mond, DSOs, Galaxies)', async () => {
+    try {
+      await setLocale('de', false);
+      expect(t('Earth')).toBe('Erde');
+      expect(t('Sun')).toBe('Sonne');
+      expect(t('Moon')).toBe('Mond');
+      expect(t('Mercury')).toBe('Merkur');
+      expect(t('Neptune')).toBe('Neptun');
+      expect(t('M42 — Orion Nebula')).toBe('M42 — Orionnebel');
+      expect(t('NGC 6302 — Butterfly Nebula')).toBe('NGC 6302 — Schmetterlingsnebel');
+      expect(t('Cartwheel Galaxy (ESO 350-40)')).toBe('Wagenrad-Galaxie (ESO 350-40)');
+    } finally {
+      await setLocale('en', false);
+    }
   });
 });
