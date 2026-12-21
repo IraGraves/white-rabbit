@@ -19,7 +19,9 @@ export type MiniOrreryScale =
   | 'milkyWay'
   | 'localGroup'
   | 'virgoSupercluster'
-  | 'laniakea';
+  | 'laniakea'
+  | 'deepUniverse'
+  | 'observableUniverse';
 
 /**
  * MiniOrrery
@@ -48,10 +50,11 @@ export class MiniOrrery {
   private shipMesh: THREE.Mesh | null = null;
   private shipStalk: THREE.Line | null = null;
 
-  // Multi-scale support (10 stages, Powers-of-Ten cosmic ladder):
+  // Multi-scale support (12 stages, Powers-of-Ten cosmic ladder):
   // terrestrial (0-1 AU) -> planetary (1-50 AU) -> solar (50-2500 AU) -> interstellar (2500-100k AU)
   // -> neighborhood (1.6-80 ly) -> orionArm (80-4000 ly) -> milkyWay (4-500 kly)
   // -> localGroup (0.5-15 Mly) -> virgoSupercluster (15-120 Mly) -> laniakea (120-750 Mly)
+  // -> deepUniverse (0.75-12 Gly) -> observableUniverse (12-46.5 Gly / Planck CMB Horizon)
   private currentScale: MiniOrreryScale = 'planetary';
   private terrestrialGroup: THREE.Group | null = null;
   private heliosphereGroup: THREE.Group | null = null;
@@ -61,6 +64,8 @@ export class MiniOrrery {
   private localGroupGroup: THREE.Group | null = null;
   private virgoGroup: THREE.Group | null = null;
   private laniakeaGroup: THREE.Group | null = null;
+  private deepUniverseGroup: THREE.Group | null = null;
+  private observableUniverseGroup: THREE.Group | null = null;
   private heliosphereBoundaries: Array<{
     circle: THREE.Line;
     radius: number;
@@ -91,14 +96,19 @@ export class MiniOrrery {
   private readonly MW_LOG_K = 1 / 15;
   private readonly MW_LOG_S = 27.6;
 
-  // Stages 8-10 (Extragalactic Mly logarithmic radial scales):
+  // Stages 8-12 (Extragalactic Mly logarithmic radial scales):
   // Ring 4 (32u): localGroup = 15 Mly | virgoSupercluster = 120 Mly | laniakea = 750 Mly
+  //               deepUniverse = 12 Gly | observableUniverse = 46.3 Gly (Planck CMB Horizon)
   private readonly LG_LOG_K = 0.85;
   private readonly LG_LOG_S = 28.1;
   private readonly VS_LOG_K = 0.12;
   private readonly VS_LOG_S = 26.9;
   private readonly LK_LOG_K = 0.02;
   private readonly LK_LOG_S = 26.6;
+  private readonly DU_LOG_K = 0.0025;
+  private readonly DU_LOG_S = 21.46;
+  private readonly OU_LOG_K = 0.0004;
+  private readonly OU_LOG_S = 24.78;
 
   // Heliosphere distances in AU
   private readonly HELIO_DISTANCES = {
@@ -349,6 +359,14 @@ export class MiniOrrery {
         for (const child of this.laniakeaGroup.children) {
           interactables.push(child);
         }
+      } else if (this.currentScale === 'deepUniverse' && this.deepUniverseGroup) {
+        for (const child of this.deepUniverseGroup.children) {
+          interactables.push(child);
+        }
+      } else if (this.currentScale === 'observableUniverse' && this.observableUniverseGroup) {
+        for (const child of this.observableUniverseGroup.children) {
+          interactables.push(child);
+        }
       }
 
       // Add terrestrial asteroid belts when in Earth Orbit view
@@ -445,7 +463,11 @@ export class MiniOrrery {
             ? this.virgoGroup
             : this.currentScale === 'laniakea'
               ? this.laniakeaGroup
-              : null;
+              : this.currentScale === 'deepUniverse'
+                ? this.deepUniverseGroup
+                : this.currentScale === 'observableUniverse'
+                  ? this.observableUniverseGroup
+                  : null;
 
       if (activeExtraGroup) {
         const hits = raycaster.intersectObjects(activeExtraGroup.children, true);
@@ -1626,13 +1648,13 @@ export class MiniOrrery {
 
   /**
    * Maps a J2000 equatorial Mly vector (White Rabbit swizzle: x, y, z) to Mini-Orrery 3D radar space
-   * for Stages 8-10 (localGroup, virgoSupercluster, laniakea).
+   * for Stages 8-12 (localGroup, virgoSupercluster, laniakea, deepUniverse, observableUniverse).
    */
   private extragalacticMlyToRadar(
     xMly: number,
     yMly: number,
     zMly: number,
-    scale: 'localGroup' | 'virgoSupercluster' | 'laniakea'
+    scale: 'localGroup' | 'virgoSupercluster' | 'laniakea' | 'deepUniverse' | 'observableUniverse'
   ): [number, number, number] {
     const dist = Math.hypot(xMly, yMly, zMly);
     if (dist < 1e-6) return [0, 0, 0];
@@ -1641,27 +1663,37 @@ export class MiniOrrery {
         ? this.LG_LOG_K
         : scale === 'virgoSupercluster'
           ? this.VS_LOG_K
-          : this.LK_LOG_K;
+          : scale === 'laniakea'
+            ? this.LK_LOG_K
+            : scale === 'deepUniverse'
+              ? this.DU_LOG_K
+              : this.OU_LOG_K;
     const s =
       scale === 'localGroup'
         ? this.LG_LOG_S
         : scale === 'virgoSupercluster'
           ? this.VS_LOG_S
-          : this.LK_LOG_S;
+          : scale === 'laniakea'
+            ? this.LK_LOG_S
+            : scale === 'deepUniverse'
+              ? this.DU_LOG_S
+              : this.OU_LOG_S;
     const visR = Math.min(Math.log10(dist * k + 1) * s, 32.5);
     const f = visR / dist;
     return [xMly * f, yMly * f, zMly * f];
   }
 
   /**
-   * Builds Stages 8-10 of the Mini-Orrery cosmic radar:
+   * Builds Stages 8-12 of the Mini-Orrery cosmic radar:
    *  - Stage 8: Local Group (0.5 - 15 Mly: Milky Way, M31 Andromeda, M33, LMC/SMC, M81/M82, Cen A, NGC 253)
    *  - Stage 9: Virgo Supercluster (15 - 120 Mly: Local Group, M51, M101, M104, M87, Virgo & Fornax Clusters)
    *  - Stage 10: Laniakea & Cosmic Web (120 - 750 Mly: Virgo, Hydra-Centaurus, Great Attractor, Perseus-Pisces, Coma, Shapley)
+   *  - Stage 11: Deep Cosmic Web & Quasars (0.75 - 12 Gly: Shapley, SDSS DR18 Web, 3C 273, TON 618)
+   *  - Stage 12: Observable Universe & Planck CMB Horizon (12 - 46.5 Gly: SDSS Web, Gaia DR4 Quasars, Planck CMB Shell)
    */
   private createExtragalacticViews() {
     const makeStageGroup = (
-      scale: 'localGroup' | 'virgoSupercluster' | 'laniakea',
+      scale: 'localGroup' | 'virgoSupercluster' | 'laniakea' | 'deepUniverse' | 'observableUniverse',
       centerName: string,
       centerDesc: string,
       landmarks: ExtragalacticLandmark[],
@@ -1720,7 +1752,7 @@ export class MiniOrrery {
         grp.add(boundLine);
       }
 
-      // Plot each real 3D galaxy / cluster landmark
+      // Plot each real 3D galaxy / cluster / quasar landmark
       const posById = new Map<string, THREE.Vector3>();
       posById.set('mw', new THREE.Vector3(0, 0, 0));
 
@@ -1734,8 +1766,19 @@ export class MiniOrrery {
         posById.set(lm.id, vPos);
 
         const isCluster = lm.kind === 'cluster' || lm.kind === 'supercluster';
+        const isQuasar = lm.kind === 'quasar';
         const isMajorSpiral = lm.id === 'm31' || lm.id === 'm87' || lm.id === 'm101' || lm.id === 'm81';
-        const dotR = isCluster ? 1.45 : isMajorSpiral ? 1.05 : lm.kind === 'dwarf' ? 0.55 : 0.78;
+        const dotR = isQuasar
+          ? 1.15
+          : isCluster
+            ? scale === 'deepUniverse' || scale === 'observableUniverse'
+              ? 1.1
+              : 1.45
+            : isMajorSpiral
+              ? 1.05
+              : lm.kind === 'dwarf'
+                ? 0.55
+                : 0.78;
 
         const mesh = new THREE.Mesh(
           new THREE.SphereGeometry(dotR, 14, 14),
@@ -1743,9 +1786,11 @@ export class MiniOrrery {
         );
         mesh.position.copy(vPos);
         const distLabel =
-          lm.distMly >= 1
-            ? `${lm.distMly.toFixed(lm.distMly >= 10 ? 0 : 2)} Mly`
-            : `${Math.round(lm.distMly * 1000)} kly`;
+          lm.distMly >= 1000
+            ? `${(lm.distMly / 1000).toFixed(lm.distMly >= 10000 ? 1 : 2)} Gly`
+            : lm.distMly >= 1
+              ? `${lm.distMly.toFixed(lm.distMly >= 10 ? 0 : 2)} Mly`
+              : `${Math.round(lm.distMly * 1000)} kly`;
         mesh.userData = {
           type: 'heliosphere',
           name: lm.name,
@@ -1754,14 +1799,14 @@ export class MiniOrrery {
         };
         grp.add(mesh);
 
-        // Soft outer halo for major spirals & superclusters
-        if (isCluster || lm.id === 'm31') {
+        // Soft outer halo for major spirals, superclusters & hyperluminous quasars
+        if (isCluster || isQuasar || lm.id === 'm31') {
           const halo = new THREE.Mesh(
-            new THREE.SphereGeometry(dotR * 2.1, 14, 14),
+            new THREE.SphereGeometry(dotR * (isQuasar ? 2.4 : 2.1), 14, 14),
             new THREE.MeshBasicMaterial({
-              color: lm.color,
+              color: isQuasar ? (lm.jetColor ?? lm.color) : lm.color,
               transparent: true,
-              opacity: isCluster ? 0.22 : 0.28,
+              opacity: isQuasar ? 0.34 : isCluster ? 0.22 : 0.28,
               blending: THREE.AdditiveBlending,
               depthWrite: false,
             })
@@ -1769,6 +1814,26 @@ export class MiniOrrery {
           halo.position.copy(vPos);
           halo.raycast = () => {};
           grp.add(halo);
+        }
+
+        // Relativistic jet marker for quasars (3C 273, TON 618)
+        if (isQuasar) {
+          const jetLen = lm.bipolarJet ? 3.4 : 2.8;
+          const jetStart = lm.bipolarJet
+            ? new THREE.Vector3(rx, ry - jetLen, rz)
+            : vPos.clone();
+          const jetEnd = new THREE.Vector3(rx, ry + jetLen, rz);
+          const jetLine = new THREE.Line(
+            new THREE.BufferGeometry().setFromPoints([jetStart, jetEnd]),
+            new THREE.LineBasicMaterial({
+              color: lm.jetColor ?? 0x66ddff,
+              transparent: true,
+              opacity: 0.72,
+              blending: THREE.AdditiveBlending,
+            })
+          );
+          jetLine.raycast = () => {};
+          grp.add(jetLine);
         }
 
         // Clean elevation stalk to radar midplane (y = 0)
@@ -1790,7 +1855,16 @@ export class MiniOrrery {
       const webPts: number[] = [];
       const webCols: number[] = [];
       const tmpC = new THREE.Color();
-      let seed = scale === 'localGroup' ? 101 : scale === 'virgoSupercluster' ? 202 : 303;
+      let seed =
+        scale === 'localGroup'
+          ? 101
+          : scale === 'virgoSupercluster'
+            ? 202
+            : scale === 'laniakea'
+              ? 303
+              : scale === 'deepUniverse'
+                ? 404
+                : 505;
       const rand = () => {
         seed = (seed * 1664525 + 1013904223) >>> 0;
         return seed / 4294967296;
@@ -1828,6 +1902,56 @@ export class MiniOrrery {
         }
       }
 
+      // Volumetric 3D cosmic-web + quasar distribution for Stages 11 & 12
+      if (scale === 'deepUniverse' || scale === 'observableUniverse') {
+        const maxR = scale === 'observableUniverse' ? 30.8 : 31.6;
+        // Generate deterministic Voronoi-like cosmic web nodes & connecting filaments inside the sphere
+        const nodeCount = scale === 'observableUniverse' ? 42 : 34;
+        const nodes: Array<[number, number, number]> = [];
+        for (let i = 0; i < nodeCount; i++) {
+          const u = rand() * 2 - 1;
+          const th = rand() * Math.PI * 2;
+          const rad = (0.16 + 0.82 * rand() ** 0.6) * maxR;
+          const s = Math.sqrt(Math.max(0, 1 - u * u));
+          nodes.push([rad * s * Math.cos(th), rad * u * 0.85, rad * s * Math.sin(th)]);
+        }
+        // Connect nearby nodes into filament streams + supercluster knots
+        for (let i = 0; i < nodes.length; i++) {
+          const [ax, ay, az] = nodes[i];
+          // Cluster knot halo
+          for (let k = 0; k < 10; k++) {
+            const px = ax + (rand() - 0.5) * 2.4;
+            const py = ay + (rand() - 0.5) * 2.4;
+            const pz = az + (rand() - 0.5) * 2.4;
+            if (Math.hypot(px, py, pz) > maxR) continue;
+            webPts.push(px, py, pz);
+            tmpC.setHSL(0.11 + rand() * 0.08, 0.75, 0.65 + rand() * 0.2); // Golden elliptical clusters
+            webCols.push(tmpC.r, tmpC.g, tmpC.b);
+          }
+          for (let j = i + 1; j < nodes.length; j++) {
+            const [bx, by, bz] = nodes[j];
+            const d = Math.hypot(bx - ax, by - ay, bz - az);
+            if (d > 16.5) continue;
+            const segPts = 14;
+            for (let k = 0; k < segPts; k++) {
+              const t = rand();
+              const px = ax + (bx - ax) * t + (rand() - 0.5) * 1.9;
+              const py = ay + (by - ay) * t + (rand() - 0.5) * 1.9;
+              const pz = az + (bz - az) * t + (rand() - 0.5) * 1.9;
+              if (Math.hypot(px, py, pz) > maxR) continue;
+              webPts.push(px, py, pz);
+              const isQuasarShell = scale === 'observableUniverse' && Math.hypot(px, py, pz) > 19.0;
+              if (isQuasarShell) {
+                tmpC.setHSL(0.76 + rand() * 0.14, 0.78, 0.62 + rand() * 0.22); // Violet-magenta Gaia DR4 quasars
+              } else {
+                tmpC.setHSL(0.55 + rand() * 0.14, 0.68, 0.55 + rand() * 0.24); // Blue-cyan cosmic web
+              }
+              webCols.push(tmpC.r, tmpC.g, tmpC.b);
+            }
+          }
+        }
+      }
+
       if (webPts.length > 0) {
         const webGeo = new THREE.BufferGeometry();
         webGeo.setAttribute('position', new THREE.Float32BufferAttribute(webPts, 3));
@@ -1835,16 +1959,167 @@ export class MiniOrrery {
         const webPoints = new THREE.Points(
           webGeo,
           new THREE.PointsMaterial({
-            size: 0.48,
+            size: scale === 'observableUniverse' ? 0.44 : 0.48,
             vertexColors: true,
             transparent: true,
-            opacity: 0.48,
+            opacity: scale === 'observableUniverse' ? 0.52 : 0.48,
             blending: THREE.AdditiveBlending,
             depthWrite: false,
           })
         );
         webPoints.raycast = () => {};
         grp.add(webPoints);
+      }
+
+      // Helper for hoverable cosmological reference shells in Stages 11 & 12
+      const addCosmoShellRing = (
+        distMly: number,
+        color: number,
+        opacity: number,
+        dashed: boolean,
+        name: string,
+        description: string
+      ) => {
+        const k = scale === 'deepUniverse' ? this.DU_LOG_K : this.OU_LOG_K;
+        const s = scale === 'deepUniverse' ? this.DU_LOG_S : this.OU_LOG_S;
+        const r = Math.min(Math.log10(distMly * k + 1) * s, 32.0);
+        const pts = new THREE.EllipseCurve(0, 0, r, r, 0, 2 * Math.PI, false, 0).getPoints(96);
+        const geo = new THREE.BufferGeometry().setFromPoints(pts);
+        geo.rotateX(-Math.PI / 2);
+        const mat = dashed
+          ? new THREE.LineDashedMaterial({
+              color,
+              transparent: true,
+              opacity,
+              dashSize: 1.4,
+              gapSize: 0.9,
+              blending: THREE.AdditiveBlending,
+            })
+          : new THREE.LineBasicMaterial({
+              color,
+              transparent: true,
+              opacity,
+              blending: THREE.AdditiveBlending,
+            });
+        const ring = new THREE.Line(geo, mat);
+        if (dashed) ring.computeLineDistances();
+        ring.userData = {
+          type: 'heliosphere',
+          name,
+          description,
+        };
+        grp.add(ring);
+        return r;
+      };
+
+      if (scale === 'deepUniverse') {
+        addCosmoShellRing(
+          9820,
+          0x66aaff,
+          0.42,
+          true,
+          'SDSS DR18 Spectroscopic Web',
+          '~9.8 Gly • 250,000 real spectroscopic galaxies'
+        );
+      }
+
+      if (scale === 'observableUniverse') {
+        addCosmoShellRing(
+          9820,
+          0x66aaff,
+          0.32,
+          true,
+          'SDSS DR18 Deep Galaxy Shell',
+          '~9.8 Gly • Deep spectroscopic galaxy surveys'
+        );
+        addCosmoShellRing(
+          24900,
+          0xc878ff,
+          0.42,
+          true,
+          'ESA Gaia DR4 Quasar Shell',
+          '~24.9 Gly comoving • 65,000 high-redshift quasars'
+        );
+        const cmbR = addCosmoShellRing(
+          46350,
+          0xff9d52,
+          0.72,
+          false,
+          'Planck CMB Horizon',
+          '~46.3 Gly comoving • Surface of Last Scattering (380,000 yr after Big Bang)'
+        );
+
+        // 3D Translucent ESA Planck Cosmic Microwave Background (CMB) Last-Scattering Horizon Sphere
+        const cmbSphereGeo = new THREE.SphereGeometry(cmbR, 48, 36);
+        const cmbSphereMat = new THREE.ShaderMaterial({
+          vertexShader: /* glsl */ `
+            varying vec3 vDir;
+            varying vec3 vNormalView;
+            varying vec3 vViewDir;
+            void main() {
+              vDir = normalize(position);
+              vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+              vNormalView = normalize(normalMatrix * normal);
+              vViewDir = normalize(-mvPos.xyz);
+              gl_Position = projectionMatrix * mvPos;
+            }
+          `,
+          fragmentShader: /* glsl */ `
+            varying vec3 vDir;
+            varying vec3 vNormalView;
+            varying vec3 vViewDir;
+            float h3(vec3 p) {
+              p = fract(p * 0.3183099 + 0.1);
+              p *= 17.0;
+              return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
+            }
+            float n3(vec3 x) {
+              vec3 i = floor(x);
+              vec3 f = fract(x);
+              f = f * f * (3.0 - 2.0 * f);
+              return mix(
+                mix(mix(h3(i+vec3(0,0,0)), h3(i+vec3(1,0,0)), f.x),
+                    mix(h3(i+vec3(0,1,0)), h3(i+vec3(1,1,0)), f.x), f.y),
+                mix(mix(h3(i+vec3(0,0,1)), h3(i+vec3(1,0,1)), f.x),
+                    mix(h3(i+vec3(0,1,1)), h3(i+vec3(1,1,1)), f.x), f.y),
+                f.z
+              );
+            }
+            float fbm(vec3 p) {
+              float v = 0.0;
+              float a = 0.5;
+              for (int i = 0; i < 4; i++) {
+                v += a * n3(p);
+                p = p * 2.15 + vec3(3.1, -1.7, 2.3);
+                a *= 0.52;
+              }
+              return v;
+            }
+            void main() {
+              // Authentic ESA Planck acoustic-peak temperature palette (cold blue -> cyan -> warm gold -> hot orange-red)
+              float t = clamp((fbm(vDir * 6.5) * 0.65 + fbm(vDir * 15.0) * 0.35 - 0.18) * 1.65, 0.0, 1.0);
+              vec3 c0 = vec3(0.06, 0.20, 0.62);
+              vec3 c1 = vec3(0.18, 0.66, 0.92);
+              vec3 c2 = vec3(0.96, 0.84, 0.38);
+              vec3 c3 = vec3(0.92, 0.28, 0.12);
+              vec3 col = t < 0.35 ? mix(c0, c1, t / 0.35)
+                       : t < 0.68 ? mix(c1, c2, (t - 0.35) / 0.33)
+                                  : mix(c2, c3, (t - 0.68) / 0.32);
+              // Fresnel-weighted shell so interior Cosmic Web & ship remain razor-sharp while the CMB horizon glows vibrantly
+              float ndotv = abs(dot(normalize(vNormalView), normalize(vViewDir)));
+              float rim = pow(1.0 - ndotv, 2.1);
+              float alpha = 0.055 + rim * 0.34;
+              gl_FragColor = vec4(col, alpha);
+            }
+          `,
+          transparent: true,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+          blending: THREE.AdditiveBlending,
+        });
+        const cmbSphere = new THREE.Mesh(cmbSphereGeo, cmbSphereMat);
+        cmbSphere.raycast = () => {};
+        grp.add(cmbSphere);
       }
 
       return grp;
@@ -1886,7 +2161,9 @@ export class MiniOrrery {
       ]
     );
 
-    const laniakeaLandmarks = EXTRAGALACTIC_LANDMARKS.filter((lm) => lm.distMly >= 20.0);
+    const laniakeaLandmarks = EXTRAGALACTIC_LANDMARKS.filter(
+      (lm) => lm.distMly >= 20.0 && lm.distMly <= 800.0
+    );
     this.laniakeaGroup = makeStageGroup(
       'laniakea',
       'Local Group / Milky Way',
@@ -1901,6 +2178,32 @@ export class MiniOrrery {
         ['virgo_cluster', 'coma_cluster'],
         ['mw', 'perseus_pisces'],
       ]
+    );
+
+    const deepUniverseLandmarks = EXTRAGALACTIC_LANDMARKS.filter(
+      (lm) => lm.distMly >= 150.0 && lm.distMly <= 12000.0
+    );
+    this.deepUniverseGroup = makeStageGroup(
+      'deepUniverse',
+      'Laniakea Supercluster',
+      'Home Supercluster Basin • Deep Cosmic Web',
+      deepUniverseLandmarks,
+      [
+        ['mw', 'great_attractor'],
+        ['great_attractor', 'shapley'],
+        ['mw', 'coma_cluster'],
+        ['mw', 'perseus_pisces'],
+        ['shapley', 'qso_3c273'],
+      ]
+    );
+
+    const observableLandmarks = EXTRAGALACTIC_LANDMARKS.filter((lm) => lm.distMly >= 500.0);
+    this.observableUniverseGroup = makeStageGroup(
+      'observableUniverse',
+      'Laniakea / Milky Way',
+      'Center of our Observable Universe (46.3 Gly radius)',
+      observableLandmarks,
+      []
     );
   }
 
@@ -1991,7 +2294,9 @@ export class MiniOrrery {
     if (
       scale === 'localGroup' ||
       scale === 'virgoSupercluster' ||
-      scale === 'laniakea'
+      scale === 'laniakea' ||
+      scale === 'deepUniverse' ||
+      scale === 'observableUniverse'
     ) {
       const invTiltX =
         config.referencePlane === 'Ecliptic' ? THREE.MathUtils.degToRad(23.44) : 0;
@@ -2171,6 +2476,8 @@ export class MiniOrrery {
       const MILKY_WAY_THRESHOLD_MLY = 0.5; // 500 kly (Milky Way Galaxy & Halo)
       const LOCAL_GROUP_THRESHOLD_MLY = 15.0; // 15 Mly (Local Group & Nearby Galaxies)
       const VIRGO_THRESHOLD_MLY = 120.0; // 120 Mly (Virgo Supercluster)
+      const LANIAKEA_THRESHOLD_MLY = 750.0; // 750 Mly (Laniakea & Nearby Cosmic Web)
+      const DEEP_UNIVERSE_THRESHOLD_MLY = 12000.0; // 12 Gly (Deep Cosmic Web & Quasars)
 
       let targetScale: MiniOrreryScale;
       if (distAU <= TERRESTRIAL_THRESHOLD) {
@@ -2191,8 +2498,12 @@ export class MiniOrrery {
         targetScale = 'localGroup';
       } else if (distMly <= VIRGO_THRESHOLD_MLY) {
         targetScale = 'virgoSupercluster';
-      } else {
+      } else if (distMly <= LANIAKEA_THRESHOLD_MLY) {
         targetScale = 'laniakea';
+      } else if (distMly <= DEEP_UNIVERSE_THRESHOLD_MLY) {
+        targetScale = 'deepUniverse';
+      } else {
+        targetScale = 'observableUniverse';
       }
 
       // Update Sun scaling logic
@@ -2204,7 +2515,9 @@ export class MiniOrrery {
         targetScale === 'milkyWay' ||
         targetScale === 'localGroup' ||
         targetScale === 'virgoSupercluster' ||
-        targetScale === 'laniakea';
+        targetScale === 'laniakea' ||
+        targetScale === 'deepUniverse' ||
+        targetScale === 'observableUniverse';
       let sunScale = 1.2;
       if (targetScale === 'terrestrial') sunScale = 2.5;
       else if (isDeepScale) sunScale = 0.1;
@@ -2246,6 +2559,12 @@ export class MiniOrrery {
         }
         if (this.laniakeaGroup) {
           this.laniakeaGroup.visible = targetScale === 'laniakea';
+        }
+        if (this.deepUniverseGroup) {
+          this.deepUniverseGroup.visible = targetScale === 'deepUniverse';
+        }
+        if (this.observableUniverseGroup) {
+          this.observableUniverseGroup.visible = targetScale === 'observableUniverse';
         }
 
         if (this.mainAsteroidBelt) {
@@ -2606,22 +2925,41 @@ export class MiniOrrery {
       if (
         this.currentScale === 'localGroup' ||
         this.currentScale === 'virgoSupercluster' ||
-        this.currentScale === 'laniakea'
+        this.currentScale === 'laniakea' ||
+        this.currentScale === 'deepUniverse' ||
+        this.currentScale === 'observableUniverse'
       ) {
         const k =
           this.currentScale === 'localGroup'
             ? this.LG_LOG_K
             : this.currentScale === 'virgoSupercluster'
               ? this.VS_LOG_K
-              : this.LK_LOG_K;
+              : this.currentScale === 'laniakea'
+                ? this.LK_LOG_K
+                : this.currentScale === 'deepUniverse'
+                  ? this.DU_LOG_K
+                  : this.OU_LOG_K;
         const s =
           this.currentScale === 'localGroup'
             ? this.LG_LOG_S
             : this.currentScale === 'virgoSupercluster'
               ? this.VS_LOG_S
-              : this.LK_LOG_S;
+              : this.currentScale === 'laniakea'
+                ? this.LK_LOG_S
+                : this.currentScale === 'deepUniverse'
+                  ? this.DU_LOG_S
+                  : this.OU_LOG_S;
         const mly = (10 ** (radius / s) - 1) / k;
-        text = mly >= 10 ? `${Math.round(mly).toLocaleString()} Mly` : `${mly.toFixed(1)} Mly`;
+        if (mly >= 1000) {
+          const gly = mly / 1000;
+          if (this.currentScale === 'observableUniverse' && radius === 32) {
+            text = '46.3 Gly (CMB)';
+          } else {
+            text = `${gly.toFixed(1)} Gly`;
+          }
+        } else {
+          text = mly >= 10 ? `${Math.round(mly).toLocaleString()} Mly` : `${mly.toFixed(1)} Mly`;
+        }
       } else if (this.currentScale === 'milkyWay') {
         const kly = (10 ** (radius / this.MW_LOG_S) - 1) / this.MW_LOG_K;
         const snapped = Math.abs(kly - 200) < 4 ? 200 : Math.round(kly);

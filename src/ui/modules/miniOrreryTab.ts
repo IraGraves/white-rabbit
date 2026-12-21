@@ -48,6 +48,20 @@ const SCALE_STAGES: Array<{
     jumpAU: 0,
     jumpMly: 340,
   },
+  {
+    id: 'deepUniverse',
+    label: 'Deep Cosmic Web & Quasars',
+    range: '0.75 – 12 Gly',
+    jumpAU: 0,
+    jumpMly: 4200,
+  },
+  {
+    id: 'observableUniverse',
+    label: 'Observable Universe & CMB',
+    range: '12 – 46.3 Gly (Planck CMB)',
+    jumpAU: 0,
+    jumpMly: 28000,
+  },
 ];
 
 export function setupMiniOrreryTab(
@@ -186,15 +200,22 @@ export function setupMiniOrreryTab(
       }
 
       if (stage.jumpMly && stage.jumpMly > 0) {
-        // Extragalactic cosmic scale jump (Local Group / Virgo Supercluster / Laniakea & Cosmic Web)
+        // Extragalactic cosmic scale jump (Local Group -> Virgo -> Laniakea -> Deep Web -> Observable Universe & Planck CMB)
         config.showExtragalactic = true;
+        if (stage.id === 'observableUniverse') {
+          config.showCmbHorizon = true;
+        }
         const distScene = (stage.jumpMly * 1_000_000 / 3.261563777) * PARSEC_TO_SCENE;
         const viewDir =
           stage.id === 'localGroup'
             ? new THREE.Vector3(-0.35, 0.55, 0.76).normalize()
             : stage.id === 'virgoSupercluster'
               ? new THREE.Vector3(0.42, 0.58, 0.70).normalize()
-              : new THREE.Vector3(0.28, 0.62, 0.73).normalize();
+              : stage.id === 'laniakea'
+                ? new THREE.Vector3(0.28, 0.62, 0.73).normalize()
+                : stage.id === 'deepUniverse'
+                  ? new THREE.Vector3(-0.22, 0.54, 0.81).normalize()
+                  : new THREE.Vector3(0.18, 0.48, 0.86).normalize();
         const origin = new THREE.Vector3(0, 0, 0);
         controls.setVirtualTarget?.(origin);
         controls.syncGalacticPivot?.(origin);
