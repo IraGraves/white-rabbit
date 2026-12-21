@@ -30,7 +30,16 @@ export interface ExtragalacticLandmark {
   id: string;
   name: string;
   tier: 'halo' | 'local' | 'supercluster';
-  kind: 'globular' | 'dwarf' | 'spiral' | 'elliptical' | 'cluster' | 'supercluster' | 'quasar';
+  kind:
+    | 'globular'
+    | 'dwarf'
+    | 'spiral'
+    | 'elliptical'
+    | 'ring'
+    | 'interacting'
+    | 'cluster'
+    | 'supercluster'
+    | 'quasar';
   raDeg: number;
   decDeg: number;
   distMly: number; // Distance from Sun in Million Light-Years
@@ -297,6 +306,128 @@ export const EXTRAGALACTIC_LANDMARKS: readonly ExtragalacticLandmark[] = [
     jetColor: 0x6ecbff,
     bipolarJet: false,
     summary: 'Supergiant elliptical at the heart of the Virgo Cluster hosting the 6.5B M☉ M87* black hole and relativistic jet (53.5 Mly).',
+  },
+  // --- Paket 3: 8 Iconic Hubble / JWST Extragalactic Showpieces ---
+  {
+    id: 'm64',
+    name: 'Black Eye Galaxy (M64)',
+    tier: 'local',
+    kind: 'spiral',
+    raDeg: 194.1821,
+    decDeg: 21.6828,
+    distMly: 17.3,
+    diameterMly: 0.054,
+    color: 0xffd8a8,
+    textureFile: 'm64.webp',
+    inclinationDeg: 58,
+    paDeg: 115,
+    hasDustLane: true,
+    summary: 'Dramatic spiral galaxy in Coma Berenices (17.3 Mly) famous for its dark absorbing dust band and counter-rotating outer gas disk.',
+  },
+  {
+    id: 'm63',
+    name: 'Sunflower Galaxy (M63)',
+    tier: 'local',
+    kind: 'spiral',
+    raDeg: 198.9554,
+    decDeg: 42.0294,
+    distMly: 29.3,
+    diameterMly: 0.098,
+    color: 0xffe0b2,
+    textureFile: 'm63.webp',
+    inclinationDeg: 55,
+    paDeg: 105,
+    summary: 'Archetypal flocculent spiral galaxy (29.3 Mly) whose countless short feathery arms bloom like sunflower petals around a golden core.',
+  },
+  {
+    id: 'm74',
+    name: 'Phantom Galaxy (M74)',
+    tier: 'local',
+    kind: 'spiral',
+    raDeg: 24.1739,
+    decDeg: 15.7836,
+    distMly: 32.0,
+    diameterMly: 0.095,
+    color: 0xd8e8ff,
+    textureFile: 'm74.webp',
+    inclinationDeg: 7,
+    paDeg: 25,
+    summary: 'Textbook face-on grand-design spiral galaxy in Pisces (32 Mly) showcasing symmetric star-forming arms winding out from its bright core.',
+  },
+  {
+    id: 'antennae',
+    name: 'Antennae Galaxies (NGC 4038/39)',
+    tier: 'local',
+    kind: 'interacting',
+    raDeg: 180.4708,
+    decDeg: -18.8675,
+    distMly: 45.0,
+    diameterMly: 0.16,
+    color: 0xffa8c8,
+    textureFile: 'antennae.webp',
+    inclinationDeg: 24,
+    paDeg: 40,
+    summary: 'Closest major galactic collision (45 Mly in Corvus): two merging spirals igniting billions of new stars in fiery pink starburst knots.',
+  },
+  {
+    id: 'ngc1300',
+    name: 'NGC 1300 (Barred Spiral)',
+    tier: 'local',
+    kind: 'spiral',
+    raDeg: 49.921,
+    decDeg: -19.4112,
+    distMly: 61.3,
+    diameterMly: 0.11,
+    color: 0xd4e2ff,
+    textureFile: 'ngc1300.webp',
+    inclinationDeg: 35,
+    paDeg: 106,
+    summary: 'Prototypical barred spiral galaxy in Eridanus (61 Mly) whose luminous central bar funnels gas into a miniature grand-design inner spiral.',
+  },
+  {
+    id: 'stephans_quintet',
+    name: "Stephan's Quintet (HCG 92)",
+    tier: 'local',
+    kind: 'interacting',
+    raDeg: 338.9896,
+    decDeg: 33.9597,
+    distMly: 290.0,
+    diameterMly: 0.45,
+    color: 0xffc688,
+    textureFile: 'stephans_quintet.webp',
+    inclinationDeg: 18,
+    paDeg: 15,
+    summary: 'Famous compact group of five galaxies in Pegasus (290 Mly) locked in a gravitational cosmic dance generating giant intergalactic shockwaves.',
+  },
+  {
+    id: 'cartwheel',
+    name: 'Cartwheel Galaxy (ESO 350-40)',
+    tier: 'local',
+    kind: 'ring',
+    raDeg: 9.4333,
+    decDeg: -33.7128,
+    distMly: 500.0,
+    diameterMly: 0.15,
+    color: 0x9ed4ff,
+    textureFile: 'cartwheel.webp',
+    inclinationDeg: 38,
+    paDeg: 22,
+    summary: 'Rare collisional ring galaxy (500 Mly in Sculptor) forged when a smaller intruder plunged straight through its center, triggering an expanding starburst ring.',
+  },
+  {
+    id: 'hoags_object',
+    name: "Hoag's Object (Ring Galaxy)",
+    tier: 'local',
+    kind: 'ring',
+    raDeg: 229.3094,
+    decDeg: 21.5854,
+    distMly: 612.0,
+    diameterMly: 0.121,
+    color: 0xb8d8ff,
+    textureFile: 'hoags_object.webp',
+    inclinationDeg: 12,
+    paDeg: 0,
+    summary: 'Enigmatic near-perfect ring of hot young blue stars encircling an ancient golden spheroidal core (612 Mly in Serpens).',
   },
 
   // --- Stufe C: Superclusters & Cosmic Web (50 - 650 Mly) ---
@@ -956,6 +1087,10 @@ function formatLandmarkKind(kind: ExtragalacticLandmark['kind']): string {
       return 'Spiral Galaxy';
     case 'elliptical':
       return 'Elliptical Galaxy';
+    case 'ring':
+      return 'Ring Galaxy';
+    case 'interacting':
+      return 'Interacting Galaxies';
     case 'dwarf':
       return 'Dwarf Galaxy';
     case 'globular':
@@ -1102,15 +1237,18 @@ export class ExtragalacticUniverseController {
         }
 
         // Layer 2: True 3D Volumetric Raymarched Galactic Bulge + Halo + Equatorial Dust Lane
-        const bulgeMat = createGalaxyBulgeVolumeMaterial(
-          lm.color,
-          lm.kind === 'elliptical' || lm.kind === 'dwarf',
-          Boolean(lm.hasDustLane)
-        );
-        const bulgeMesh = new THREE.Mesh(bulgeBoxGeo, bulgeMat);
-        bulgeMesh.scale.setScalar(lm.kind === 'elliptical' ? 0.92 : 0.76);
-        bulgeMesh.frustumCulled = false;
-        assembly.add(bulgeMesh);
+        // (Skip central spherical bulge for ring & multi-galaxy interacting systems like Cartwheel / Stephan's Quintet / Antennae)
+        if (lm.kind !== 'ring' && lm.kind !== 'interacting') {
+          const bulgeMat = createGalaxyBulgeVolumeMaterial(
+            lm.color,
+            lm.kind === 'elliptical' || lm.kind === 'dwarf',
+            Boolean(lm.hasDustLane)
+          );
+          const bulgeMesh = new THREE.Mesh(bulgeBoxGeo, bulgeMat);
+          bulgeMesh.scale.setScalar(lm.kind === 'elliptical' ? 0.92 : 0.76);
+          bulgeMesh.frustumCulled = false;
+          assembly.add(bulgeMesh);
+        }
 
         // Layer 3: 3D Spiral-Arm Star Cloud & Halo Globulars
         assembly.add(buildGalaxyStarCloud(lm, 9001 + i * 7919, this.sparkTex));

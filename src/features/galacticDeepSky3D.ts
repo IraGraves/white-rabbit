@@ -110,13 +110,21 @@ const SKY_EXTENDED_NEBULA_IDS = new Set([
   'm42',
   'm45',
   'm8',
-  'carina',
-  'rosette',
-  'north_america',
   'm16',
+  'm17',
   'm20',
+  'm78',
+  'ngc3372',
+  'rosette',
+  'ngc7000',
+  'ngc1499',
+  'ic1805',
   'horsehead',
+  'ngc2024',
+  'ngc1977',
   'veil',
+  'tarantula',
+  'ngc104',
 ]);
 
 export class GalacticDeepSky3DController {
@@ -296,6 +304,40 @@ export class GalacticDeepSky3DController {
       `✨ ${spec.name} · ${formatGalacticDsoKind(spec.kind)} · ${spec.distLy.toLocaleString('en-US')} ly`
     );
     return true;
+  }
+
+  /**
+   * Lazily loads a real NASA/ESA/Hubble/JWST/ESO WebP photograph and mounts 4 depth-angled
+   * grazing-fade slices inside the 3D volume so orbiting 360° shows crisp photographic detail
+   * blended seamlessly with the volumetric shader and 3D starfield.
+   */
+  private attachPhotoSlices(
+    group: THREE.Group,
+    textureFile: string | undefined,
+    planeSize = 1.85,
+    primaryOpacity = 0.88
+  ): void {
+    if (!textureFile) return;
+    const url = `${import.meta.env.BASE_URL}assets/dso/${textureFile}`;
+    this.texLoader.load(url, (tex) => {
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.anisotropy = 4;
+      const planeGeo = new THREE.PlaneGeometry(planeSize, planeSize);
+      const orientations: Array<[number, number, number, number, number]> = [
+        // [rx, ry, rz, zOffset, opacity]
+        [0, 0, 0, 0.0, primaryOpacity],
+        [0.12, Math.PI * 0.34, 0.22, 0.08, primaryOpacity * 0.59],
+        [-0.18, -Math.PI * 0.34, -0.15, -0.08, primaryOpacity * 0.59],
+        [Math.PI * 0.44, 0.18, 0.3, 0.0, primaryOpacity * 0.43],
+      ];
+      for (const [rx, ry, rz, zOff, op] of orientations) {
+        const slice = new THREE.Mesh(planeGeo, createNebulaPhotoSliceMaterial(tex, op));
+        slice.rotation.set(rx, ry, rz);
+        slice.position.z = zOff;
+        slice.frustumCulled = false;
+        group.add(slice);
+      }
+    });
   }
 
   private getOrBuildNode(spec: GalacticDsoSpec): BuiltDsoNode {
@@ -726,26 +768,30 @@ export class GalacticDeepSky3DController {
       group.add(spiralGroup);
       node.rotators = [{ obj: spiralGroup, speedX: 0, speedY: 0.45, speedZ: 0 }];
     } else if (spec.kind === 'homunculus') {
-      const mat = createPlanetaryNebulaMaterial(2, spec.primaryColor, spec.secondaryColor);
-      timeUniforms.push(mat.uniforms.uTime);
-      const volMesh = new THREE.Mesh(boxGeo, mat);
-      volMesh.rotation.z = 0.55;
-      volMesh.frustumCulled = false;
-      group.add(volMesh);
+      if (!spec.textureFile) {
+        const mat = createPlanetaryNebulaMaterial(2, spec.primaryColor, spec.secondaryColor);
+        timeUniforms.push(mat.uniforms.uTime);
+        const volMesh = new THREE.Mesh(boxGeo, mat);
+        volMesh.rotation.z = 0.55;
+        volMesh.frustumCulled = false;
+        group.add(volMesh);
 
-      const skirtGeo = new THREE.RingGeometry(0.16, 0.72, 48);
-      const skirtMat = new THREE.MeshBasicMaterial({
-        color: spec.secondaryColor,
-        transparent: true,
-        opacity: 0.24,
-        side: THREE.DoubleSide,
-        depthWrite: false,
-        blending: THREE.AdditiveBlending,
-      });
-      const skirt = new THREE.Mesh(skirtGeo, skirtMat);
-      skirt.rotation.x = Math.PI / 2;
-      skirt.rotation.y = 0.55;
-      group.add(skirt);
+        const skirtGeo = new THREE.RingGeometry(0.16, 0.72, 48);
+        const skirtMat = new THREE.MeshBasicMaterial({
+          color: spec.secondaryColor,
+          transparent: true,
+          opacity: 0.24,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+          blending: THREE.AdditiveBlending,
+        });
+        const skirt = new THREE.Mesh(skirtGeo, skirtMat);
+        skirt.rotation.x = Math.PI / 2;
+        skirt.rotation.y = 0.55;
+        group.add(skirt);
+      } else {
+        this.attachPhotoSlices(group, spec.textureFile, 1.85, 0.94);
+      }
 
       if (this.sparkTex) {
         const core = new THREE.Sprite(
@@ -758,7 +804,7 @@ export class GalacticDeepSky3DController {
             blending: THREE.AdditiveBlending,
           })
         );
-        core.scale.setScalar(0.32);
+        core.scale.setScalar(0.24);
         group.add(core);
       }
     } else if (
@@ -766,13 +812,18 @@ export class GalacticDeepSky3DController {
       spec.kind === 'planetary_helix' ||
       spec.kind === 'planetary_dumbbell'
     ) {
-      const mode: 0 | 1 | 2 =
-        spec.kind === 'planetary_ring' ? 0 : spec.kind === 'planetary_helix' ? 1 : 2;
-      const mat = createPlanetaryNebulaMaterial(mode, spec.primaryColor, spec.secondaryColor);
-      timeUniforms.push(mat.uniforms.uTime);
-      const volMesh = new THREE.Mesh(boxGeo, mat);
-      volMesh.frustumCulled = false;
-      group.add(volMesh);
+      if (!spec.textureFile) {
+        const mode: 0 | 1 | 2 =
+          spec.kind === 'planetary_ring' ? 0 : spec.kind === 'planetary_helix' ? 1 : 2;
+        const mat = createPlanetaryNebulaMaterial(mode, spec.primaryColor, spec.secondaryColor);
+        timeUniforms.push(mat.uniforms.uTime);
+        const volMesh = new THREE.Mesh(boxGeo, mat);
+        volMesh.frustumCulled = false;
+        group.add(volMesh);
+      } else {
+        // Authentic Hubble/JWST/ESO planetary nebula photo slices in 3D depth without obscuring procedural sphere halo
+        this.attachPhotoSlices(group, spec.textureFile, 1.88, 0.94);
+      }
 
       // Blazing hot central White Dwarf star
       if (this.sparkTex) {
@@ -806,29 +857,8 @@ export class GalacticDeepSky3DController {
       volMesh.frustumCulled = false;
       group.add(volMesh);
 
-      // 2. Real NASA/ESA/Hubble photo slices layered in 3D depth with grazing-angle fade!
-      if (spec.textureFile) {
-        const url = `${import.meta.env.BASE_URL}assets/dso/${spec.textureFile}`;
-        this.texLoader.load(url, (tex) => {
-          tex.colorSpace = THREE.SRGBColorSpace;
-          tex.anisotropy = 4;
-          const planeGeo = new THREE.PlaneGeometry(1.85, 1.85);
-          const orientations: Array<[number, number, number, number, number]> = [
-            // [rx, ry, rz, zOffset, opacity]
-            [0, 0, 0, 0.0, 0.88],
-            [0.12, Math.PI * 0.34, 0.22, 0.08, 0.52],
-            [-0.18, -Math.PI * 0.34, -0.15, -0.08, 0.52],
-            [Math.PI * 0.44, 0.18, 0.3, 0.0, 0.38],
-          ];
-          for (const [rx, ry, rz, zOff, op] of orientations) {
-            const slice = new THREE.Mesh(planeGeo, createNebulaPhotoSliceMaterial(tex, op));
-            slice.rotation.set(rx, ry, rz);
-            slice.position.z = zOff;
-            slice.frustumCulled = false;
-            group.add(slice);
-          }
-        });
-      }
+      // 2. Real NASA/ESA/Hubble/JWST/ESO photo slices layered in 3D depth with grazing-angle fade!
+      this.attachPhotoSlices(group, spec.textureFile, 1.85, 0.88);
 
       // 3. Embedded 3D star cluster (Trapezium for M42, NGC 6611 for M16, NGC 6530 for M8) OR Crab Pulsar
       if (isSnr) {
@@ -902,6 +932,7 @@ export class GalacticDeepSky3DController {
         refVol.frustumCulled = false;
         group.add(refVol);
       }
+      this.attachPhotoSlices(group, spec.textureFile, 1.85, 0.72);
 
       group.add(
         buildStarCloudPoints(
@@ -965,7 +996,8 @@ export class GalacticDeepSky3DController {
           this.sparkTex
         )
       );
-      // Warm unresolved integrated-light core glow
+      // Warm unresolved integrated-light core glow + optional Hubble globular cluster photograph
+      this.attachPhotoSlices(group, spec.textureFile, 1.65, 0.55);
       if (this.softGlowTex) {
         const coreGlow = new THREE.Sprite(
           new THREE.SpriteMaterial({
