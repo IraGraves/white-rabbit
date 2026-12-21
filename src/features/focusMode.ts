@@ -109,14 +109,24 @@ export function setupFocusMode(
       leftDownOnMainCanvas = false;
       const moveDist = leftClickStartPos.distanceTo(new THREE.Vector2(event.clientX, event.clientY));
       if (moveDist < 5 && event.detail === 1) {
-        const galaxyHit = pickAnyExtragalacticGalaxyAtScreen(
+        const clickedBody = findObjectAtPosition(
           event.clientX,
           event.clientY,
           camera,
-          22
+          controls,
+          planets,
+          sun
         );
-        if (galaxyHit) {
-          selectPickedGalaxy(galaxyHit, controls);
+        if (!clickedBody) {
+          const galaxyHit = pickAnyExtragalacticGalaxyAtScreen(
+            event.clientX,
+            event.clientY,
+            camera,
+            22
+          );
+          if (galaxyHit) {
+            selectPickedGalaxy(galaxyHit, controls);
+          }
         }
       }
       return;

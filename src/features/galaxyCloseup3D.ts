@@ -36,6 +36,12 @@ import {
   setActiveDeepSpaceTarget,
   startSmoothDeepSpaceFlight,
 } from './extragalacticUniverse';
+import {
+  flyToGalacticDso3D,
+  formatGalacticDsoKind,
+  pickGalacticDsoAtScreen,
+  selectGalacticDso3D,
+} from './galacticDeepSky3D';
 import { exitFocusMode, isFocusModeActive, showFocusNotification } from './focusMode';
 
 const LY_TO_PC = 1 / 3.261563777;
@@ -99,12 +105,13 @@ export function getLoadedNamedGalaxies(): NamedGalaxyRecord[] {
 }
 
 export interface PickedGalaxyHit {
-  kind: 'landmark' | 'named' | 'realSurvey' | 'procedural';
+  kind: 'galacticDso' | 'landmark' | 'named' | 'realSurvey' | 'procedural';
   name: string;
   typeLabel: string;
   distMly: number;
   diameterMly: number;
   summary: string;
+  dsoId?: string;
   landmarkId?: string;
   record?: NamedGalaxyRecord;
   mpc: [number, number, number];
@@ -200,9 +207,26 @@ export function pickAnyExtragalacticGalaxyAtScreen(
   camera: THREE.Camera,
   maxPx = 22
 ): PickedGalaxyHit | null {
+  // 0. Iconic 3D Galactic Deep-Sky Objects (M42 Orion Nebula, M45 Pleiades, Lagoon, Carina, Crab, Eagle...)
+  // Works both on the ESO Milky Way sky backdrop from inside the Solar System AND in 3D interstellar space!
+  const gdso = pickGalacticDsoAtScreen(clientX, clientY, camera, Math.max(maxPx, 28));
+  if (gdso) {
+    return {
+      kind: 'galacticDso',
+      name: gdso.name,
+      typeLabel: formatGalacticDsoKind(gdso.kind),
+      distMly: gdso.distLy / 1_000_000,
+      diameterMly: gdso.diameterLy / 1_000_000,
+      summary: gdso.summary,
+      dsoId: gdso.id,
+      mpc: raDecDistMlyToEqMpc(gdso.raDeg, gdso.decDeg, gdso.distLy / 1_000_000),
+      screenDistPx: 0,
+    };
+  }
+
   if (!config.showExtragalactic) return null;
 
-  // 1. Hero Extragalactic Landmarks (M31, M33, M81, M82, Cen A, Virgo Cluster, etc.)
+  // 1. Hero Extragalactic Landmarks (M31, M33, LMC, SMC, M81, M82, Cen A, Virgo Cluster, etc.)
   const lm = pickExtragalacticLandmarkAtScreen(clientX, clientY, camera, Math.max(maxPx, 24));
   if (lm) {
     return {
@@ -267,8 +291,11 @@ export function pickAnyExtragalacticGalaxyAtScreen(
   return null;
 }
 
-/** Selects ANY picked galaxy in the 3D viewport without moving the camera (Reticle + Info + Telemetry + Fly To bar). */
+/** Selects ANY picked galaxy or 3D nebula in the 3D viewport without moving the camera. */
 export function selectPickedGalaxy(hit: PickedGalaxyHit, controls: OriginAwareControls): boolean {
+  if (hit.kind === 'galacticDso' && hit.dsoId) {
+    return selectGalacticDso3D(hit.dsoId, controls);
+  }
   if (hit.kind === 'landmark' && hit.landmarkId) {
     return selectExtragalacticLandmark(hit.landmarkId, controls);
   }
@@ -306,8 +333,11 @@ export function selectPickedGalaxy(hit: PickedGalaxyHit, controls: OriginAwareCo
   return true;
 }
 
-/** Materializes ANY picked galaxy in true 3D and flies the camera smoothly right to it! */
+/** Materializes ANY picked galaxy or 3D nebula in true 3D and flies the camera smoothly right to it! */
 export function flyToPickedGalaxy(hit: PickedGalaxyHit, controls: OriginAwareControls): boolean {
+  if (hit.kind === 'galacticDso' && hit.dsoId) {
+    return flyToGalacticDso3D(hit.dsoId, controls);
+  }
   if (hit.kind === 'landmark' && hit.landmarkId) {
     return flyToExtragalacticLandmark(hit.landmarkId, controls);
   }

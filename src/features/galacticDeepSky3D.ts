@@ -11,6 +11,10 @@
 import * as THREE from 'three';
 import { config } from '../config';
 import type { OriginAwareControls } from '../types';
+import {
+  setActiveDeepSpaceTarget,
+  startSmoothDeepSpaceFlight,
+} from './extragalacticUniverse';
 import { exitFocusMode, isFocusModeActive, showFocusNotification } from './focusMode';
 
 import {
@@ -53,6 +57,68 @@ export function flyToGalacticDso3D(
   return activeGalacticDsoController.flyTo(id, controls);
 }
 
+export function selectGalacticDso3D(
+  dsoIdOrAlias: string,
+  controls: OriginAwareControls
+): boolean {
+  const id = resolveGalacticDso3DId(dsoIdOrAlias);
+  if (!id || !activeGalacticDsoController) return false;
+  return activeGalacticDsoController.selectDso(id, controls);
+}
+
+export function pickGalacticDsoAtScreen(
+  clientX: number,
+  clientY: number,
+  camera: THREE.Camera,
+  maxPx = 28
+): GalacticDsoSpec | null {
+  return activeGalacticDsoController?.pickAtScreen(clientX, clientY, camera, maxPx) ?? null;
+}
+
+export function formatGalacticDsoKind(kind: GalacticDsoKind): string {
+  switch (kind) {
+    case 'emission_nebula':
+      return 'Emission Nebula';
+    case 'supernova':
+      return 'Supernova Remnant';
+    case 'planetary_ring':
+    case 'planetary_helix':
+    case 'planetary_dumbbell':
+      return 'Planetary Nebula';
+    case 'open_cluster':
+      return 'Open Star Cluster';
+    case 'double_cluster':
+      return 'Double Open Cluster';
+    case 'globular_cluster':
+      return 'Globular Star Cluster';
+    case 'blackhole':
+      return 'Black Hole';
+    case 'pulsar':
+      return 'Pulsar';
+    case 'binary_system':
+      return 'Binary Star System';
+    case 'hypergiant':
+      return 'Hypergiant Star';
+    case 'pinwheel_wr':
+      return 'Wolf-Rayet Pinwheel';
+    case 'homunculus':
+      return 'Bipolar Nebula';
+  }
+}
+
+const SKY_EXTENDED_NEBULA_IDS = new Set([
+  'm42',
+  'm45',
+  'm8',
+  'carina',
+  'rosette',
+  'north_america',
+  'm16',
+  'm20',
+  'horsehead',
+  'veil',
+]);
+
 export class GalacticDeepSky3DController {
   private readonly root: THREE.Group;
   private readonly texLoader = new THREE.TextureLoader();
@@ -63,6 +129,9 @@ export class GalacticDeepSky3DController {
   private activeId: string | null = null;
   private pinnedId: string | null = null;
   private elapsedSec = 0;
+  private readonly lastVirtualCam = new THREE.Vector3();
+  private readonly tmpDir = new THREE.Vector3();
+  private readonly tmpProj = new THREE.Vector3();
 
   constructor(scene: THREE.Scene) {
     activeGalacticDsoController = this;
@@ -92,6 +161,102 @@ export class GalacticDeepSky3DController {
     return this.root.visible && this.activeId !== null;
   }
 
+  private buildDeepSpaceTarget(spec: GalacticDsoSpec, controls: OriginAwareControls) {
+    const targetVirtual = this.getVirtualPos(spec);
+    return {
+      id: `galacticdso:${spec.id}`,
+      name: spec.name,
+      kind: formatGalacticDsoKind(spec.kind),
+      distMly: spec.distLy / 1_000_000,
+      diameterMly: spec.diameterLy / 1_000_000,
+      summary: spec.summary,
+      getWorldPosition: (out: THREE.Vector3, cam?: THREE.Camera) => {
+        if (this.root.visible && this.activeId === spec.id) {
+          const node = this.builtCache.get(spec.id);
+          if (node) {
+            node.group.getWorldPosition(out);
+            return true;
+          }
+        }
+        // On the sky backdrop (e.g. from Solar System): project along exact J2000 sky direction
+        const liveTarget = this.getVirtualPos(spec);
+        out.copy(liveTarget).sub(this.lastVirtualCam);
+        if (out.lengthSq() < 1e-9) return false;
+        out.normalize().multiplyScalar(500);
+        if (cam) out.add(cam.position);
+        return true;
+      },
+      getWorldRadius: () => {
+        if (this.root.visible && this.activeId === spec.id) {
+          return 12.0;
+        }
+        return SKY_EXTENDED_NEBULA_IDS.has(spec.id) ? 14.0 : 9.0;
+      },
+      getDistanceScene: (vCam: THREE.Vector3) => vCam.distanceTo(targetVirtual),
+      refocus: () => {
+        this.flyTo(spec.id, controls);
+      },
+    };
+  }
+
+  /** Selects a Galactic 3D DSO on the sky backdrop without moving the camera (Reticle + Info + Fly To bar). */
+  public selectDso(id: string, controls: OriginAwareControls): boolean {
+    const spec = GALACTIC_DSO_3D_CATALOG.find((s) => s.id === id);
+    if (!spec) return false;
+    if (isFocusModeActive()) {
+      exitFocusMode(controls, true);
+    }
+    setActiveDeepSpaceTarget(this.buildDeepSpaceTarget(spec, controls));
+    return true;
+  }
+
+  /** Picks a visible Galactic 3D DSO (e.g. M42 Orion Nebula on the ESO Milky Way sky panorama or in 3D space). */
+  public pickAtScreen(
+    clientX: number,
+    clientY: number,
+    camera: THREE.Camera,
+    maxPx = 28
+  ): GalacticDsoSpec | null {
+    // Only pick galactic nebulae while inside the Milky Way (< 45,000 ly from Sun)
+    const camDistLy = this.lastVirtualCam.length() / SCENE_PER_LY;
+    if (camDistLy > 45_000) return null;
+    if (config.showMilkyWay === false && !config.showDeepSky && !this.root.visible) return null;
+
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    let best: GalacticDsoSpec | null = null;
+    let bestDist = Infinity;
+
+    for (let i = 0; i < GALACTIC_DSO_3D_CATALOG.length; i++) {
+      const spec = GALACTIC_DSO_3D_CATALOG[i];
+      if (this.root.visible && this.activeId === spec.id) {
+        const node = this.builtCache.get(spec.id);
+        if (node) {
+          node.group.getWorldPosition(this.tmpDir);
+        } else {
+          continue;
+        }
+      } else {
+        const vPos = this.getVirtualPos(spec);
+        this.tmpDir.copy(vPos).sub(this.lastVirtualCam);
+        if (this.tmpDir.lengthSq() < 1e-9) continue;
+        this.tmpDir.normalize().multiplyScalar(500).add(camera.position);
+      }
+
+      this.tmpProj.copy(this.tmpDir).project(camera);
+      if (this.tmpProj.z < -1 || this.tmpProj.z > 1) continue;
+      const sx = (this.tmpProj.x * 0.5 + 0.5) * w;
+      const sy = (-this.tmpProj.y * 0.5 + 0.5) * h;
+      const d = Math.hypot(clientX - sx, clientY - sy);
+      const hitRadius = SKY_EXTENDED_NEBULA_IDS.has(spec.id) ? Math.max(maxPx, 34) : maxPx;
+      if (d <= hitRadius && d < bestDist) {
+        bestDist = d;
+        best = spec;
+      }
+    }
+    return best;
+  }
+
   public flyTo(id: string, controls: OriginAwareControls): boolean {
     const spec = GALACTIC_DSO_3D_CATALOG.find((s) => s.id === id);
     if (!spec) return false;
@@ -119,15 +284,11 @@ export class GalacticDeepSky3DController {
           : new THREE.Vector3(0.32, 0.24, 0.91).normalize();
 
     const camPos = targetVirtual.clone().addScaledVector(viewDir, viewDist);
-    controls.resetMomentum?.();
-    // Reset tracked Sun<->SgrA* pivot BEFORE teleport so jumping from an extragalactic galaxy
-    // (where pivot sat at Sgr A*) never shifts the nebula camera by -26,670 ly on the next frame!
-    controls.syncGalacticPivot?.(new THREE.Vector3(0, 0, 0));
-    controls.setVirtualTarget?.(targetVirtual);
-    controls.setVirtualPosition?.(camPos);
+    setActiveDeepSpaceTarget(this.buildDeepSpaceTarget(spec, controls));
+    startSmoothDeepSpaceFlight(controls, targetVirtual, camPos, 1350);
 
     showFocusNotification(
-      `${spec.name} (${spec.distLy.toLocaleString('en-US')} ly)`
+      `✨ ${spec.name} · ${formatGalacticDsoKind(spec.kind)} · ${spec.distLy.toLocaleString('en-US')} ly`
     );
     return true;
   }
@@ -826,6 +987,7 @@ export class GalacticDeepSky3DController {
     deltaSec: number
   ): void {
     this.elapsedSec += Math.min(deltaSec, 0.1);
+    this.lastVirtualCam.copy(virtualCamPos);
 
     // Quick exit when deep inside the Solar System (< 1.5 ly from Sun -> 0 cost! Allows Alpha Centauri 4.37 ly!)
     const camDistLy = virtualCamPos.length() / SCENE_PER_LY;

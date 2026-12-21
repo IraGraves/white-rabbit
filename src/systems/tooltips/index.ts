@@ -85,12 +85,16 @@ export function setupTooltipSystem(
         ? `${(distMly / 1000).toFixed(2)} Gly`
         : distMly >= 1
           ? `${distMly.toFixed(2)} Mly`
-          : `${Math.round(distMly * 1000).toLocaleString('en-US')} ly`;
+          : distMly >= 0.01
+            ? `${Math.round(distMly * 1000).toLocaleString('en-US')}k ly`
+            : `${Math.round(distMly * 1_000_000).toLocaleString('en-US')} ly`;
     const diamStr =
       diameterMly && diameterMly > 0
         ? diameterMly >= 1
           ? `${diameterMly.toFixed(1)} Mly`
-          : `${Math.round(diameterMly * 1000).toLocaleString('en-US')} kly`
+          : diameterMly >= 0.001
+            ? `${Math.round(diameterMly * 1000).toLocaleString('en-US')} kly`
+            : `${Math.max(0.1, diameterMly * 1_000_000).toFixed(diameterMly * 1_000_000 >= 10 ? 0 : 1)} ly`
         : '';
     return `
       <div class="tooltip-header" style="margin-bottom:6px;">

@@ -1070,7 +1070,9 @@ export function setupDiscoveryUX(opts: DiscoveryUXOptions): void {
           ? `${(deepTarget.distMly / 1000).toFixed(1)} Gly`
           : deepTarget.distMly >= 1
             ? `${deepTarget.distMly.toFixed(1)} Mly`
-            : `${Math.round(deepTarget.distMly * 1000)}k ly`;
+            : deepTarget.distMly >= 0.01
+              ? `${Math.round(deepTarget.distMly * 1000)}k ly`
+              : `${Math.round(deepTarget.distMly * 1_000_000).toLocaleString('en-US')} ly`;
       const btns: string[] = [];
       if (deepTarget.refocus) {
         btns.push(

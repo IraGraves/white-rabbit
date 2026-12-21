@@ -375,7 +375,7 @@ export function setupGaiaHud(opts: GaiaHudOptions): GaiaHudHandle {
         focused.mesh.getWorldScale(tmpScale);
         worldR = Math.max(1e-6, baseR * tmpScale.x);
       } else if (deepTarget) {
-        hasPos = deepTarget.getWorldPosition(tmpTargetWorld);
+        hasPos = deepTarget.getWorldPosition(tmpTargetWorld, camera);
         worldR = Math.max(1e-3, deepTarget.getWorldRadius());
       }
 

@@ -789,7 +789,7 @@ export interface DeepSpaceFocusTarget {
   diameterMly?: number;
   summary: string;
   /** Populates live camera-relative 3D render position in main scene space for the 3D Selection Reticle */
-  getWorldPosition: (out: THREE.Vector3) => boolean;
+  getWorldPosition: (out: THREE.Vector3, camera?: THREE.Camera) => boolean;
   /** Approximate visual radius in main scene render units (MPC_TO_RENDER=1000) for Reticle box sizing */
   getWorldRadius: () => number;
   /** Exact Float64 distance in virtual scene units from camera to target (for Telemetry & Light-Time) */
@@ -1491,12 +1491,22 @@ export class ExtragalacticUniverseController {
       distMly: lm.distMly,
       diameterMly: lm.diameterMly,
       summary: lm.summary,
-      getWorldPosition: (out: THREE.Vector3) => {
-        if (!this.group.visible) return false;
-        assembly.getWorldPosition(out);
+      getWorldPosition: (out: THREE.Vector3, cam?: THREE.Camera) => {
+        if (this.group.visible) {
+          assembly.getWorldPosition(out);
+          return true;
+        }
+        // Sky-backdrop direction when selected from inside the Solar System
+        out.set(mpc[0], mpc[1], mpc[2]);
+        if (config.referencePlane === 'Ecliptic') {
+          out.applyEuler(new THREE.Euler(THREE.MathUtils.degToRad(-23.44), 0, 0));
+        }
+        if (out.lengthSq() < 1e-9) return false;
+        out.normalize().multiplyScalar(500);
+        if (cam) out.add(cam.position);
         return true;
       },
-      getWorldRadius: () => visualScaleMpc * 1000 * 0.42,
+      getWorldRadius: () => (this.group.visible ? visualScaleMpc * 1000 * 0.42 : 16.0),
       getDistanceScene: (vCam: THREE.Vector3) => vCam.distanceTo(targetScene),
       refocus: () => {
         this.flyToLandmark(lm.id, controls);
@@ -1511,21 +1521,42 @@ export class ExtragalacticUniverseController {
     camera: THREE.Camera,
     maxPx = 28
   ): ExtragalacticLandmark | null {
-    if (!this.group.visible || !config.showExtragalactic) return null;
+    if (!config.showExtragalactic) return null;
     const w = window.innerWidth;
     const h = window.innerHeight;
     let best: ExtragalacticLandmark | null = null;
-    let bestDist = maxPx;
+    let bestDist = Infinity;
+
+    // Inside Solar System (< 8,000 ly): allow picking the 6 bright naked-eye sky landmarks visibly
+    // painted on the ESO 0932a Milky Way panorama (LMC, SMC, M31 Andromeda, M33, Omega Cen, M13)!
+    const skyBackdropOnly = !this.group.visible;
+    if (skyBackdropOnly && config.showMilkyWay === false && !config.showDeepSky) return null;
+    const SKY_NAKED_EYE_IDS = new Set(['lmc', 'smc', 'm31', 'm33', 'omega_cen', 'm13']);
+    const eclipticTilt =
+      skyBackdropOnly && config.referencePlane === 'Ecliptic'
+        ? new THREE.Euler(THREE.MathUtils.degToRad(-23.44), 0, 0)
+        : null;
 
     for (let i = 0; i < this.landmarkRecords.length; i++) {
       const rec = this.landmarkRecords[i];
-      rec.assembly.getWorldPosition(this.tmpWorld);
+      if (skyBackdropOnly) {
+        if (!SKY_NAKED_EYE_IDS.has(rec.lm.id)) continue;
+        this.tmpWorld.set(rec.mpc[0], rec.mpc[1], rec.mpc[2]);
+        if (eclipticTilt) this.tmpWorld.applyEuler(eclipticTilt);
+        if (this.tmpWorld.lengthSq() < 1e-9) continue;
+        this.tmpWorld.normalize().multiplyScalar(500).add(camera.position);
+      } else {
+        rec.assembly.getWorldPosition(this.tmpWorld);
+      }
       this.tmpProj.copy(this.tmpWorld).project(camera);
       if (this.tmpProj.z < -1 || this.tmpProj.z > 1) continue;
       const sx = (this.tmpProj.x * 0.5 + 0.5) * w;
       const sy = (-this.tmpProj.y * 0.5 + 0.5) * h;
       const d = Math.hypot(clientX - sx, clientY - sy);
-      if (d < bestDist) {
+      const hitLim = skyBackdropOnly && (rec.lm.id === 'lmc' || rec.lm.id === 'smc' || rec.lm.id === 'm31')
+        ? Math.max(maxPx, 36)
+        : maxPx;
+      if (d <= hitLim && d < bestDist) {
         bestDist = d;
         best = rec.lm;
       }
