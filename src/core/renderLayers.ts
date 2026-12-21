@@ -65,8 +65,8 @@ export const EARTH_SHELL_RADIUS = {
   S2_CLOUDS: 1.0032,
   GLOBAL_MAP_OVERLAY: 1.0036,
 
-  // Thematic Choropleth
-  PC_GLOBE: 1.0046,
+  // Thematic Choropleth (hugs WGS84 ellipsoid just above Global Map Overlays -> zero oblique parallax!)
+  PC_GLOBE: 1.0038,
 
   // Science & Infrastructure Layers
   SUBMARINE_CABLES: 1.0046,

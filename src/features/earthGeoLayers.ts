@@ -131,13 +131,17 @@ function buildLineSegmentsFromInt16(
 ): THREE.BufferGeometry {
   const positions = new Float32Array(vertCount * 3);
   const v = new THREE.Vector3();
+  const wgs84Rx = 6378137 / 6371000;
+  const wgs84Ry = 6356752.3 / 6371000;
   const base = vertOffset * 2;
   let ptr = 0;
 
   for (let i = 0; i < vertCount; i++) {
     const lat = i16[base + i * 2] * invLatScale;
     const lon = i16[base + i * 2 + 1] * invLonScale;
-    latLonToPlanetLocalUnit(lat, lon, v).multiplyScalar(radius);
+    latLonToPlanetLocalUnit(lat, lon, v);
+    const ellipMult = Math.hypot(v.x * wgs84Rx, v.y * wgs84Ry, v.z * wgs84Rx);
+    v.multiplyScalar(radius * ellipMult);
     positions[ptr++] = v.x;
     positions[ptr++] = v.y;
     positions[ptr++] = v.z;

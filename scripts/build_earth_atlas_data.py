@@ -175,7 +175,7 @@ def build_country_ids_and_pcglobe() -> None:
         "density": ("EN.POP.DNST", "Population Density", "people/km²", "log"),
         "gdp": ("NY.GDP.PCAP.CD", "GDP per Capita", "USD", "log"),
         "life": ("SP.DYN.LE00.IN", "Life Expectancy", "years", "linear"),
-        "renew": ("EG.FEC.RNEW.ZS", "Renewable Energy", "%", "linear"),
+        "renew": ("EG.FEC.RNEW.ZS", "Renewable Energy (% Total Consumption)", "%", "linear"),
         "forest": ("AG.LND.FRST.ZS", "Forest Cover", "%", "linear"),
         "co2": ("EN.GHG.CO2.PC.CE.AR5", "CO₂ per Capita", "t/person", "log"),
         "internet": ("IT.NET.USER.ZS", "Internet Access", "%", "linear"),

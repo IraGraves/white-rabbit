@@ -393,11 +393,11 @@ function buildSphericalTileGeometry(
           rLocal = (rEllip * EARTH_SHELL_RADIUS.GLOBAL_MAP_OVERLAY + z * 80) * scaleToLocal;
         }
       } else {
-        // Proxy sphere fallback when S2 is inactive
+        // Proxy sphere fallback when S2 is inactive (stays aligned with GLOBAL_MAP_OVERLAY shell)
         rLocal =
           drapeOnTerrain || z >= 9
             ? earthRadius * (1.0012 + Math.max(0, z - 9) * 0.00002)
-            : earthRadius * (1.0105 + z * 0.00004);
+            : earthRadius * (EARTH_SHELL_RADIUS.GLOBAL_MAP_OVERLAY + z * 0.00001);
       }
 
       positions[ptr++] = vTmp.x * rLocal;

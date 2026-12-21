@@ -472,6 +472,9 @@ export class EarthPcGlobeController {
     const grid: Array<number[]> = Array.from({ length: PICK_GRID_COLS * PICK_GRID_ROWS }, () => []);
 
     const radius = this.earthRadius * EARTH_SHELL_RADIUS.PC_GLOBE;
+    // Match S2 Earth & Map Overlay WGS84 ellipsoid flattening so coastlines never split via radial parallax!
+    const wgs84Rx = 6378137 / 6371000;
+    const wgs84Ry = 6356752.3 / 6371000;
     const vTmp = new THREE.Vector3();
 
     let offset = 16;
@@ -495,9 +498,9 @@ export class EarthPcGlobeController {
         vertLonQ[baseVert + i] = lonQ;
         countryIds[baseVert + i] = cid;
 
-        latLonToPlanetLocalUnit(latQ * INV_LAT_SCALE, lonQ * INV_LON_SCALE, vTmp).multiplyScalar(
-          radius
-        );
+        latLonToPlanetLocalUnit(latQ * INV_LAT_SCALE, lonQ * INV_LON_SCALE, vTmp);
+        const ellipMult = Math.hypot(vTmp.x * wgs84Rx, vTmp.y * wgs84Ry, vTmp.z * wgs84Rx);
+        vTmp.multiplyScalar(radius * ellipMult);
         positions[pPtr++] = vTmp.x;
         positions[pPtr++] = vTmp.y;
         positions[pPtr++] = vTmp.z;

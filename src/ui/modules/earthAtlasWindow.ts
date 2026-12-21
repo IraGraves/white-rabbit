@@ -140,9 +140,10 @@ export function setupEarthAtlasWindow(planets: PlanetWrapper[]): void {
         <option value="none">Off</option>
         <option value="pop">Population (1960–2023)</option>
         <option value="density">Population Density (/km²)</option>
+        <option value="nasa_pop">Population Density (1 km Grid · 2000–2020)</option>
         <option value="gdp">GDP per Capita (USD)</option>
         <option value="life">Life Expectancy (years)</option>
-        <option value="renew">Renewable Energy (%)</option>
+        <option value="renew">Renewable Energy (% Total Consumption)</option>
         <option value="forest">Forest Cover (%)</option>
         <option value="co2">CO₂ per Capita (t)</option>
         <option value="internet">Internet Access (%)</option>
@@ -163,7 +164,7 @@ export function setupEarthAtlasWindow(planets: PlanetWrapper[]): void {
       </div>
       <input type="range" id="ea-pc-op" class="ea-slider" min="15" max="95" step="1" value="72">
     </div>
-    <div class="ea-field">
+    <div class="ea-field" id="ea-palette-field">
       <label class="ea-label">Color Shader Palette</label>
       <div class="ea-pill-row" id="ea-palette-row">
         <button type="button" class="ea-pill" data-pal="thermal">Thermal</button>
@@ -172,8 +173,22 @@ export function setupEarthAtlasWindow(planets: PlanetWrapper[]): void {
         <button type="button" class="ea-pill" data-pal="neon">Neon</button>
       </div>
     </div>
+    <div id="ea-nasa-pop-box" class="ea-legend-box" style="display:none;">
+      <div class="ea-row-between">
+        <label class="ea-label">1 km Time-Lapse: <strong id="ea-nasa-pop-year-val">2020</strong></label>
+        <button type="button" id="ea-nasa-pop-play" class="ea-mini-btn">▶ Time-Lapse</button>
+      </div>
+      <input type="range" id="ea-nasa-pop-slider" class="ea-slider" min="2000" max="2020" step="0.05" value="2020">
+      <div class="ea-legend-ticks" style="margin-top:-2px;">
+        <span>2000</span><span>2005</span><span>2010</span><span>2015</span><span>2020</span>
+      </div>
+      <div class="ea-legend-bar" style="background:linear-gradient(90deg, #fff2d6 0%, #fdc47c 30%, #f58c38 60%, #d94426 84%, #8c0c14 100%);margin-top:4px;"></div>
+      <div class="ea-legend-ticks">
+        <span>&lt; 1 /km²</span><span>25</span><span>250</span><span>1,000+ /km²</span>
+      </div>
+      <div class="ea-hint" style="margin-top:2px;">NASA SEDAC GPW v4.11 (~1 km · 5 epochs)</div>
+    </div>
     <div id="ea-pc-legend" class="ea-legend-box" style="display:none;"></div>
-    <button type="button" id="ea-pc-hires-pop" class="ea-mini-btn" style="display:none; width:100%;">🔍 1 km High-Res Grid (NASA GPW)</button>
     <div id="ea-pc-inspector" class="ea-legend-box ea-inspector-box" style="display:none;"></div>
     <div class="ea-hint">Hover any country on 3D Earth for live stats. Click a country to inspect trends &amp; compare!</div>
   `;
@@ -196,7 +211,6 @@ export function setupEarthAtlasWindow(planets: PlanetWrapper[]): void {
     { id: 'nasa_sst', label: '🌡️ NASA Sea Temp' },
     { id: 'nasa_ndvi', label: '🌿 NASA Vegetation' },
     { id: 'nasa_snow', label: '❄️ NASA Snow & Ice' },
-    { id: 'nasa_pop', label: '👥 NASA Pop Density (1 km)' },
   ]
     .map((m) => `<button type="button" class="ea-grid-btn" data-map="${m.id}">${m.label}</button>`)
     .join('');
@@ -217,20 +231,6 @@ export function setupEarthAtlasWindow(planets: PlanetWrapper[]): void {
     <div class="ea-field">
       <label class="ea-label">Map &amp; NASA GIBS Overlay (Zoom up to Street Level)</label>
       <div class="ea-grid" id="ea-map-grid">${mapButtonsHtml}</div>
-    </div>
-    <div id="ea-nasa-pop-box" class="ea-legend-box" style="display:none;">
-      <div class="ea-row-between">
-        <label class="ea-label">1 km Time-Lapse: <strong id="ea-nasa-pop-year-val">2020</strong></label>
-        <button type="button" id="ea-nasa-pop-play" class="ea-mini-btn">▶ Time-Lapse</button>
-      </div>
-      <input type="range" id="ea-nasa-pop-slider" class="ea-slider" min="2000" max="2020" step="0.05" value="2020">
-      <div class="ea-legend-ticks" style="margin-top:-2px;">
-        <span>2000</span><span>2005</span><span>2010</span><span>2015</span><span>2020</span>
-      </div>
-      <div class="ea-legend-bar" style="background:linear-gradient(90deg, #fff2d6 0%, #fdc47c 30%, #f58c38 60%, #d94426 84%, #8c0c14 100%);margin-top:4px;"></div>
-      <div class="ea-legend-ticks">
-        <span>&lt; 1 /km²</span><span>25</span><span>250</span><span>1,000+ /km²</span>
-      </div>
     </div>
     <div class="ea-field">
       <div class="ea-row-between">
@@ -317,17 +317,16 @@ export function setupEarthAtlasWindow(planets: PlanetWrapper[]): void {
   const yearRow = pcPanel.querySelector('#ea-year-row') as HTMLElement;
   const pcOpSlider = pcPanel.querySelector('#ea-pc-op') as HTMLInputElement;
   const pcOpValEl = pcPanel.querySelector('#ea-pc-op-val') as HTMLElement;
+  const paletteField = pcPanel.querySelector('#ea-palette-field') as HTMLElement;
   const legendBox = pcPanel.querySelector('#ea-pc-legend') as HTMLDivElement;
-  const hiResPopBtn = pcPanel.querySelector('#ea-pc-hires-pop') as HTMLButtonElement;
   const inspectorBox = pcPanel.querySelector('#ea-pc-inspector') as HTMLDivElement;
+  const nasaPopBox = pcPanel.querySelector('#ea-nasa-pop-box') as HTMLDivElement;
+  const nasaPopSlider = pcPanel.querySelector('#ea-nasa-pop-slider') as HTMLInputElement;
+  const nasaPopYearEl = pcPanel.querySelector('#ea-nasa-pop-year-val') as HTMLElement;
+  const nasaPopPlayBtn = pcPanel.querySelector('#ea-nasa-pop-play') as HTMLButtonElement;
   resetTimelapseBtn = () => {
     yearPlayBtn.textContent = '▶ Time-Lapse';
   };
-  hiResPopBtn.addEventListener('click', () => {
-    stopTimelapse();
-    updateEarthAtlasState({ pcGlobeMetric: 'none', mapOverlay: 'nasa_pop' });
-    selectTab('maps');
-  });
   let compareCountryId = 0;
 
   const buildSparklineSvg = (country: PcGlobeCountry, metricId: PcGlobeMetricId, activeYear: number): string => {
@@ -482,7 +481,17 @@ export function setupEarthAtlasWindow(planets: PlanetWrapper[]): void {
 
   metricSel.addEventListener('change', () => {
     stopTimelapse();
-    updateEarthAtlasState({ pcGlobeMetric: metricSel.value as PcGlobeMetricId });
+    stopNasaPopTimelapse();
+    if (metricSel.value === 'nasa_pop') {
+      updateEarthAtlasState({ pcGlobeMetric: 'none', mapOverlay: 'nasa_pop' });
+    } else {
+      const nextMetric = metricSel.value as PcGlobeMetricId;
+      updateEarthAtlasState(
+        earthAtlasState.mapOverlay === 'nasa_pop'
+          ? { pcGlobeMetric: nextMetric, mapOverlay: 'off' }
+          : { pcGlobeMetric: nextMetric }
+      );
+    }
   });
   yearSlider.addEventListener('input', () => {
     stopTimelapse();
@@ -514,7 +523,11 @@ export function setupEarthAtlasWindow(planets: PlanetWrapper[]): void {
   pcOpSlider.addEventListener('input', () => {
     const pct = Number(pcOpSlider.value);
     pcOpValEl.textContent = `${pct}%`;
-    updateEarthAtlasState({ pcGlobeOpacity: pct / 100 });
+    if (earthAtlasState.mapOverlay === 'nasa_pop') {
+      updateEarthAtlasState({ mapOpacity: pct / 100 });
+    } else {
+      updateEarthAtlasState({ pcGlobeOpacity: pct / 100 });
+    }
   });
   pcPanel.querySelectorAll<HTMLButtonElement>('[data-pal]').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -531,10 +544,6 @@ export function setupEarthAtlasWindow(planets: PlanetWrapper[]): void {
   const mapAutoFadeCb = mapsPanel.querySelector('#ea-map-autofade') as HTMLInputElement;
   const mapAttrEl = mapsPanel.querySelector('#ea-map-attr') as HTMLElement;
   const baseGrid = mapsPanel.querySelector('#ea-base-grid') as HTMLDivElement;
-  const nasaPopBox = mapsPanel.querySelector('#ea-nasa-pop-box') as HTMLDivElement;
-  const nasaPopSlider = mapsPanel.querySelector('#ea-nasa-pop-slider') as HTMLInputElement;
-  const nasaPopYearEl = mapsPanel.querySelector('#ea-nasa-pop-year-val') as HTMLElement;
-  const nasaPopPlayBtn = mapsPanel.querySelector('#ea-nasa-pop-play') as HTMLButtonElement;
 
   let nasaPopRaf: number | null = null;
   let nasaPopLastTs = 0;
@@ -825,23 +834,38 @@ export function setupEarthAtlasWindow(planets: PlanetWrapper[]): void {
   }
 
   const syncAll = () => {
-    // PC Globe
-    metricSel.value = earthAtlasState.pcGlobeMetric;
+    // PC Globe (unified mutually-exclusive selector including 1 km NASA GPW Grid)
+    const isNasaPop = earthAtlasState.mapOverlay === 'nasa_pop';
+    metricSel.value = isNasaPop ? 'nasa_pop' : earthAtlasState.pcGlobeMetric;
     yearSlider.value = String(earthAtlasState.pcGlobeYear);
     yearValEl.textContent = String(earthAtlasState.pcGlobeYear);
     yearRow.style.display =
-      earthAtlasState.pcGlobeMetric === 'none' || earthAtlasState.pcGlobeMetric === 'timezones'
+      isNasaPop ||
+      earthAtlasState.pcGlobeMetric === 'none' ||
+      earthAtlasState.pcGlobeMetric === 'timezones'
         ? 'none'
         : 'flex';
-    const opPct = Math.round(earthAtlasState.pcGlobeOpacity * 100);
+    paletteField.style.display = isNasaPop ? 'none' : 'flex';
+    const opPct = Math.round(
+      (isNasaPop ? earthAtlasState.mapOpacity : earthAtlasState.pcGlobeOpacity) * 100
+    );
     pcOpSlider.value = String(opPct);
     pcOpValEl.textContent = `${opPct}%`;
     pcPanel.querySelectorAll<HTMLButtonElement>('[data-pal]').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.pal === earthAtlasState.pcGlobePalette);
     });
 
+    nasaPopBox.style.display = isNasaPop ? 'flex' : 'none';
+    if (!isNasaPop && nasaPopRaf !== null) {
+      stopNasaPopTimelapse();
+    }
+    if (isNasaPop && nasaPopRaf === null) {
+      nasaPopSlider.value = earthAtlasState.nasaPopYear.toFixed(2);
+      nasaPopYearEl.textContent = String(Math.round(earthAtlasState.nasaPopYear));
+    }
+
     const legend = getPcGlobeLegend();
-    if (legend && earthAtlasState.pcGlobeMetric !== 'none') {
+    if (!isNasaPop && legend && earthAtlasState.pcGlobeMetric !== 'none') {
       legendBox.style.display = 'flex';
       legendBox.innerHTML = html`
         <div class="ea-legend-title">${legend.metricLabel}</div>
@@ -871,7 +895,6 @@ export function setupEarthAtlasWindow(planets: PlanetWrapper[]): void {
     } else {
       legendBox.style.display = 'none';
     }
-    hiResPopBtn.style.display = earthAtlasState.pcGlobeMetric === 'density' ? 'block' : 'none';
     renderInspector();
 
     // Maps
@@ -882,15 +905,6 @@ export function setupEarthAtlasWindow(planets: PlanetWrapper[]): void {
     mapsPanel.querySelectorAll<HTMLButtonElement>('[data-map]').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.map === earthAtlasState.mapOverlay);
     });
-    const isNasaPop = earthAtlasState.mapOverlay === 'nasa_pop';
-    nasaPopBox.style.display = isNasaPop ? 'flex' : 'none';
-    if (!isNasaPop && nasaPopRaf !== null) {
-      stopNasaPopTimelapse();
-    }
-    if (isNasaPop && nasaPopRaf === null) {
-      nasaPopSlider.value = earthAtlasState.nasaPopYear.toFixed(2);
-      nasaPopYearEl.textContent = String(Math.round(earthAtlasState.nasaPopYear));
-    }
     const mPct = Math.round(earthAtlasState.mapOpacity * 100);
     mapOpSlider.value = String(mPct);
     mapOpValEl.textContent = `${mPct}%`;
