@@ -56,6 +56,18 @@ export interface LiveEarthquakeSummary {
 const USGS_WEEK_FEED =
   'https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/2.5_week.geojson';
 
+// Exact WGS84 ellipsoid ratios matching S2 Earth globe & earthGeoLayers (eliminates limb float & equatorial clipping)
+const EARTH_WGS84_RX = 6378137.0 / 6371000.0;
+const EARTH_WGS84_RY = 6356752.3142 / 6371000.0;
+
+function applyEarthEllipsoidPoint(unit: THREE.Vector3, radius: number, out: THREE.Vector3): THREE.Vector3 {
+  return out.set(
+    unit.x * radius * EARTH_WGS84_RX,
+    unit.y * radius * EARTH_WGS84_RY,
+    unit.z * radius * EARTH_WGS84_RX
+  );
+}
+
 function makeScienceLineMaterial(opacity: number): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     uniforms: {
@@ -162,9 +174,14 @@ function buildLineSegmentsMesh(
 ): { mesh: THREE.LineSegments; material: THREE.ShaderMaterial } {
   const posArr: number[] = [];
   const colArr: number[] = [];
-  const v0 = new THREE.Vector3();
-  const v1 = new THREE.Vector3();
+  const u0 = new THREE.Vector3();
+  const u1 = new THREE.Vector3();
+  const uStepPrev = new THREE.Vector3();
+  const uStepCurr = new THREE.Vector3();
+  const pPrev = new THREE.Vector3();
+  const pCurr = new THREE.Vector3();
   const tmpCol = new THREE.Color();
+  const MAX_SEG_ANGLE_RAD = (1.5 * Math.PI) / 180; // Subdivide long ocean chords every 1.5° so lines hug the curved WGS84 globe
 
   for (const entry of entries) {
     if (useEntryColor && entry.col) {
@@ -185,10 +202,26 @@ function buildLineSegmentsMesh(
       const [lon1, lat1] = pts[i + 1];
       // Skip dateline wrap jumps (> 120 deg)
       if (Math.abs(lon1 - lon0) > 120) continue;
-      latLonToPlanetLocalUnit(lat0, lon0, v0).multiplyScalar(radius);
-      latLonToPlanetLocalUnit(lat1, lon1, v1).multiplyScalar(radius);
-      posArr.push(v0.x, v0.y, v0.z, v1.x, v1.y, v1.z);
-      colArr.push(tmpCol.r, tmpCol.g, tmpCol.b, tmpCol.r, tmpCol.g, tmpCol.b);
+      latLonToPlanetLocalUnit(lat0, lon0, u0);
+      latLonToPlanetLocalUnit(lat1, lon1, u1);
+      const dot = Math.max(-1, Math.min(1, u0.dot(u1)));
+      const angle = Math.acos(dot);
+      const subSteps = Math.max(1, Math.min(48, Math.ceil(angle / MAX_SEG_ANGLE_RAD)));
+
+      uStepPrev.copy(u0);
+      applyEarthEllipsoidPoint(uStepPrev, radius, pPrev);
+      for (let s = 1; s <= subSteps; s++) {
+        const t = s / subSteps;
+        if (s === subSteps) {
+          uStepCurr.copy(u1);
+        } else {
+          uStepCurr.copy(u0).lerp(u1, t).normalize();
+        }
+        applyEarthEllipsoidPoint(uStepCurr, radius, pCurr);
+        posArr.push(pPrev.x, pPrev.y, pPrev.z, pCurr.x, pCurr.y, pCurr.z);
+        colArr.push(tmpCol.r, tmpCol.g, tmpCol.b, tmpCol.r, tmpCol.g, tmpCol.b);
+        pPrev.copy(pCurr);
+      }
     }
   }
 
@@ -383,7 +416,8 @@ export class EarthScienceLayersController {
       const cGold = new THREE.Color('#ff9d2e');
       for (let i = 0; i < n; i++) {
         const vol = this.scienceData.volcanoes[i];
-        latLonToPlanetLocalUnit(vol.lat, vol.lon, v).multiplyScalar(this.earthRadius * EARTH_SHELL_RADIUS.VOLCANOES);
+        latLonToPlanetLocalUnit(vol.lat, vol.lon, v);
+        applyEarthEllipsoidPoint(v, this.earthRadius * EARTH_SHELL_RADIUS.VOLCANOES, v);
         pos[i * 3] = v.x;
         pos[i * 3 + 1] = v.y;
         pos[i * 3 + 2] = v.z;
@@ -479,7 +513,8 @@ export class EarthScienceLayersController {
 
     for (let i = 0; i < n; i++) {
       const q = quakes[i];
-      latLonToPlanetLocalUnit(q.lat, q.lon, v).multiplyScalar(this.earthRadius * EARTH_SHELL_RADIUS.EARTHQUAKES);
+      latLonToPlanetLocalUnit(q.lat, q.lon, v);
+      applyEarthEllipsoidPoint(v, this.earthRadius * EARTH_SHELL_RADIUS.EARTHQUAKES, v);
       pos[i * 3] = v.x;
       pos[i * 3 + 1] = v.y;
       pos[i * 3 + 2] = v.z;

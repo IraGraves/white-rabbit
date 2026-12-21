@@ -1779,8 +1779,10 @@ export class S2HeightmapMaterial extends THREE.ShaderMaterial {
               float fullNight = smoothstep(-0.02, -0.20, geomNdotL);
 
               // Subtle, photographic sodium-amber -> warm-gold ramp (clearly dimmer than sunlit clouds;
-              // gently dark-adapts up when descending into Low Earth Orbit over the night hemisphere)
+              // gently dark-adapts up when descending into Low Earth Orbit over the night hemisphere,
+              // then fades out cleanly below ~35 km so Surface / Stellarium Sky View has a realistic dark night ground)
               float eyeAdapt = mix(1.0, 1.45, smoothstep(2600000.0, 650000.0, vLocalDist));
+              float surfaceNightFade = smoothstep(3500.0, 35000.0, vLocalDist);
               vec3 amberCol = mix(vec3(1.0, 0.38, 0.08), vec3(1.0, 0.66, 0.24), smoothstep(0.05, 0.78, cityCore));
               vec3 peakCol = vec3(1.0, 0.86, 0.62);
               vec3 glowCol = vec3(0.90, 0.38, 0.09);
@@ -1793,7 +1795,7 @@ export class S2HeightmapMaterial extends THREE.ShaderMaterial {
                 (amberCol * (cityCore * 0.28 * fullNight) +
                  peakCol * (cityPeak * 0.26 * coreNight) +
                  glowCol * (cityGlow * 0.032 * fullNight)) *
-                horizonAtten * horizonTint * eyeAdapt * uNightLightsIntensity;
+                horizonAtten * horizonTint * eyeAdapt * surfaceNightFade * uNightLightsIntensity;
 
               litColor += cityEmit;
             }

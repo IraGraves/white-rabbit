@@ -53,6 +53,7 @@ import {
   togglePlanetaryMeasureMode,
 } from '../../features/planetaryMeasure';
 import {
+  flyToSurfaceLatLon,
   hasSurfaceLabelsForBody,
   isSurfaceLabelsVisibleForBody,
   setSurfaceLabelsVisibleForBody,
@@ -1046,7 +1047,36 @@ export function setupDiscoveryUX(opts: DiscoveryUXOptions): void {
         e.stopPropagation();
         const act = btn.dataset.ctx;
         if (act === 'cutaway') {
-          setCutawayActiveForBody(bodyName, !isCutawayActiveForBody(bodyName));
+          const next = !isCutawayActiveForBody(bodyName);
+          setCutawayActiveForBody(bodyName, next);
+          if (next && focused.mesh && camera && controls) {
+            focused.mesh.updateWorldMatrix(true, false);
+            const bodyPos = new THREE.Vector3();
+            const bodyQ = new THREE.Quaternion();
+            focused.mesh.getWorldPosition(bodyPos);
+            focused.mesh.getWorldQuaternion(bodyQ);
+            const invQ = bodyQ.clone().invert();
+            const camLocal = camera.position.clone().sub(bodyPos).applyQuaternion(invQ).normalize();
+            const facingCutaway = (camLocal.x + camLocal.y + camLocal.z) * 0.57735;
+            if (facingCutaway < 0.25) {
+              const baseRadius =
+                focused.type === 'sun'
+                  ? 4.65
+                  : (focused.data && 'radius' in focused.data && typeof focused.data.radius === 'number'
+                      ? focused.data.radius
+                      : 1);
+              flyToSurfaceLatLon(
+                focused.mesh,
+                baseRadius,
+                28,
+                -45,
+                `${bodyName} Interior Cutaway`,
+                camera,
+                controls,
+                2.55
+              );
+            }
+          }
           syncContextBar();
         } else if (act === 'land') {
           setCameraMode('surface');

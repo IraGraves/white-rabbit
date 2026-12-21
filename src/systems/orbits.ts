@@ -148,7 +148,7 @@ export function createOrbitLine(data: CelestialBodyData, orbitGroup: THREE.Group
   if (!data.body && !data.elements) return null;
 
   let points: number[] = [];
-  const steps = 360;
+  const steps = 720;
   const startTime = new Date(config.date);
   const periodDays = data.period || 365;
   const periodMs = periodDays * 24 * 60 * 60 * 1000;
@@ -392,7 +392,6 @@ const _orbitPNext = new THREE.Vector3();
 const _orbitTangent = new THREE.Vector3();
 const _orbitVecToPlanet = new THREE.Vector3();
 const _orbitTargetColor = new THREE.Color();
-const _orbitConnectorBuf = [0, 0, 0, 0, 0, 0];
 
 /**
  * Updates all orbit line gradients based on current planet positions.
@@ -429,8 +428,17 @@ export function updateAllOrbitGradients(orbitGroup: THREE.Group, planets: Planet
 
     // Update Color based on config (zero-allocation scratch Color)
     const mat = line.material as LineMaterial & {
-      uniforms?: { uTotalLength?: { value: number }; uCenterDistance?: { value: number } };
+      uniforms?: {
+        uTotalLength?: { value: number };
+        uCenterDistance?: { value: number };
+        uHeadClearance?: { value: number };
+      };
     };
+    if (mat.uniforms?.uHeadClearance) {
+      const visualR = (planet.data.radius || 0.01) * Math.max(planet.mesh.scale.x, 1e-5);
+      const hasRings = Boolean(planet.data.rings);
+      mat.uniforms.uHeadClearance.value = visualR * (hasRings ? 2.65 : 1.45);
+    }
     const isDwarf = data.type === 'dwarf';
     const isTesla = data.name === 'Tesla Roadster';
     const useColor = (isDwarf ? config.showDwarfPlanetColors : config.showPlanetColors) || isTesla;
@@ -479,30 +487,20 @@ export function updateAllOrbitGradients(orbitGroup: THREE.Group, planets: Planet
     _orbitVecToPlanet.subVectors(_orbitLocalPos, _orbitPCurrent);
     const projection = _orbitVecToPlanet.dot(_orbitTangent);
 
-    // 5. Determine closest vertex "behind" planet
-    let k = i;
-    if (projection < 0) {
-      k = k - 1 < 0 ? numPoints - 2 : k - 1;
-    }
+    // 5. Compute smooth continuous arc distance along orbit (eliminates 90° connector kinks!)
+    const totalLen = (line.userData.totalLength as number) || distances[distances.length - 1] || 1.0;
+    let smoothDist = distances[i] + projection;
+    if (smoothDist < 0) smoothDist += totalLen;
+    if (smoothDist > totalLen) smoothDist -= totalLen;
 
-    // 6. Snap main line to vertex k (hiding segment k -> k+1)
     if (mat.uniforms?.uCenterDistance) {
-      mat.uniforms.uCenterDistance.value = distances[k];
+      mat.uniforms.uCenterDistance.value = smoothDist;
     }
 
-    // 7. Update Connector (Planet -> Vertex[k])
+    // Hide legacy straight-line connector (it caused sharp ~90° kinks & ring piercing near planets)
     const connector = line.userData.connector as Line2 | undefined;
-    if (connector) {
-      connector.visible = true;
-      const idxK = k * 3;
-      _orbitConnectorBuf[0] = _orbitLocalPos.x;
-      _orbitConnectorBuf[1] = _orbitLocalPos.y;
-      _orbitConnectorBuf[2] = _orbitLocalPos.z;
-      _orbitConnectorBuf[3] = points[idxK];
-      _orbitConnectorBuf[4] = points[idxK + 1];
-      _orbitConnectorBuf[5] = points[idxK + 2];
-      connector.geometry.setPositions(_orbitConnectorBuf);
-      (connector.material as LineMaterial).color.setHex(0xffffff);
+    if (connector && connector.visible) {
+      connector.visible = false;
     }
   }
 }

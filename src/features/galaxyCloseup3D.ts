@@ -28,6 +28,7 @@ import type { FrameUpdateContext, ISimulationSubsystem } from '../core/subsystem
 import type { OriginAwareControls } from '../types';
 import { Logger } from '../utils/logger';
 import {
+  EXTRAGALACTIC_LANDMARKS,
   flyToExtragalacticLandmark,
   getExtragalacticGroupMatrixWorld,
   pickExtragalacticLandmarkAtScreen,
@@ -840,11 +841,42 @@ export class GalaxyCloseup3DController implements ISimulationSubsystem {
     this.group.visible = true;
   }
 
+  private findMatchingHeroLandmark(gal: NamedGalaxyRecord) {
+    const tokens = new Set(
+      [gal.name, gal.messier, gal.commonName]
+        .filter((s): s is string => typeof s === 'string' && s.trim().length > 0)
+        .map((s) => s.toLowerCase().replace(/[^a-z0-9]/g, ''))
+    );
+    return EXTRAGALACTIC_LANDMARKS.find((lm) => {
+      const lmId = lm.id.toLowerCase().replace(/[^a-z0-9]/g, '');
+      const lmName = lm.name.toLowerCase().replace(/[^a-z0-9]/g, '');
+      if (tokens.has(lmId)) return true;
+      const dRa = Math.min(Math.abs(gal.ra - lm.raDeg), 360 - Math.abs(gal.ra - lm.raDeg));
+      const dDec = Math.abs(gal.dec - lm.decDeg);
+      for (const tok of tokens) {
+        if (tok.length >= 3 && (lmName.includes(tok) || tok === lmName)) {
+          if (dRa < 2.5 && dDec < 2.5) return true;
+        }
+      }
+      const distRel = Math.abs(gal.distMly - lm.distMly) / Math.max(0.5, lm.distMly);
+      return dRa < 0.6 && dDec < 0.6 && distRel < 0.35;
+    });
+  }
+
   /** Activates and flies the camera smoothly to ANY named NGC/IC/Messier galaxy in true 3D! */
   flyToNamedGalaxy(gal: NamedGalaxyRecord, controls: OriginAwareControls): boolean {
     if (!config.showExtragalactic) {
       config.showExtragalactic = true;
     }
+
+    // Never spawn a second procedural spiral on top of an existing hero 3D extragalactic landmark
+    const matchingHero = this.findMatchingHeroLandmark(gal);
+    if (matchingHero) {
+      this.group.visible = false;
+      this.activeGalaxy = null;
+      return flyToExtragalacticLandmark(matchingHero.id, controls);
+    }
+
     if (isFocusModeActive()) {
       exitFocusMode(controls, true);
     }

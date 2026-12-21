@@ -106,7 +106,7 @@ describe('Performance & Resource Regression Guards', () => {
     setHdrBloomStrength(-2.0);
     expect(getHdrSettings().peakLuminance).toBe(6.0);
     expect(getHdrSettings().bloomStrength).toBe(0.0);
-    expect(hdrSunBoostUniform.value).toBeGreaterThan(2.5);
+    expect(hdrSunBoostUniform.value).toBeGreaterThan(1.5);
 
     setHdrPeakLuminance(3.2);
     setHdrBloomStrength(0.45);

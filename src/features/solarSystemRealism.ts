@@ -1382,22 +1382,23 @@ export class SolarSystemRealismController implements ISimulationSubsystem {
           if (uCutawayEnabled > 0.5 && sp.x > 0.0 && sp.y > 0.0 && sp.z > 0.0) discard;
 
           float absY = abs(sp.y);
-          // Auroral oval rings around ~70-82 deg magnetic latitude (both poles)
-          if (absY < 0.88) discard;
+          // Auroral oval rings around ~68-78 deg magnetic latitude (both poles), fading smoothly before pole to avoid radial pinching
+          if (absY < 0.86) discard;
+          float poleCapFade = smoothstep(0.996, 0.968, absY);
           float lon = atan(sp.z, sp.x);
-          // Organic magnetic offset + undulating auroral curtain waves
-          float ovalCenter = 0.958 + 0.014 * sin(lon * 2.0 + 0.8) + 0.008 * cos(lon * 3.0 - uTime * 0.45);
+          // Smooth organic magnetic offset + broad flowing auroral curtains (no high-frequency spoke pinching!)
+          float ovalCenter = 0.938 + 0.015 * sin(lon * 2.0 + 0.8) + 0.007 * cos(lon * 3.0 - uTime * 0.38);
           float bandDist = abs(absY - ovalCenter);
-          float oval = exp(-(bandDist / 0.019) * (bandDist / 0.019));
+          float oval = exp(-(bandDist / 0.022) * (bandDist / 0.022)) * poleCapFade;
 
-          float curtain = 0.48 + 0.52 * sin(lon * 11.0 + uTime * 1.15) * cos(lon * 7.0 - uTime * 0.72);
-          float shimmer = 0.70 + 0.30 * sin(lon * 23.0 - uTime * 2.1);
-          float intensity = oval * clamp(curtain * shimmer, 0.0, 1.25);
+          float curtain = 0.56 + 0.44 * sin(lon * 5.0 + uTime * 0.85) * cos(lon * 3.0 - uTime * 0.52);
+          float shimmer = 0.80 + 0.20 * sin(lon * 8.0 - uTime * 1.4);
+          float intensity = oval * clamp(curtain * shimmer, 0.0, 1.15);
 
           vec3 col = mix(uColorSecondary, uColorPrimary, clamp(curtain, 0.0, 1.0));
           float alpha = intensity * uOpacity * ${strength.toFixed(2)};
           if (alpha < 0.005) discard;
-          gl_FragColor = vec4(col * 1.35, clamp(alpha, 0.0, 0.85));
+          gl_FragColor = vec4(col * 1.2, clamp(alpha, 0.0, 0.78));
         }
       `,
       transparent: true,

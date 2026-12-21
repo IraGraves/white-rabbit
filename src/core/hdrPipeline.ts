@@ -80,10 +80,20 @@ let displayHdrMediaListenerInstalled = false;
 /** Shared Three.js uniform read by SunMaterial so solar photosphere radiates true HDR (> 1.0). */
 export const hdrSunBoostUniform = { value: 1.0 };
 
+/** Shared Three.js uniform (1.0 when HDR linear RGBA16F pass is active, else 0.0) for non-colorspace custom shaders. */
+export const hdrActiveUniform = { value: 0.0 };
+
 function syncSunBoostUniform(): void {
-  hdrSunBoostUniform.value = hdrSettings.enabled
-    ? clamp(1.7 + (hdrSettings.peakLuminance - 1.5) * 0.34, 1.7, 3.2)
-    : 1.0;
+  hdrActiveUniform.value = hdrSettings.enabled ? 1.0 : 0.0;
+  if (!hdrSettings.enabled) {
+    hdrSunBoostUniform.value = 1.0;
+    return;
+  }
+  const extended = activePipeline?.extendedHdrActive ?? false;
+  // On real HDR16F monitors radiate higher peak solar nits; on SDR-Bloom keep granulation crisp
+  hdrSunBoostUniform.value = extended
+    ? clamp(1.8 + (hdrSettings.peakLuminance - 1.5) * 0.28, 1.8, 2.95)
+    : clamp(1.32 + (hdrSettings.peakLuminance - 1.5) * 0.08, 1.32, 1.68);
 }
 syncSunBoostUniform();
 
@@ -220,7 +230,7 @@ const BLOOM_EXTRACT_FRAG = /* glsl */ `
   varying vec2 vUv;
 
   vec3 extractBright(vec3 c) {
-    c = min(c, vec3(16.0)); // guard against NaN/Inf fireflies
+    c = min(c, vec3(5.5)); // guard against NaN/Inf & single-pixel ocean specular fireflies
     float br = max(c.r, max(c.g, c.b));
     float knee = uThreshold * uSoftKnee + 1e-5;
     float soft = clamp(br - uThreshold + knee, 0.0, 2.0 * knee);
@@ -308,13 +318,29 @@ const HDR_OUTPUT_FRAG = /* glsl */ `
   uniform float uExtendedHdr;
   varying vec2 vUv;
 
-  vec3 acesFilmic(vec3 x) {
-    const float a = 2.51;
-    const float b = 0.03;
-    const float c = 2.43;
-    const float d = 0.59;
-    const float e = 0.14;
-    return clamp((x * (a * x + b)) / (x * (c * x + d) + e), 0.0, 1.0);
+  // Exact Three.js ACESFilmicToneMapping (Stephen Hill RRT + ODT fit) so SDR-HDR colors match 1:1
+  vec3 rrtAndOdtFit(vec3 v) {
+    vec3 a = v * (v + 0.0245786) - 0.000090537;
+    vec3 b = v * (0.983729 * v + 0.4329510) + 0.238081;
+    return a / b;
+  }
+
+  vec3 acesFilmic(vec3 color) {
+    const mat3 ACESInputMat = mat3(
+      vec3(0.59719, 0.07600, 0.02840),
+      vec3(0.35458, 0.90834, 0.13383),
+      vec3(0.04823, 0.01566, 0.83777)
+    );
+    const mat3 ACESOutputMat = mat3(
+      vec3( 1.60475, -0.10208, -0.00327),
+      vec3(-0.53108,  1.10813, -0.07276),
+      vec3(-0.07367, -0.00605,  1.07602)
+    );
+    color = color / 0.6;
+    color = ACESInputMat * color;
+    color = rrtAndOdtFit(color);
+    color = ACESOutputMat * color;
+    return clamp(color, 0.0, 1.0);
   }
 
   vec3 linearToSrgb(vec3 c) {
@@ -419,8 +445,8 @@ export class HdrRenderPipeline {
       uniforms: {
         tSource: { value: null },
         uTexelSize: { value: new THREE.Vector2(1 / 512, 1 / 512) },
-        uThreshold: { value: 1.04 },
-        uSoftKnee: { value: 0.38 },
+        uThreshold: { value: 1.15 },
+        uSoftKnee: { value: 0.35 },
       },
       depthTest: false,
       depthWrite: false,
@@ -573,6 +599,7 @@ export class HdrRenderPipeline {
     }
 
     this.extendedHdrActive = activatedExtended;
+    syncSunBoostUniform();
   }
 
   public onResize(): void {

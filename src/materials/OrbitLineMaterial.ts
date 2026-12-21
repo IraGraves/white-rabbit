@@ -57,6 +57,7 @@ export function createOrbitLineMaterial(params: OrbitLineParams) {
   material.uniforms.uTrailFraction = sharedOrbitTrailFraction; // Global user-adjustable trail length (0.05..1.0)
   material.uniforms.uMode = { value: 0.0 }; // 0 = Loop (Helio), 1 = Sliding (Geo)
   material.uniforms.uDistanceOffset = { value: 0.0 }; // Offset for multi-segment lines
+  material.uniforms.uHeadClearance = { value: 0.0 }; // Smooth fade radius around planet/rings so line never pierces disk
 
   material.onBeforeCompile = (shader) => {
     // Link material uniforms to shader uniforms
@@ -66,6 +67,7 @@ export function createOrbitLineMaterial(params: OrbitLineParams) {
     shader.uniforms.uTrailFraction = sharedOrbitTrailFraction;
     shader.uniforms.uMode = material.uniforms.uMode;
     shader.uniforms.uDistanceOffset = material.uniforms.uDistanceOffset;
+    shader.uniforms.uHeadClearance = material.uniforms.uHeadClearance;
 
     // Expose shader for external uniform updates (e.g., material.userData.shader.uniforms.uDistanceOffset.value)
     material.userData.shader = shader;
@@ -88,6 +90,7 @@ export function createOrbitLineMaterial(params: OrbitLineParams) {
       uniform float uTrailLength;
       uniform float uTrailFraction;
       uniform float uMode;
+      uniform float uHeadClearance;
       ${shader.fragmentShader}
     `;
 
@@ -172,10 +175,14 @@ export function createOrbitLineMaterial(params: OrbitLineParams) {
          alpha += glow * 0.5;
       }
       
-      // Max alpha clamp
+      // Max alpha clamp & clean proximity fade around the planet / ring system
       alpha = min(alpha, 1.0);
+      if (uHeadClearance > 0.0001 && dist <= 0.0) {
+        float clearFade = smoothstep(uHeadClearance * 0.65, uHeadClearance * 1.55, abs(dist));
+        alpha *= clearFade;
+      }
       #endif
-      
+
       // Final Output
       gl_FragColor = vec4( diffuseColor.rgb, alpha );
     `;
