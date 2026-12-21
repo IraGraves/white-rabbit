@@ -1712,11 +1712,12 @@ export class ExtragalacticUniverseController {
     let best: ExtragalacticLandmark | null = null;
     let bestDist = Infinity;
 
-    // Inside Solar System (< 8,000 ly): allow picking the 6 bright naked-eye sky landmarks visibly
-    // painted on the ESO 0932a Milky Way panorama (LMC, SMC, M31 Andromeda, M33, Omega Cen, M13)!
+    // Inside Solar System (< 8,000 ly): allow picking ALL non-supercluster Hero Galaxies & Globulars
+    // (M31, M33, LMC, SMC, ω Cen, M13, M51, M81, M82, Cen A, NGC 253, M101, M104, M87, M63, M64, M74...)
+    // visibly painted or located on the celestial sky backdrop.
     const skyBackdropOnly = !this.group.visible;
     if (skyBackdropOnly && config.showMilkyWay === false && !config.showDeepSky) return null;
-    const SKY_NAKED_EYE_IDS = new Set(['lmc', 'smc', 'm31', 'm33', 'omega_cen', 'm13']);
+    const LARGE_NAKED_EYE_IDS = new Set(['lmc', 'smc', 'm31', 'm33']);
     const eclipticTilt =
       skyBackdropOnly && config.referencePlane === 'Ecliptic'
         ? new THREE.Euler(THREE.MathUtils.degToRad(-23.44), 0, 0)
@@ -1725,7 +1726,7 @@ export class ExtragalacticUniverseController {
     for (let i = 0; i < this.landmarkRecords.length; i++) {
       const rec = this.landmarkRecords[i];
       if (skyBackdropOnly) {
-        if (!SKY_NAKED_EYE_IDS.has(rec.lm.id)) continue;
+        if (rec.lm.tier === 'supercluster') continue;
         this.tmpWorld.set(rec.mpc[0], rec.mpc[1], rec.mpc[2]);
         if (eclipticTilt) this.tmpWorld.applyEuler(eclipticTilt);
         if (this.tmpWorld.lengthSq() < 1e-9) continue;
@@ -1739,9 +1740,11 @@ export class ExtragalacticUniverseController {
       const sy = (-this.tmpProj.y * 0.5 + 0.5) * h;
       const d = Math.hypot(clientX - sx, clientY - sy);
       let hitLim =
-        skyBackdropOnly && (rec.lm.id === 'lmc' || rec.lm.id === 'smc' || rec.lm.id === 'm31')
+        skyBackdropOnly && LARGE_NAKED_EYE_IDS.has(rec.lm.id)
           ? Math.max(maxPx, 38)
-          : maxPx;
+          : skyBackdropOnly
+            ? Math.min(maxPx, 22)
+            : maxPx;
       if (skyBackdropOnly && camera instanceof THREE.PerspectiveCamera) {
         const pxPerRad = h / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov * 0.5)));
         const apparentRad = Math.atan((rec.lm.diameterMly * 0.55) / Math.max(rec.lm.distMly, 1e-4));

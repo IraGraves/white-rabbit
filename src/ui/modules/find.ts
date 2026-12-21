@@ -1979,6 +1979,11 @@ export function setupFindControlsCustom(
         ? `<button type="button" id="btn-sky-view" class="finder-btn" title="Stellarium Sky View: stand on ${escapeHtml(entry.name)} and look up at the real starry sky, horizon compass & eclipses">🔭 Sky View</button>`
         : '';
 
+    const hasSecondaryActions = Boolean(stationaryBtnHtml || surfaceBtnHtml || skyViewBtnHtml);
+    const secondaryActionsHtml = hasSecondaryActions
+      ? `<div class="finder-actions finder-actions-secondary">${stationaryBtnHtml}${surfaceBtnHtml}${skyViewBtnHtml}</div>`
+      : '';
+
     detailEl.innerHTML = `
       <div class="finder-detail-topbar">
         <button type="button" class="finder-back-btn">← Browse</button>
@@ -1993,14 +1998,14 @@ export function setupFindControlsCustom(
         <div class="finder-hero-info">
           <div class="finder-hero-title">${escapeHtml(entry.name)}</div>
           <div class="finder-hero-desc">${escapeHtml(entry.fallbackSummary)}</div>
-          <div class="finder-actions">
-            <button type="button" id="btn-look-at" class="finder-btn">👁 Look At</button>
-            <button type="button" id="btn-go-to" class="finder-btn finder-btn-primary">🚀 Go To</button>
-            ${stationaryBtnHtml}
-            ${surfaceBtnHtml}
-            ${skyViewBtnHtml}
-          </div>
         </div>
+      </div>
+      <div class="finder-actions-stack">
+        <div class="finder-actions finder-actions-primary">
+          <button type="button" id="btn-go-to" class="finder-btn finder-btn-primary">🚀 Go To</button>
+          <button type="button" id="btn-look-at" class="finder-btn">👁 Look At</button>
+        </div>
+        ${secondaryActionsHtml}
       </div>
       ${togglesSectionHtml}
       <div class="finder-stats-grid">${factsHtml}</div>
@@ -2337,14 +2342,15 @@ export function setupFindControlsCustom(
       }
     }
 
-    // 3. Deep-Sky Objects when visible
+    // 3. Deep-Sky Objects when visible OR on Milky Way sky backdrop
     const dsoGroup = starsRef.value?.userData?.deepSkyGroup as THREE.Group | undefined;
     const dsoList = dsoGroup?.userData?.dsoData as DeepSkyObjectData[] | undefined;
-    if (dsoGroup?.visible && dsoList && dsoList.length > 0) {
-      let minDsoDist = 14;
+    if ((dsoGroup?.visible || config.showMilkyWay !== false) && dsoGroup && dsoList && dsoList.length > 0) {
+      let minDsoDist = 20;
       let hitDso: DeepSkyObjectData | null = null;
       for (let i = 0; i < dsoList.length; i++) {
         const d = dsoList[i];
+        if (!dsoGroup.visible && d.mag > 10.5 && (d.sizeArcmin ?? 0) < 6) continue;
         pickDsoPos
           .set(
             (d.dirX ?? 0) * DSO_SHELL_RADIUS,

@@ -377,6 +377,8 @@ export class S2BodyGlobe {
   private atmosphereLayer: S2AtmosphereLayer | null = null;
   private isActive: boolean = false;
   private isRevealed: boolean = false;
+  private revealStartMs: number = 0;
+  private static readonly REVEAL_DURATION_MS = 520;
   public atmosphereEnabledOverride: boolean | null = null;
 
   constructor(options: S2BodyGlobeOptions) {
@@ -467,6 +469,13 @@ export class S2BodyGlobe {
     if (!this.isActive && !this.isRevealed) return;
     this.isActive = false;
     this.isRevealed = false;
+    this.revealStartMs = 0;
+    if (this.tileset) {
+      this.tileset.revealOpacity = 1.0;
+    }
+    if (this.atmosphereLayer) {
+      this.atmosphereLayer.revealFade = 1.0;
+    }
     this.group.visible = false;
     this.setProxyVisible(true);
     // Keep only L0 root (6 tiles) for instant revisit, freeing ~85-90% of inactive planet VRAM immediately
@@ -635,8 +644,35 @@ export class S2BodyGlobe {
       this.atmosphereLayer.atmosphereEnabled = this.atmosphereEnabledOverride;
     }
 
+    // Check initial Level-0 root coverage BEFORE ts.update() so the very first revealed frame
+    // immediately receives the smooth crossfade opacity (zero 1-frame pop / zero hard snap!).
+    if (!this.isRevealed && ts.hasInitialCoverage()) {
+      this.isRevealed = true;
+      this.revealStartMs = performance.now();
+    }
+
+    let revealFade = 1.0;
+    if (this.isRevealed) {
+      const elapsedMs = performance.now() - this.revealStartMs;
+      const t = Math.min(1, Math.max(0, elapsedMs / S2BodyGlobe.REVEAL_DURATION_MS));
+      const smooth = t * t * (3 - 2 * t);
+      revealFade = smooth >= 0.999 ? 1.0 : Math.max(0.001, smooth);
+      ts.revealOpacity = revealFade;
+    } else {
+      ts.revealOpacity = 0.001;
+    }
+
     ts.update();
+
+    if (this.isRevealed) {
+      this.group.visible = true;
+      // Keep the fallback proxy sphere visible underneath during the 520ms crossfade, then hide cleanly
+      // once S2 tiles reach full opacity (and switch back to opaque depthWrite=true fast-path).
+      this.setProxyVisible(revealFade < 0.999);
+    }
+
     if (this.atmosphereLayer && this.isRevealed) {
+      this.atmosphereLayer.revealFade = revealFade;
       if (this.planetId === 'earth' && ts.earthCloudMap) {
         this.atmosphereLayer.setCloudTexture(ts.earthCloudMap, true);
       }
@@ -656,16 +692,6 @@ export class S2BodyGlobe {
         ts.elapsedTime,
         simCloudDriftCycles
       );
-    }
-
-    // Wait for visible Level-0 root coverage before hiding the proxy sphere (zero flash!)
-    if (!this.isRevealed && ts.hasInitialCoverage()) {
-      this.isRevealed = true;
-      this.group.visible = true;
-      this.setProxyVisible(false);
-    } else if (this.isRevealed) {
-      this.group.visible = true;
-      this.setProxyVisible(false);
     }
   }
 

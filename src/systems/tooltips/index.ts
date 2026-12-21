@@ -3,8 +3,7 @@
  * @description Interactive tooltip system with multi-mode object detection for celestial bodies, stars, and constellations.
  */
 import * as THREE from 'three';
-import { config, PARSEC_TO_SCENE } from '../../config';
-import { DSO_SHELL_RADIUS } from '../../core/deepSky';
+import { config } from '../../config';
 import { getActiveExoplanetPickerState } from '../../features/exoplanets';
 import {
   DEEP_SPACE_FOCUS_EVENT,
@@ -14,16 +13,23 @@ import {
 import { FOCUS_CHANGE_EVENT, getFocusedObject } from '../../features/focusMode';
 import {
   pickAnyExtragalacticGalaxyAtScreen,
+  pickBrightSkyNamedGalaxyAtScreen,
   type PickedGalaxyHit,
 } from '../../features/galaxyCloseup3D';
+import {
+  formatCatalogDsoName,
+  formatCatalogStarName,
+  pickCatalogDsoAtScreen,
+  pickCatalogStarAtScreen,
+} from '../../features/skyPicker';
 import { pickVisibleSpacecraftAtScreen } from '../../features/spacecraftFleets';
+import { getUIPreferences } from '../../ui/modules/uiPreferences';
 import { escapeHtml } from '../../utils/safeHtml';
 import type {
   CelestialBodyData,
   DeepSkyObjectData,
   MoonData,
   ObjectHitResult,
-  OctreePoint,
   PlanetWrapper,
   SpacecraftTooltipData,
   StarData,
@@ -249,8 +255,69 @@ export function setupTooltipSystem(
 
   const raycaster = new THREE.Raycaster();
   const mouse = new THREE.Vector2();
+  const tmpHoverPos = new THREE.Vector3();
+  const tmpHoverProj = new THREE.Vector3();
   let lastGalaxyPickMs = 0;
   let lastGalaxyHit: PickedGalaxyHit | null = null;
+  let isPointerDragging = false;
+
+  // Subtle Hover Reticle (#wr-hover-reticle): instant visual cue for EVERY clickable sky/space object
+  // so users never have to guess which stars, nebulae, clusters, or galaxies can be selected.
+  const hoverReticle = document.createElement('div');
+  hoverReticle.id = 'wr-hover-reticle';
+  hoverReticle.className = 'wr-hover-reticle';
+  hoverReticle.innerHTML = `
+    <span class="wr-hover-corner tl"></span>
+    <span class="wr-hover-corner tr"></span>
+    <span class="wr-hover-corner bl"></span>
+    <span class="wr-hover-corner br"></span>
+    <span class="wr-hover-tag"></span>
+  `;
+  document.body.appendChild(hoverReticle);
+  const hoverReticleTag = hoverReticle.querySelector<HTMLSpanElement>('.wr-hover-tag')!;
+
+  const hideHoverReticle = () => {
+    if (hoverReticle.classList.contains('visible')) {
+      hoverReticle.classList.remove('visible');
+    }
+  };
+
+  const showHoverReticle = (sx: number, sy: number, label: string, boxSize: number, showTag: boolean) => {
+    if (
+      isPointerDragging ||
+      !getUIPreferences().showSelectionReticle ||
+      document.body.classList.contains('cinema-mode') ||
+      document.body.classList.contains('is-mobile')
+    ) {
+      hideHoverReticle();
+      return;
+    }
+    const size = Math.round(Math.max(26, Math.min(54, boxSize)));
+    hoverReticle.style.width = `${size}px`;
+    hoverReticle.style.height = `${size}px`;
+    hoverReticle.style.transform = `translate3d(${Math.round(sx - size / 2)}px, ${Math.round(sy - size / 2)}px, 0)`;
+    if (showTag && label) {
+      if (hoverReticleTag.textContent !== label) hoverReticleTag.textContent = label;
+      hoverReticleTag.style.display = 'block';
+    } else {
+      hoverReticleTag.style.display = 'none';
+    }
+    hoverReticle.classList.add('visible');
+  };
+
+  window.addEventListener('mousedown', () => {
+    isPointerDragging = true;
+    hideHoverReticle();
+  });
+  window.addEventListener('mouseup', () => {
+    isPointerDragging = false;
+  });
+  window.addEventListener('wheel', () => {
+    hideHoverReticle();
+  }, { passive: true });
+  document.addEventListener('mouseleave', () => {
+    hideHoverReticle();
+  });
 
   window.addEventListener('mousemove', (event) => {
     // Calculate mouse position in normalized device coordinates
@@ -267,11 +334,15 @@ export function setupTooltipSystem(
       target &&
       (target.closest('.lil-gui') ||
         target.closest('.mini-orrery-container') ||
+        target.closest('.menu-dock') ||
+        target.closest('.wr-context-bar') ||
+        target.closest('.wr-quickbar') ||
         (target.closest('.ui-window') && config.objectInfoMode === 'window'))
     ) {
       if (tooltip) {
         tooltip.style.display = 'none';
       }
+      hideHoverReticle();
       document.body.style.cursor = 'default';
       return;
     }
@@ -282,11 +353,17 @@ export function setupTooltipSystem(
     if (config.objectInfoMode === 'off') {
       tooltip.style.display = 'none';
       if (infoWindow) infoWindow.style.display = 'none';
+      hideHoverReticle();
       document.body.style.cursor = 'default';
       return;
     }
 
     let closestObject: ObjectHitResult | null = null;
+    let hoverAnchorX: number | null = null;
+    let hoverAnchorY: number | null = null;
+    let hoverBoxPx = 30;
+    let hoverLabel = '';
+    let hoverSuppressReticle = false;
 
     raycaster.setFromCamera(mouse, camera);
 
@@ -404,6 +481,30 @@ export function setupTooltipSystem(
         const objectData = getObjectData(hit.object, planets, sun);
         if (objectData) {
           closestObject = objectData;
+          // Suppress hover reticle when body fills a large portion of the viewport (close orbit inspection)
+          hit.object.getWorldPosition(tmpHoverPos);
+          const bodyDist = camera.position.distanceTo(tmpHoverPos);
+          const bodyData = objectData.data as Partial<CelestialBodyData>;
+          const bodyRadius =
+            objectData.type === 'sun'
+              ? 4.65 * config.sunScale
+              : (bodyData.radius || 1) * config.planetScale;
+          const fovRad =
+            camera instanceof THREE.PerspectiveCamera
+              ? THREE.MathUtils.degToRad(camera.fov)
+              : Math.PI / 4;
+          const apparentFrac =
+            bodyDist > 1e-6 ? (bodyRadius / bodyDist) / Math.tan(fovRad * 0.5) : 1;
+          if (apparentFrac > 0.16) {
+            hoverSuppressReticle = true;
+          } else {
+            tmpHoverProj.copy(tmpHoverPos).project(camera);
+            if (tmpHoverProj.z >= -1 && tmpHoverProj.z <= 1) {
+              hoverAnchorX = (tmpHoverProj.x * 0.5 + 0.5) * window.innerWidth;
+              hoverAnchorY = (-tmpHoverProj.y * 0.5 + 0.5) * window.innerHeight;
+              hoverBoxPx = Math.max(30, apparentFrac * window.innerHeight * 1.2);
+            }
+          }
         }
       }
     }
@@ -419,126 +520,85 @@ export function setupTooltipSystem(
       ) as ObjectHitResult | null;
       if (fallbackObject) {
         closestObject = fallbackObject;
-      }
-    }
-
-    // 1.5 Check ALL Extragalactic Galaxies (24 Hero Landmarks + 6.5k Named + 594k Real Surveys + Procedural)
-    let hoveredExtragalactic: PickedGalaxyHit | null = null;
-    if (!closestObject) {
-      const nowMs = performance.now();
-      if (nowMs - lastGalaxyPickMs >= 32) {
-        lastGalaxyPickMs = nowMs;
-        lastGalaxyHit = pickAnyExtragalacticGalaxyAtScreen(mouseX, mouseY, camera, 20);
-      }
-      hoveredExtragalactic = lastGalaxyHit;
-    }
-
-    if (!closestObject && !hoveredExtragalactic && starsRef.value?.userData?.deepSkyGroup) {
-      const dsoGroup = starsRef.value.userData.deepSkyGroup as THREE.Group;
-      const dsoList = dsoGroup.userData?.dsoData as DeepSkyObjectData[] | undefined;
-      if (dsoGroup.visible && dsoList && dsoList.length > 0) {
-        let minDsoDist = SCREEN_HIT_RADIUS + 4;
-        const dsoPos = new THREE.Vector3();
-        for (let i = 0; i < dsoList.length; i++) {
-          const d = dsoList[i];
-          dsoPos.set(
-            (d.dirX ?? 0) * DSO_SHELL_RADIUS,
-            (d.dirY ?? 0) * DSO_SHELL_RADIUS,
-            (d.dirZ ?? 0) * DSO_SHELL_RADIUS
-          );
-          dsoPos.applyMatrix4(dsoGroup.matrixWorld);
-          const projected = dsoPos.project(camera);
-          if (projected.z > 1 || projected.z < -1) continue;
-          const sx = (projected.x * 0.5 + 0.5) * window.innerWidth;
-          const sy = (-(projected.y * 0.5) + 0.5) * window.innerHeight;
-          const dist = Math.hypot(mouseX - sx, mouseY - sy);
-          if (dist < minDsoDist) {
-            minDsoDist = dist;
-            closestObject = { data: d, type: 'dso' } as ObjectHitResult;
-          }
-        }
-      }
-    }
-
-    // 2. Check Stars (only if no 3D object, extragalactic landmark, or DSO found)
-    if (!closestObject && !hoveredExtragalactic) {
-      const starsGroup = starsRef.value;
-      if (starsGroup) {
-        const manager = starsGroup.userData.manager;
-
-        const STAR_HIT_RADIUS = 15;
-        let minScreenDist = STAR_HIT_RADIUS;
-
-        const candidates: OctreePoint[] = [];
-
-        if (manager) {
-          const octrees = manager.getOctrees();
-          if (octrees.length > 0) {
-            raycaster.setFromCamera(mouse, camera);
-
-            // Transform ray to local octree space
-            const inverseMatrix = new THREE.Matrix4().copy(starsGroup.matrixWorld).invert();
-            const localOrigin = raycaster.ray.origin.clone().applyMatrix4(inverseMatrix);
-            const normalMatrix = new THREE.Matrix3().getNormalMatrix(inverseMatrix);
-            const localDirection = raycaster.ray.direction
-              .clone()
-              .applyMatrix3(normalMatrix)
-              .normalize();
-            const localRay = new THREE.Ray(localOrigin, localDirection);
-
-            // Use very large threshold - we'll filter by screen space anyway
-            // 50000 scene units ensures we catch distant stars
-            for (const octree of octrees) {
-              const results = octree.queryRay(localRay, 50000);
-              for (let r = 0; r < results.length; r++) {
-                candidates.push(results[r]);
-              }
+        let matchedMesh: THREE.Object3D | null = null;
+        if (fallbackObject.type === 'sun') matchedMesh = sun;
+        else if (fallbackObject.type === 'planet') {
+          matchedMesh = planets.find((p) => p.data === fallbackObject.data)?.mesh ?? null;
+        } else if (fallbackObject.type === 'moon') {
+          for (const p of planets) {
+            const m = p.moons?.find((mn) => mn.data === fallbackObject.data);
+            if (m) {
+              matchedMesh = m.mesh;
+              break;
             }
           }
         }
-
-        // Screen-space filtering of candidates
-        for (const candidate of candidates) {
-          const star = candidate.data;
-          if (!star) continue;
-
-          // Visibility check
-          if (star.mag !== undefined && config.magnitudeLimit !== undefined) {
-            if (star.mag > config.magnitudeLimit) continue;
-          }
-
-          // Get position - either from octree or calculate
-          let starPos: THREE.Vector3;
-          if (candidate.position) {
-            starPos = candidate.position.clone();
-          } else {
-            starPos = new THREE.Vector3(
-              (star.x ?? 0) * PARSEC_TO_SCENE,
-              (star.z ?? 0) * PARSEC_TO_SCENE,
-              -(star.y ?? 0) * PARSEC_TO_SCENE
-            );
-          }
-
-          // Transform to world space and project
-          starPos.applyMatrix4(starsGroup.matrixWorld);
-          const projected = starPos.clone().project(camera);
-
-          // Skip stars behind camera
-          if (projected.z > 1 || projected.z < -1) continue;
-
-          // Screen-space distance check
-          const screenX = (projected.x * 0.5 + 0.5) * window.innerWidth;
-          const screenY = (-(projected.y * 0.5) + 0.5) * window.innerHeight;
-
-          const dx = mouseX - screenX;
-          const dy = mouseY - screenY;
-          const dist = Math.sqrt(dx * dx + dy * dy);
-
-          if (dist < minScreenDist) {
-            minScreenDist = dist;
-            closestObject = { data: star, type: 'star' } as ObjectHitResult;
+        if (matchedMesh) {
+          matchedMesh.getWorldPosition(tmpHoverPos);
+          tmpHoverProj.copy(tmpHoverPos).project(camera);
+          if (tmpHoverProj.z >= -1 && tmpHoverProj.z <= 1) {
+            hoverAnchorX = (tmpHoverProj.x * 0.5 + 0.5) * window.innerWidth;
+            hoverAnchorY = (-tmpHoverProj.y * 0.5 + 0.5) * window.innerHeight;
           }
         }
+      }
+    }
+
+    // 1.6 Check Curated 3D Galactic DSOs + Extragalactic Landmarks + 3D Survey Galaxies
+    let hoveredExtragalactic: PickedGalaxyHit | null = null;
+    if (!closestObject) {
+      const nowMs = performance.now();
+      if (nowMs - lastGalaxyPickMs >= 28) {
+        lastGalaxyPickMs = nowMs;
+        lastGalaxyHit = pickAnyExtragalacticGalaxyAtScreen(mouseX, mouseY, camera, 22);
+      }
+      hoveredExtragalactic = lastGalaxyHit;
+      if (hoveredExtragalactic) {
+        hoverAnchorX = hoveredExtragalactic.screenX ?? mouseX;
+        hoverAnchorY = hoveredExtragalactic.screenY ?? mouseY;
+        hoverBoxPx = hoveredExtragalactic.kind === 'galacticDso' || hoveredExtragalactic.kind === 'landmark' ? 36 : 30;
+        hoverLabel = hoveredExtragalactic.name;
+      }
+    }
+
+    // 1.7 Check ALL 114 Messier / Catalog Deep-Sky Objects (both with markers on AND on Milky Way sky backdrop)
+    if (!closestObject && !hoveredExtragalactic) {
+      const dsoHit = pickCatalogDsoAtScreen(mouseX, mouseY, camera, starsRef, undefined, 22);
+      if (dsoHit) {
+        closestObject = { data: dsoHit.dso, type: 'dso' } as ObjectHitResult;
+        hoverAnchorX = dsoHit.screenX;
+        hoverAnchorY = dsoHit.screenY;
+        hoverBoxPx = 34;
+        hoverLabel = formatCatalogDsoName(dsoHit.dso);
+      }
+    }
+
+    // 2. Check ALL Visible Catalog Stars (~9,000+ HYG/Gaia Octree)
+    if (!closestObject && !hoveredExtragalactic) {
+      const starHit = pickCatalogStarAtScreen(mouseX, mouseY, camera, starsRef, undefined, 16);
+      if (starHit) {
+        closestObject = { data: starHit.star, type: 'star' } as ObjectHitResult;
+        hoverAnchorX = starHit.screenX;
+        hoverAnchorY = starHit.screenY;
+        hoverBoxPx = 28;
+        const ly = starHit.star.distance ? starHit.star.distance * 3.261563777 : 0;
+        const distPart =
+          ly > 0
+            ? ` · ${ly.toLocaleString('en-US', { maximumFractionDigits: ly < 20 ? 1 : 0 })} ly`
+            : '';
+        hoverLabel = `${formatCatalogStarName(starHit.star)}${distPart}`;
+      }
+    }
+
+    // 2.5 Bright Named NGC/IC Galaxies on Solar System Sky Backdrop (mag <= 10.5)
+    if (!closestObject && !hoveredExtragalactic) {
+      const brightSkyGal = pickBrightSkyNamedGalaxyAtScreen(mouseX, mouseY, camera, 18);
+      if (brightSkyGal) {
+        hoveredExtragalactic = brightSkyGal;
+        hoverAnchorX = brightSkyGal.screenX ?? mouseX;
+        hoverAnchorY = brightSkyGal.screenY ?? mouseY;
+        hoverBoxPx = 32;
+        hoverLabel = brightSkyGal.name;
       }
     }
 
@@ -594,6 +654,19 @@ export function setupTooltipSystem(
     // Display based on mode
     if (hoveredExtragalactic && !closestObject) {
       document.body.style.cursor = 'pointer';
+      const activeDeep = getActiveDeepSpaceTarget();
+      const sameAsSelected = Boolean(activeDeep && activeDeep.name === hoveredExtragalactic.name);
+      if (!sameAsSelected && hoverAnchorX !== null && hoverAnchorY !== null) {
+        showHoverReticle(
+          hoverAnchorX,
+          hoverAnchorY,
+          hoverLabel || hoveredExtragalactic.name,
+          hoverBoxPx,
+          config.objectInfoMode !== 'tooltip'
+        );
+      } else {
+        hideHoverReticle();
+      }
       const content = formatDeepSpaceCard(
         hoveredExtragalactic.name,
         hoveredExtragalactic.typeLabel,
@@ -635,6 +708,40 @@ export function setupTooltipSystem(
       const useFloatingTooltip =
         config.objectInfoMode === 'tooltip' ||
         (config.objectInfoMode === 'window' && !isInfoWindowOpen && closestObject.type === 'spacecraft');
+
+      // Show subtle hover reticle + compact name pill on every selectable target (skip constellation lines,
+      // huge close-up planets, or objects that already carry the active Selection Reticle)
+      if (!hoverSuppressReticle && closestObject.type !== 'asterism' && hoverAnchorX !== null && hoverAnchorY !== null) {
+        if (!hoverLabel) {
+          if (closestObject.type === 'sun') hoverLabel = 'Sun';
+          else if (closestObject.type === 'planet' || closestObject.type === 'moon') {
+            hoverLabel = (closestObject.data as CelestialBodyData | MoonData).name;
+          } else if (closestObject.type === 'star') {
+            hoverLabel = formatCatalogStarName(closestObject.data as StarData);
+          } else if (closestObject.type === 'dso') {
+            hoverLabel = formatCatalogDsoName(closestObject.data as DeepSkyObjectData);
+          } else if (closestObject.type === 'spacecraft') {
+            hoverLabel = (closestObject.data as SpacecraftTooltipData).name;
+          }
+        }
+        const focused = getFocusedObject();
+        const activeDeep = getActiveDeepSpaceTarget();
+        const focusedName =
+          focused?.data && 'name' in focused.data && typeof focused.data.name === 'string'
+            ? focused.data.name
+            : '';
+        const baseHoverName = hoverLabel.split(' · ')[0];
+        const sameAsSelected =
+          (focusedName && focusedName === baseHoverName) ||
+          (activeDeep && activeDeep.name === baseHoverName);
+        if (!sameAsSelected) {
+          showHoverReticle(hoverAnchorX, hoverAnchorY, hoverLabel, hoverBoxPx, !useFloatingTooltip);
+        } else {
+          hideHoverReticle();
+        }
+      } else {
+        hideHoverReticle();
+      }
 
       if (useFloatingTooltip) {
         tooltip.innerHTML = content;
@@ -709,6 +816,7 @@ export function setupTooltipSystem(
       }
     } else {
       tooltip.style.display = 'none';
+      hideHoverReticle();
       document.body.style.cursor = 'default';
     }
   });

@@ -32,8 +32,17 @@ import {
 import {
   flyToPickedGalaxy,
   pickAnyExtragalacticGalaxyAtScreen,
+  pickBrightSkyNamedGalaxyAtScreen,
   selectPickedGalaxy,
 } from './galaxyCloseup3D';
+import {
+  flyToCatalogDso,
+  flyToCatalogStar,
+  pickCatalogDsoAtScreen,
+  pickCatalogStarAtScreen,
+  selectCatalogDso,
+  selectCatalogStar,
+} from './skyPicker';
 import { isPlanetaryMeasureActive } from './planetaryMeasure';
 import { getProbeWorldState } from './missions';
 
@@ -100,7 +109,8 @@ export function setupFocusMode(
   camera: THREE.Camera,
   controls: OriginAwareControls,
   planets: PlanetWrapper[],
-  sun: THREE.Mesh
+  sun: THREE.Mesh,
+  starsRef?: { value: THREE.Group | null }
 ): void {
   // Handle Right-Click Reset & Left Single-Click Extragalactic Galaxy Selection
   const rightClickStartPos = new THREE.Vector2();
@@ -151,6 +161,40 @@ export function setupFocusMode(
           );
           if (galaxyHit) {
             selectPickedGalaxy(galaxyHit, controls);
+          } else {
+            const dsoHit = pickCatalogDsoAtScreen(
+              event.clientX,
+              event.clientY,
+              camera,
+              starsRef,
+              controls,
+              22
+            );
+            if (dsoHit) {
+              selectCatalogDso(dsoHit, camera, controls);
+            } else {
+              const starHit = pickCatalogStarAtScreen(
+                event.clientX,
+                event.clientY,
+                camera,
+                starsRef,
+                controls,
+                16
+              );
+              if (starHit) {
+                selectCatalogStar(starHit, camera, controls);
+              } else {
+                const brightSkyGal = pickBrightSkyNamedGalaxyAtScreen(
+                  event.clientX,
+                  event.clientY,
+                  camera,
+                  18
+                );
+                if (brightSkyGal) {
+                  selectPickedGalaxy(brightSkyGal, controls);
+                }
+              }
+            }
           }
         }
       }
@@ -208,8 +252,42 @@ export function setupFocusMode(
       );
       if (galaxyHit) {
         flyToPickedGalaxy(galaxyHit, controls);
-      } else if (focusedObject) {
-        exitFocusMode(controls);
+      } else {
+        const dsoHit = pickCatalogDsoAtScreen(
+          event.clientX,
+          event.clientY,
+          camera,
+          starsRef,
+          controls,
+          24
+        );
+        if (dsoHit) {
+          flyToCatalogDso(dsoHit, camera, controls);
+        } else {
+          const starHit = pickCatalogStarAtScreen(
+            event.clientX,
+            event.clientY,
+            camera,
+            starsRef,
+            controls,
+            18
+          );
+          if (starHit) {
+            flyToCatalogStar(starHit, camera, controls);
+          } else {
+            const brightSkyGal = pickBrightSkyNamedGalaxyAtScreen(
+              event.clientX,
+              event.clientY,
+              camera,
+              20
+            );
+            if (brightSkyGal) {
+              flyToPickedGalaxy(brightSkyGal, controls);
+            } else if (focusedObject) {
+              exitFocusMode(controls);
+            }
+          }
+        }
       }
     }
   });
@@ -653,6 +731,7 @@ export function focusOnObject(
   viewDirection?: THREE.Vector3
 ): void {
   if (!targetObject) return;
+  clearActiveDeepSpaceTarget();
   if (focusedObject && focusedObject !== targetObject) {
     disableHighRes(focusedObject);
     stationaryLock = false;

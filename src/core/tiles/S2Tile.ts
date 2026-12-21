@@ -1618,6 +1618,24 @@ export class S2Tile {
         if (mat.uniforms.uHeadlampColor) {
           mat.uniforms.uHeadlampColor.value.copy(this.tileset.headlampColor);
         }
+        const revealOp = this.tileset.revealOpacity;
+        const isFading = revealOp < 0.999;
+        if (mat.uniforms.uOpacity) {
+          mat.uniforms.uOpacity.value = revealOp;
+        }
+        if (mat.transparent !== isFading) {
+          mat.transparent = isFading;
+          mat.depthWrite = !isFading;
+          mat.polygonOffset = isFading;
+          if (isFading) {
+            mat.polygonOffsetFactor = -2;
+            mat.polygonOffsetUnits = -4;
+          }
+        }
+        const wantOrder = isFading ? 1 : 0;
+        if (this.sceneObject.renderOrder !== wantOrder) {
+          this.sceneObject.renderOrder = wantOrder;
+        }
         if (mat.uniforms.uDisableHeightmap) {
           mat.uniforms.uDisableHeightmap.value = this.tileset.debug.disableHeightmap;
         }

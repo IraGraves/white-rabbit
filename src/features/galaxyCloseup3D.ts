@@ -117,9 +117,110 @@ export interface PickedGalaxyHit {
   record?: NamedGalaxyRecord;
   mpc: [number, number, number];
   screenDistPx: number;
+  screenX?: number;
+  screenY?: number;
 }
 
 const _namedPickMat = new THREE.Matrix4();
+const _skyProjVec = new THREE.Vector3();
+const _skyEclipticEuler = new THREE.Euler(THREE.MathUtils.degToRad(-23.44), 0, 0);
+
+function projectEquatorialDirToScreen(
+  mpc: [number, number, number],
+  camera: THREE.Camera
+): { sx: number; sy: number } | null {
+  if (typeof window === 'undefined') return null;
+  _skyProjVec.set(mpc[0], mpc[1], mpc[2]);
+  if (config.referencePlane === 'Ecliptic') {
+    _skyProjVec.applyEuler(_skyEclipticEuler);
+  }
+  if (_skyProjVec.lengthSq() < 1e-12) return null;
+  _skyProjVec.normalize().multiplyScalar(500).add(camera.position).project(camera);
+  if (_skyProjVec.z < -1 || _skyProjVec.z > 1) return null;
+  return {
+    sx: (_skyProjVec.x * 0.5 + 0.5) * window.innerWidth,
+    sy: (-_skyProjVec.y * 0.5 + 0.5) * window.innerHeight,
+  };
+}
+
+/**
+ * Picks bright cataloged NGC/IC/Messier galaxies directly on the Solar System sky backdrop
+ * (apparent mag <= 10.5) when the 3D extragalactic group is not yet active (< 8,000 ly).
+ */
+export function pickBrightSkyNamedGalaxyAtScreen(
+  clientX: number,
+  clientY: number,
+  camera: THREE.Camera,
+  maxPx = 16
+): PickedGalaxyHit | null {
+  if (!config.showExtragalactic) return null;
+  if (config.showMilkyWay === false && !config.showDeepSky) return null;
+  if (getExtragalacticGroupMatrixWorld()) return null; // Handled by full 3D picker when outside Milky Way
+  if (!namedCache || !namedMpcXYZ || namedCache.length === 0 || typeof window === 'undefined') {
+    return null;
+  }
+
+  const halfW = window.innerWidth * 0.5;
+  const halfH = window.innerHeight * 0.5;
+  const maxPxSq = maxPx * maxPx;
+  const isEcliptic = config.referencePlane === 'Ecliptic';
+
+  let bestScore = Infinity;
+  let bestPxDist = maxPx;
+  let bestSx = clientX;
+  let bestSy = clientY;
+  let bestIdx = -1;
+  const count = namedCache.length;
+
+  for (let i = 0; i < count; i++) {
+    const g = namedCache[i];
+    if (g.mag > 10.5) continue;
+    const i3 = i * 3;
+    _skyProjVec.set(namedMpcXYZ[i3], namedMpcXYZ[i3 + 1], namedMpcXYZ[i3 + 2]);
+    if (isEcliptic) _skyProjVec.applyEuler(_skyEclipticEuler);
+    if (_skyProjVec.lengthSq() < 1e-12) continue;
+    _skyProjVec.normalize().multiplyScalar(500).add(camera.position).project(camera);
+    if (_skyProjVec.z < -1 || _skyProjVec.z > 1) continue;
+    if (_skyProjVec.x < -1.05 || _skyProjVec.x > 1.05 || _skyProjVec.y < -1.05 || _skyProjVec.y > 1.05) {
+      continue;
+    }
+
+    const sx = (_skyProjVec.x + 1.0) * halfW;
+    const sy = (1.0 - _skyProjVec.y) * halfH;
+    const dx = clientX - sx;
+    const dy = clientY - sy;
+    const d2 = dx * dx + dy * dy;
+    if (d2 > maxPxSq) continue;
+
+    const score = Math.sqrt(d2) + g.mag * 0.5 - (g.commonName ? 2.5 : 0);
+    if (score < bestScore) {
+      bestScore = score;
+      bestPxDist = Math.sqrt(d2);
+      bestSx = sx;
+      bestSy = sy;
+      bestIdx = i;
+    }
+  }
+
+  if (bestIdx < 0) return null;
+  const gal = namedCache[bestIdx];
+  const i3 = bestIdx * 3;
+  const displayName = gal.commonName ? `${gal.name} (${gal.commonName})` : gal.name;
+  const diamMly = Math.max(0.02, gal.diamKly / 1000);
+  return {
+    kind: 'named',
+    name: displayName,
+    typeLabel: gal.hubble ? `Galaxy (${gal.hubble})` : 'Galaxy',
+    distMly: gal.distMly,
+    diameterMly: diamMly,
+    summary: `${displayName} is a real cataloged ${gal.hubble || ''} galaxy located ~${gal.distMly.toFixed(1)} million light-years away (apparent mag ${gal.mag.toFixed(1)}).`,
+    record: gal,
+    mpc: [namedMpcXYZ[i3], namedMpcXYZ[i3 + 1], namedMpcXYZ[i3 + 2]],
+    screenDistPx: bestPxDist,
+    screenX: bestSx,
+    screenY: bestSy,
+  };
+}
 
 function pickNamedGalaxyAtScreen(
   clientX: number,
@@ -145,6 +246,8 @@ function pickNamedGalaxyAtScreen(
 
   let bestScore = Infinity;
   let bestPxDist = maxPx;
+  let bestSx = clientX;
+  let bestSy = clientY;
   let bestIdx = -1;
   const count = namedCache.length;
 
@@ -173,6 +276,8 @@ function pickNamedGalaxyAtScreen(
     if (score < bestScore) {
       bestScore = score;
       bestPxDist = Math.sqrt(d2);
+      bestSx = sx;
+      bestSy = sy;
       bestIdx = i;
     }
   }
@@ -192,6 +297,8 @@ function pickNamedGalaxyAtScreen(
     record: gal,
     mpc: [namedMpcXYZ[i3], namedMpcXYZ[i3 + 1], namedMpcXYZ[i3 + 2]],
     screenDistPx: bestPxDist,
+    screenX: bestSx,
+    screenY: bestSy,
   };
 }
 
@@ -212,6 +319,8 @@ export function pickAnyExtragalacticGalaxyAtScreen(
   // Works both on the ESO Milky Way sky backdrop from inside the Solar System AND in 3D interstellar space!
   const gdso = pickGalacticDsoAtScreen(clientX, clientY, camera, Math.max(maxPx, 28));
   if (gdso) {
+    const mpc = raDecDistMlyToEqMpc(gdso.raDeg, gdso.decDeg, gdso.distLy / 1_000_000);
+    const proj = projectEquatorialDirToScreen(mpc, camera);
     return {
       kind: 'galacticDso',
       name: gdso.name,
@@ -220,8 +329,10 @@ export function pickAnyExtragalacticGalaxyAtScreen(
       diameterMly: gdso.diameterLy / 1_000_000,
       summary: gdso.summary,
       dsoId: gdso.id,
-      mpc: raDecDistMlyToEqMpc(gdso.raDeg, gdso.decDeg, gdso.distLy / 1_000_000),
-      screenDistPx: 0,
+      mpc,
+      screenDistPx: proj ? Math.hypot(clientX - proj.sx, clientY - proj.sy) : 0,
+      screenX: proj?.sx,
+      screenY: proj?.sy,
     };
   }
 
@@ -230,6 +341,20 @@ export function pickAnyExtragalacticGalaxyAtScreen(
   // 1. Hero Extragalactic Landmarks (M31, M33, LMC, SMC, M81, M82, Cen A, Virgo Cluster, etc.)
   const lm = pickExtragalacticLandmarkAtScreen(clientX, clientY, camera, Math.max(maxPx, 24));
   if (lm) {
+    const mpc = raDecDistMlyToEqMpc(lm.raDeg, lm.decDeg, lm.distMly);
+    const grpMat = getExtragalacticGroupMatrixWorld();
+    let proj: { sx: number; sy: number } | null = null;
+    if (grpMat && typeof window !== 'undefined') {
+      _skyProjVec.set(mpc[0], mpc[1], mpc[2]).applyMatrix4(grpMat).project(camera);
+      if (_skyProjVec.z >= -1 && _skyProjVec.z <= 1) {
+        proj = {
+          sx: (_skyProjVec.x * 0.5 + 0.5) * window.innerWidth,
+          sy: (-_skyProjVec.y * 0.5 + 0.5) * window.innerHeight,
+        };
+      }
+    } else {
+      proj = projectEquatorialDirToScreen(mpc, camera);
+    }
     return {
       kind: 'landmark',
       name: lm.name,
@@ -238,8 +363,10 @@ export function pickAnyExtragalacticGalaxyAtScreen(
       diameterMly: lm.diameterMly,
       summary: lm.summary,
       landmarkId: lm.id,
-      mpc: raDecDistMlyToEqMpc(lm.raDeg, lm.decDeg, lm.distMly),
-      screenDistPx: 0,
+      mpc,
+      screenDistPx: proj ? Math.hypot(clientX - proj.sx, clientY - proj.sy) : 0,
+      screenX: proj?.sx,
+      screenY: proj?.sy,
     };
   }
 
@@ -319,13 +446,23 @@ export function selectPickedGalaxy(hit: PickedGalaxyHit, controls: OriginAwareCo
     distMly: hit.distMly,
     diameterMly: hit.diameterMly,
     summary: hit.summary,
-    getWorldPosition: (out: THREE.Vector3) => {
+    getWorldPosition: (out: THREE.Vector3, cam?: THREE.Camera) => {
       const m = getExtragalacticGroupMatrixWorld();
-      if (!m) return false;
-      out.set(mx, my, mz).applyMatrix4(m);
+      if (m) {
+        out.set(mx, my, mz).applyMatrix4(m);
+        return true;
+      }
+      // Sky-backdrop direction when selected from inside the Solar System
+      out.set(mx, my, mz);
+      if (config.referencePlane === 'Ecliptic') {
+        out.applyEuler(_skyEclipticEuler);
+      }
+      if (out.lengthSq() < 1e-12) return false;
+      out.normalize().multiplyScalar(500);
+      if (cam) out.add(cam.position);
       return true;
     },
-    getWorldRadius: () => radiusRender,
+    getWorldRadius: () => (getExtragalacticGroupMatrixWorld() ? radiusRender : 10.0),
     getDistanceScene: (vCam: THREE.Vector3) => vCam.distanceTo(targetScene),
     refocus: () => {
       flyToPickedGalaxy(hit, controls);
@@ -523,6 +660,14 @@ export class GalaxyCloseup3DController implements ISimulationSubsystem {
     this.group.name = 'GalaxyCloseup3DGroup';
     this.group.visible = false;
     rootScene.add(this.group);
+
+    // Preload named NGC/IC/Messier galaxy catalog gently during idle time so bright galaxies
+    // on the sky backdrop are clickable from inside the Solar System without impacting startup.
+    if (typeof window !== 'undefined') {
+      window.setTimeout(() => {
+        void loadNamedGalaxiesCatalog();
+      }, 2800);
+    }
 
     this.assembly = new THREE.Group();
     this.assembly.name = 'GalaxyCloseupAssembly';

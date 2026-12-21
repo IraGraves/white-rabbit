@@ -177,6 +177,8 @@ export class S2Tileset {
   // 500+ tile over-subdivision at 2,500-3,500 km altitude.
   public maxScreenSpaceError: number = 38;
   public maxScreenSpaceErrorHysteresis: number = 1.2; // 20% leeway
+  /** Smooth reveal crossfade opacity (0..1) controlled by S2BodyGlobe when transitioning from proxy sphere. */
+  public revealOpacity: number = 1.0;
 
   // Stats
   public stats = {
@@ -1969,21 +1971,26 @@ export class S2Tileset {
     if (distance <= 0) return 999999;
     if (!(this.camera instanceof THREE.PerspectiveCamera)) return 0;
 
-    // Use actual rendered framebuffer pixel height so Performance/Balanced render scaling
-    // automatically reduces S2 tile density proportionally to the display budget.
+    // Prevent double-penalizing S2 LOD when Performance mode scales framebuffer DPR below 1.0:
+    // qualityProfile.s2SseThreshold already adapts tile density per tier, so flooring height at
+    // cssHeight keeps facing planetary tiles crisp instead of compounding DPR * SSE penalties.
     const dpr = Math.min(this.renderer.getPixelRatio() || 1, 2);
     const cssHeight = this.renderer.domElement.clientHeight || window.innerHeight || 900;
-    const height = this.renderer.domElement.height || cssHeight * dpr;
+    const height = Math.max(cssHeight, this.renderer.domElement.height || cssHeight * dpr);
     let sse =
       (tile.geometricError * height) /
       (2 * distance * Math.tan(THREE.MathUtils.degToRad(this.camera.fov) / 2));
 
-    // Gentle foveated peripheral weighting: keeps center of screen 100% razor-sharp while tapering
-    // oblique far-edge tiles on wide/ultrawide displays (prevents 500+ tile explosion at 3392x1280!).
-    if (tile.zoom >= 3) {
+    // Center-priority sharpness + gentle foveated peripheral weighting:
+    // Guarantees the facing tile directly in front of the camera refines at least as sharply as
+    // limb/terminator tiles, while still tapering oblique far-edge tiles on ultrawide displays.
+    if (tile.zoom >= 1) {
       this.tempVec3.copy(tile.obb.center).applyMatrix4(this.projScreenMatrix);
       const ndcDist = Math.hypot(this.tempVec3.x, this.tempVec3.y);
-      if (ndcDist > 0.55) {
+      if (ndcDist < 0.55) {
+        const centerT = 1.0 - ndcDist / 0.55;
+        sse *= 1.0 + 0.18 * centerT;
+      } else if (tile.zoom >= 3) {
         const edgeT = Math.min(1.0, (ndcDist - 0.55) / 0.85);
         sse *= 1.0 - 0.38 * edgeT;
       }

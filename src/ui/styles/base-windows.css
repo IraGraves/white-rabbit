@@ -532,9 +532,31 @@ body.cinema-mode .wr-ui-tooltip {
   z-index: 1;
 }
 
-/* Let Explorer hug its active tab height (Find detail card stays compact so Time fits cleanly below) */
+/* Let Explorer hug its active tab height (Find detail card shows all stats cleanly and scrolls if constrained) */
+#explorer-window {
+  max-height: calc(100vh - 110px);
+}
+
+#explorer-window .window-content {
+  min-height: 0;
+}
+
 #explorer-window .tab-content-area {
   padding-top: 10px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  min-height: 0;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.22) transparent;
+}
+
+#explorer-window .tab-content-area::-webkit-scrollbar {
+  width: 5px;
+}
+
+#explorer-window .tab-content-area::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.18);
+  border-radius: 999px;
 }
 
 #explorer-window .tab-content:not(.active-content) {

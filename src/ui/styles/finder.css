@@ -5,8 +5,8 @@
   flex: 1;
   min-height: 0;
   height: 100%;
-  gap: 6px;
-  padding: 4px 2px 2px;
+  gap: 10px;
+  padding: 4px 2px 4px;
   color: #e8eef5;
 }
 
@@ -231,7 +231,8 @@
 /* --- Object Detail Card --- */
 .finder-detail {
   flex-direction: column;
-  gap: 7px;
+  gap: 12px;
+  padding: 2px 2px 6px;
   animation: finderFadeIn 0.16s ease;
 }
 
@@ -250,14 +251,16 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
+  padding-bottom: 6px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
 }
 
 .finder-back-btn {
   background: none;
   border: none;
   padding: 2px 4px;
-  color: rgba(140, 215, 255, 0.78);
-  font-size: 11.5px;
+  color: rgba(140, 215, 255, 0.82);
+  font-size: 12px;
   font-family: var(--font-family);
   cursor: pointer;
   transition: color 0.15s ease;
@@ -268,29 +271,29 @@
 }
 
 .finder-detail-badge {
-  font-size: 10px;
-  letter-spacing: 0.4px;
-  padding: 2px 8px;
+  font-size: 10.5px;
+  letter-spacing: 0.35px;
+  padding: 3px 10px;
   border-radius: 999px;
   border: 1px solid rgba(0, 255, 255, 0.35);
-  background: rgba(255, 255, 255, 0.03);
+  background: rgba(255, 255, 255, 0.04);
 }
 
 .finder-hero {
   display: flex;
-  gap: 10px;
-  align-items: stretch;
+  gap: 14px;
+  align-items: center;
 }
 
 .finder-media-box {
   position: relative;
-  width: 92px;
-  height: 92px;
+  width: 96px;
+  height: 96px;
   flex-shrink: 0;
-  border-radius: 9px;
+  border-radius: 12px;
   overflow: hidden;
   background: radial-gradient(circle at 50% 45%, rgba(16, 26, 44, 0.9), rgba(2, 4, 8, 0.96));
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(255, 255, 255, 0.12);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -401,22 +404,23 @@
   min-width: 0;
   display: flex;
   flex-direction: column;
-  justify-content: space-between;
-  gap: 4px;
+  justify-content: center;
+  gap: 6px;
 }
 
 .finder-hero-title {
-  font-size: 14.5px;
+  font-size: 17px;
   font-weight: 700;
   color: #ffffff;
-  line-height: 1.15;
+  letter-spacing: -0.01em;
+  line-height: 1.2;
 }
 
 .finder-hero-desc {
-  font-size: 11px;
-  line-height: 1.38;
-  color: rgba(205, 222, 238, 0.82);
-  max-height: 92px;
+  font-size: 12px;
+  line-height: 1.48;
+  color: rgba(205, 222, 238, 0.84);
+  max-height: 88px;
   overflow-y: auto;
   padding-right: 4px;
   scrollbar-width: thin;
@@ -432,21 +436,30 @@
   border-radius: 4px;
 }
 
-.finder-actions {
+.finder-actions-stack {
   display: flex;
-  flex-wrap: wrap;
-  gap: 5px;
-  margin-top: 1px;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.finder-actions {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 6px;
 }
 
 .finder-btn {
-  flex: 1 1 auto;
-  padding: 4px 6px;
-  border-radius: 6px;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  background: rgba(255, 255, 255, 0.05);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.045);
   color: #e6f2ff;
-  font-size: 10.5px;
+  font-size: 11.5px;
   font-weight: 500;
   font-family: var(--font-family);
   white-space: nowrap;
@@ -454,15 +467,24 @@
   transition: all 0.16s ease;
 }
 
+.finder-actions-secondary .finder-btn {
+  padding: 6px 8px;
+  font-size: 11px;
+  color: rgba(220, 235, 250, 0.88);
+  background: rgba(255, 255, 255, 0.03);
+}
+
 .finder-btn:hover {
-  background: rgba(255, 255, 255, 0.12);
-  border-color: rgba(255, 255, 255, 0.28);
+  background: rgba(255, 255, 255, 0.11);
+  border-color: rgba(255, 255, 255, 0.26);
+  color: #ffffff;
 }
 
 .finder-btn-primary {
   background: rgba(0, 225, 255, 0.16);
   border-color: rgba(0, 225, 255, 0.48);
   color: #9bfbff;
+  font-weight: 600;
 }
 
 .finder-btn-primary:hover {
@@ -489,55 +511,56 @@
 .finder-toggles-section {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  padding: 6px 8px;
-  border-radius: 7px;
-  background: rgba(255, 255, 255, 0.025);
-  border: 1px solid rgba(255, 255, 255, 0.07);
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.028);
+  border: 1px solid rgba(255, 255, 255, 0.075);
 }
 
 .finder-toggles-section .finder-section-label {
   margin-bottom: 0;
-  font-size: 9px;
+  font-size: 9.5px;
+  letter-spacing: 0.07em;
 }
 
 .finder-toggles-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 10px;
 }
 
 .finder-scale-preset {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
 }
 
 .finder-scale-label {
-  font-size: 9px;
+  font-size: 9.5px;
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.06em;
-  color: rgba(180, 200, 220, 0.65);
+  color: rgba(180, 200, 220, 0.62);
 }
 
 .finder-scale-segmented {
   display: inline-flex;
   align-items: center;
-  padding: 1px;
+  padding: 2px;
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.04);
-  border: 1px solid rgba(255, 255, 255, 0.14);
+  border: 1px solid rgba(255, 255, 255, 0.13);
 }
 
 .finder-scale-btn {
-  padding: 1.5px 7px;
+  padding: 2px 8px;
   border: none;
   border-radius: 999px;
   background: transparent;
   color: rgba(210, 225, 240, 0.7);
-  font-size: 9.5px;
+  font-size: 10px;
   font-weight: 500;
   font-family: var(--font-family);
   cursor: pointer;
@@ -557,38 +580,47 @@
 }
 
 .finder-toggles-row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
 }
 
 .finder-toggle-pill {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  padding: 3px 7px;
-  border-radius: 999px;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  background: rgba(255, 255, 255, 0.04);
-  color: rgba(210, 225, 240, 0.72);
+  justify-content: flex-start;
+  gap: 5px;
+  padding: 6px 7px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.035);
+  color: rgba(210, 225, 240, 0.76);
   font-size: 10.5px;
   font-weight: 500;
   font-family: var(--font-family);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   cursor: pointer;
   transition: all 0.15s ease;
 }
 
+.finder-toggle-pill > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .finder-toggle-pill:hover {
-  background: rgba(255, 255, 255, 0.1);
-  border-color: rgba(255, 255, 255, 0.28);
+  background: rgba(255, 255, 255, 0.09);
+  border-color: rgba(255, 255, 255, 0.24);
   color: #fff;
 }
 
 .finder-toggle-pill.active {
-  background: rgba(0, 225, 255, 0.16);
-  border-color: rgba(0, 225, 255, 0.55);
+  background: rgba(0, 225, 255, 0.15);
+  border-color: rgba(0, 225, 255, 0.52);
   color: #a8fcff;
-  box-shadow: 0 0 8px rgba(0, 225, 255, 0.18);
+  box-shadow: 0 0 8px rgba(0, 225, 255, 0.16);
 }
 
 .finder-toggle-pill.dimmed {
@@ -596,44 +628,58 @@
 }
 
 .finder-toggle-icon {
-  font-size: 11.5px;
+  font-size: 12px;
   line-height: 1;
+  flex-shrink: 0;
 }
 
 .finder-stats-grid {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 4px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
 }
 
 .finder-stat {
   display: flex;
   flex-direction: column;
-  gap: 1px;
-  padding: 4px 6px;
-  border-radius: 6px;
+  gap: 3px;
+  padding: 8px 10px;
+  border-radius: 8px;
   background: rgba(255, 255, 255, 0.03);
-  border: 1px solid rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.07);
   min-width: 0;
 }
 
+.finder-stat:last-child:nth-child(3n + 1) {
+  grid-column: 1 / -1;
+}
+
 .finder-stat-label {
-  font-size: 8.5px;
-  letter-spacing: 0.4px;
+  font-size: 9px;
+  letter-spacing: 0.5px;
   text-transform: uppercase;
-  color: rgba(160, 195, 225, 0.55);
+  color: rgba(160, 195, 225, 0.58);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
 .finder-stat-value {
-  font-size: 10.5px;
+  font-size: 11.5px;
+  font-weight: 500;
   font-family: var(--font-mono);
   color: #eef5fc;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+body.is-mobile .finder-toggles-row {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+body.is-mobile .finder-stats-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
 /* --- Solar Eclipse Events Visuals --- */

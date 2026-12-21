@@ -527,7 +527,7 @@ export class Simulation {
         });
 
       if (this.controls) {
-        setupFocusMode(camera, this.controls, planets, sun);
+        setupFocusMode(camera, this.controls, planets, sun, this.starsRef);
         initAutoRealScaleListener();
         this.cameraNavigation = new CameraNavigationController({
           camera,

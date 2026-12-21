@@ -703,8 +703,11 @@ function updateOrbitGeometry(moonData: MoonData, moonMesh?: THREE.Mesh): void {
       orbitLine.material.uniforms.uCenterDistance.value = smoothDist;
     }
     if (orbitLine.material.uniforms.uHeadClearance) {
+      // vLineDistance is in orbitLine-local space (before orbitLine.scale = finalScale!), so convert world visualR -> local!
+      const orbitScale = Math.max(orbitLine.scale.x, 1e-5);
       const visualR = (moonData.radius || 0.005) * Math.max(moonMesh.scale.x, 1e-5);
-      orbitLine.material.uniforms.uHeadClearance.value = visualR * 2.4;
+      const localClearance = (visualR * 2.2) / orbitScale;
+      orbitLine.material.uniforms.uHeadClearance.value = Math.min(localClearance, totalLen * 0.12);
     }
   }
 

@@ -86,6 +86,8 @@ export class S2AtmosphereLayer {
   public atmosphereEnabled: boolean = true;
   public atmosphereIntensity: number;
   public cutawayEnabled: boolean = false;
+  /** Smooth 0..1 reveal multiplier synced with S2BodyGlobe proxy -> S2 crossfade. */
+  public revealFade: number = 1.0;
 
   private cloudMesh: THREE.Mesh | null = null;
   private cloudMat: THREE.ShaderMaterial | null = null;
@@ -627,7 +629,7 @@ export class S2AtmosphereLayer {
         this.cloudMat.uniforms.uSunDirLocal.value.copy(this.localSunDir);
         this.cloudMat.uniforms.uSunIntensity.value = sunIntensity;
         this.cloudMat.uniforms.uAmbientIntensity.value = ambientIntensity;
-        this.cloudMat.uniforms.uOpacity.value = this.cloudOpacity;
+        this.cloudMat.uniforms.uOpacity.value = this.cloudOpacity * this.revealFade;
         const rawDrift =
           explicitCloudDriftCycles !== undefined
             ? explicitCloudDriftCycles
@@ -647,7 +649,7 @@ export class S2AtmosphereLayer {
     if (showAtmo) {
       // Gently fade outer halo when deep inside atmosphere near ground
       const altFade = THREE.MathUtils.smoothstep(camAlt, meanR * 0.004, meanR * 0.04);
-      const effIntensity = this.atmosphereIntensity * altFade;
+      const effIntensity = this.atmosphereIntensity * altFade * this.revealFade;
       this.limbMat.uniforms.uSunDirLocal.value.copy(this.localSunDir);
       this.limbMat.uniforms.uIntensity.value = effIntensity;
       this.limbMat.uniforms.uSunIntensity.value = sunIntensity;

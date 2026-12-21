@@ -269,8 +269,8 @@ export function setupGUI(
 
   // --- EXPLORER WINDOW (Tabbed & Resizable) ---
   const explorerWindow = new TabbedWindow('explorer-window', 'Explorer', {
-    width: '460px',
-    height: '460px',
+    width: '500px',
+    height: 'auto',
     snap: { x: 'left', y: 'top' },
     resizable: {
       minWidth: 340,
