@@ -474,8 +474,6 @@ export class SolarSystemRealismController implements ISimulationSubsystem {
 
           // Subtle from Solar System overview (never washes out inner planets!), majestic & radiant up close
           float distStrength = mix(0.32, 1.15, uCloseup);
-          // Soften during Sun Cutaway so interior fusion core stays razor-readable
-          float cutMul = mix(1.0, 0.55, uCutaway);
 
           vec3 colChromo = vec3(1.00, 0.32, 0.05);
           vec3 colInner  = vec3(1.00, 0.68, 0.24);
@@ -484,7 +482,7 @@ export class SolarSystemRealismController implements ISimulationSubsystem {
           vec3 col = colChromo * innerGlow * (0.75 + 0.50 * uCloseup)
                    + mix(colInner, colOuter, smoothstep(1.08, 3.1, rSun)) * midCorona * (0.72 + 0.78 * uCloseup);
 
-          float alpha = clamp((innerGlow * 0.78 + midCorona * 0.78) * outsideDisk * outerFade * distStrength * cutMul, 0.0, 0.94);
+          float alpha = clamp((innerGlow * 0.78 + midCorona * 0.78) * outsideDisk * outerFade * distStrength, 0.0, 0.94);
           if (alpha < 0.002) discard;
           gl_FragColor = vec4(col * alpha, alpha);
         }
