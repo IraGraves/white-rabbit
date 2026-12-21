@@ -17,10 +17,7 @@ export type TileState = (typeof TILE_STATE)[keyof typeof TILE_STATE];
 export class S2Tile {
   private static readonly HITBOX_GEO = new THREE.BoxGeometry(1, 1, 1);
   private static readonly HITBOX_MAT = new THREE.MeshBasicMaterial({
-    visible: true,
-    opacity: 0.0,
-    transparent: true,
-    depthWrite: false,
+    visible: false,
   });
   private static readonly TEXT_DECODER = new TextDecoder('utf-8');
 
@@ -72,6 +69,7 @@ export class S2Tile {
   private lastShowOcc: boolean = false;
   private lastColorByLevel: boolean = false;
   private lastUniformVersion: number = -1;
+  public lastWireframe: boolean = false;
 
   constructor(
     tileset: S2Tileset,
@@ -670,10 +668,13 @@ export class S2Tile {
         uRadii: { value: this.tileset.ellipsoidRadii.clone() },
         uTileParams: { value: new THREE.Vector4(this.face, this.zoom, this.x, this.y) },
       },
-      { landingDetail: true }
+      { landingDetail: this.tileset.shading.surfaceMode !== 1 }
     );
 
-    const mesh = new THREE.Mesh(this.tileset.templateGeometry, material);
+    const mesh = new THREE.Mesh(
+      this.tileset.virtualTemplateGeometry ?? this.tileset.templateGeometry,
+      material
+    );
     mesh.frustumCulled = false;
     this.sceneObject = mesh;
 
@@ -965,10 +966,16 @@ export class S2Tile {
         uRadii: { value: this.tileset.ellipsoidRadii.clone() },
         uTileParams: { value: new THREE.Vector4(this.face, this.zoom, this.x, this.y) },
       },
-      { landingDetail: this.zoom >= 5 }
+      { landingDetail: this.zoom >= 5 && this.tileset.shading.surfaceMode !== 1 }
     );
 
-    const mesh = new THREE.Mesh(this.tileset.templateGeometry!, material);
+    // Earth's 6371 km radius has <12 cm spherical sagitta on a 64x64 grid (all lighting & relief are
+    // per-pixel from the full 259x259 DEM!), cutting LEO triangle throughput by 4x (~900k vs 3.6M tris).
+    const tileGeo =
+      this.tileset.shading.surfaceMode === 1 && this.tileset.virtualTemplateGeometry
+        ? this.tileset.virtualTemplateGeometry
+        : this.tileset.templateGeometry!;
+    const mesh = new THREE.Mesh(tileGeo, material);
     mesh.frustumCulled = false;
     this.sceneObject = mesh;
 
@@ -1518,6 +1525,7 @@ export class S2Tile {
         if (
           obj.geometry &&
           obj.geometry !== this.tileset.templateGeometry &&
+          obj.geometry !== this.tileset.virtualTemplateGeometry &&
           obj.geometry !== S2Tile.HITBOX_GEO
         ) {
           obj.geometry.dispose();

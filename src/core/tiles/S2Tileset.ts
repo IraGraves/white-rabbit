@@ -14,6 +14,7 @@ interface SharedS2RendererPool {
   dracoLoader: DRACOLoader;
   ktx2Loader: KTX2Loader;
   templateGeometry: THREE.BufferGeometry | null;
+  virtualTemplateGeometry: THREE.BufferGeometry | null;
   detailMap: THREE.Texture | null;
   detailMapLoading: boolean;
   detailListeners: Array<(tex: THREE.Texture) => void>;
@@ -49,6 +50,7 @@ function getSharedRendererPool(renderer: THREE.WebGLRenderer): SharedS2RendererP
       dracoLoader,
       ktx2Loader,
       templateGeometry: null,
+      virtualTemplateGeometry: null,
       detailMap: null,
       detailMapLoading: false,
       detailListeners: [],
@@ -75,6 +77,7 @@ function resetSharedRendererGpuResources(renderer: THREE.WebGLRenderer): void {
   if (pool) {
     // Drop old GPU references after context loss without calling .dispose() on dead handles
     pool.templateGeometry = null;
+    pool.virtualTemplateGeometry = null;
     pool.detailMap = null;
     pool.detailMapLoading = false;
     pool.detailListeners = [];
@@ -185,6 +188,8 @@ export class S2Tileset {
   public demUvExact: boolean = false;
   public tileCacheQuery: string = '';
   public templateGeometry: THREE.BufferGeometry | null = null;
+  public virtualTemplateGeometry: THREE.BufferGeometry | null = null;
+  private currentAltitudeMeters: number = Number.POSITIVE_INFINITY;
 
   // Optimization: Reusable objects (all culling runs in planet-local meter space)
   private frustum: THREE.Frustum = new THREE.Frustum();
@@ -575,7 +580,11 @@ export class S2Tileset {
         if (!pool.templateGeometry) {
           pool.templateGeometry = S2Tileset.createTemplateGeometryWithSkirts(128);
         }
+        if (!pool.virtualTemplateGeometry) {
+          pool.virtualTemplateGeometry = S2Tileset.createTemplateGeometryWithSkirts(64);
+        }
         this.templateGeometry = pool.templateGeometry;
+        this.virtualTemplateGeometry = pool.virtualTemplateGeometry;
       }
 
       const children = json.root.children as any[];
@@ -749,6 +758,7 @@ export class S2Tileset {
     this.earthLiveCloudMap = null;
     this.earthSeasonsMap = null;
     this.templateGeometry = null;
+    this.virtualTemplateGeometry = null;
     resetSharedRendererGpuResources(this.renderer);
     this.stats.loaded = 0;
     this.stats.visible = 0;
@@ -821,6 +831,7 @@ export class S2Tileset {
     this.localCamPos
       .setFromMatrixPosition(this.camera.matrixWorld)
       .applyMatrix4(this.invWorldMatrix);
+    this.currentAltitudeMeters = Math.max(0, this.localCamPos.length() - this.meanRadius);
     this.localViewMatrix.multiplyMatrices(this.camera.matrixWorldInverse, this.scene.matrixWorld);
 
     // Update Frustum in planet-local space (Once per frame)
@@ -1075,6 +1086,7 @@ export class S2Tileset {
     this.earthLiveCloudMap = null;
     this.earthSeasonsMap = null;
     this.templateGeometry = null;
+    this.virtualTemplateGeometry = null;
     this.stats.loaded = 0;
     this.stats.visible = 0;
   }
@@ -1160,6 +1172,34 @@ export class S2Tileset {
   }
 
   /**
+   * Gates virtual procedural landing sub-tiles (zoom >= faceMaxZoom) to the altitude band where
+   * sub-tile geometry actually adds visible detail:
+   * - Earth (surfaceMode=1) has no procedural craters and streams real Auto-HD Sentinel-2/Esri tiles
+   *   below ~560 km, so virtual subdivision is disabled above 45 km and capped to +1 level below 45 km
+   *   (eliminates 450+ redundant virtual meshes / 16M triangles in Low Earth Orbit at 400-600 km!).
+   * - Cratered / rocky worlds enable virtual landing sub-tiles once inside the procedural landing
+   *   displacement envelope (~115 km * radiusScale, e.g. <115 km on Moon, <224 km on Mars).
+   */
+  private canVirtualRefineTile(tile: S2Tile): boolean {
+    if (!this.virtualLanding.enabled || this.tileFormat !== 'proprietary_heightmap') {
+      return false;
+    }
+    const maxRealZ = this.faceMaxZoom[tile.face] ?? 6;
+    if (this.shading.surfaceMode === 1) {
+      return this.currentAltitudeMeters < 45_000 && tile.zoom < maxRealZ + 1;
+    }
+    const radiusScale = Math.max(this.meanRadius / 1_737_400.0, 0.05);
+    const maxVirtualAlt = 115_000 * radiusScale;
+    if (this.currentAltitudeMeters >= maxVirtualAlt) {
+      return false;
+    }
+    const sourceZoom =
+      tile.isVirtual && tile.virtualSourceTile ? tile.virtualSourceTile.zoom : tile.zoom;
+    const maxVirtualZ = Math.max(this.virtualLanding.maxZoom, sourceZoom + 5);
+    return tile.zoom < maxVirtualZ;
+  }
+
+  /**
    * Returns true if this tile branch can render seamlessly on screen (zero holes):
    * - Off-screen / horizon-culled tiles never block on-screen refinement!
    * - Skipped intermediate levels report ready as soon as their visible descendants are loaded!
@@ -1174,7 +1214,9 @@ export class S2Tileset {
       ? this.maxScreenSpaceError / this.maxScreenSpaceErrorHysteresis
       : this.maxScreenSpaceError;
     const maxRealZ = this.faceMaxZoom[tile.face] ?? 6;
-    const shouldRefine = sse > threshold && !(tile.zoom >= maxRealZ && !this.virtualLanding.enabled);
+    const allowVirtualHere =
+      tile.isVirtual || tile.zoom >= maxRealZ ? this.canVirtualRefineTile(tile) : true;
+    const shouldRefine = sse > threshold && allowVirtualHere;
 
     if (!shouldRefine) {
       if (tile.state === TILE_STATE.LOADED && !!tile.sceneObject) {
@@ -1245,7 +1287,9 @@ export class S2Tileset {
       ? this.maxScreenSpaceError / this.maxScreenSpaceErrorHysteresis
       : this.maxScreenSpaceError;
     const maxRealZ = this.faceMaxZoom[tile.face] ?? 6;
-    const shouldRefine = sse > threshold && !(tile.zoom >= maxRealZ && !this.virtualLanding.enabled);
+    const allowVirtualHere =
+      tile.isVirtual || tile.zoom >= maxRealZ ? this.canVirtualRefineTile(tile) : true;
+    const shouldRefine = sse > threshold && allowVirtualHere;
 
     const tileLoaded = tile.state === TILE_STATE.LOADED && !!tile.sceneObject;
     const nextLoadedAncestorZoom = tileLoaded
@@ -1473,12 +1517,12 @@ export class S2Tileset {
    */
   private isSubtreeReady(tile: S2Tile): boolean {
     if (tile.isVirtual) {
-      return this.virtualLanding.enabled && this.tileFormat === 'proprietary_heightmap';
+      return this.canVirtualRefineTile(tile);
     }
     const maxRealZ = this.faceMaxZoom[tile.face] ?? 6;
     // Virtual procedural landing sub-tiles (zoom >= maxRealZ) do not use external .subtree files
     if (tile.zoom >= maxRealZ) {
-      return this.virtualLanding.enabled && this.tileFormat === 'proprietary_heightmap';
+      return this.canVirtualRefineTile(tile);
     }
     // Walk up to find the subtree root that would contain this tile's children
     let current: S2Tile | null = tile;
@@ -1528,13 +1572,9 @@ export class S2Tileset {
 
     // 1. Already virtual OR at/beyond faceMaxZoom -> pure virtual landing subdivision
     if (tile.isVirtual || tile.zoom >= maxRealZ) {
-      if (!canVirtual) return;
+      if (!this.canVirtualRefineTile(tile)) return;
       const sourceTile = tile.isVirtual ? tile.virtualSourceTile : tile;
       if (!sourceTile || sourceTile.state !== TILE_STATE.LOADED || !sourceTile.sceneObject) {
-        return;
-      }
-      const maxVirtualZ = Math.max(this.virtualLanding.maxZoom, sourceTile.zoom + 5);
-      if (tile.zoom >= maxVirtualZ) {
         return;
       }
       for (let i = 0; i < 4; i++) {
@@ -1670,22 +1710,27 @@ export class S2Tileset {
     }
 
     if (tile.sceneObject) {
-      tile.sceneObject.visible = visible;
+      if (tile.sceneObject.visible !== visible) {
+        tile.sceneObject.visible = visible;
+      }
 
-      tile.sceneObject.traverse((obj: THREE.Object3D) => {
-        if ((obj as THREE.Mesh).isMesh && (obj as THREE.Mesh).material) {
-          const mesh = obj as THREE.Mesh;
-          const material = mesh.material;
-          const wireframe = this.debug.wireframe;
-          if (Array.isArray(material)) {
-            material.forEach((m) => {
-              (m as THREE.MeshStandardMaterial).wireframe = wireframe;
-            });
-          } else {
-            (material as THREE.MeshStandardMaterial).wireframe = wireframe;
+      const wireframe = this.debug.wireframe;
+      if (tile.lastWireframe !== wireframe) {
+        tile.lastWireframe = wireframe;
+        tile.sceneObject.traverse((obj: THREE.Object3D) => {
+          if ((obj as THREE.Mesh).isMesh && (obj as THREE.Mesh).material) {
+            const mesh = obj as THREE.Mesh;
+            const material = mesh.material;
+            if (Array.isArray(material)) {
+              material.forEach((m) => {
+                (m as THREE.MeshStandardMaterial).wireframe = wireframe;
+              });
+            } else {
+              (material as THREE.MeshStandardMaterial).wireframe = wireframe;
+            }
           }
-        }
-      });
+        });
+      }
 
       if (visible && !tile.sceneObject.parent) {
         this.scene.add(tile.sceneObject);

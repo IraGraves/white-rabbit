@@ -314,7 +314,7 @@ function buildSphericalTileGeometry(
   drapeOnTerrain: boolean
 ): THREE.BufferGeometry {
   const n = 1 << z;
-  const segs = z <= 3 ? 28 : z <= 5 ? 16 : z <= 8 ? 10 : 12;
+  const segs = z <= 3 ? 24 : z <= 5 ? 14 : z <= 10 ? 8 : 10;
   const vertCount = (segs + 1) * (segs + 1);
   const positions = new Float32Array(vertCount * 3);
   const uvs = new Float32Array(vertCount * 2);
@@ -327,9 +327,11 @@ function buildSphericalTileGeometry(
   const ry = hasS2 && s2Tileset ? s2Tileset.ellipsoidRadii.y : 6356752.3;
   const rz = hasS2 && s2Tileset ? s2Tileset.ellipsoidRadii.z : 6378137;
 
-  // Tapered clearance above DEM so high-zoom tiles hug 3D terrain cleanly without Z-fighting
+  // Tapered clearance above DEM so high-zoom tiles (including Z8 Auto-HD) hug 3D terrain cleanly without Z-fighting
   const terrainClearanceMeters =
-    z >= 9 ? Math.max(22, 1100 / Math.pow(1.65, z - 9)) : 0;
+    drapeOnTerrain || z >= 9
+      ? Math.max(22, 1100 / Math.pow(1.65, Math.max(0, z - 9))) * (z < 9 ? 1.5 : 1.0)
+      : 0;
 
   let ptr = 0;
   let uvPtr = 0;
@@ -401,12 +403,27 @@ interface CachedMapTile {
   lastUsed: number;
 }
 
-const MAX_CACHE_TILES = 480;
-const MAX_CONCURRENT_LOADS = 24;
-const AUTO_HD_START_ALT_RATIO = 0.068; // ~433 km above Earth (seamless handoff from earth_z6 -> Sentinel-2)
-const AUTO_HD_FULL_ALT_RATIO = 0.028; // ~178 km above Earth
+const MAX_CACHE_TILES = 420;
+const MAX_CONCURRENT_LOADS = 16;
+const AUTO_HD_PREFETCH_ALT_RATIO = 0.118; // ~752 km: silently pre-warm center Z8 tiles before crossfade starts
+const AUTO_HD_START_ALT_RATIO = 0.088; // ~560 km above Earth (right as earth_z6 L6 reaches 1:1 screen density)
+const AUTO_HD_FULL_ALT_RATIO = 0.042; // ~268 km above Earth (smooth 292 km handoff with zero blurry valley!)
 const AUTO_HD_SUBMETER_MIN_Z = 13; // Z8..12 = uniform EOX Sentinel-2 Cloudless 10m; Z13..18 = 10-50cm aerial!
 const TILE_FADE_IN_MS = 280;
+const MAX_MESH_BUILDS_PER_FRAME = 4;
+const MAX_MESH_BUILD_BUDGET_MS = 2.5;
+
+interface PendingMeshBuild {
+  entry: CachedMapTile;
+  key: string;
+  expectedSession: string;
+  img: HTMLImageElement;
+  z: number;
+  x: number;
+  y: number;
+  drapeOnTerrain: boolean;
+  isAutoHd: boolean;
+}
 
 const tmpCamLocal = new THREE.Vector3();
 const tmpWorldScale = new THREE.Vector3();
@@ -425,6 +442,10 @@ export class EarthMapOverlayController {
 
   private activeSessionKey = 'off';
   private tiles = new Map<string, CachedMapTile>();
+  private pendingMeshBuilds: PendingMeshBuild[] = [];
+  private lastAutoTargetZ = -1;
+  private cachedOffsetsKey = '';
+  private cachedOffsets: Array<{ dx: number; dy: number; d2: number }> = [];
   private inFlight = 0;
   private frameCounter = 0;
   private boundOnStateChange: () => void;
@@ -477,7 +498,78 @@ export class EarthMapOverlayController {
       tile.texture?.dispose();
     }
     this.tiles.clear();
+    this.pendingMeshBuilds.length = 0;
+    this.lastAutoTargetZ = -1;
     this.inFlight = 0;
+  }
+
+  private drainPendingMeshBuilds(): void {
+    if (this.pendingMeshBuilds.length === 0 || !this.earthMesh) return;
+    const t0 = performance.now();
+    const earthS2 = getS2GlobeForMesh(this.earthMesh);
+    const s2Tileset = earthS2?.isS2Active() ? earthS2.getTileset() : null;
+    let built = 0;
+
+    while (this.pendingMeshBuilds.length > 0 && built < MAX_MESH_BUILDS_PER_FRAME) {
+      if (built > 0 && performance.now() - t0 >= MAX_MESH_BUILD_BUDGET_MS) break;
+      const job = this.pendingMeshBuilds.shift()!;
+      if (this.activeSessionKey !== job.expectedSession || !this.tiles.has(job.key)) continue;
+
+      const tex = new THREE.Texture(job.img);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.minFilter = THREE.LinearMipmapLinearFilter;
+      tex.magFilter = THREE.LinearFilter;
+      tex.wrapS = THREE.ClampToEdgeWrapping;
+      tex.wrapT = THREE.ClampToEdgeWrapping;
+      tex.anisotropy = 8;
+      tex.needsUpdate = true;
+
+      const geo = buildSphericalTileGeometry(
+        job.z,
+        job.x,
+        job.y,
+        this.earthRadius,
+        s2Tileset,
+        job.drapeOnTerrain
+      );
+      const mat = new THREE.ShaderMaterial({
+        vertexShader: TILE_VERT,
+        fragmentShader: TILE_FRAG,
+        uniforms: {
+          uMap: { value: tex },
+          uOpacity: { value: earthAtlasState.mapOpacity },
+          uCutawayEnabled: { value: config.earthCutaway ? 1.0 : 0.0 },
+          uUseLighting: { value: job.drapeOnTerrain ? 1.0 : 0.0 },
+          uFadeNight: { value: job.drapeOnTerrain ? 1.0 : 0.0 },
+          uAmbientIntensity: { value: 0.12 },
+          uSunDirLocal: { value: tmpSunLocal.clone() },
+          uColorSat: { value: 1.06 },
+          uColorGamma: { value: 1.06 },
+          uFeatherEnabled: { value: job.isAutoHd ? 1.0 : 0.0 },
+          uFocusDirLocal: { value: tmpTargetDir.clone() },
+          uFeatherInnerCos: { value: 0.99 },
+          uFeatherOuterCos: { value: 0.98 },
+        },
+        transparent: true,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -4,
+        polygonOffsetUnits: -4,
+      });
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.renderOrder = job.drapeOnTerrain
+        ? RENDER_ORDER.AUTO_HD_TILE_BASE + job.z * 0.01
+        : RENDER_ORDER.GLOBAL_MAP_OVERLAY_BASE + Math.min(18, job.z) * 0.05;
+      mesh.visible = false;
+      this.rootGroup.add(mesh);
+
+      job.entry.texture = tex;
+      job.entry.material = mat;
+      job.entry.mesh = mesh;
+      job.entry.readyAtMs = performance.now();
+      job.entry.state = 'ready';
+      built++;
+    }
   }
 
   private resolveTileProvider(
@@ -557,64 +649,17 @@ export class EarthMapOverlayController {
       img.onload = () => {
         this.inFlight = Math.max(0, this.inFlight - 1);
         if (this.activeSessionKey !== expectedSession || !this.tiles.has(key)) return;
-        const tex = new THREE.Texture(img);
-        tex.colorSpace = THREE.SRGBColorSpace;
-        tex.minFilter = THREE.LinearMipmapLinearFilter;
-        tex.magFilter = THREE.LinearFilter;
-        tex.wrapS = THREE.ClampToEdgeWrapping;
-        tex.wrapT = THREE.ClampToEdgeWrapping;
-        tex.anisotropy = 8;
-        tex.needsUpdate = true;
-
-        const earthS2 = getS2GlobeForMesh(this.earthMesh);
-        const s2Tileset = earthS2?.isS2Active() ? earthS2.getTileset() : null;
-        const geo = buildSphericalTileGeometry(
+        this.pendingMeshBuilds.push({
+          entry,
+          key,
+          expectedSession,
+          img,
           z,
           x,
           y,
-          this.earthRadius,
-          s2Tileset,
-          drapeOnTerrain
-        );
-        const mat = new THREE.ShaderMaterial({
-          vertexShader: TILE_VERT,
-          fragmentShader: TILE_FRAG,
-          uniforms: {
-            uMap: { value: tex },
-            uOpacity: { value: earthAtlasState.mapOpacity },
-            uCutawayEnabled: { value: config.earthCutaway ? 1.0 : 0.0 },
-            uUseLighting: { value: drapeOnTerrain ? 1.0 : 0.0 },
-            uFadeNight: { value: drapeOnTerrain ? 1.0 : 0.0 },
-            uAmbientIntensity: { value: 0.12 },
-            uSunDirLocal: { value: tmpSunLocal.clone() },
-            uColorSat: { value: 1.06 },
-            uColorGamma: { value: 1.06 },
-            uFeatherEnabled: { value: isAutoHd ? 1.0 : 0.0 },
-            uFocusDirLocal: { value: tmpTargetDir.clone() },
-            uFeatherInnerCos: { value: 0.99 },
-            uFeatherOuterCos: { value: 0.98 },
-          },
-          transparent: true,
-          depthWrite: false,
-          polygonOffset: true,
-          polygonOffsetFactor: -4,
-          polygonOffsetUnits: -4,
+          drapeOnTerrain,
+          isAutoHd,
         });
-        const mesh = new THREE.Mesh(geo, mat);
-        // When draped on 3D terrain (Auto-HD), use 1 + z*0.01 (< 2 so S2 clouds render above).
-        // When explicit global map overlay, use 5 + z*0.05 (above S2 clouds/halo 2..4, yet strictly
-        // BELOW PC Globe (8), Borders (9), Science (10..13), Winds (13), and Aurora (14..20)!).
-        mesh.renderOrder = drapeOnTerrain
-          ? RENDER_ORDER.AUTO_HD_TILE_BASE + z * 0.01
-          : RENDER_ORDER.GLOBAL_MAP_OVERLAY_BASE + Math.min(18, z) * 0.05;
-        mesh.visible = false;
-        this.rootGroup.add(mesh);
-
-        entry.texture = tex;
-        entry.material = mat;
-        entry.mesh = mesh;
-        entry.readyAtMs = performance.now();
-        entry.state = 'ready';
       };
       img.onerror = () => {
         if (
@@ -675,22 +720,29 @@ export class EarthMapOverlayController {
     const distLocal = tmpCamLocal.length();
     const altRatio = Math.max(1e-6, distLocal / Math.max(this.earthRadius, 1e-6) - 1.0);
 
-    // Compute visibility & effective opacity
+    // Compute visibility & effective opacity (plus silent pre-warming above crossfade altitude)
     let effOpacity: number;
+    let isPrefetchOnly = false;
     if (isAutoHd) {
-      if (altRatio >= AUTO_HD_START_ALT_RATIO) {
+      if (altRatio >= AUTO_HD_PREFETCH_ALT_RATIO) {
         this.rootGroup.visible = false;
+        this.lastAutoTargetZ = -1;
         return;
       }
-      const t = Math.max(
-        0,
-        Math.min(
-          1,
-          (AUTO_HD_START_ALT_RATIO - altRatio) /
-            (AUTO_HD_START_ALT_RATIO - AUTO_HD_FULL_ALT_RATIO)
-        )
-      );
-      effOpacity = t * t * (3 - 2 * t); // Smoothstep crossfade from S2 -> live HD satellite
+      if (altRatio >= AUTO_HD_START_ALT_RATIO) {
+        isPrefetchOnly = true;
+        effOpacity = 0;
+      } else {
+        const t = Math.max(
+          0,
+          Math.min(
+            1,
+            (AUTO_HD_START_ALT_RATIO - altRatio) /
+              (AUTO_HD_START_ALT_RATIO - AUTO_HD_FULL_ALT_RATIO)
+          )
+        );
+        effOpacity = t * t * (3 - 2 * t); // Smoothstep crossfade from S2 -> live HD satellite
+      }
     } else {
       if (altRatio > 14) {
         this.rootGroup.visible = false;
@@ -703,11 +755,14 @@ export class EarthMapOverlayController {
       }
     }
 
-    if (effOpacity < 0.015) {
+    // Drain up to 4 decoded tiles per frame within 2.5 ms budget (zero img.onload frame spikes!)
+    this.drainPendingMeshBuilds();
+
+    if (!isPrefetchOnly && effOpacity < 0.015) {
       this.rootGroup.visible = false;
       return;
     }
-    this.rootGroup.visible = true;
+    this.rootGroup.visible = !isPrefetchOnly;
 
     // Transform Sun direction into Earth-local frame for seamless solar lighting on Auto-HD satellite
     if (sunObj) {
@@ -772,10 +827,26 @@ export class EarthMapOverlayController {
     const aspect =
       camera instanceof THREE.PerspectiveCamera && camera.aspect > 0.2 ? camera.aspect : 16 / 9;
     const fovScale = Math.tan(THREE.MathUtils.degToRad(22.5)) / Math.max(0.05, Math.tan(vFovRad * 0.5));
-    const idealZ = Math.round(
-      4.05 - Math.log2(Math.max(1e-6, effectiveDistRatio / Math.max(0.5, fovScale)))
-    );
+    const idealZFloat =
+      4.05 - Math.log2(Math.max(1e-6, effectiveDistRatio / Math.max(0.5, fovScale)));
+    let idealZ: number;
+    if (isPrefetchOnly) {
+      idealZ = effMinZoom;
+    } else if (this.lastAutoTargetZ >= effMinZoom && this.lastAutoTargetZ <= effMaxZoom) {
+      // ±0.28-level hysteresis prevents 1-notch mousewheel thrashing across Z boundaries
+      const delta = idealZFloat - this.lastAutoTargetZ;
+      if (Math.abs(delta) < 0.78) {
+        idealZ = this.lastAutoTargetZ;
+      } else {
+        idealZ = Math.round(idealZFloat);
+      }
+    } else {
+      idealZ = Math.round(idealZFloat);
+    }
     const targetZ = Math.max(effMinZoom, Math.min(effMaxZoom, idealZ));
+    if (!isPrefetchOnly) {
+      this.lastAutoTargetZ = targetZ;
+    }
 
     // Hide all meshes first; selectively reveal ready targetZ tiles or cached ancestors
     for (const tile of this.tiles.values()) {
@@ -801,10 +872,18 @@ export class EarthMapOverlayController {
     const groundDiagHalf = Math.hypot(groundHalfW, groundHalfH);
     const cosLat = Math.max(0.28, Math.cos((centerLat * Math.PI) / 180));
     const tileArcRad = ((2 * Math.PI) / nTarget) * cosLat;
-    const neededX = Math.ceil((groundHalfW * 1.24) / Math.max(1e-6, tileArcRad));
-    const neededY = Math.ceil((groundHalfH * 1.24) / Math.max(1e-6, tileArcRad));
-    const spanX = targetZ <= 4 ? 3 : Math.max(4, Math.min(13, neededX));
-    const spanY = targetZ <= 4 ? 3 : Math.max(3, Math.min(7, neededY));
+    const neededX = Math.ceil((groundHalfW * 1.18) / Math.max(1e-6, tileArcRad));
+    const neededY = Math.ceil((groundHalfH * 1.18) / Math.max(1e-6, tileArcRad));
+    const spanX = isPrefetchOnly
+      ? 2
+      : targetZ <= 4
+        ? 3
+        : Math.max(2, Math.min(8, neededX));
+    const spanY = isPrefetchOnly
+      ? 2
+      : targetZ <= 4
+        ? 3
+        : Math.max(2, Math.min(5, neededY));
     const maxLoadedArc = (Math.hypot(spanX, spanY) + 0.25) * tileArcRad;
     const desiredInnerArc = Math.max(groundDiagHalf * 1.06, (Math.min(spanX, spanY) + 0.15) * tileArcRad);
     const outerArcRad = Math.min(Math.PI * 0.48, Math.min(maxLoadedArc, desiredInnerArc * 1.18));
@@ -856,22 +935,29 @@ export class EarthMapOverlayController {
 
       // Request center-out (radial spiral) so the middle of the screen sharpens instantaneously,
       // then fills all the way out to ultrawide corners without wasting sockets on offscreen corners.
-      const offsets: Array<{ dx: number; dy: number; d2: number }> = [];
-      for (let dy = -spanY; dy <= spanY; dy++) {
-        for (let dx = -spanX; dx <= spanX; dx++) {
-          const nx = dx / Math.max(1, spanX);
-          const ny = dy / Math.max(1, spanY);
-          if (targetZ > 4 && nx * nx + ny * ny > 2.15) continue;
-          offsets.push({ dx, dy, d2: dx * dx + dy * dy });
+      const offsetsKey = `${targetZ <= 4 ? 0 : 1}:${spanX}:${spanY}`;
+      if (offsetsKey !== this.cachedOffsetsKey) {
+        this.cachedOffsetsKey = offsetsKey;
+        const nextOffsets: Array<{ dx: number; dy: number; d2: number }> = [];
+        for (let dy = -spanY; dy <= spanY; dy++) {
+          for (let dx = -spanX; dx <= spanX; dx++) {
+            const nx = dx / Math.max(1, spanX);
+            const ny = dy / Math.max(1, spanY);
+            if (targetZ > 4 && nx * nx + ny * ny > 2.15) continue;
+            nextOffsets.push({ dx, dy, d2: dx * dx + dy * dy });
+          }
         }
+        nextOffsets.sort((a, b) => a.d2 - b.d2);
+        this.cachedOffsets = nextOffsets;
       }
-      offsets.sort((a, b) => a.d2 - b.d2);
+      const offsets = this.cachedOffsets;
 
       for (const { dx, dy } of offsets) {
         const ty = cy + dy;
         if (ty < 0 || ty >= n) continue;
         const tx = (((cx + dx) % n) + n) % n;
         const tile = this.requestTile(provider, targetZ, tx, ty, drapeOnTerrain, isAutoHd);
+        if (isPrefetchOnly) continue;
         const isFadingIn =
           isAutoHd && tile.state === 'ready' && nowMs - tile.readyAtMs < TILE_FADE_IN_MS;
         if (tile.state === 'ready') {
