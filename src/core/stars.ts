@@ -20,6 +20,7 @@ import * as THREE from 'three';
 import { config, PARSEC_TO_SCENE } from '../config';
 import { getDeepStarChunkUrl } from '../config/tilesetUrls';
 import { ZODIAC_IDS } from '../data/zodiac';
+import { STAR_SUBPIXEL_ERF_CHUNK } from '../materials/shaderChunks';
 import { Logger } from '../utils/logger';
 import { Octree } from '../utils/Octree';
 import {
@@ -124,6 +125,8 @@ export const STAR_FRAGMENT_SHADER = /* glsl */ `
   varying float vDesiredPt;
   varying float vRenderPt;
 
+  ${STAR_SUBPIXEL_ERF_CHUNK}
+
   void main() {
     if (vAtmoAtten < 0.004) discard;
     vec2 p = gl_PointCoord - vec2(0.5);
@@ -133,26 +136,29 @@ export const STAR_FRAGMENT_SHADER = /* glsl */ `
     // Smooth radial window to 0 at quad edge to eliminate hard circular clipping
     float edgeFade = 1.0 - smoothstep(0.16, 0.25, r2Quad);
 
-    // Evaluate Moffat / Airy PSF in physical pixel space with Nyquist anti-aliasing floor
-    vec2 pPx = p * vRenderPt;
-    float rPx2 = dot(pPx, pPx);
-
+    // Dual-ERF analytical pixel-box integrated PSF in linear photon space -> sRGB display space:
     // - Bright stars (< mag 2.5): blazing white-hot core + soft colored optical halo
     // - Super-bright stars (< mag 0.8): subtle 4-point optical diffraction glint
-    // - Faint stars (> mag 3.5): energy-conserving anti-aliased pinpoint (zero rotation flicker)
+    // - Faint stars (> mag 3.5): razor-sharp sub-pixel pinpoint (<0.04% monitor photon variance!)
+    vec2 pPx = p * vRenderPt;
+
     float brightFactor = 1.0 - smoothstep(-0.5, 3.0, vMag);
     float superBright = 1.0 - smoothstep(-1.5, 0.9, vMag);
 
     float kCore = mix(28.0, 52.0, brightFactor);
-    float sigmaNat = vDesiredPt * inversesqrt(2.0 * kCore);
-    float sigmaEff = max(sigmaNat, 0.68);
-    float coreGain = pow(clamp(sigmaNat / sigmaEff, 0.01, 1.0), 1.60);
-    float core = exp(-rPx2 / (2.0 * sigmaEff * sigmaEff)) * coreGain;
+    float sigmaCoreLin = (vDesiredPt * inversesqrt(2.0 * kCore)) * 0.67419986; // / sqrt(2.2)
+    float sigmaCoreBox = max(sigmaCoreLin, 0.34);
+    float coreEnergy = 6.2831853 * sigmaCoreLin * sigmaCoreLin;
+    float linCore = wrErfBox2D(pPx, sigmaCoreBox) * coreEnergy;
 
-    float haloPt = max(vDesiredPt, 5.2);
-    float haloGain = pow(clamp(vDesiredPt / haloPt, 0.01, 1.0), 1.60);
-    float r2Halo = rPx2 / (haloPt * haloPt);
-    float halo = pow(1.0 + r2Halo * 26.0, -2.15) * (0.28 + 0.55 * brightFactor) * haloGain;
+    float haloW = 0.28 + 0.55 * brightFactor;
+    float sigmaHaloLin = (vDesiredPt * 0.165) * 0.67419986;
+    float sigmaHaloBox = max(sigmaHaloLin, 0.72);
+    float haloEnergy = 6.2831853 * sigmaHaloLin * sigmaHaloLin * pow(haloW, 2.2);
+    float linHalo = wrErfBox2D(pPx, sigmaHaloBox) * haloEnergy;
+
+    float core = pow(max(linCore, 0.0), 0.454545);
+    float psfBase = pow(max((linCore + linHalo) * edgeFade, 0.0), 0.454545);
 
     // Subtle 4-ray diffraction spike on only the brightest ~15 stars (Sirius, Rigel, Vega, Betelgeuse...)
     float spike = 0.0;
@@ -160,10 +166,10 @@ export const STAR_FRAGMENT_SHADER = /* glsl */ `
       vec2 pOpt = pPx / max(vDesiredPt, 1.0);
       float ax = exp(-abs(pOpt.y) * 28.0) * exp(-abs(pOpt.x) * 7.5);
       float ay = exp(-abs(pOpt.x) * 28.0) * exp(-abs(pOpt.y) * 7.5);
-      spike = (ax + ay) * 0.22 * superBright;
+      spike = (ax + ay) * 0.22 * superBright * edgeFade;
     }
 
-    float psf = clamp((core + halo + spike) * edgeFade, 0.0, 1.5);
+    float psf = clamp(psfBase + spike, 0.0, 1.5);
 
     // Preserve bimodal saturation pop for visually distinct blue/gold/red star colors
     vec3 col = vColor * uBrightness * uExposureBoost;

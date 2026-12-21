@@ -16,6 +16,7 @@
 
 import * as THREE from 'three';
 import { config, PARSEC_TO_SCENE } from '../config';
+import { STAR_SUBPIXEL_ERF_CHUNK } from '../materials/shaderChunks';
 import {
   GalaxyMorphCode,
   galaxyMorphColorRGB,
@@ -199,6 +200,8 @@ const FOREIGN_STAR_FRAG = /* glsl */ `
   varying float vDesiredPt;
   varying float vRenderPt;
 
+  ${STAR_SUBPIXEL_ERF_CHUNK}
+
   void main() {
     #include <logdepthbuf_fragment>
     if (vFade < 0.005) discard;
@@ -208,18 +211,13 @@ const FOREIGN_STAR_FRAG = /* glsl */ `
 
     float edgeFade = 1.0 - smoothstep(0.16, 0.25, r2Quad);
     vec2 pPx = p * vRenderPt;
-    float rPx2 = dot(pPx, pPx);
-    float sigmaNat = vDesiredPt * inversesqrt(88.0);
-    float sigmaEff = max(sigmaNat, 0.68);
-    float coreGain = pow(clamp(sigmaNat / sigmaEff, 0.01, 1.0), 1.60);
-    float core = exp(-rPx2 / (2.0 * sigmaEff * sigmaEff)) * coreGain;
+    float sLin = (vDesiredPt * inversesqrt(88.0)) * 0.67419986;
+    float linCore = wrErfBox2D(pPx, max(sLin, 0.34)) * (6.2831853 * sLin * sLin);
+    float sHalo = (vDesiredPt * 0.18) * 0.67419986;
+    float linHalo = wrErfBox2D(pPx, max(sHalo, 0.72)) * (6.2831853 * sHalo * sHalo) * 0.148;
 
-    float haloPt = max(vDesiredPt, 5.2);
-    float haloGain = pow(clamp(vDesiredPt / haloPt, 0.01, 1.0), 1.60);
-    float r2Halo = rPx2 / (haloPt * haloPt);
-    float halo = exp(-r2Halo * 14.0) * 0.42 * haloGain;
-
-    float psf = clamp((core + halo) * edgeFade, 0.0, 1.35);
+    float core = pow(max(linCore, 0.0), 0.454545);
+    float psf = clamp(pow(max((linCore + linHalo) * edgeFade, 0.0), 0.454545), 0.0, 1.35);
     vec3 col = mix(vColor, vec3(1.0), core * 0.45);
     gl_FragColor = vec4(col * psf * vFade, clamp(psf * vFade, 0.0, 1.0));
   }

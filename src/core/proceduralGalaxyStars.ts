@@ -18,6 +18,7 @@
 
 import * as THREE from 'three';
 import { config, PARSEC_TO_SCENE } from '../config';
+import { STAR_SUBPIXEL_ERF_CHUNK } from '../materials/shaderChunks';
 import type { StarData } from '../types';
 import {
   GAL_X_EQ,
@@ -198,6 +199,8 @@ const PROC_STAR_FRAGMENT_SHADER = /* glsl */ `
   varying float vDesiredPt;
   varying float vRenderPt;
 
+  ${STAR_SUBPIXEL_ERF_CHUNK}
+
   void main() {
     if (vDistFade < 0.005) discard;
     vec2 p = gl_PointCoord - vec2(0.5);
@@ -206,20 +209,22 @@ const PROC_STAR_FRAGMENT_SHADER = /* glsl */ `
 
     float edgeFade = 1.0 - smoothstep(0.16, 0.25, r2Quad);
     vec2 pPx = p * vRenderPt;
-    float rPx2 = dot(pPx, pPx);
 
     float brightFactor = 1.0 - smoothstep(-0.5, 3.0, vAppMag);
     float kCore = mix(28.0, 52.0, brightFactor);
-    float sigmaNat = vDesiredPt * inversesqrt(2.0 * kCore);
-    float sigmaEff = max(sigmaNat, 0.68);
-    float coreGain = pow(clamp(sigmaNat / sigmaEff, 0.01, 1.0), 1.60);
-    float core = exp(-rPx2 / (2.0 * sigmaEff * sigmaEff)) * coreGain;
+    float sigmaCoreLin = (vDesiredPt * inversesqrt(2.0 * kCore)) * 0.67419986;
+    float sigmaCoreBox = max(sigmaCoreLin, 0.34);
+    float coreEnergy = 6.2831853 * sigmaCoreLin * sigmaCoreLin;
+    float linCore = wrErfBox2D(pPx, sigmaCoreBox) * coreEnergy;
 
-    float haloPt = max(vDesiredPt, 5.2);
-    float haloGain = pow(clamp(vDesiredPt / haloPt, 0.01, 1.0), 1.60);
-    float r2Halo = rPx2 / (haloPt * haloPt);
-    float halo = pow(1.0 + r2Halo * 26.0, -2.15) * (0.26 + 0.52 * brightFactor) * haloGain;
-    float psf = clamp((core + halo) * edgeFade, 0.0, 1.45);
+    float haloW = 0.26 + 0.52 * brightFactor;
+    float sigmaHaloLin = (vDesiredPt * 0.165) * 0.67419986;
+    float sigmaHaloBox = max(sigmaHaloLin, 0.72);
+    float haloEnergy = 6.2831853 * sigmaHaloLin * sigmaHaloLin * pow(haloW, 2.2);
+    float linHalo = wrErfBox2D(pPx, sigmaHaloBox) * haloEnergy;
+
+    float core = pow(max(linCore, 0.0), 0.454545);
+    float psf = clamp(pow(max((linCore + linHalo) * edgeFade, 0.0), 0.454545), 0.0, 1.45);
 
     vec3 col = vColor * uBrightness * 1.35;
     if (uSaturation > 0.05) {

@@ -13,6 +13,7 @@
 
 import * as THREE from 'three';
 import { config, PARSEC_TO_SCENE } from '../config';
+import { STAR_SUBPIXEL_ERF_CHUNK } from '../materials/shaderChunks';
 
 export const LY_TO_SCENE = PARSEC_TO_SCENE / 3.261563777;
 export const GC_DIST_LY = 26670; // Sun -> Sagittarius A* distance (~8.18 kpc)
@@ -224,17 +225,18 @@ const GAL_STAR_FRAGMENT_SHADER = /* glsl */ `
   varying float vDesiredPt;
   varying float vRenderPt;
 
+  ${STAR_SUBPIXEL_ERF_CHUNK}
+
   void main() {
     vec2 p = gl_PointCoord - vec2(0.5);
     float r2Quad = dot(p, p);
     if (r2Quad > 0.25) discard;
     float edgeFade = 1.0 - smoothstep(0.16, 0.25, r2Quad);
     vec2 pPx = p * vRenderPt;
-    float rPx2 = dot(pPx, pPx);
-    float sigmaNat = vDesiredPt * inversesqrt(36.0);
-    float sigmaEff = max(sigmaNat, 0.68);
-    float gain = pow(clamp(sigmaNat / sigmaEff, 0.01, 1.0), 1.60);
-    float psf = exp(-rPx2 / (2.0 * sigmaEff * sigmaEff)) * gain * edgeFade;
+    float sigmaLin = (vDesiredPt * inversesqrt(36.0)) * 0.67419986;
+    float sigmaBox = max(sigmaLin, 0.34);
+    float linEnergy = 6.2831853 * sigmaLin * sigmaLin;
+    float psf = pow(max(wrErfBox2D(pPx, sigmaBox) * linEnergy * edgeFade, 0.0), 0.454545);
     gl_FragColor = vec4(vColor * psf * vAlpha, 1.0);
   }
 `;

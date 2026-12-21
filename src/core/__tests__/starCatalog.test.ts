@@ -208,12 +208,13 @@ describe('Star Catalog v2 (AT-HYG v4.0 + HYG v4.4 + IAU WGSN)', () => {
     expect(getDeepStarChunkUrl('stars_data_5.bin')).toMatch(/\/stars\/stars_data_5\.bin$/);
   });
 
-  it('enforces Nyquist anti-aliased sub-pixel PSF in star shaders to prevent rotation flicker', () => {
+  it('enforces analytical erf sub-pixel PSF in star shaders to eliminate rotation flicker', () => {
     const vert = buildStarVertexShader(true);
     expect(vert).toContain('varying float vDesiredPt;');
     expect(vert).toContain('varying float vRenderPt;');
     expect(vert).toMatch(/float renderPt = max\(desiredPt,\s*5\.\d+\);/);
-    expect(STAR_FRAGMENT_SHADER).toContain('sigmaEff = max(sigmaNat, 0.68);');
+    expect(STAR_FRAGMENT_SHADER).toContain('wrErfBox2D(pPx, sigmaCoreBox)');
+    expect(STAR_FRAGMENT_SHADER).toContain('wrErfBox2D(pPx, sigmaHaloBox)');
     expect(STAR_FRAGMENT_SHADER).toContain('edgeFade = 1.0 - smoothstep(0.16, 0.25, r2Quad);');
   });
 });

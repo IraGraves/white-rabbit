@@ -18,6 +18,7 @@
 import * as THREE from 'three';
 import { config, PARSEC_TO_SCENE } from '../config';
 import { getGalaxyChunkUrl, getGalaxyManifestUrl } from '../config/tilesetUrls';
+import { STAR_SUBPIXEL_ERF_CHUNK } from '../materials/shaderChunks';
 import { Logger } from '../utils/logger';
 import {
   decodeGalaxyBinary,
@@ -120,6 +121,8 @@ const GALAXY_FRAG = /* glsl */ `
   varying float vDesiredPt;
   varying float vRenderPt;
 
+  ${STAR_SUBPIXEL_ERF_CHUNK}
+
   void main() {
     #include <logdepthbuf_fragment>
     vec2 p = gl_PointCoord - vec2(0.5);
@@ -128,7 +131,6 @@ const GALAXY_FRAG = /* glsl */ `
 
     float edgeFade = 1.0 - smoothstep(0.16, 0.25, r2Quad);
     vec2 pPx = p * vRenderPt;
-    float rPx2 = dot(pPx, pPx);
     float optPt = max(vDesiredPt, 5.2);
     float optGain = pow(clamp(vDesiredPt / optPt, 0.01, 1.0), 1.55);
     vec2 pOpt = pPx / optPt;
@@ -138,31 +140,32 @@ const GALAXY_FRAG = /* glsl */ `
     vec3 col = vColor;
 
     if (vMorph > 4.5) {
-      // Quasar (AGN): blazing pinpoint nucleus + delicate 4-ray diffraction glint (Nyquist-filtered)
-      float sigmaCore = max(vDesiredPt * inversesqrt(116.0), 0.68);
-      float coreGain = pow(clamp((vDesiredPt * inversesqrt(116.0)) / sigmaCore, 0.01, 1.0), 1.55);
-      float core = exp(-rPx2 / (2.0 * sigmaCore * sigmaCore)) * coreGain;
-      float halo = exp(-r2 * 16.0) * 0.45 * optGain;
+      // Quasar (AGN): analytical erf sub-pixel nucleus + soft halo + delicate 4-ray diffraction glint
+      float sLin = (vDesiredPt * inversesqrt(116.0)) * 0.67419986;
+      float linCore = wrErfBox2D(pPx, max(sLin, 0.34)) * (6.2831853 * sLin * sLin);
+      float sHalo = (vDesiredPt * 0.175) * 0.67419986;
+      float linHalo = wrErfBox2D(pPx, max(sHalo, 0.72)) * (6.2831853 * sHalo * sHalo) * 0.173;
+      float core = pow(max(linCore, 0.0), 0.454545);
       float sp = (exp(-abs(pOpt.y) * 26.0) * exp(-abs(pOpt.x) * 7.5) + exp(-abs(pOpt.x) * 26.0) * exp(-abs(pOpt.y) * 7.5)) * 0.28 * optGain;
-      psf = (core + halo + sp) * edgeFade;
+      psf = pow(max((linCore + linHalo) * edgeFade, 0.0), 0.454545) + sp * edgeFade;
       col = mix(vColor, vec3(0.95, 0.99, 1.0), core * 0.7);
     } else if (vMorph > 1.5 && vMorph < 3.5) {
       // Elliptical / Lenticular: warm golden de Vaucouleurs core + smooth halo
       float r = sqrt(r2);
-      float sigmaCore = max(vDesiredPt * inversesqrt(76.0), 0.68);
-      float coreGain = pow(clamp((vDesiredPt * inversesqrt(76.0)) / sigmaCore, 0.01, 1.0), 1.55);
-      float core = exp(-rPx2 / (2.0 * sigmaCore * sigmaCore)) * 0.55 * coreGain;
-      psf = (exp(-r * 6.5) * 1.15 * optGain + core) * edgeFade;
+      float sLin = (vDesiredPt * inversesqrt(76.0)) * 0.67419986;
+      float linCore = wrErfBox2D(pPx, max(sLin, 0.36)) * (6.2831853 * sLin * sLin) * 0.27;
+      float linHalo = pow(max(exp(-r * 6.5) * 1.15 * optGain, 0.0), 2.2);
+      psf = pow(max((linCore + linHalo) * edgeFade, 0.0), 0.454545);
       col = mix(vColor, vec3(1.0, 0.96, 0.86), exp(-r2 * 34.0) * 0.55);
     } else {
       // Spiral / Barred Spiral / Irregular: bright galactic nucleus + soft extended star-forming disk
       vec2 ep = vec2(pOpt.x * 1.0, pOpt.y * 1.38);
       float er2 = dot(ep, ep);
-      float sigmaCore = max(vDesiredPt * inversesqrt(88.0), 0.68);
-      float coreGain = pow(clamp((vDesiredPt * inversesqrt(88.0)) / sigmaCore, 0.01, 1.0), 1.55);
-      float core = exp(-rPx2 / (2.0 * sigmaCore * sigmaCore)) * 0.95 * coreGain;
-      float disk = exp(-er2 * 11.5) * 0.58 * optGain;
-      psf = (core + disk) * edgeFade;
+      float sLin = (vDesiredPt * inversesqrt(88.0)) * 0.67419986;
+      float linCore = wrErfBox2D(pPx, max(sLin, 0.36)) * (6.2831853 * sLin * sLin) * 0.89;
+      float linDisk = pow(max(exp(-er2 * 11.5) * 0.58 * optGain, 0.0), 2.2);
+      float core = pow(max(linCore, 0.0), 0.454545);
+      psf = pow(max((linCore + linDisk) * edgeFade, 0.0), 0.454545);
       col = mix(vColor, vec3(1.0, 0.94, 0.82), core * 0.52);
     }
 
