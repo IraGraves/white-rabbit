@@ -43,6 +43,7 @@ import { ExoplanetsController, resizeExoplanetOrbits } from '../features/exoplan
 import {
   ExtragalacticUniverseController,
   getActiveDeepSpaceTarget,
+  isSmoothDeepSpaceFlightActive,
 } from '../features/extragalacticUniverse';
 import {
   GalaxyCloseup3DController,
@@ -113,6 +114,7 @@ import { createMilkyWayBackdrop, type MilkyWayController } from './milkyWay';
 import {
   createMilkyWay3D,
   getGalacticCenterLocalPos,
+  worldScenePosToGalacticCenterLy,
   type MilkyWay3DController,
 } from './milkyWay3D';
 import {
@@ -1066,11 +1068,16 @@ export class Simulation {
         const orbitDistLy = (orbitDistScene / PARSEC_TO_SCENE) * 3.261563777;
 
         if (this.universeGroup) {
-          // Only smoothly shift the Milky Way overview pivot (Sun <-> Sgr A*) when orbiting
-          // the Milky Way itself, never when inspecting an extragalactic galaxy or 3D nebula/cluster!
+          // Only smoothly shift the Milky Way overview pivot (Sun <-> Sgr A*) when manually orbiting
+          // the Milky Way itself — NEVER during deep-space flights (e.g. M87 -> M1 Crab Nebula)
+          // or when inspecting an extragalactic galaxy or 3D galactic nebula/cluster!
           const targetDistLy =
             (this.controls.target.length() / PARSEC_TO_SCENE) * 3.261563777;
-          if (targetDistLy < 35000 && !this.galacticDeepSky3D?.isActive()) {
+          if (
+            targetDistLy < 35000 &&
+            !isSmoothDeepSpaceFlightActive() &&
+            !this.galacticDeepSky3D?.isActive()
+          ) {
             const p = Math.max(0, Math.min(1, (orbitDistLy - 12000) / (75000 - 12000)));
             const pivotBlend = p * p * (3 - 2 * p);
             this.tempGalacticPivot
@@ -1118,7 +1125,19 @@ export class Simulation {
         this.milkyWay.setDistanceFade(skyFade);
       }
       if (this.milkyWay3D) {
-        this.milkyWay3D.updateDistance(camDistLy, this.renderer?.getPixelRatio() ?? 1);
+        const gcCamPosLy =
+          camDistLy > 750 && this.universeGroup
+            ? worldScenePosToGalacticCenterLy(
+                this.controls.getVirtualPosition(),
+                this.universeGroup.rotation.x
+              )
+            : null;
+        this.milkyWay3D.updateDistance(
+          camDistLy,
+          this.renderer?.getPixelRatio() ?? 1,
+          gcCamPosLy,
+          Boolean(this.galacticDeepSky3D?.isActive())
+        );
       }
     }
     // VirtualCameraControls handles camera-at-origin internally by moving universeGroup

@@ -662,6 +662,31 @@ export function focusOnObject(
   hasPreviousQuat = false;
   lastFocusedScale = 0;
 
+  // Auto-reveal hidden moons or dwarf planets when explicitly focused (e.g. Enceladus, Mimas, Pluto)
+  if (targetObject.mesh && !targetObject.mesh.visible) {
+    targetObject.mesh.visible = true;
+    const bodyData = targetObject.data as { category?: string; type?: string } | undefined;
+    let changedVisibilityFlag = false;
+    if (targetObject.type === 'moon') {
+      if (bodyData?.category === 'major' && !config.showMajorMoons) {
+        config.showMajorMoons = true;
+        changedVisibilityFlag = true;
+      } else if (bodyData?.category === 'small' && !config.showSmallMoons) {
+        config.showSmallMoons = true;
+        changedVisibilityFlag = true;
+      } else if (!config.showLargestMoons) {
+        config.showLargestMoons = true;
+        changedVisibilityFlag = true;
+      }
+    } else if (bodyData?.type === 'dwarf' && !config.showDwarfPlanets) {
+      config.showDwarfPlanets = true;
+      changedVisibilityFlag = true;
+    }
+    if (changedVisibilityFlag && typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('whiterabbit:display-sync'));
+    }
+  }
+
   // Apply 1:1 Real <-> Artistic auto-scale BEFORE computing visualRadius & framing distance!
   syncAutoRealScaleForTarget(targetObject);
 

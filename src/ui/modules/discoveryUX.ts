@@ -1058,7 +1058,7 @@ export function setupDiscoveryUX(opts: DiscoveryUXOptions): void {
             const invQ = bodyQ.clone().invert();
             const camLocal = camera.position.clone().sub(bodyPos).applyQuaternion(invQ).normalize();
             const facingCutaway = (camLocal.x + camLocal.y + camLocal.z) * 0.57735;
-            if (facingCutaway < 0.25) {
+            if (facingCutaway < 0.55) {
               const baseRadius =
                 focused.type === 'sun'
                   ? 4.65

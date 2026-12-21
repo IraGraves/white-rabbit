@@ -1546,7 +1546,7 @@ export class SolarSystemRealismController implements ISimulationSubsystem {
       const pGeo = new THREE.BufferGeometry();
       pGeo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
       pGeo.setAttribute('aColor', new THREE.BufferAttribute(col, 3));
-      this.ioPlumesMat = this.createPlumePointsMaterial(0.45);
+      this.ioPlumesMat = this.createPlumePointsMaterial(0.085);
       this.ioPlumesPoints = new THREE.Points(pGeo, this.ioPlumesMat);
       this.ioPlumesPoints.name = 'IoVolcanicPlumes';
       this.ioPlumesPoints.visible = false;
@@ -1677,7 +1677,7 @@ export class SolarSystemRealismController implements ISimulationSubsystem {
           vec3 p = position * (1.0 + 0.025 * sin(uTime * 1.8 + position.x * 40.0 + position.z * 40.0));
           vec4 mvPosition = modelViewMatrix * vec4(p, 1.0);
           float distEye = max(-mvPosition.z, 0.001);
-          gl_PointSize = clamp(uPixelRatio * (5.5 / (distEye + 0.08)), 2.0, 22.0);
+          gl_PointSize = clamp(uPixelRatio * (3.8 / (distEye + 0.08)), 1.5, 14.0);
           vTwinkle = 0.72 + 0.28 * sin(uTime * 2.4 + position.y * 55.0);
           gl_Position = projectionMatrix * mvPosition;
           #include <logdepthbuf_vertex>
@@ -1694,7 +1694,7 @@ export class SolarSystemRealismController implements ISimulationSubsystem {
           #include <logdepthbuf_fragment>
           float d = length(gl_PointCoord - 0.5);
           if (d > 0.5) discard;
-          float soft = pow(1.0 - d * 2.0, 1.8);
+          float soft = pow(1.0 - d * 2.0, 2.4);
           float alpha = soft * uFade * vTwinkle * ${baseOpacity.toFixed(2)};
           if (alpha < 0.004) discard;
           gl_FragColor = vec4(vColor, alpha);

@@ -656,15 +656,17 @@ function createGalaxyPhotoDiskMaterial(
         }
 
         // Clean procedural spiral/halo fallback (clusters, superclusters, or while WebP loads)
-        float core = exp(-r * r * 14.0);
-        float halo = exp(-r * 3.4) * 0.55;
+        // Always use (1.0 - smoothstep(lo, hi, r)) — inverted smoothstep(hi, lo, r) is GLSL UB!
+        float radialEdge = 1.0 - smoothstep(0.18, 0.98, r);
+        float core = exp(-r * r * 14.0) * radialEdge;
+        float halo = exp(-r * 3.8) * 0.48 * radialEdge * radialEdge;
         float arms = 1.0;
         if (uSpiral > 0.5) {
           float ang = atan(p.y, p.x);
           float swirl = 0.5 + 0.5 * cos(ang * 2.0 - r * 7.5);
-          arms = mix(0.55, 1.25, swirl) * smoothstep(1.0, 0.25, r);
+          arms = mix(0.55, 1.25, swirl);
         }
-        float a = clamp(core + halo * arms, 0.0, 1.0) * (0.35 + 0.65 * edgeFade) * uOpacity;
+        float a = clamp(core + halo * arms, 0.0, 1.0) * edgeFade * uOpacity;
         vec3 col = mix(uColor, vec3(1.0, 0.97, 0.92), core * 0.65);
         gl_FragColor = vec4(col * a, a * 0.85);
         #include <logdepthbuf_fragment>
@@ -742,8 +744,9 @@ function createGalaxyBulgeVolumeMaterial(
           float rBulge = length(vec3(p.x, p.y * 1.45, p.z));
           float rDisk = length(vec3(p.x, p.y * flatten, p.z));
 
-          float bulge = exp(-rBulge * rBulge * 14.0) * 1.15;
-          float halo = exp(-rDisk * 3.8) * 0.28 * smoothstep(0.96, 0.45, r);
+          float sphereFade = 1.0 - smoothstep(0.36, 0.95, r);
+          float bulge = exp(-rBulge * rBulge * 14.0) * 1.15 * sphereFade;
+          float halo = exp(-rDisk * 3.8) * 0.28 * sphereFade * sphereFade;
           float lum = bulge + halo;
 
           // Realistic dark absorbing equatorial dust lane (M31, M104 Sombrero, Centaurus A, M82)
@@ -751,7 +754,7 @@ function createGalaxyBulgeVolumeMaterial(
           if (uDustLane > 0.5) {
             float rho = length(p.xz);
             float dustBandY = exp(-pow(p.y / 0.055, 2.0));
-            float dustRingR = smoothstep(0.14, 0.34, rho) * smoothstep(0.92, 0.58, rho);
+            float dustRingR = smoothstep(0.14, 0.34, rho) * (1.0 - smoothstep(0.58, 0.92, rho));
             dustAbsorb = dustBandY * dustRingR * 2.6;
           }
 
@@ -875,9 +878,14 @@ function buildRelativisticJet(colorHex: number, bipolar: boolean): THREE.Group {
         #include <common>
         #include <logdepthbuf_pars_vertex>
         varying vec2 vUv;
+        varying vec3 vNormalView;
+        varying vec3 vViewDir;
         void main() {
           vUv = uv;
-          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          vNormalView = normalize(normalMatrix * normal);
+          vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+          vViewDir = normalize(-mvPos.xyz);
+          gl_Position = projectionMatrix * mvPos;
           #include <logdepthbuf_vertex>
         }
       `,
@@ -886,12 +894,17 @@ function buildRelativisticJet(colorHex: number, bipolar: boolean): THREE.Group {
         #include <logdepthbuf_pars_fragment>
         uniform vec3 uColor;
         varying vec2 vUv;
+        varying vec3 vNormalView;
+        varying vec3 vViewDir;
         void main() {
-          // vUv.y = 1 near apex (core), 0 at far outer tip
-          float along = smoothstep(0.0, 0.45, vUv.y) * smoothstep(1.0, 0.85, vUv.y);
-          float knots = 0.65 + 0.35 * sin(vUv.y * 28.0);
-          float a = along * knots * 0.68;
-          vec3 col = mix(uColor, vec3(1.0, 0.98, 1.0), smoothstep(0.65, 0.95, vUv.y));
+          // vUv.y = 1 near apex (core), 0 at far outer tip (GLSL-safe ascending smoothstep edges)
+          float along = smoothstep(0.0, 0.52, vUv.y) * (1.0 - smoothstep(0.72, 1.0, vUv.y));
+          // Volumetric cylindrical Fresnel softening so jet edges never look like hard paper triangles!
+          float radialSoft = pow(abs(dot(normalize(vNormalView), normalize(vViewDir))), 2.2);
+          float knots = 0.68 + 0.32 * sin(vUv.y * 26.0);
+          float a = along * radialSoft * knots * 0.78;
+          if (a < 0.004) discard;
+          vec3 col = mix(uColor, vec3(1.0, 0.98, 1.0), smoothstep(0.58, 0.92, vUv.y) * radialSoft);
           gl_FragColor = vec4(col * a, a);
           #include <logdepthbuf_fragment>
         }
@@ -960,6 +973,10 @@ export function cancelSmoothDeepSpaceFlight(): void {
     activeFlightCleanup();
     activeFlightCleanup = null;
   }
+}
+
+export function isSmoothDeepSpaceFlightActive(): boolean {
+  return activeFlightRaf !== null;
 }
 
 export function startSmoothDeepSpaceFlight(
@@ -1041,6 +1058,7 @@ export function startSmoothDeepSpaceFlight(
     controls.setVirtualPosition?.(curPos);
 
     if (t >= 1) {
+      controls.syncGalacticPivot?.(new THREE.Vector3(0, 0, 0));
       cancelSmoothDeepSpaceFlight();
       return;
     }
@@ -1195,9 +1213,11 @@ export class ExtragalacticUniverseController {
       const assembly = new THREE.Group();
       assembly.position.set(mpc[0], mpc[1], mpc[2]);
 
+      const minScaleMpc = lm.tier === 'halo' ? 0.0022 : 0.015;
+      const tierMult = lm.tier === 'supercluster' ? 1.35 : lm.tier === 'halo' ? 1.35 : 2.35;
       const visualScaleMpc = Math.max(
-        0.015,
-        (lm.diameterMly / 3.261563777) * (lm.tier === 'supercluster' ? 1.4 : 2.35)
+        minScaleMpc,
+        (lm.diameterMly / 3.261563777) * tierMult
       );
       assembly.scale.setScalar(visualScaleMpc);
 
@@ -1274,15 +1294,41 @@ export class ExtragalacticUniverseController {
           assembly.add(jet);
         }
 
-        // - EHT glowing golden photon-ring core on M87*
+        // - EHT glowing Doppler-beamed golden photon-ring core on M87*
         if (lm.id === 'm87') {
-          const ringGeo = new THREE.RingGeometry(0.032, 0.058, 48);
-          const ringMat = new THREE.MeshBasicMaterial({
-            color: 0xffa638,
+          const ringGeo = new THREE.PlaneGeometry(0.16, 0.16);
+          const ringMat = new THREE.ShaderMaterial({
+            vertexShader: /* glsl */ `
+              #include <common>
+              #include <logdepthbuf_pars_vertex>
+              varying vec2 vUv;
+              void main() {
+                vUv = uv * 2.0 - 1.0;
+                gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+                #include <logdepthbuf_vertex>
+              }
+            `,
+            fragmentShader: /* glsl */ `
+              #include <common>
+              #include <logdepthbuf_pars_fragment>
+              varying vec2 vUv;
+              void main() {
+                #include <logdepthbuf_fragment>
+                float r = length(vUv);
+                if (r > 1.0) discard;
+                // Smooth Event Horizon Telescope photon ring (Gaussian ring + subtle southern Doppler beaming)
+                float ring = exp(-pow((r - 0.38) / 0.14, 2.0));
+                float halo = exp(-pow((r - 0.38) / 0.34, 2.0)) * 0.32 * (1.0 - smoothstep(0.55, 1.0, r));
+                float doppler = 0.72 + 0.42 * clamp(-vUv.y / max(r, 0.05), -1.0, 1.0);
+                float lum = (ring + halo) * doppler;
+                if (lum < 0.01) discard;
+                vec3 col = mix(vec3(0.95, 0.32, 0.04), vec3(1.0, 0.86, 0.48), clamp(ring * doppler, 0.0, 1.0));
+                gl_FragColor = vec4(col * lum, clamp(lum, 0.0, 0.95));
+              }
+            `,
             transparent: true,
-            opacity: 0.92,
-            side: THREE.DoubleSide,
             depthWrite: false,
+            side: THREE.DoubleSide,
             blending: THREE.AdditiveBlending,
           });
           const ehtRing = new THREE.Mesh(ringGeo, ringMat);
@@ -1298,7 +1344,8 @@ export class ExtragalacticUniverseController {
         }
       } else {
         // Superclusters / Quasars / halo globulars without a disk photo: clean volumetric glow card + halo
-        const glowMat = createGalaxyPhotoDiskMaterial(lm.color, lm.kind === 'spiral', lm.kind === 'quasar' ? 1.0 : 0.92);
+        const fallbackOpacity = lm.kind === 'quasar' ? 1.0 : lm.tier === 'supercluster' ? 0.42 : 0.65;
+        const glowMat = createGalaxyPhotoDiskMaterial(lm.color, lm.kind === 'spiral', fallbackOpacity);
         const card = new THREE.Mesh(discGeo, glowMat);
         card.frustumCulled = false;
         assembly.add(card);

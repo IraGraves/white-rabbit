@@ -156,7 +156,7 @@ export function createBlackHoleMaterial(): THREE.ShaderMaterial {
           // Accretion disk crossing or volumetric sampling near equatorial plane (y = 0)
           float diskThick = 0.028 + 0.02 * r;
           float inDiskY = exp(-(pos.y * pos.y) / (diskThick * diskThick));
-          float inDiskR = smoothstep(rs * 1.42, rs * 1.95, r) * smoothstep(0.92, 0.30, r);
+          float inDiskR = smoothstep(rs * 1.42, rs * 1.95, r) * (1.0 - smoothstep(0.30, 0.92, r));
           if (inDiskY * inDiskR > 0.005) {
             float ang = atan(pos.z, pos.x);
             // Keplerian differential swirl
@@ -170,7 +170,7 @@ export function createBlackHoleMaterial(): THREE.ShaderMaterial {
             float doppler = clamp(dot(tangVel, -rd), -1.0, 1.0);
             float beam = pow(1.0 + 0.42 * doppler, 2.2);
 
-            float temp = smoothstep(0.85, rs * 1.6, r);
+            float temp = 1.0 - smoothstep(rs * 1.6, 0.85, r);
             vec3 hotCol = mix(vec3(1.0, 0.34, 0.08), vec3(1.0, 0.78, 0.36), temp);
             hotCol = mix(hotCol, vec3(1.0, 0.97, 0.90), smoothstep(0.55, 1.0, temp + doppler * 0.3));
 
@@ -325,7 +325,7 @@ export function createPlanetaryNebulaMaterial(
           }
 
           // Smooth outer radial fade to guarantee zero bounding-sphere seam
-          density *= smoothstep(0.98, 0.72, r);
+          density *= 1.0 - smoothstep(0.72, 0.98, r);
           if (density > 0.002) {
             vec3 midCol = mix(uInnerColor, vec3(1.0, 0.82, 0.45), 0.45);
             vec3 col = mix(uInnerColor, midCol, smoothstep(0.18, 0.58, ionGrad));
@@ -439,7 +439,7 @@ export function createDiffuseNebulaVolumeMaterial(
 
           float n1 = fbm3(p * 3.4 + seedVec);
           float n2 = fbm3(p * 7.2 - seedVec * 0.5);
-          float radial = smoothstep(0.96, 0.12, r);
+          float radial = 1.0 - smoothstep(0.12, 0.96, r);
           float density = 0.0;
           vec3 col = uPrimary;
 

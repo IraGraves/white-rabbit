@@ -20,6 +20,18 @@ import { latLonToPlanetLocalUnit } from './planetaryNomenclature';
 
 const NOAA_AURORA_URL = 'https://services.swpc.noaa.gov/json/ovation_aurora_latest.json';
 
+// Exact WGS84 ellipsoid ratios matching S2 Earth globe & earthScienceLayers (eliminates limb float & equatorial clipping)
+const EARTH_WGS84_RX = 6378137.0 / 6371000.0;
+const EARTH_WGS84_RY = 6356752.3142 / 6371000.0;
+
+function applyEarthEllipsoidPoint(unit: THREE.Vector3, radius: number, out: THREE.Vector3): THREE.Vector3 {
+  return out.set(
+    unit.x * radius * EARTH_WGS84_RX,
+    unit.y * radius * EARTH_WGS84_RY,
+    unit.z * radius * EARTH_WGS84_RX
+  );
+}
+
 export interface LiveAuroraSummary {
   status: 'idle' | 'loading' | 'ready' | 'fallback';
   forecastTime: string;
@@ -63,7 +75,9 @@ const AURORA_FRAG = /* glsl */ `
     float v = (lat * 57.2957795 + 90.0) / 180.0; // 0 = -90 S, 1 = +90 N
 
     float rawProb = texture2D(uAuroraTex, vec2(u, v)).r;
-    float strength = smoothstep(0.035, 0.55, rawProb * uGain);
+    // Suppress stray equatorial NOAA grid artifacts; auroral ovals physically live at high latitudes (> ~26 deg)
+    float polarMask = smoothstep(0.44, 0.68, abs(dir.y));
+    float strength = smoothstep(0.035, 0.55, rawProb * uGain) * polarMask;
     if (strength < 0.01) discard;
 
     // Animated vertical geomagnetic curtain folds & rippling rays
@@ -137,7 +151,7 @@ const FLOW_FRAG = /* glsl */ `
     // Sharp glowing head near phase=1, long fading tail toward phase=0
     float comet = pow(phase, 3.2);
     float baseLine = 0.14;
-    float edgeFade = smoothstep(0.0, 0.08, vFlowT) * smoothstep(1.0, 0.92, vFlowT);
+    float edgeFade = smoothstep(0.0, 0.08, vFlowT) * (1.0 - smoothstep(0.92, 1.0, vFlowT));
     float intensity = (baseLine + comet * 0.92) * edgeFade;
     vec3 col = mix(vColor, vec3(1.0, 0.98, 0.95), comet * 0.42);
     gl_FragColor = vec4(col, intensity * uOpacity);
@@ -347,6 +361,7 @@ export class EarthAtmosphereFlowController {
       grp.add(mesh);
       this.auroraMaterials.push(mat);
     }
+    grp.scale.set(EARTH_WGS84_RX, EARTH_WGS84_RY, EARTH_WGS84_RX);
     grp.visible = false;
     this.rootGroup.add(grp);
     this.auroraGroup = grp;
@@ -382,6 +397,7 @@ export class EarthAtmosphereFlowController {
       // Normalize dynamically so both quiet Kp2 (max ~15%) and storm Kp7 (max ~95%) render clearly
       const normScale = maxProb > 0 ? 255 / Math.max(22, Math.min(75, maxProb * 1.15)) : 3;
       for (const [lonRaw, latRaw, prob] of coords) {
+        if (Math.abs(latRaw) < 28) continue;
         const lonIdx = ((Math.round(lonRaw) % 360) + 360) % 360;
         const latIdx = Math.max(0, Math.min(180, Math.round(latRaw + 90)));
         const val = Math.max(0, Math.min(255, Math.round(prob * normScale)));
@@ -417,7 +433,7 @@ export class EarthAtmosphereFlowController {
   private ensureWindsBuilt(): void {
     if (this.windsObj) return;
     const STREAMLINES = 440;
-    const STEPS = 26;
+    const STEPS = 64;
     const pos: number[] = [];
     const col: number[] = [];
     const flowT: number[] = [];
@@ -431,6 +447,8 @@ export class EarthAtmosphereFlowController {
     };
 
     const rWind = this.earthRadius * EARTH_SHELL_RADIUS.GLOBAL_WINDS;
+    const u0 = new THREE.Vector3();
+    const u1 = new THREE.Vector3();
     const v0 = new THREE.Vector3();
     const v1 = new THREE.Vector3();
     const cTmp = new THREE.Color();
@@ -444,16 +462,19 @@ export class EarthAtmosphereFlowController {
 
       for (let i = 0; i < STEPS; i++) {
         const w = sampleGlobalWind(lat, lon);
-        const dt = 2.4;
+        // Keep angular step <= 2.2° so chords hug the curved WGS84 globe with zero underground clipping
+        const dt = Math.min(0.95, 2.2 / Math.max(0.5, Math.hypot(w.dLon * Math.cos((lat * Math.PI) / 180), w.dLat)));
         const nextLat = Math.max(-84, Math.min(84, lat + w.dLat * dt));
         let nextLon = lon + w.dLon * dt;
         if (nextLon > 180) nextLon -= 360;
         if (nextLon < -180) nextLon += 360;
 
-        // Avoid huge wrap lines
+        // Avoid antimeridian wrap lines
         if (Math.abs(nextLon - lon) < 60) {
-          latLonToPlanetLocalUnit(lat, lon, v0).multiplyScalar(rWind);
-          latLonToPlanetLocalUnit(nextLat, nextLon, v1).multiplyScalar(rWind);
+          latLonToPlanetLocalUnit(lat, lon, u0);
+          latLonToPlanetLocalUnit(nextLat, nextLon, u1);
+          applyEarthEllipsoidPoint(u0, rWind, v0);
+          applyEarthEllipsoidPoint(u1, rWind, v1);
           windColorForSpeed(w.speed, cTmp);
           const t0 = i / STEPS;
           const t1 = (i + 1) / STEPS;
@@ -520,12 +541,14 @@ export class EarthAtmosphereFlowController {
           latLonToPlanetLocalUnit(lat + ribbonOffset, lon + ribbonOffset * 0.6).multiplyScalar(rOcean)
         );
         const curve = new THREE.CatmullRomCurve3(ctrlPts);
-        const sampled = curve.getPoints(48);
+        const sampled = curve.getPoints(72);
         const seed = ((idx * 0.173 + (ribbonOffset + 1) * 0.29) % 1 + 1) % 1;
+        const p0 = new THREE.Vector3();
+        const p1 = new THREE.Vector3();
 
         for (let i = 0; i < sampled.length - 1; i++) {
-          const p0 = sampled[i].clone().normalize().multiplyScalar(rOcean);
-          const p1 = sampled[i + 1].clone().normalize().multiplyScalar(rOcean);
+          applyEarthEllipsoidPoint(sampled[i].clone().normalize(), rOcean, p0);
+          applyEarthEllipsoidPoint(sampled[i + 1].clone().normalize(), rOcean, p1);
           const t0 = i / (sampled.length - 1);
           const t1 = (i + 1) / (sampled.length - 1);
           if (cur.warm) cTmp.copy(warmCol).lerp(warmGold, t0 * 0.6);

@@ -79,7 +79,12 @@ export function worldScenePosToGalacticCenterLy(
 
 export interface MilkyWay3DController {
   group: THREE.Group;
-  updateDistance: (cameraDistLy: number, pixelRatio: number) => void;
+  updateDistance: (
+    cameraDistLy: number,
+    pixelRatio: number,
+    gcCamPosLy?: { gx: number; gy: number; gz: number } | null,
+    galacticCloseupActive?: boolean
+  ) => void;
   setVisible: (visible: boolean) => void;
   setBrightness: (val: number) => void;
 }
@@ -165,10 +170,13 @@ const NEBULA_VERTEX_SHADER = /* glsl */ `
 
   void main() {
     vColor = aColor;
-    vAlpha = aAlpha * uFade * (uBrightness * 1.85);
     vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
     gl_Position = projectionMatrix * mvPos;
     float dist = max(-mvPos.z, 1.0);
+    // Fade out nearby additive Milky Way nebula puffs (< ~8,500 ly from camera) so visiting
+    // Sgr A* or inner Galactic nebulae never blows out into a blinding white wall!
+    float nearFade = smoothstep(3.0e9, 2.8e10, dist);
+    vAlpha = aAlpha * uFade * (uBrightness * 1.85) * nearFade;
     // Perspective-scaled soft volumetric nebula puffs, gently clamped so close fly-through stays silky
     float pt = (aSize * uScalePx / dist) * uPixelRatio;
     gl_PointSize = clamp(pt, 2.2 * uPixelRatio, 180.0 * uPixelRatio);
@@ -205,10 +213,13 @@ const GAL_STAR_VERTEX_SHADER = /* glsl */ `
 
   void main() {
     vColor = aColor;
-    vAlpha = aAlpha * uFade * (uBrightness * 2.1);
     vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
     gl_Position = projectionMatrix * mvPos;
     float dist = max(-mvPos.z, 1.0);
+    // Smoothly attenuate macro galactic stars right on top of the camera (< ~2,000 ly)
+    // so closeups of Sgr A* & galactic nebulae stay crisp without additive white-out
+    float nearFade = smoothstep(6.0e8, 6.5e9, dist);
+    vAlpha = aAlpha * uFade * (uBrightness * 2.1) * nearFade;
     // Gentle distance boost with Nyquist-safe minimum quad so galactic stars never flicker when orbiting
     float distScale = clamp(3.5e11 / dist, 1.0, 2.5);
     float desiredPt = clamp(aSize * distScale * uPixelRatio, 1.2, 7.5 * uPixelRatio);
@@ -566,15 +577,38 @@ export function createMilkyWay3D(deepSpace3DGroup: THREE.Object3D): MilkyWay3DCo
 
   return {
     group,
-    updateDistance(cameraDistLy: number, pixelRatio: number) {
+    updateDistance(
+      cameraDistLy: number,
+      pixelRatio: number,
+      gcCamPosLy?: { gx: number; gy: number; gz: number } | null,
+      galacticCloseupActive = false
+    ) {
       // Smooth crossfade IN as camera rises out of the Orion Spur (800 ly -> 12,000 ly)
       currentFade = smoothstep(800, 12000, cameraDistLy);
+
+      // When deep inside the thin Galactic disk plane (e.g. visiting Sgr A* or inner Milky Way),
+      // hundreds of additive volumetric nebula puffs stack edge-on into a blinding white beam.
+      // Smoothly attenuate additive nebula density in-plane and during 3D Galactic DSO close-ups
+      // while keeping the full lush spiral disk when viewing the Milky Way from above/outside!
+      let nebAtten = 1.0;
+      if (gcCamPosLy) {
+        const absZ = Math.abs(gcCamPosLy.gz);
+        const rGal = Math.hypot(gcCamPosLy.gx, gcCamPosLy.gy);
+        const outOfPlane = smoothstep(900, 8500, absZ);
+        const outsideDisk = smoothstep(42000, 68000, rGal);
+        const viewClear = Math.max(outOfPlane, outsideDisk);
+        nebAtten = 0.09 + 0.91 * viewClear;
+      }
+      if (galacticCloseupActive) {
+        nebAtten = Math.min(nebAtten, 0.08);
+      }
+
       const pr = Math.min(pixelRatio || 1, 2);
-      nebUniforms.uFade.value = currentFade;
+      nebUniforms.uFade.value = currentFade * nebAtten;
       nebUniforms.uPixelRatio.value = pr;
       // Scale volumetric nebula size proportionally to viewport height for consistent look on 1080p/4K
       nebUniforms.uScalePx.value = Math.max(window.innerHeight * 1.15, 620);
-      stUniforms.uFade.value = currentFade;
+      stUniforms.uFade.value = currentFade * (galacticCloseupActive ? 0.42 : 1.0);
       stUniforms.uPixelRatio.value = pr;
       syncVisibility();
     },

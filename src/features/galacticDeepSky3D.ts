@@ -12,6 +12,7 @@ import * as THREE from 'three';
 import { config } from '../config';
 import type { OriginAwareControls } from '../types';
 import {
+  isSmoothDeepSpaceFlightActive,
   setActiveDeepSpaceTarget,
   startSmoothDeepSpaceFlight,
 } from './extragalacticUniverse';
@@ -391,8 +392,8 @@ export class GalacticDeepSky3DController {
             varying float vEdge;
             void main() {
               #include <logdepthbuf_fragment>
-              float fadeTip = smoothstep(0.0, 0.85, vUv.y) * smoothstep(1.0, 0.82, vUv.y);
-              float a = fadeTip * vEdge * 0.55;
+              float fadeTip = smoothstep(0.0, 0.82, vUv.y) * (1.0 - smoothstep(0.65, 1.0, vUv.y));
+              float a = fadeTip * vEdge * 0.52;
               if (a < 0.005) discard;
               gl_FragColor = vec4(uColor, a);
             }
@@ -403,11 +404,11 @@ export class GalacticDeepSky3DController {
           blending: THREE.AdditiveBlending,
         });
         const jetTop = new THREE.Mesh(jetGeo, jetMat);
-        jetTop.position.y = 1.25;
+        jetTop.position.y = 1.54;
         jetTop.rotation.x = Math.PI;
         group.add(jetTop);
         const jetBot = new THREE.Mesh(jetGeo, jetMat);
-        jetBot.position.y = -1.25;
+        jetBot.position.y = -1.54;
         group.add(jetBot);
       }
 
@@ -459,10 +460,41 @@ export class GalacticDeepSky3DController {
         const compColor =
           spec.id === 'cygnus_x1' ? 0x76c8ff : spec.id === 'gaia_bh1' ? 0xffe49c : 0xffb86c;
         const compR = spec.id === 'cygnus_x1' ? 0.14 : 0.11;
-        const compMesh = new THREE.Mesh(
-          new THREE.SphereGeometry(compR, 24, 24),
-          new THREE.MeshBasicMaterial({ color: compColor })
-        );
+        const compMat = new THREE.ShaderMaterial({
+          uniforms: {
+            uCoreColor: { value: new THREE.Color(compColor).lerp(new THREE.Color(0xffffff), 0.45) },
+            uLimbColor: { value: new THREE.Color(compColor) },
+          },
+          vertexShader: /* glsl */ `
+            #include <common>
+            #include <logdepthbuf_pars_vertex>
+            varying vec3 vN;
+            varying vec3 vV;
+            void main() {
+              vN = normalize(normalMatrix * normal);
+              vec4 mv = modelViewMatrix * vec4(position, 1.0);
+              vV = normalize(-mv.xyz);
+              gl_Position = projectionMatrix * mv;
+              #include <logdepthbuf_vertex>
+            }
+          `,
+          fragmentShader: /* glsl */ `
+            #include <common>
+            #include <logdepthbuf_pars_fragment>
+            uniform vec3 uCoreColor;
+            uniform vec3 uLimbColor;
+            varying vec3 vN;
+            varying vec3 vV;
+            void main() {
+              #include <logdepthbuf_fragment>
+              float mu = clamp(dot(normalize(vN), normalize(vV)), 0.0, 1.0);
+              float limb = 0.42 + 0.58 * pow(mu, 0.55);
+              vec3 col = mix(uLimbColor, uCoreColor, pow(mu, 0.7)) * limb * 1.15;
+              gl_FragColor = vec4(col, 1.0);
+            }
+          `,
+        });
+        const compMesh = new THREE.Mesh(new THREE.SphereGeometry(compR, 28, 28), compMat);
         if (this.softGlowTex) {
           const halo = new THREE.Sprite(
             new THREE.SpriteMaterial({
@@ -1068,8 +1100,10 @@ export class GalacticDeepSky3DController {
     }
 
     if (!bestSpec || !bestVirtualPos) {
-      // Clear pin if user flew far away
-      this.pinnedId = null;
+      // Clear pin only when user manually flew away — never while a Go-To flight to pinnedId is still in progress!
+      if (!isSmoothDeepSpaceFlightActive()) {
+        this.pinnedId = null;
+      }
       if (this.root.visible) this.root.visible = false;
       return;
     }

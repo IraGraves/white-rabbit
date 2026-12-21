@@ -34,9 +34,10 @@ export const SKY_DOME_FRAG = /* glsl */ `
     vec3 zen = normalize(uZenithDir);
     vec3 sunD = normalize(uSunDir);
     float cosZen = dot(dir, zen);
-    // Below local horizon: let solid S2 terrain draw over it; fade gently below -3 deg
-    float aboveHorizon = smoothstep(-0.06, 0.018, cosZen);
-    if (aboveHorizon < 0.005) discard;
+    // Below local horizon: draw an opaque dark horizon-ground blocker behind S2 terrain so
+    // background stars can never shine through the ground if near-plane/S2 tiles clip below foot level
+    float aboveHorizon = smoothstep(-0.025, 0.018, cosZen);
+    float belowGroundMask = 1.0 - smoothstep(-0.035, 0.005, cosZen);
 
     float h = clamp(cosZen, 0.0, 1.0);
     float cosSun = dot(dir, sunD);
@@ -204,7 +205,11 @@ export const SKY_DOME_FRAG = /* glsl */ `
       skyAlpha = clamp(rim * 0.62, 0.0, 0.65);
     }
 
-    gl_FragColor = vec4(skyCol, skyAlpha * aboveHorizon);
+    vec3 groundFallback = mix(vec3(0.008, 0.011, 0.018), vec3(0.045, 0.042, 0.038), clamp(dayFactor + twilight * 0.4, 0.0, 1.0));
+    vec3 outCol = mix(skyCol, groundFallback, belowGroundMask);
+    float outAlpha = max(skyAlpha * aboveHorizon, belowGroundMask);
+    if (outAlpha < 0.004) discard;
+    gl_FragColor = vec4(outCol, outAlpha);
   }
 `;
 

@@ -1855,7 +1855,7 @@ export function setupFindControlsCustom(
             const invQ = bodyQ.clone().invert();
             const camLocal = camera.position.clone().sub(bodyPos).applyQuaternion(invQ).normalize();
             const facingCutaway = (camLocal.x + camLocal.y + camLocal.z) * 0.57735;
-            if (facingCutaway < 0.25) {
+            if (facingCutaway < 0.55) {
               const baseRadius =
                 entry.kind === 'sun'
                   ? 4.65
