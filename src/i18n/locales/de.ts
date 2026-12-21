@@ -586,6 +586,8 @@ const de: Record<string, string> = {
   cores: 'Kerne',
   'Max Texture': 'Max. Textur',
   'Graphics Quality': 'Grafikqualität',
+  'Render Resolution': 'Render-Auflösung',
+  'Idle Super-Resolution': 'Ruhe-Schärfe (Auto-HD)',
   'HDR Mode': 'HDR-Modus',
   'HDR Peak Brightness': 'HDR-Spitzenhelligkeit',
   'HDR Bloom': 'HDR-Bloom',

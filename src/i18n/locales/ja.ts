@@ -584,6 +584,8 @@ const ja: Record<string, string> = {
   cores: 'コア',
   'Max Texture': '最大テクスチャ',
   'Graphics Quality': 'グラフィック品質',
+  'Render Resolution': 'レンダリング解像度',
+  'Idle Super-Resolution': '静止時高解像度 (Auto-HD)',
   'HDR Mode': 'HDR モード',
   'HDR Peak Brightness': 'HDR ピーク輝度',
   'HDR Bloom': 'HDR ブルーム',

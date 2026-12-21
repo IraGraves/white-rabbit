@@ -584,6 +584,8 @@ const ar: Record<string, string> = {
   cores: 'أنوية',
   'Max Texture': 'أقصى قوام',
   'Graphics Quality': 'جودة الرسوميات',
+  'Render Resolution': 'دقة العرض',
+  'Idle Super-Resolution': 'حدة تلقائية عند الثبات (Auto-HD)',
   'HDR Mode': 'وضع HDR',
   'HDR Peak Brightness': 'ذروة سطوع HDR',
   'HDR Bloom': 'توهج HDR',

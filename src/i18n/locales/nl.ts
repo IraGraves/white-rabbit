@@ -584,6 +584,8 @@ const nl: Record<string, string> = {
   cores: 'kernen',
   'Max Texture': 'Max. textuur',
   'Graphics Quality': 'Grafische kwaliteit',
+  'Render Resolution': 'Renderresolutie',
+  'Idle Super-Resolution': 'Rustscherpte (Auto-HD)',
   'HDR Mode': 'HDR-modus',
   'HDR Peak Brightness': 'HDR-piekhelderheid',
   'HDR Bloom': 'HDR-bloom',

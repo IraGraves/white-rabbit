@@ -584,6 +584,8 @@ const ru: Record<string, string> = {
   cores: 'ядер',
   'Max Texture': 'Макс. текстура',
   'Graphics Quality': 'Качество графики',
+  'Render Resolution': 'Разрешение рендера',
+  'Idle Super-Resolution': 'Чёткость в покое (Auto-HD)',
   'HDR Mode': 'Режим HDR',
   'HDR Peak Brightness': 'Пиковая яркость HDR',
   'HDR Bloom': 'Свечение HDR',

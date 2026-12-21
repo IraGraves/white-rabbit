@@ -60,10 +60,40 @@ const TIER_PRESETS: Record<ResolvedQualityTier, QualityTierSettings> = {
 
 export const QUALITY_CHANGE_EVENT = 'whiterabbit:quality-changed';
 const STORAGE_KEY = 'whiterabbit_graphics_quality';
+const RES_SCALE_STORAGE_KEY = 'whiterabbit_resolution_scale';
+const IDLE_SUPERRES_STORAGE_KEY = 'whiterabbit_idle_superres';
 
 let currentMode: GraphicsQualityMode = readStoredMode();
+let resolutionScaleOverride: number | null = readStoredResolutionScale();
+let idleSuperResEnabled: boolean = readStoredIdleSuperRes();
 let detectedTier: ResolvedQualityTier = 'ultra';
 let detectedGpuName = 'WebGL2';
+
+function readStoredResolutionScale(): number | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(RES_SCALE_STORAGE_KEY);
+    if (!raw || raw === 'auto') return null;
+    const num = Number(raw);
+    if (Number.isFinite(num) && num >= 0.5 && num <= 1.0) {
+      return Number(num.toFixed(2));
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return null;
+}
+
+function readStoredIdleSuperRes(): boolean {
+  if (typeof window === 'undefined') return true;
+  try {
+    const raw = window.localStorage.getItem(IDLE_SUPERRES_STORAGE_KEY);
+    if (raw === '0' || raw === 'false') return false;
+  } catch {
+    // ignore storage errors
+  }
+  return true;
+}
 
 function readStoredMode(): GraphicsQualityMode {
   if (typeof window === 'undefined') return 'auto';
@@ -184,9 +214,60 @@ export function setGraphicsQualityMode(mode: GraphicsQualityMode): void {
   }
 }
 
+export function getResolutionScaleOverride(): number | null {
+  return resolutionScaleOverride;
+}
+
+export function setResolutionScaleOverride(scale: number | null): void {
+  const next =
+    scale === null
+      ? null
+      : Number(Math.max(0.5, Math.min(1.0, scale)).toFixed(2));
+  if (resolutionScaleOverride === next) return;
+  resolutionScaleOverride = next;
+  if (typeof window !== 'undefined') {
+    try {
+      if (next === null) {
+        window.localStorage.removeItem(RES_SCALE_STORAGE_KEY);
+      } else {
+        window.localStorage.setItem(RES_SCALE_STORAGE_KEY, String(next));
+      }
+    } catch {
+      // ignore storage errors
+    }
+    window.dispatchEvent(
+      new CustomEvent(QUALITY_CHANGE_EVENT, {
+        detail: { mode: currentMode, resolved: getResolvedQualityTier(), resolutionScale: next },
+      })
+    );
+  }
+}
+
+export function isIdleSuperResEnabled(): boolean {
+  return idleSuperResEnabled;
+}
+
+export function setIdleSuperResEnabled(enabled: boolean): void {
+  const next = Boolean(enabled);
+  if (idleSuperResEnabled === next) return;
+  idleSuperResEnabled = next;
+  if (typeof window !== 'undefined') {
+    try {
+      window.localStorage.setItem(IDLE_SUPERRES_STORAGE_KEY, next ? '1' : '0');
+    } catch {
+      // ignore storage errors
+    }
+    window.dispatchEvent(
+      new CustomEvent(QUALITY_CHANGE_EVENT, {
+        detail: { mode: currentMode, resolved: getResolvedQualityTier(), idleSuperRes: next },
+      })
+    );
+  }
+}
+
 /**
- * Computes the effective Three.js pixelRatio for the current viewport and active quality tier,
- * capping framebuffer pixel count smoothly on ultrawide/4K integrated GPUs while keeping CSS UI crisp.
+ * Computes the effective Three.js pixelRatio for active camera motion, respecting any manual
+ * user resolution scale override (50%-100%) or the active quality tier's pixel budget.
  */
 export function computeEffectivePixelRatio(
   cssWidth: number,
@@ -194,7 +275,12 @@ export function computeEffectivePixelRatio(
   nativeDpr: number = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1
 ): number {
   const settings = getActiveQualitySettings();
-  const baseDpr = Math.min(Math.max(nativeDpr, 1), settings.maxDpr);
+  const clampedNative = Math.max(nativeDpr, 1);
+  if (resolutionScaleOverride !== null) {
+    const manualMax = Math.min(clampedNative, Math.max(settings.maxDpr, 1.0));
+    return Math.max(0.5, Math.min(2.0, Number((manualMax * resolutionScaleOverride).toFixed(3))));
+  }
+  const baseDpr = Math.min(clampedNative, settings.maxDpr);
   const w = Math.max(cssWidth, 1);
   const h = Math.max(cssHeight, 1);
   const rawPixels = w * h * baseDpr * baseDpr;
@@ -203,4 +289,29 @@ export function computeEffectivePixelRatio(
   }
   const scaled = Math.sqrt(settings.maxRenderPixels / (w * h));
   return Math.max(0.5, Math.min(baseDpr, Number(scaled.toFixed(3))));
+}
+
+/**
+ * Computes the crisp stationary target pixelRatio for Dynamic Idle Super-Resolution.
+ * Promotes ultrawide/4K iGPU screens smoothly to full native 1.0x sharpness (capped safely at ~5.5M px)
+ * while the camera is resting, then drops back instantly during interaction.
+ */
+export function computeIdlePixelRatio(
+  cssWidth: number,
+  cssHeight: number,
+  nativeDpr: number = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1
+): number {
+  const motionDpr = computeEffectivePixelRatio(cssWidth, cssHeight, nativeDpr);
+  if (!idleSuperResEnabled) return motionDpr;
+  const settings = getActiveQualitySettings();
+  const baseDpr = Math.min(Math.max(nativeDpr, 1), settings.maxDpr);
+  const w = Math.max(cssWidth, 1);
+  const h = Math.max(cssHeight, 1);
+  const idleMaxPixels = Math.max(settings.maxRenderPixels * 3.6, 5_500_000);
+  const rawPixels = w * h * baseDpr * baseDpr;
+  const target =
+    rawPixels <= idleMaxPixels
+      ? baseDpr
+      : Math.max(motionDpr, Math.min(baseDpr, Number(Math.sqrt(idleMaxPixels / (w * h)).toFixed(3))));
+  return Math.max(motionDpr, target);
 }

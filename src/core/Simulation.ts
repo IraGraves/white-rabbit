@@ -53,6 +53,7 @@ import { GalacticDeepSky3DController } from '../features/galacticDeepSky3D';
 import {
   getFocusedObject,
   getFocusedSurfaceMetrics,
+  isFocusAnimating,
   setupFocusMode,
   updateFocusMode,
 } from '../features/focusMode';
@@ -83,7 +84,9 @@ import { resizeMoons, updateAllMoonOrbitGradients } from '../systems/moons';
 import { getRegisteredS2Globes, getTourHeadlamp, updateAllS2Globes } from '../systems/lod/S2BodyGlobe';
 import {
   computeEffectivePixelRatio,
+  computeIdlePixelRatio,
   detectHardwareQuality,
+  isIdleSuperResEnabled,
   QUALITY_CHANGE_EVENT,
 } from './qualityProfile';
 import { getHdrRuntimeStatus } from './hdrPipeline';
@@ -223,6 +226,15 @@ export class Simulation {
   private tempSunWorldPos: THREE.Vector3;
   private galacticCenterLocal: THREE.Vector3;
   private tempGalacticPivot: THREE.Vector3;
+  private currentAppliedDpr: number;
+  private idleSuperResActive: boolean;
+  private lastCameraMotionMs: number;
+  private pointerActiveOnCanvas: boolean;
+  private readonly lastCamOffset: THREE.Vector3;
+  private readonly lastCamQuat: THREE.Quaternion;
+  private lastCamFov: number;
+  private hasLastCamPose: boolean;
+  private readonly tempCamOffset: THREE.Vector3;
 
   constructor() {
     this.scene = null;
@@ -308,16 +320,38 @@ export class Simulation {
     this.tempSunWorldPos = new THREE.Vector3();
     this.galacticCenterLocal = getGalacticCenterLocalPos();
     this.tempGalacticPivot = new THREE.Vector3();
+    this.currentAppliedDpr = 0;
+    this.idleSuperResActive = false;
+    this.lastCameraMotionMs = 0;
+    this.pointerActiveOnCanvas = false;
+    this.lastCamOffset = new THREE.Vector3();
+    this.lastCamQuat = new THREE.Quaternion();
+    this.lastCamFov = 0;
+    this.hasLastCamPose = false;
+    this.tempCamOffset = new THREE.Vector3();
 
     // Note: controls created later as OriginAwareArcballControls after universeGroup exists
   }
 
   /** Applies active Graphics Quality pixel-ratio scaling to the WebGL framebuffer (CSS UI stays 100% crisp). */
-  private applyRenderScale() {
+  private applyRenderScale(useIdleSuperRes = false, force = false) {
     if (!this.renderer || !this.composition) return;
-    const effDpr = computeEffectivePixelRatio(window.innerWidth, window.innerHeight);
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    const effDpr = useIdleSuperRes
+      ? computeIdlePixelRatio(w, h)
+      : computeEffectivePixelRatio(w, h);
+    if (
+      !force &&
+      Math.abs(effDpr - this.currentAppliedDpr) < 0.004 &&
+      this.idleSuperResActive === useIdleSuperRes
+    ) {
+      return;
+    }
+    this.currentAppliedDpr = effDpr;
+    this.idleSuperResActive = useIdleSuperRes;
     this.renderer.setPixelRatio(effDpr);
-    this.composition.resize(window.innerWidth, window.innerHeight);
+    this.composition.resize(w, h);
     const starMgr = this.starsRef.value?.userData?.manager as
       | { pixelRatioUniform?: { value: number } }
       | undefined;
@@ -326,10 +360,76 @@ export class Simulation {
     }
   }
 
+  private markCameraMotion() {
+    this.lastCameraMotionMs = performance.now();
+    if (this.idleSuperResActive) {
+      this.applyRenderScale(false);
+    }
+  }
+
+  /**
+   * Zero-jank Dynamic Idle Super-Resolution:
+   * Drops instantly to the smooth motion pixel budget while orbiting, panning, zooming, or flying,
+   * then upgrades seamlessly to crisp native resolution ~380 ms after the camera settles.
+   */
+  private updateDynamicIdleResolution() {
+    if (!this.camera || !this.renderer || !this.composition) return;
+    if (!isIdleSuperResEnabled()) {
+      if (this.idleSuperResActive) {
+        this.applyRenderScale(false);
+      }
+      return;
+    }
+
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    const motionDpr = computeEffectivePixelRatio(w, h);
+    const idleDpr = computeIdlePixelRatio(w, h);
+    if (idleDpr <= motionDpr + 0.02) {
+      return; // Already running at full target DPR (e.g. Ultra or manual 100%)
+    }
+
+    const vPos = this.controls?.getVirtualPosition?.();
+    const vTarget = this.controls?.getVirtualTarget?.();
+    if (vPos && vTarget) {
+      this.tempCamOffset.subVectors(vPos, vTarget);
+    } else {
+      this.tempCamOffset.copy(this.camera.position);
+    }
+
+    let moving =
+      this.pointerActiveOnCanvas ||
+      isFocusAnimating() ||
+      isSmoothDeepSpaceFlightActive() ||
+      (!config.stop && Math.abs(config.simulationSpeed) >= 3600);
+
+    if (!moving && this.hasLastCamPose) {
+      const refMag = Math.max(this.lastCamOffset.length(), 1e-6);
+      const posRelDelta = this.tempCamOffset.distanceTo(this.lastCamOffset) / refMag;
+      const quatDot = Math.abs(this.camera.quaternion.dot(this.lastCamQuat));
+      const fovDelta = Math.abs(this.camera.fov - this.lastCamFov);
+      if (posRelDelta > 1e-5 || quatDot < 0.9999995 || fovDelta > 1e-3) {
+        moving = true;
+      }
+    }
+
+    this.lastCamOffset.copy(this.tempCamOffset);
+    this.lastCamQuat.copy(this.camera.quaternion);
+    this.lastCamFov = this.camera.fov;
+    this.hasLastCamPose = true;
+
+    if (moving) {
+      this.markCameraMotion();
+    } else if (!this.idleSuperResActive && performance.now() - this.lastCameraMotionMs >= 380) {
+      this.applyRenderScale(true);
+    }
+  }
+
   /** Handles browser window resize, updating camera aspect ratio and resolution-dependent systems. */
   onWindowResize() {
     if (!this.camera || !this.renderer || !this.composition) return;
-    this.applyRenderScale();
+    this.lastCameraMotionMs = performance.now();
+    this.applyRenderScale(false, true);
 
     resizeMissionVisuals(window.innerWidth, window.innerHeight);
     resizeRelativeOrbits(window.innerWidth, window.innerHeight);
@@ -379,10 +479,41 @@ export class Simulation {
       detectHardwareQuality(renderer);
       this.composition = new CompositionManager(renderer, camera);
       this.composition.worldScene = scene; // Use the created scene as World Layer
-      this.applyRenderScale();
-      const onQualityChange = () => this.applyRenderScale();
+      this.lastCameraMotionMs = performance.now();
+      this.applyRenderScale(false, true);
+      const onQualityChange = () => {
+        this.lastCameraMotionMs = performance.now();
+        this.applyRenderScale(false, true);
+      };
       window.addEventListener(QUALITY_CHANGE_EVENT, onQualityChange);
       this.cleanups.push(() => window.removeEventListener(QUALITY_CHANGE_EVENT, onQualityChange));
+
+      const domEl = renderer.domElement;
+      const onCanvasPointerDown = () => {
+        this.pointerActiveOnCanvas = true;
+        this.markCameraMotion();
+      };
+      const onGlobalPointerUp = () => {
+        if (this.pointerActiveOnCanvas) {
+          this.pointerActiveOnCanvas = false;
+          this.lastCameraMotionMs = performance.now();
+        }
+      };
+      const onCanvasWheel = () => this.markCameraMotion();
+      domEl.addEventListener('pointerdown', onCanvasPointerDown, { passive: true });
+      domEl.addEventListener('touchstart', onCanvasPointerDown, { passive: true });
+      domEl.addEventListener('wheel', onCanvasWheel, { passive: true });
+      window.addEventListener('pointerup', onGlobalPointerUp, { passive: true });
+      window.addEventListener('pointercancel', onGlobalPointerUp, { passive: true });
+      window.addEventListener('touchend', onGlobalPointerUp, { passive: true });
+      this.cleanups.push(() => {
+        domEl.removeEventListener('pointerdown', onCanvasPointerDown);
+        domEl.removeEventListener('touchstart', onCanvasPointerDown);
+        domEl.removeEventListener('wheel', onCanvasWheel);
+        window.removeEventListener('pointerup', onGlobalPointerUp);
+        window.removeEventListener('pointercancel', onGlobalPointerUp);
+        window.removeEventListener('touchend', onGlobalPointerUp);
+      });
 
       // Add Sun Light to Foreground Scene (to light probes)
       const fgSunLight = sunLight.clone();
@@ -1225,6 +1356,8 @@ export class Simulation {
       starMgr.setEpoch(config.date);
       if (this.camera) starMgr.setFov(this.camera.fov);
     }
+
+    this.updateDynamicIdleResolution();
 
     const perfBeforeRender = this.perfCaptureEnabled ? performance.now() : 0;
     if (this.scene && this.camera && this.renderer && this.composition) {

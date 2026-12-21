@@ -19,11 +19,16 @@ import {
   setHdrPeakLuminance,
 } from '../../core/hdrPipeline';
 import {
+  computeEffectivePixelRatio,
   getDetectedQualityTier,
   getGraphicsQualityMode,
+  getResolutionScaleOverride,
   getResolvedQualityTier,
+  isIdleSuperResEnabled,
   QUALITY_CHANGE_EVENT,
   setGraphicsQualityMode,
+  setIdleSuperResEnabled,
+  setResolutionScaleOverride,
   type GraphicsQualityMode,
 } from '../../core/qualityProfile';
 import {
@@ -347,6 +352,79 @@ export function setupSettingsPopover(deps: SettingsPopoverDeps): void {
   qualityRow.append(qualityHead, qualitySeg);
   settingsPanel.appendChild(qualityRow);
 
+  // Render Resolution slider (50%..100%) with 1-click Auto reset pill + Dynamic Idle Super-Resolution toggle
+  const resRow = document.createElement('div');
+  resRow.className = 'settings-slider-row';
+  const resHead = document.createElement('div');
+  resHead.className = 'settings-row-head';
+  const resLbl = document.createElement('span');
+  resLbl.textContent = 'Render Resolution';
+  const resRight = document.createElement('span');
+  resRight.className = 'settings-res-right';
+  const resAutoBtn = document.createElement('button');
+  resAutoBtn.type = 'button';
+  resAutoBtn.className = 'settings-mini-pill';
+  resAutoBtn.textContent = 'Auto';
+  resAutoBtn.title = 'Reset render resolution to automatic quality preset budget';
+  const resValEl = document.createElement('span');
+  resValEl.className = 'settings-val';
+  resValEl.setAttribute('data-i18n-skip', '1');
+  resRight.append(resAutoBtn, resValEl);
+  resHead.append(resLbl, resRight);
+
+  const resInput = document.createElement('input');
+  resInput.type = 'range';
+  resInput.className = 'settings-range';
+  resInput.min = '0.5';
+  resInput.max = '1.0';
+  resInput.step = '0.05';
+
+  const syncResUi = () => {
+    const manual = getResolutionScaleOverride();
+    const nativeDpr = Math.max(window.devicePixelRatio || 1, 1);
+    const effDpr = computeEffectivePixelRatio(window.innerWidth, window.innerHeight, nativeDpr);
+    const pct = Math.round((manual !== null ? manual : Math.min(1, effDpr / nativeDpr)) * 100);
+    resLbl.textContent = t('Render Resolution');
+    resAutoBtn.textContent = t('Auto');
+    resAutoBtn.classList.toggle('active', manual === null);
+    resInput.value = String(manual !== null ? manual : Math.max(0.5, Math.min(1.0, Math.round((effDpr / nativeDpr) * 20) / 20)));
+    resValEl.textContent = manual === null ? `${pct}%` : `${pct}%`;
+  };
+  resInput.addEventListener('input', () => {
+    setResolutionScaleOverride(parseFloat(resInput.value));
+    syncResUi();
+  });
+  resAutoBtn.addEventListener('click', () => {
+    setResolutionScaleOverride(null);
+    syncResUi();
+  });
+  syncResUi();
+  syncFns.push(syncResUi);
+  window.addEventListener(QUALITY_CHANGE_EVENT, syncResUi);
+  resRow.append(resHead, resInput);
+  settingsPanel.appendChild(resRow);
+
+  const idleRow = document.createElement('label');
+  idleRow.className = 'settings-toggle-row';
+  idleRow.title = 'Automatically renders at crisp native resolution when the camera is stationary, dropping instantly back to smooth motion resolution while moving.';
+  const idleLbl = document.createElement('span');
+  idleLbl.textContent = 'Idle Super-Resolution';
+  const idleSwitch = document.createElement('input');
+  idleSwitch.type = 'checkbox';
+  idleSwitch.className = 'settings-checkbox';
+  idleSwitch.checked = isIdleSuperResEnabled();
+  idleSwitch.addEventListener('change', () => {
+    setIdleSuperResEnabled(idleSwitch.checked);
+  });
+  const syncIdleUi = () => {
+    idleLbl.textContent = t('Idle Super-Resolution');
+    idleSwitch.checked = isIdleSuperResEnabled();
+  };
+  syncFns.push(syncIdleUi);
+  window.addEventListener(QUALITY_CHANGE_EVENT, syncIdleUi);
+  idleRow.append(idleLbl, idleSwitch);
+  settingsPanel.appendChild(idleRow);
+
   if (deps.ambientLight) {
     const light = deps.ambientLight;
     syncFns.push(
@@ -467,16 +545,6 @@ export function setupSettingsPopover(deps: SettingsPopoverDeps): void {
       () => isZoomToCursorEnabled(),
       (v) => {
         setZoomToCursorEnabled(v);
-      }
-    )
-  );
-
-  syncFns.push(
-    makeToggle(
-      'FPS Counter',
-      () => config.showFPS,
-      (v) => {
-        config.showFPS = v;
       }
     )
   );
