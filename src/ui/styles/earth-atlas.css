@@ -226,7 +226,8 @@
 .ea-legend-bar {
   height: 8px;
   border-radius: 999px;
-  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.16);
+  overflow: hidden;
 }
 
 .ea-legend-ticks {

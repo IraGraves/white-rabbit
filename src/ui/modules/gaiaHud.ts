@@ -393,15 +393,21 @@ export function setupGaiaHud(opts: GaiaHudOptions): GaiaHudHandle {
             camera instanceof THREE.PerspectiveCamera
               ? THREE.MathUtils.degToRad(camera.fov)
               : Math.PI / 4;
-          const pxRadius =
-            (worldR / Math.max(distWorld, 1e-6)) * (window.innerHeight / (2 * Math.tan(fovRad / 2)));
+          const camZoom = camera instanceof THREE.PerspectiveCamera ? Math.max(camera.zoom || 1, 1e-3) : 1;
+          // Exact perspective silhouette tangent radius for a sphere (accurate even in close orbit!)
+          const tooCloseInside = distWorld <= worldR * 1.02;
+          const sinTheta = tooCloseInside ? 1 : worldR / distWorld;
+          const tanTheta = tooCloseInside ? Infinity : sinTheta / Math.sqrt(Math.max(1 - sinTheta * sinTheta, 1e-6));
+          const pxRadius = tanTheta * ((window.innerHeight * camZoom) / (2 * Math.tan(fovRad / 2)));
 
-          // Fade reticle smoothly once the object already fills most of the screen height
-          const boxSize = Math.round(THREE.MathUtils.clamp(pxRadius * 2.35, 40, 280));
-          const tooBig = pxRadius > window.innerHeight * (deepTarget ? 0.44 : 0.36);
+          // Grow reticle dynamically to always enclose the target body cleanly; fade out once it fills the frame
+          const desiredBox = pxRadius * 2.26;
+          const maxBox = Math.round(Math.min(window.innerWidth, window.innerHeight) * 0.88);
+          const tooBig = tooCloseInside || desiredBox > maxBox;
           if (tooBig) {
             reticle.classList.remove('visible');
           } else {
+            const boxSize = Math.round(Math.max(40, desiredBox));
             reticle.style.width = `${boxSize}px`;
             reticle.style.height = `${boxSize}px`;
             reticle.style.transform = `translate3d(${Math.round(sx - boxSize / 2)}px, ${Math.round(sy - boxSize / 2)}px, 0)`;
