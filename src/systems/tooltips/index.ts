@@ -6,7 +6,14 @@ import * as THREE from 'three';
 import { config, PARSEC_TO_SCENE } from '../../config';
 import { DSO_SHELL_RADIUS } from '../../core/deepSky';
 import { getActiveExoplanetPickerState } from '../../features/exoplanets';
+import {
+  DEEP_SPACE_FOCUS_EVENT,
+  type DeepSpaceFocusTarget,
+  type ExtragalacticLandmark,
+  pickExtragalacticLandmarkAtScreen,
+} from '../../features/extragalacticUniverse';
 import { getVisibleSpacecraftPickerEntries } from '../../features/spacecraftFleets';
+import { escapeHtml } from '../../utils/safeHtml';
 import type {
   CelestialBodyData,
   DeepSkyObjectData,
@@ -62,6 +69,54 @@ export function setupTooltipSystem(
   windowManager.hideWindow('object-info');
 
   const infoWindow = infoWindowObj?.element; // Keep reference for existing logic checking .info-window class
+
+  const formatDeepSpaceCard = (
+    name: string,
+    kind: string,
+    distMly: number,
+    summary: string,
+    diameterMly?: number,
+    hint?: string
+  ): string => {
+    const distStr =
+      distMly >= 1000
+        ? `${(distMly / 1000).toFixed(2)} Gly`
+        : distMly >= 1
+          ? `${distMly.toFixed(2)} Mly`
+          : `${Math.round(distMly * 1000).toLocaleString('en-US')} ly`;
+    const diamStr =
+      diameterMly && diameterMly > 0
+        ? diameterMly >= 1
+          ? `${diameterMly.toFixed(1)} Mly`
+          : `${Math.round(diameterMly * 1000).toLocaleString('en-US')} kly`
+        : '';
+    return `
+      <div class="tooltip-header" style="margin-bottom:6px;">
+        <strong style="color:#7ce8ff;font-size:13.5px;">${escapeHtml(name)}</strong>
+        <div style="font-size:11px;opacity:0.75;margin-top:2px;">${escapeHtml(kind)}</div>
+      </div>
+      <div style="display:grid;grid-template-columns:auto 1fr;gap:4px 10px;font-size:11.5px;margin-bottom:8px;">
+        <span style="opacity:0.65;">Distance:</span><span>${escapeHtml(distStr)}</span>
+        ${diamStr ? `<span style="opacity:0.65;">Diameter:</span><span>~${escapeHtml(diamStr)}</span>` : ''}
+      </div>
+      <div style="font-size:11.5px;line-height:1.45;opacity:0.88;">${escapeHtml(summary)}</div>
+      ${hint ? `<div style="font-size:10.5px;opacity:0.6;margin-top:6px;color:#8de8ff;">${escapeHtml(hint)}</div>` : ''}
+    `;
+  };
+
+  window.addEventListener(DEEP_SPACE_FOCUS_EVENT, (ev: Event) => {
+    const target = (ev as CustomEvent<{ target?: DeepSpaceFocusTarget | null }>).detail?.target;
+    if (!target || !infoWindowObj?.content) return;
+    infoWindowObj.content.innerHTML = formatDeepSpaceCard(
+      target.name,
+      target.kind,
+      target.distMly,
+      target.summary,
+      target.diameterMly
+    );
+    const titleEl = infoWindowObj.header?.querySelector('.window-title');
+    if (titleEl) titleEl.textContent = target.name;
+  });
 
   const raycaster = new THREE.Raycaster();
   const mouse = new THREE.Vector2();
@@ -246,7 +301,12 @@ export function setupTooltipSystem(
     }
 
     // 1.5 Check Deep-Sky Objects (Screen Space) when DSO markers are visible
-    if (!closestObject && starsRef.value?.userData?.deepSkyGroup) {
+    let hoveredExtragalactic: ExtragalacticLandmark | null = null;
+    if (!closestObject) {
+      hoveredExtragalactic = pickExtragalacticLandmarkAtScreen(mouseX, mouseY, camera, 24);
+    }
+
+    if (!closestObject && !hoveredExtragalactic && starsRef.value?.userData?.deepSkyGroup) {
       const dsoGroup = starsRef.value.userData.deepSkyGroup as THREE.Group;
       const dsoList = dsoGroup.userData?.dsoData as DeepSkyObjectData[] | undefined;
       if (dsoGroup.visible && dsoList && dsoList.length > 0) {
@@ -273,8 +333,8 @@ export function setupTooltipSystem(
       }
     }
 
-    // 2. Check Stars (only if no 3D object or DSO found)
-    if (!closestObject) {
+    // 2. Check Stars (only if no 3D object, extragalactic landmark, or DSO found)
+    if (!closestObject && !hoveredExtragalactic) {
       const starsGroup = starsRef.value;
       if (starsGroup) {
         const manager = starsGroup.userData.manager;
@@ -405,6 +465,41 @@ export function setupTooltipSystem(
     }
 
     // Display based on mode
+    if (hoveredExtragalactic && !closestObject) {
+      document.body.style.cursor = 'pointer';
+      const content = formatDeepSpaceCard(
+        hoveredExtragalactic.name,
+        hoveredExtragalactic.kind.toUpperCase(),
+        hoveredExtragalactic.distMly,
+        hoveredExtragalactic.summary,
+        hoveredExtragalactic.diameterMly,
+        'Double-click to fly there'
+      );
+      if (config.objectInfoMode === 'tooltip') {
+        tooltip.innerHTML = content;
+        tooltip.style.display = 'block';
+        if (infoWindow) infoWindow.style.display = 'none';
+        const tooltipWidth = tooltip.offsetWidth;
+        const tooltipHeight = tooltip.offsetHeight;
+        const margin = 15;
+        let left = mouseX + margin;
+        let top = mouseY + margin;
+        if (left + tooltipWidth > window.innerWidth) left = mouseX - tooltipWidth - margin;
+        if (top + tooltipHeight > window.innerHeight) top = mouseY - tooltipHeight - margin;
+        tooltip.style.left = `${Math.max(margin, left)}px`;
+        tooltip.style.top = `${Math.max(margin, top)}px`;
+      } else if (config.objectInfoMode === 'window') {
+        tooltip.style.display = 'none';
+        const winState = windowManager.getWindow('object-info');
+        if (winState && winState.element.style.display !== 'none' && infoWindowObj?.content) {
+          infoWindowObj.content.innerHTML = content;
+          const titleEl = infoWindowObj.header?.querySelector('.window-title');
+          if (titleEl) titleEl.textContent = hoveredExtragalactic.name;
+        }
+      }
+      return;
+    }
+
     if (closestObject) {
       document.body.style.cursor = 'pointer';
       const content = formatTooltip(closestObject);

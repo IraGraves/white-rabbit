@@ -25,6 +25,12 @@ import type {
   PlanetWrapper,
   StarData,
 } from '../types';
+import {
+  cancelSmoothDeepSpaceFlight,
+  clearActiveDeepSpaceTarget,
+  flyToExtragalacticLandmark,
+  pickExtragalacticLandmarkAtScreen,
+} from './extragalacticUniverse';
 import { getProbeWorldState } from './missions';
 
 const SCREEN_HIT_RADIUS = 24; // Pixels on screen for hit detection
@@ -122,15 +128,24 @@ export function setupFocusMode(
     );
     if (clickedObject) {
       focusOnObject(clickedObject, camera, controls);
-    } else if (focusedObject) {
-      exitFocusMode(controls);
+    } else {
+      const galaxyHit = pickExtragalacticLandmarkAtScreen(event.clientX, event.clientY, camera, 28);
+      if (galaxyHit) {
+        flyToExtragalacticLandmark(galaxyHit.id, controls);
+      } else if (focusedObject) {
+        exitFocusMode(controls);
+      }
     }
   });
 
   window.addEventListener('keydown', (event: KeyboardEvent) => {
     if (event.defaultPrevented) return;
-    if (event.key === 'Escape' && focusedObject) {
-      exitFocusMode(controls);
+    if (event.key === 'Escape') {
+      cancelSmoothDeepSpaceFlight();
+      clearActiveDeepSpaceTarget();
+      if (focusedObject) {
+        exitFocusMode(controls);
+      }
     }
   });
 }

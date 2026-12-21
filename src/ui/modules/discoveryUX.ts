@@ -26,8 +26,11 @@ import {
   setCameraMode,
 } from '../../features/cameraNavigation';
 import {
+  clearActiveDeepSpaceTarget,
+  DEEP_SPACE_FOCUS_EVENT,
   EXTRAGALACTIC_LANDMARKS,
   flyToExtragalacticLandmark,
+  getActiveDeepSpaceTarget,
 } from '../../features/extragalacticUniverse';
 import {
   exitFocusMode,
@@ -1048,15 +1051,68 @@ export function setupDiscoveryUX(opts: DiscoveryUXOptions): void {
 
   const syncContextBar = () => {
     const focused = getFocusedObject();
+    const deepTarget = focused ? null : getActiveDeepSpaceTarget();
     const camMode = getCameraMode();
     const tourActive = getActiveTourState().active;
 
-    if (!getUIPreferences().showContextBar || !focused || camMode === 'surface' || tourActive) {
+    if (!getUIPreferences().showContextBar || (!focused && !deepTarget) || camMode === 'surface' || tourActive) {
       contextBar.classList.remove('visible');
       return;
     }
 
     dismissWelcome();
+
+    // Deep-Space / Extragalactic Galaxy Context Action Bar
+    if (deepTarget) {
+      const safeName = deepTarget.name.replace(/</g, '&lt;').replace(/>/g, '&gt;');
+      const distLabel =
+        deepTarget.distMly >= 1000
+          ? `${(deepTarget.distMly / 1000).toFixed(1)} Gly`
+          : deepTarget.distMly >= 1
+            ? `${deepTarget.distMly.toFixed(1)} Mly`
+            : `${Math.round(deepTarget.distMly * 1000)}k ly`;
+      const btns: string[] = [];
+      if (deepTarget.refocus) {
+        btns.push(
+          `<button type="button" class="wr-ctx-btn" data-ctx="refocus">${UX_ICONS.sparkle}<span>Center</span></button>`
+        );
+      }
+      btns.push(
+        `<button type="button" class="wr-ctx-btn" data-ctx="info">${UX_ICONS.info}<span>Info</span></button>`
+      );
+      btns.push(
+        `<button type="button" class="wr-ctx-btn" data-ctx="home">${UX_ICONS.sun}<span>Home</span></button>`
+      );
+      btns.push(
+        `<button type="button" class="wr-ctx-btn wr-ctx-exit" data-ctx="exit" title="Clear Target (Esc)" aria-label="Clear Target">${UX_ICONS.exit}</button>`
+      );
+      contextBar.innerHTML = `<span class="wr-ctx-title">${safeName} · ${distLabel}</span><span class="wr-ctx-sep"></span>${btns.join('')}`;
+      contextBar.classList.add('visible');
+
+      contextBar.querySelectorAll<HTMLButtonElement>('.wr-ctx-btn').forEach((btn) => {
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const act = btn.dataset.ctx;
+          if (act === 'refocus') {
+            deepTarget.refocus?.();
+          } else if (act === 'info') {
+            windowManager.toggleWindow('object-info');
+            syncTopLeftWindows();
+          } else if (act === 'home') {
+            clearActiveDeepSpaceTarget();
+            focusSun();
+          } else if (act === 'exit') {
+            clearActiveDeepSpaceTarget();
+          }
+        });
+      });
+      return;
+    }
+
+    if (!focused) {
+      contextBar.classList.remove('visible');
+      return;
+    }
 
     const bodyName =
       focused.data && 'name' in focused.data && typeof focused.data.name === 'string'
@@ -1150,6 +1206,7 @@ export function setupDiscoveryUX(opts: DiscoveryUXOptions): void {
 
   window.addEventListener(UI_PREFS_CHANGE_EVENT, syncDiscoveryPrefs);
   window.addEventListener(FOCUS_CHANGE_EVENT, syncContextBar);
+  window.addEventListener(DEEP_SPACE_FOCUS_EVENT, syncContextBar);
   window.addEventListener(CAMERA_MODE_CHANGE_EVENT, syncContextBar);
   window.addEventListener('whiterabbit:display-sync', syncContextBar);
 

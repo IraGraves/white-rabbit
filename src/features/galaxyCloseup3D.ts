@@ -26,7 +26,11 @@ import { getActiveProceduralUniverseGalaxies } from '../core/proceduralUniverseG
 import type { FrameUpdateContext, ISimulationSubsystem } from '../core/subsystem';
 import type { OriginAwareControls } from '../types';
 import { Logger } from '../utils/logger';
-import { raDecDistMlyToEqMpc } from './extragalacticUniverse';
+import {
+  raDecDistMlyToEqMpc,
+  setActiveDeepSpaceTarget,
+  startSmoothDeepSpaceFlight,
+} from './extragalacticUniverse';
 import { exitFocusMode, isFocusModeActive, showFocusNotification } from './focusMode';
 
 const LY_TO_PC = 1 / 3.261563777;
@@ -600,13 +604,30 @@ export class GalaxyCloseup3DController implements ISimulationSubsystem {
 
     const viewDistScene = Math.max(0.06, radiusMly * 4.2) * 1_000_000 * SCENE_PER_LY;
     const camPos = targetScene.clone().addScaledVector(offsetDir, viewDistScene);
-
-    controls.resetMomentum?.();
-    controls.syncGalacticPivot?.(new THREE.Vector3(0, 0, 0));
-    controls.setVirtualTarget?.(targetScene);
-    controls.setVirtualPosition?.(camPos);
-
     const displayName = gal.commonName ? `${gal.name} (${gal.commonName})` : gal.name;
+    const targetSceneSnapshot = targetScene.clone();
+    const activeRadiusRender = this.activeRadiusMpc * MPC_TO_RENDER * 0.45;
+
+    setActiveDeepSpaceTarget({
+      id: `namedgal:${gal.name}`,
+      name: displayName,
+      kind: gal.hubble ? `Galaxy (${gal.hubble})` : 'Galaxy',
+      distMly: gal.distMly,
+      diameterMly: radiusMly * 2,
+      summary: `${displayName} is a ${gal.hubble || 'distant'} galaxy located approximately ${gal.distMly.toFixed(1)} million light-years away.`,
+      getWorldPosition: (out: THREE.Vector3) => {
+        if (!this.group.visible) return false;
+        this.assembly.getWorldPosition(out);
+        return true;
+      },
+      getWorldRadius: () => activeRadiusRender,
+      getDistanceScene: (vCam: THREE.Vector3) => vCam.distanceTo(targetSceneSnapshot),
+      refocus: () => {
+        this.flyToNamedGalaxy(gal, controls);
+      },
+    });
+
+    startSmoothDeepSpaceFlight(controls, targetScene, camPos, 1350);
     showFocusNotification(
       `🌌 ${displayName} · ${gal.hubble} · ${gal.distMly.toFixed(1)} Mly`
     );

@@ -21,6 +21,10 @@
 import * as THREE from 'three';
 import { AU_TO_SCENE, config, PARSEC_TO_SCENE } from '../../config';
 import { getCameraMode, toggleControlsHelp } from '../../features/cameraNavigation';
+import {
+  DEEP_SPACE_FOCUS_EVENT,
+  getActiveDeepSpaceTarget,
+} from '../../features/extragalacticUniverse';
 import { getFocusedObject } from '../../features/focusMode';
 import type { OriginAwareControls } from '../../types';
 import { UX_ICONS } from '../dockIcons';
@@ -330,6 +334,9 @@ export function setupGaiaHud(opts: GaiaHudOptions): GaiaHudHandle {
       reticle.classList.remove('visible');
     }
   });
+  window.addEventListener(DEEP_SPACE_FOCUS_EVENT, () => {
+    lastTextSyncMs = 0;
+  });
 
   syncPlayButton();
   syncTelemetryVisibility();
@@ -345,24 +352,20 @@ export function setupGaiaHud(opts: GaiaHudOptions): GaiaHudHandle {
     const prefs = getUIPreferences();
     const now = performance.now();
     const focused = getFocusedObject();
+    const deepTarget = focused ? null : getActiveDeepSpaceTarget();
 
-    // 1. Update 3D Selection Reticle every frame when focused & enabled
+    // 1. Update 3D Selection Reticle every frame when a body OR deep-space galaxy is focused & enabled
     if (
       prefs.showSelectionReticle &&
-      focused?.mesh &&
+      (focused?.mesh || deepTarget) &&
       getCameraMode() !== 'surface' &&
       !document.body.classList.contains('cinema-mode')
     ) {
-      focused.mesh.getWorldPosition(tmpTargetWorld);
-      camera.getWorldPosition(tmpCamWorld);
-      const distWorld = tmpCamWorld.distanceTo(tmpTargetWorld);
-      tmpProj.copy(tmpTargetWorld).project(camera);
-
-      // Show only when target is in front of camera and on-screen
-      if (tmpProj.z > -1 && tmpProj.z < 1 && Math.abs(tmpProj.x) <= 1.05 && Math.abs(tmpProj.y) <= 1.05) {
-        const sx = (tmpProj.x * 0.5 + 0.5) * window.innerWidth;
-        const sy = (-tmpProj.y * 0.5 + 0.5) * window.innerHeight;
-
+      let hasPos = false;
+      let worldR = 1;
+      if (focused?.mesh) {
+        focused.mesh.getWorldPosition(tmpTargetWorld);
+        hasPos = true;
         const baseR =
           focused.data && 'radius' in focused.data && typeof focused.data.radius === 'number'
             ? focused.data.radius
@@ -370,23 +373,42 @@ export function setupGaiaHud(opts: GaiaHudOptions): GaiaHudHandle {
               ? 4.65
               : 1;
         focused.mesh.getWorldScale(tmpScale);
-        const worldR = Math.max(1e-6, baseR * tmpScale.x);
-        const fovRad =
-          camera instanceof THREE.PerspectiveCamera
-            ? THREE.MathUtils.degToRad(camera.fov)
-            : Math.PI / 4;
-        const pxRadius = (worldR / Math.max(distWorld, 1e-6)) * (window.innerHeight / (2 * Math.tan(fovRad / 2)));
+        worldR = Math.max(1e-6, baseR * tmpScale.x);
+      } else if (deepTarget) {
+        hasPos = deepTarget.getWorldPosition(tmpTargetWorld);
+        worldR = Math.max(1e-3, deepTarget.getWorldRadius());
+      }
 
-        // Fade reticle smoothly once the planet already fills > 38% of screen height (keeps close-ups pristine!)
-        const boxSize = Math.round(THREE.MathUtils.clamp(pxRadius * 2.35, 36, 260));
-        const tooBig = pxRadius > window.innerHeight * 0.36;
-        if (tooBig) {
-          reticle.classList.remove('visible');
+      if (hasPos) {
+        camera.getWorldPosition(tmpCamWorld);
+        const distWorld = tmpCamWorld.distanceTo(tmpTargetWorld);
+        tmpProj.copy(tmpTargetWorld).project(camera);
+
+        // Show only when target is in front of camera and on-screen
+        if (tmpProj.z > -1 && tmpProj.z < 1 && Math.abs(tmpProj.x) <= 1.05 && Math.abs(tmpProj.y) <= 1.05) {
+          const sx = (tmpProj.x * 0.5 + 0.5) * window.innerWidth;
+          const sy = (-tmpProj.y * 0.5 + 0.5) * window.innerHeight;
+
+          const fovRad =
+            camera instanceof THREE.PerspectiveCamera
+              ? THREE.MathUtils.degToRad(camera.fov)
+              : Math.PI / 4;
+          const pxRadius =
+            (worldR / Math.max(distWorld, 1e-6)) * (window.innerHeight / (2 * Math.tan(fovRad / 2)));
+
+          // Fade reticle smoothly once the object already fills most of the screen height
+          const boxSize = Math.round(THREE.MathUtils.clamp(pxRadius * 2.35, 40, 280));
+          const tooBig = pxRadius > window.innerHeight * (deepTarget ? 0.44 : 0.36);
+          if (tooBig) {
+            reticle.classList.remove('visible');
+          } else {
+            reticle.style.width = `${boxSize}px`;
+            reticle.style.height = `${boxSize}px`;
+            reticle.style.transform = `translate3d(${Math.round(sx - boxSize / 2)}px, ${Math.round(sy - boxSize / 2)}px, 0)`;
+            reticle.classList.add('visible');
+          }
         } else {
-          reticle.style.width = `${boxSize}px`;
-          reticle.style.height = `${boxSize}px`;
-          reticle.style.transform = `translate3d(${Math.round(sx - boxSize / 2)}px, ${Math.round(sy - boxSize / 2)}px, 0)`;
-          reticle.classList.add('visible');
+          reticle.classList.remove('visible');
         }
       } else {
         reticle.classList.remove('visible');
@@ -401,7 +423,7 @@ export function setupGaiaHud(opts: GaiaHudOptions): GaiaHudHandle {
 
     syncPlayButton();
 
-    // Compute exact distance to focused object or Sun
+    // Compute exact distance to focused object, active deep-space galaxy, or Sun
     let distScene = 0;
     let label = 'Sun';
     if (focused?.mesh) {
@@ -410,6 +432,14 @@ export function setupGaiaHud(opts: GaiaHudOptions): GaiaHudHandle {
       distScene = tmpCamWorld.distanceTo(tmpTargetWorld);
       if (focused.data && 'name' in focused.data && typeof focused.data.name === 'string') {
         label = focused.data.name;
+      }
+    } else if (deepTarget) {
+      label = deepTarget.name;
+      const vCam = controls.getVirtualPosition?.();
+      if (vCam) {
+        distScene = deepTarget.getDistanceScene(vCam);
+      } else {
+        distScene = deepTarget.distMly * 1_000_000 * (PARSEC_TO_SCENE / LY_PER_PC);
       }
     } else {
       const vCam = controls.getVirtualPosition?.();

@@ -13,7 +13,13 @@
 import * as THREE from 'three';
 import { config, PARSEC_TO_SCENE } from '../config';
 import type { OriginAwareControls } from '../types';
-import { exitFocusMode, isFocusModeActive, showFocusNotification } from './focusMode';
+import {
+  exitFocusMode,
+  FOCUS_CHANGE_EVENT,
+  getFocusedObject,
+  isFocusModeActive,
+  showFocusNotification,
+} from './focusMode';
 
 const LY_TO_PC = 1 / 3.261563777;
 const SCENE_PER_LY = PARSEC_TO_SCENE * LY_TO_PC;
@@ -773,6 +779,146 @@ function buildRelativisticJet(colorHex: number, bipolar: boolean): THREE.Group {
   return jetGroup;
 }
 
+export const DEEP_SPACE_FOCUS_EVENT = 'whiterabbit:deepspace-focus';
+
+export interface DeepSpaceFocusTarget {
+  id: string;
+  name: string;
+  kind: string;
+  distMly: number;
+  diameterMly?: number;
+  summary: string;
+  /** Populates live camera-relative 3D render position in main scene space for the 3D Selection Reticle */
+  getWorldPosition: (out: THREE.Vector3) => boolean;
+  /** Approximate visual radius in main scene render units (MPC_TO_RENDER=1000) for Reticle box sizing */
+  getWorldRadius: () => number;
+  /** Exact Float64 distance in virtual scene units from camera to target (for Telemetry & Light-Time) */
+  getDistanceScene: (virtualCamPos: THREE.Vector3) => number;
+  /** Re-frames / flies back to ideal perspective on this object */
+  refocus?: () => void;
+}
+
+let activeDeepSpaceTarget: DeepSpaceFocusTarget | null = null;
+
+export function getActiveDeepSpaceTarget(): DeepSpaceFocusTarget | null {
+  return activeDeepSpaceTarget;
+}
+
+export function setActiveDeepSpaceTarget(target: DeepSpaceFocusTarget | null): void {
+  activeDeepSpaceTarget = target;
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(DEEP_SPACE_FOCUS_EVENT, { detail: { target } }));
+  }
+}
+
+export function clearActiveDeepSpaceTarget(): void {
+  if (!activeDeepSpaceTarget) return;
+  setActiveDeepSpaceTarget(null);
+}
+
+// Smooth cinematic extragalactic flight (logarithmic deceleration across Mly/Gly jumps, user-interruptible!)
+let activeFlightRaf: number | null = null;
+let activeFlightCleanup: (() => void) | null = null;
+
+export function cancelSmoothDeepSpaceFlight(): void {
+  if (activeFlightRaf !== null) {
+    cancelAnimationFrame(activeFlightRaf);
+    activeFlightRaf = null;
+  }
+  if (activeFlightCleanup) {
+    activeFlightCleanup();
+    activeFlightCleanup = null;
+  }
+}
+
+export function startSmoothDeepSpaceFlight(
+  controls: OriginAwareControls,
+  endTarget: THREE.Vector3,
+  endCamPos: THREE.Vector3,
+  durationMs = 1350
+): void {
+  cancelSmoothDeepSpaceFlight();
+  controls.resetMomentum?.();
+  controls.syncGalacticPivot?.(new THREE.Vector3(0, 0, 0));
+
+  const startPos = controls.getVirtualPosition?.()?.clone() ?? endCamPos.clone();
+  const startTarget = controls.getVirtualTarget?.()?.clone() ?? new THREE.Vector3(0, 0, 0);
+
+  if (typeof window === 'undefined' || typeof requestAnimationFrame !== 'function' || durationMs <= 0) {
+    controls.setVirtualTarget?.(endTarget);
+    controls.setVirtualPosition?.(endCamPos);
+    return;
+  }
+
+  const jumpDist = startPos.distanceTo(endCamPos);
+  const finalOffset = new THREE.Vector3().subVectors(endCamPos, endTarget);
+  const finalOrbitDist = Math.max(finalOffset.length(), 1e-3);
+
+  // Instant snap only if camera is already practically at the destination
+  if (jumpDist < finalOrbitDist * 0.05) {
+    controls.setVirtualTarget?.(endTarget);
+    controls.setVirtualPosition?.(endCamPos);
+    return;
+  }
+
+  const useLogApproach = jumpDist > finalOrbitDist * 3.5;
+  const approachDir = finalOffset.clone().normalize();
+  const approachDist = Math.min(Math.max(jumpDist * 0.25, finalOrbitDist * 3.5), finalOrbitDist * 45);
+  const approachPoint = endTarget.clone().addScaledVector(approachDir, approachDist);
+
+  const curPos = new THREE.Vector3();
+  const curTarget = new THREE.Vector3();
+  const startTime = performance.now();
+
+  const onUserInterrupt = (e: Event) => {
+    const tag = (e.target as HTMLElement | null)?.tagName;
+    if (tag === 'CANVAS') {
+      cancelSmoothDeepSpaceFlight();
+    }
+  };
+  window.addEventListener('pointerdown', onUserInterrupt, { passive: true });
+  window.addEventListener('wheel', onUserInterrupt, { passive: true });
+  window.addEventListener('touchstart', onUserInterrupt, { passive: true });
+  activeFlightCleanup = () => {
+    window.removeEventListener('pointerdown', onUserInterrupt);
+    window.removeEventListener('wheel', onUserInterrupt);
+    window.removeEventListener('touchstart', onUserInterrupt);
+  };
+
+  const step = () => {
+    const t = Math.min(1, (performance.now() - startTime) / durationMs);
+    if (useLogApproach) {
+      if (t < 0.46) {
+        const p1 = t / 0.46;
+        const e1 = p1 * p1 * (3 - 2 * p1);
+        curPos.lerpVectors(startPos, approachPoint, e1);
+        curTarget.lerpVectors(startTarget, endTarget, Math.min(1, e1 * 1.35));
+      } else {
+        const p2 = (t - 0.46) / 0.54;
+        const e2 = 1 - (1 - p2) ** 3;
+        const logDist = approachDist * (finalOrbitDist / approachDist) ** e2;
+        curPos.copy(endTarget).addScaledVector(approachDir, logDist);
+        curTarget.copy(endTarget);
+      }
+    } else {
+      const ease = t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2;
+      curPos.lerpVectors(startPos, endCamPos, ease);
+      curTarget.lerpVectors(startTarget, endTarget, ease);
+    }
+
+    controls.setVirtualTarget?.(curTarget);
+    controls.setVirtualPosition?.(curPos);
+
+    if (t >= 1) {
+      cancelSmoothDeepSpaceFlight();
+      return;
+    }
+    activeFlightRaf = requestAnimationFrame(step);
+  };
+
+  activeFlightRaf = requestAnimationFrame(step);
+}
+
 let activeExtragalactic: ExtragalacticUniverseController | null = null;
 
 export function flyToExtragalacticLandmark(
@@ -780,6 +926,34 @@ export function flyToExtragalacticLandmark(
   controls: OriginAwareControls
 ): boolean {
   return activeExtragalactic?.flyToLandmark(landmarkId, controls) ?? false;
+}
+
+export function pickExtragalacticLandmarkAtScreen(
+  clientX: number,
+  clientY: number,
+  camera: THREE.Camera,
+  maxPx = 28
+): ExtragalacticLandmark | null {
+  return activeExtragalactic?.pickLandmarkAtScreen(clientX, clientY, camera, maxPx) ?? null;
+}
+
+function formatLandmarkKind(kind: ExtragalacticLandmark['kind']): string {
+  switch (kind) {
+    case 'spiral':
+      return 'Spiral Galaxy';
+    case 'elliptical':
+      return 'Elliptical Galaxy';
+    case 'dwarf':
+      return 'Dwarf Galaxy';
+    case 'globular':
+      return 'Globular Cluster';
+    case 'cluster':
+      return 'Galaxy Cluster';
+    case 'supercluster':
+      return 'Supercluster';
+    case 'quasar':
+      return 'Quasar (AGN)';
+  }
 }
 
 interface LandmarkRecord {
@@ -808,6 +982,15 @@ export class ExtragalacticUniverseController {
 
   constructor(scene: THREE.Scene) {
     activeExtragalactic = this;
+
+    if (typeof window !== 'undefined') {
+      window.addEventListener(FOCUS_CHANGE_EVENT, () => {
+        if (getFocusedObject()) {
+          cancelSmoothDeepSpaceFlight();
+          clearActiveDeepSpaceTarget();
+        }
+      });
+    }
 
     // Rendered in root scene space (camera sits at origin) with 1 unit = 1 Mpc scaled to scene
     // using Float64 camera-relative subtraction -> ZERO jitter up to 1,000+ Mly!
@@ -973,6 +1156,10 @@ export class ExtragalacticUniverseController {
           card2.rotation.y = Math.PI / 2;
           card2.frustumCulled = false;
           assembly.add(card2);
+          // Populate superclusters & galaxy clusters with a sparkling 3D swarm of member galaxies
+          assembly.add(buildGalaxyStarCloud(lm, 19001 + i * 6133, this.sparkTex));
+        } else if (lm.kind === 'dwarf' || lm.kind === 'globular') {
+          assembly.add(buildGalaxyStarCloud(lm, 17001 + i * 5231, this.sparkTex));
         }
         // Relativistic jets & blazing accretion ring on Quasars (3C 273, TON 618)
         if (lm.kind === 'quasar') {
@@ -1232,14 +1419,64 @@ export class ExtragalacticUniverseController {
       SCENE_PER_LY;
     const camPos = targetScene.clone().addScaledVector(offsetDir, viewOffsetDist);
 
-    controls.resetMomentum?.();
-    controls.syncGalacticPivot?.(new THREE.Vector3(0, 0, 0));
-    controls.setVirtualTarget?.(targetScene);
-    controls.setVirtualPosition?.(camPos);
+    const visualScaleMpc = Math.max(
+      0.015,
+      (lm.diameterMly / 3.261563777) * (lm.tier === 'supercluster' ? 1.4 : 2.35)
+    );
+    const targetSceneSnapshot = targetScene.clone();
+
+    setActiveDeepSpaceTarget({
+      id: `extragal:${lm.id}`,
+      name: lm.name,
+      kind: formatLandmarkKind(lm.kind),
+      distMly: lm.distMly,
+      diameterMly: lm.diameterMly,
+      summary: lm.summary,
+      getWorldPosition: (out: THREE.Vector3) => {
+        if (!this.group.visible) return false;
+        assembly.getWorldPosition(out);
+        return true;
+      },
+      getWorldRadius: () => visualScaleMpc * 1000 * 0.42,
+      getDistanceScene: (vCam: THREE.Vector3) => vCam.distanceTo(targetSceneSnapshot),
+      refocus: () => {
+        this.flyToLandmark(lm.id, controls);
+      },
+    });
+
+    startSmoothDeepSpaceFlight(controls, targetScene, camPos, 1350);
     showFocusNotification(
-      `${lm.name} (${lm.distMly < 1 ? `${Math.round(lm.distMly * 1000)}k ly` : `${lm.distMly.toFixed(1)} Mly`})`
+      `🌌 ${lm.name} · ${formatLandmarkKind(lm.kind)} · ${lm.distMly < 1 ? `${Math.round(lm.distMly * 1000)}k ly` : `${lm.distMly.toFixed(1)} Mly`}`
     );
     return true;
+  }
+
+  public pickLandmarkAtScreen(
+    clientX: number,
+    clientY: number,
+    camera: THREE.Camera,
+    maxPx = 28
+  ): ExtragalacticLandmark | null {
+    if (!this.group.visible || !config.showExtragalactic) return null;
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    let best: ExtragalacticLandmark | null = null;
+    let bestDist = maxPx;
+
+    for (let i = 0; i < this.landmarkRecords.length; i++) {
+      const rec = this.landmarkRecords[i];
+      rec.assembly.getWorldPosition(this.tmpWorld);
+      this.tmpProj.copy(this.tmpWorld).project(camera);
+      if (this.tmpProj.z < -1 || this.tmpProj.z > 1) continue;
+      const sx = (this.tmpProj.x * 0.5 + 0.5) * w;
+      const sy = (-this.tmpProj.y * 0.5 + 0.5) * h;
+      const d = Math.hypot(clientX - sx, clientY - sy);
+      if (d < bestDist) {
+        bestDist = d;
+        best = rec.lm;
+      }
+    }
+    return best;
   }
 
   private hideLabels(): void {
