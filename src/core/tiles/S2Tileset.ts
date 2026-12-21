@@ -233,8 +233,8 @@ export class S2Tileset {
       typeof window !== 'undefined' &&
       (window.innerWidth <= 768 ||
         ((navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? 8) <= 4)
-        ? 240
-        : 480,
+        ? 320
+        : 800,
     unloadTimeFrames: 360, // ~6 seconds @ 60fps
     guardFrustumRatio: 1.25, // 25% wider frustum: preloads surrounding L2/L4/L5/L6 ring without flooding 100+ off-screen tiles
   };
@@ -1177,7 +1177,15 @@ export class S2Tileset {
     const shouldRefine = sse > threshold && !(tile.zoom >= maxRealZ && !this.virtualLanding.enabled);
 
     if (!shouldRefine) {
-      return tile.state === TILE_STATE.LOADED && !!tile.sceneObject;
+      if (tile.state === TILE_STATE.LOADED && !!tile.sceneObject) {
+        return true;
+      }
+      // When zooming out onto an unloaded leaf (e.g. L3/L4/L5), keep rendering its already-loaded
+      // finer children instead of collapsing the entire parent quad back to a blurry coarse ancestor!
+      if (tile.children.length > 0 && tile.children.every((c) => this.isBranchReady(c))) {
+        return true;
+      }
+      return false;
     }
 
     // If children exist and all visible children are ready (even through skipped levels), this branch is ready
@@ -1291,6 +1299,33 @@ export class S2Tileset {
         ) {
           this.scheduler.schedule(tile, priority);
         }
+
+        // If zooming out into an unloaded leaf whose finer children are ALREADY loaded in VRAM,
+        // keep displaying those crisp children while this coarser leaf loads instead of snapping back
+        // to a blurry 2-3 levels coarser ancestor (eliminates 1-notch blurry/sharp oscillation!).
+        if (tile.children.length > 0) {
+          const childrenReady =
+            !visibleAllowed || tile.children.every((c) => this.isBranchReady(c));
+          if (childrenReady) {
+            let allChildrenCovered = true;
+            for (const child of tile.children) {
+              const childCovered = this.traverse(
+                child,
+                depth + 1,
+                visibleAllowed,
+                nextLoadedAncestorZoom
+              );
+              if (visibleAllowed && !childCovered) {
+                allChildrenCovered = false;
+              }
+            }
+            if (visibleAllowed && allChildrenCovered) {
+              tile.isCurrentlyRefined = true;
+              return true;
+            }
+          }
+        }
+
         // Only block parent refinement if this unloaded/failed leaf is actually visible on-screen
         // (never hide a loaded parent behind a missing/failed tile -> zero see-through holes!)
         return !inFrustum;
@@ -1302,14 +1337,9 @@ export class S2Tileset {
         this.createChildren(tile);
       }
 
-      // Skip-Levels Policy (Progressive Bridge: L0 -> L2 -> L4 -> L5 -> L6):
-      // 1. Always load Level 0 roots at top priority (10M+) for instant hole-free coverage of all faces.
-      // 2. Load Level 2 as a fast crisp bridge (5M+) while only Level 0 covers the screen.
-      // 3. Load Level 4 as a fast ~4-8 tile close-up bridge (3M+).
-      // 4. Load Level 5 as a crisp 2x2 quadrant bridge (2.2M+) before Level 6 so panning at L6
-      //    never collapses a giant 16-tile L4 block or leaves harsh 4x L4<->L6 edge seams!
-      // 5. Always load max-zoom leaves (1M+ with L5 quadrant-coalesced completion priority).
-      // 6. Skip coarse odd intermediates (L1, L3) when jumping past them!
+      // Smooth Progressive Bridge Policy (L0 -> L1 -> L2 -> L3 -> L4 -> L5 -> L6 -> L7):
+      // Every zoom level refines smoothly step-by-step (4 children per quad instead of waiting for
+      // 16-64 grandchildren across skipped levels), eliminating blurry plateaus & 2-level jumps!
       const isMaxZoomLeaf = hasSubtreeReady && tile.children.length === 0;
       if (tile.isVirtual) {
         // Build virtual landing sub-tiles synchronously on-demand (zero network/VRAM overhead)
@@ -1340,11 +1370,21 @@ export class S2Tileset {
               : this.computeGuardPriority(tile, 0.49);
             this.scheduler.schedule(tile, pLeaf);
           }
+        } else if (tile.zoom === 1 && loadedAncestorZoom < 1) {
+          const p1 = inFrustum
+            ? 6_500_000 + sse * this.computeCenterBoost(tile)
+            : this.computeGuardPriority(tile, 0.985);
+          this.scheduler.schedule(tile, p1);
         } else if (tile.zoom === 2 && loadedAncestorZoom < 2) {
           const p2 = inFrustum
             ? 5_000_000 + sse * this.computeCenterBoost(tile)
             : this.computeGuardPriority(tile, 0.98);
           this.scheduler.schedule(tile, p2);
+        } else if (tile.zoom === 3 && loadedAncestorZoom < 3) {
+          const p3 = inFrustum
+            ? 3_800_000 + sse * this.computeCenterBoost(tile)
+            : this.computeGuardPriority(tile, 0.97);
+          this.scheduler.schedule(tile, p3);
         } else if (tile.zoom === 4 && loadedAncestorZoom < 4) {
           const p4 = inFrustum
             ? 3_000_000 + sse * this.computeCenterBoost(tile)

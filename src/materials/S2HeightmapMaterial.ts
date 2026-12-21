@@ -1137,9 +1137,15 @@ export class S2HeightmapMaterial extends THREE.ShaderMaterial {
               float a_pv = dot(texture2D(uAlbedoMap, albedoUv + vec2(0.0, -aStep)).rgb, W);
               float a_mv = dot(texture2D(uAlbedoMap, albedoUv + vec2(0.0,  aStep)).rgb, W);
 
-              // Attenuate right on S2 cube-face boundaries where tangent axes bend
+              // Attenuate right on S2 cube-face boundaries (~2 source texels) AND tile borders (~1.5 color texels)
+              // so independent 4x4 KTX2/ETC1S block borders never get amplified into a faint hairline seam!
+              float srcTileUvSizeA = 1.0 / pow(2.0, fRealSourceZoom);
+              float faceTexelUvA = srcTileUvSizeA / max(uAlbedoMapSize - 8.0, 64.0);
               float faceEdgeMin = min(min(vFaceUv.x, 1.0 - vFaceUv.x), min(vFaceUv.y, 1.0 - vFaceUv.y));
-              float edgeAtten = smoothstep(0.0, 0.0004, faceEdgeMin);
+              float tileEdgeMinA = min(min(srcUv.x, 1.0 - srcUv.x), min(srcUv.y, 1.0 - srcUv.y));
+              float edgeAtten =
+                smoothstep(0.0, 2.0 * faceTexelUvA, faceEdgeMin) *
+                smoothstep(0.0, 1.5 / max(uAlbedoMapSize, 64.0), tileEdgeMinA);
               float dAu = (a_pu - a_mu) * uMicroBumpStrength * edgeAtten;
               float dAv = (a_pv - a_mv) * uMicroBumpStrength * edgeAtten;
               normal = normalize(normal - normalize(vTangentU) * dAu - normalize(vTangentV) * dAv);
@@ -1182,8 +1188,17 @@ export class S2HeightmapMaterial extends THREE.ShaderMaterial {
               float c_pv = dot(texture2D(uColorMap, sampleColorUv + vec2(0.0, -cStep)).rgb, W);
               float c_mv = dot(texture2D(uColorMap, sampleColorUv + vec2(0.0,  cStep)).rgb, W);
 
+              // Attenuate cleanly within ~2 source texels of S2 cube-face boundaries (avoiding wide
+              // 26-texel blur bands at Z7) and ~1.5 texels of each tile border so ETC1S 4x4 block edges
+              // are never amplified by micro-bump/unsharp-mask into a faint hairline tile seam!
+              float srcTileUvSizeC = 1.0 / pow(2.0, fRealSourceZoom);
+              float faceTexelUvC = srcTileUvSizeC / max(uColorMapSize - 8.0, 64.0);
               float faceEdgeMin = min(min(vFaceUv.x, 1.0 - vFaceUv.x), min(vFaceUv.y, 1.0 - vFaceUv.y));
-              float edgeAtten = smoothstep(0.0, 0.0004, faceEdgeMin) * landWeight;
+              float tileEdgeMinC = min(min(srcUv.x, 1.0 - srcUv.x), min(srcUv.y, 1.0 - srcUv.y));
+              float edgeAtten =
+                smoothstep(0.0, 2.0 * faceTexelUvC, faceEdgeMin) *
+                smoothstep(0.0, 1.5 / max(uColorMapSize, 64.0), tileEdgeMinC) *
+                landWeight;
               // Gently soften color micro-bump only at deep virtual oversampling so real L6/L5 details stay razor-sharp
               float oversampleAtten = 1.0 - smoothstep(5.0, 22.0, zoomOversample) * 0.42;
               float dCu = (c_pu - c_mu) * uMicroBumpStrength * edgeAtten * oversampleAtten;
