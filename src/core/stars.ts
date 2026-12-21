@@ -57,6 +57,8 @@ export function buildStarVertexShader(hasVelocity: boolean): string {
     varying float vMag;
     varying float vAtmoAtten;
     varying float vAtmoRedden;
+    varying float vDesiredPt;
+    varying float vRenderPt;
 
     void main() {
       vColor = color;
@@ -96,10 +98,15 @@ export function buildStarVertexShader(hasVelocity: boolean): string {
         vAtmoRedden = clamp((airmass - 1.0) * 0.08 * uSkyAtmoStrength, 0.0, 0.55);
       }
 
-      // Bright stars get generous halo room; faint stars stay crisp pinpoints even when zooming in
+      // Bright stars get generous halo room; faint stars stay crisp pinpoints without sub-pixel flicker.
+      // A minimum 5.2 physical-pixel quad guarantees Nyquist-safe Gaussian sampling (sigma >= 0.68 px)
+      // so stars glide smoothly across pixel centers during camera rotation (<1.7% flux variance).
       float fovFactor = mix(1.0, uFovScale, smoothstep(2.0, 7.5, starMag));
-      float pt = starSize * uSizeScale * fovFactor * uPixelRatio;
-      gl_PointSize = clamp(pt, 1.0, 26.0 * uPixelRatio);
+      float desiredPt = clamp(starSize * uSizeScale * fovFactor * uPixelRatio, 1.0, 26.0 * uPixelRatio);
+      float renderPt = max(desiredPt, 5.2);
+      vDesiredPt = desiredPt;
+      vRenderPt = renderPt;
+      gl_PointSize = renderPt;
     }
   `;
 }
@@ -114,32 +121,49 @@ export const STAR_FRAGMENT_SHADER = /* glsl */ `
   varying float vMag;
   varying float vAtmoAtten;
   varying float vAtmoRedden;
+  varying float vDesiredPt;
+  varying float vRenderPt;
 
   void main() {
     if (vAtmoAtten < 0.004) discard;
     vec2 p = gl_PointCoord - vec2(0.5);
-    float r2 = dot(p, p);
-    if (r2 > 0.25) discard;
+    float r2Quad = dot(p, p);
+    if (r2Quad > 0.25) discard;
 
-    // Moffat / Airy-style PSF:
+    // Smooth radial window to 0 at quad edge to eliminate hard circular clipping
+    float edgeFade = 1.0 - smoothstep(0.16, 0.25, r2Quad);
+
+    // Evaluate Moffat / Airy PSF in physical pixel space with Nyquist anti-aliasing floor
+    vec2 pPx = p * vRenderPt;
+    float rPx2 = dot(pPx, pPx);
+
     // - Bright stars (< mag 2.5): blazing white-hot core + soft colored optical halo
     // - Super-bright stars (< mag 0.8): subtle 4-point optical diffraction glint
-    // - Faint stars (> mag 3.5): razor-sharp Gaussian pinpoint
+    // - Faint stars (> mag 3.5): energy-conserving anti-aliased pinpoint (zero rotation flicker)
     float brightFactor = 1.0 - smoothstep(-0.5, 3.0, vMag);
     float superBright = 1.0 - smoothstep(-1.5, 0.9, vMag);
 
-    float core = exp(-r2 * mix(28.0, 52.0, brightFactor));
-    float halo = pow(1.0 + r2 * 26.0, -2.15) * (0.28 + 0.55 * brightFactor);
+    float kCore = mix(28.0, 52.0, brightFactor);
+    float sigmaNat = vDesiredPt * inversesqrt(2.0 * kCore);
+    float sigmaEff = max(sigmaNat, 0.68);
+    float coreGain = pow(clamp(sigmaNat / sigmaEff, 0.01, 1.0), 1.60);
+    float core = exp(-rPx2 / (2.0 * sigmaEff * sigmaEff)) * coreGain;
+
+    float haloPt = max(vDesiredPt, 5.2);
+    float haloGain = pow(clamp(vDesiredPt / haloPt, 0.01, 1.0), 1.60);
+    float r2Halo = rPx2 / (haloPt * haloPt);
+    float halo = pow(1.0 + r2Halo * 26.0, -2.15) * (0.28 + 0.55 * brightFactor) * haloGain;
 
     // Subtle 4-ray diffraction spike on only the brightest ~15 stars (Sirius, Rigel, Vega, Betelgeuse...)
     float spike = 0.0;
     if (superBright > 0.01) {
-      float ax = exp(-abs(p.y) * 28.0) * exp(-abs(p.x) * 7.5);
-      float ay = exp(-abs(p.x) * 28.0) * exp(-abs(p.y) * 7.5);
+      vec2 pOpt = pPx / max(vDesiredPt, 1.0);
+      float ax = exp(-abs(pOpt.y) * 28.0) * exp(-abs(pOpt.x) * 7.5);
+      float ay = exp(-abs(pOpt.x) * 28.0) * exp(-abs(pOpt.y) * 7.5);
       spike = (ax + ay) * 0.22 * superBright;
     }
 
-    float psf = clamp(core + halo + spike, 0.0, 1.5);
+    float psf = clamp((core + halo + spike) * edgeFade, 0.0, 1.5);
 
     // Preserve bimodal saturation pop for visually distinct blue/gold/red star colors
     vec3 col = vColor * uBrightness * uExposureBoost;

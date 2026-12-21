@@ -84,6 +84,8 @@ const GALAXY_VERT = /* glsl */ `
   varying vec3 vColor;
   varying float vMorph;
   varying float vAlpha;
+  varying float vDesiredPt;
+  varying float vRenderPt;
 
   void main() {
     vColor = aColor;
@@ -95,10 +97,13 @@ const GALAXY_VERT = /* glsl */ `
     float distRender = max(-mvPos.z, 0.5);
     // Physical diameter in render units: 1 kpc = 0.001 Mpc = 1.0 render unit!
     float angularPx = (aSizeKpc * 520.0) / distRender;
-    // Luminous galaxies & quasars stay crisply visible across hundreds of Mpc while growing smoothly on approach
+    // Luminous galaxies & quasars stay crisply visible across hundreds of Mpc without sub-pixel flicker
     float baseMin = aMorph > 4.5 ? 2.1 : (1.55 + aLum * 0.95);
-    float pt = clamp(max(baseMin, angularPx * uDistBoost), 1.3, 18.0) * uPixelRatio;
-    gl_PointSize = pt;
+    float desiredPt = clamp(max(baseMin, angularPx * uDistBoost), 1.3, 18.0) * uPixelRatio;
+    float renderPt = max(desiredPt, 5.2);
+    vDesiredPt = desiredPt;
+    vRenderPt = renderPt;
+    gl_PointSize = renderPt;
 
     // Gentle distance attenuation so nearby Virgo/Laniakea filaments pop cleanly without white-out
     float nearBoost = clamp(180000.0 / (distRender + 35000.0), 0.38, 1.35);
@@ -112,35 +117,52 @@ const GALAXY_FRAG = /* glsl */ `
   varying vec3 vColor;
   varying float vMorph;
   varying float vAlpha;
+  varying float vDesiredPt;
+  varying float vRenderPt;
 
   void main() {
     #include <logdepthbuf_fragment>
     vec2 p = gl_PointCoord - vec2(0.5);
-    float r2 = dot(p, p);
-    if (r2 > 0.25) discard;
+    float r2Quad = dot(p, p);
+    if (r2Quad > 0.25) discard;
+
+    float edgeFade = 1.0 - smoothstep(0.16, 0.25, r2Quad);
+    vec2 pPx = p * vRenderPt;
+    float rPx2 = dot(pPx, pPx);
+    float optPt = max(vDesiredPt, 5.2);
+    float optGain = pow(clamp(vDesiredPt / optPt, 0.01, 1.0), 1.55);
+    vec2 pOpt = pPx / optPt;
+    float r2 = dot(pOpt, pOpt);
 
     float psf = 0.0;
     vec3 col = vColor;
 
     if (vMorph > 4.5) {
-      // Quasar (AGN): blazing pinpoint nucleus + delicate 4-ray diffraction glint
-      float core = exp(-r2 * 58.0);
-      float halo = exp(-r2 * 16.0) * 0.45;
-      float sp = (exp(-abs(p.y) * 26.0) * exp(-abs(p.x) * 7.5) + exp(-abs(p.x) * 26.0) * exp(-abs(p.y) * 7.5)) * 0.28;
-      psf = core + halo + sp;
+      // Quasar (AGN): blazing pinpoint nucleus + delicate 4-ray diffraction glint (Nyquist-filtered)
+      float sigmaCore = max(vDesiredPt * inversesqrt(116.0), 0.68);
+      float coreGain = pow(clamp((vDesiredPt * inversesqrt(116.0)) / sigmaCore, 0.01, 1.0), 1.55);
+      float core = exp(-rPx2 / (2.0 * sigmaCore * sigmaCore)) * coreGain;
+      float halo = exp(-r2 * 16.0) * 0.45 * optGain;
+      float sp = (exp(-abs(pOpt.y) * 26.0) * exp(-abs(pOpt.x) * 7.5) + exp(-abs(pOpt.x) * 26.0) * exp(-abs(pOpt.y) * 7.5)) * 0.28 * optGain;
+      psf = (core + halo + sp) * edgeFade;
       col = mix(vColor, vec3(0.95, 0.99, 1.0), core * 0.7);
     } else if (vMorph > 1.5 && vMorph < 3.5) {
       // Elliptical / Lenticular: warm golden de Vaucouleurs core + smooth halo
       float r = sqrt(r2);
-      psf = exp(-r * 6.5) * 1.15 + exp(-r2 * 38.0) * 0.55;
+      float sigmaCore = max(vDesiredPt * inversesqrt(76.0), 0.68);
+      float coreGain = pow(clamp((vDesiredPt * inversesqrt(76.0)) / sigmaCore, 0.01, 1.0), 1.55);
+      float core = exp(-rPx2 / (2.0 * sigmaCore * sigmaCore)) * 0.55 * coreGain;
+      psf = (exp(-r * 6.5) * 1.15 * optGain + core) * edgeFade;
       col = mix(vColor, vec3(1.0, 0.96, 0.86), exp(-r2 * 34.0) * 0.55);
     } else {
       // Spiral / Barred Spiral / Irregular: bright galactic nucleus + soft extended star-forming disk
-      vec2 ep = vec2(p.x * 1.0, p.y * 1.38);
+      vec2 ep = vec2(pOpt.x * 1.0, pOpt.y * 1.38);
       float er2 = dot(ep, ep);
-      float core = exp(-r2 * 44.0) * 0.95;
-      float disk = exp(-er2 * 11.5) * 0.58 * (1.0 - smoothstep(0.18, 0.25, r2));
-      psf = core + disk;
+      float sigmaCore = max(vDesiredPt * inversesqrt(88.0), 0.68);
+      float coreGain = pow(clamp((vDesiredPt * inversesqrt(88.0)) / sigmaCore, 0.01, 1.0), 1.55);
+      float core = exp(-rPx2 / (2.0 * sigmaCore * sigmaCore)) * 0.95 * coreGain;
+      float disk = exp(-er2 * 11.5) * 0.58 * optGain;
+      psf = (core + disk) * edgeFade;
       col = mix(vColor, vec3(1.0, 0.94, 0.82), core * 0.52);
     }
 

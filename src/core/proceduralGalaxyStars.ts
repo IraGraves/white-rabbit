@@ -138,6 +138,8 @@ const PROC_STAR_VERTEX_SHADER = /* glsl */ `
   varying vec3 vColor;
   varying float vAppMag;
   varying float vDistFade;
+  varying float vDesiredPt;
+  varying float vRenderPt;
 
   void main() {
     vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
@@ -150,6 +152,8 @@ const PROC_STAR_VERTEX_SHADER = /* glsl */ `
       gl_PointSize = 0.0;
       vColor = vec3(0.0);
       vAppMag = 20.0;
+      vDesiredPt = 1.0;
+      vRenderPt = 5.2;
       return;
     }
 
@@ -175,8 +179,11 @@ const PROC_STAR_VERTEX_SHADER = /* glsl */ `
       : min(13.5, 1.35 + pow(logFlux + 5.5, 1.42) * 0.38);
 
     float fovFactor = mix(1.0, uFovScale, smoothstep(2.0, 7.5, appMag));
-    float pt = baseSize * uSizeScale * fovFactor * uPixelRatio;
-    gl_PointSize = intensity > 0.01 ? clamp(pt, 1.0, 22.0 * uPixelRatio) : 0.0;
+    float desiredPt = clamp(baseSize * uSizeScale * fovFactor * uPixelRatio, 1.0, 22.0 * uPixelRatio);
+    float renderPt = max(desiredPt, 5.2);
+    vDesiredPt = desiredPt;
+    vRenderPt = renderPt;
+    gl_PointSize = intensity > 0.01 ? renderPt : 0.0;
   }
 `;
 
@@ -188,17 +195,31 @@ const PROC_STAR_FRAGMENT_SHADER = /* glsl */ `
   varying vec3 vColor;
   varying float vAppMag;
   varying float vDistFade;
+  varying float vDesiredPt;
+  varying float vRenderPt;
 
   void main() {
     if (vDistFade < 0.005) discard;
     vec2 p = gl_PointCoord - vec2(0.5);
-    float r2 = dot(p, p);
-    if (r2 > 0.25) discard;
+    float r2Quad = dot(p, p);
+    if (r2Quad > 0.25) discard;
+
+    float edgeFade = 1.0 - smoothstep(0.16, 0.25, r2Quad);
+    vec2 pPx = p * vRenderPt;
+    float rPx2 = dot(pPx, pPx);
 
     float brightFactor = 1.0 - smoothstep(-0.5, 3.0, vAppMag);
-    float core = exp(-r2 * mix(28.0, 52.0, brightFactor));
-    float halo = pow(1.0 + r2 * 26.0, -2.15) * (0.26 + 0.52 * brightFactor);
-    float psf = clamp(core + halo, 0.0, 1.45);
+    float kCore = mix(28.0, 52.0, brightFactor);
+    float sigmaNat = vDesiredPt * inversesqrt(2.0 * kCore);
+    float sigmaEff = max(sigmaNat, 0.68);
+    float coreGain = pow(clamp(sigmaNat / sigmaEff, 0.01, 1.0), 1.60);
+    float core = exp(-rPx2 / (2.0 * sigmaEff * sigmaEff)) * coreGain;
+
+    float haloPt = max(vDesiredPt, 5.2);
+    float haloGain = pow(clamp(vDesiredPt / haloPt, 0.01, 1.0), 1.60);
+    float r2Halo = rPx2 / (haloPt * haloPt);
+    float halo = pow(1.0 + r2Halo * 26.0, -2.15) * (0.26 + 0.52 * brightFactor) * haloGain;
+    float psf = clamp((core + halo) * edgeFade, 0.0, 1.45);
 
     vec3 col = vColor * uBrightness * 1.35;
     if (uSaturation > 0.05) {

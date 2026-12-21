@@ -292,6 +292,13 @@ export class Simulation {
     resizeExoplanetOrbits(window.innerWidth, window.innerHeight);
     resizeMoons(window.innerWidth, window.innerHeight);
     resizePlanets(window.innerWidth, window.innerHeight);
+
+    const starMgr = this.starsRef.value?.userData?.manager as
+      | { pixelRatioUniform?: { value: number } }
+      | undefined;
+    if (starMgr?.pixelRatioUniform) {
+      starMgr.pixelRatioUniform.value = Math.min(window.devicePixelRatio || 1, 2);
+    }
   }
 
   /** Initializes the entire simulation: scene, planets, GUI, stars, and starts the animation loop. */

@@ -199,6 +199,8 @@ const GAL_STAR_VERTEX_SHADER = /* glsl */ `
 
   varying vec3 vColor;
   varying float vAlpha;
+  varying float vDesiredPt;
+  varying float vRenderPt;
 
   void main() {
     vColor = aColor;
@@ -206,21 +208,33 @@ const GAL_STAR_VERTEX_SHADER = /* glsl */ `
     vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
     gl_Position = projectionMatrix * mvPos;
     float dist = max(-mvPos.z, 1.0);
-    // Gentle distance boost so stars shimmer crisply from 10 kly to 300 kly
+    // Gentle distance boost with Nyquist-safe minimum quad so galactic stars never flicker when orbiting
     float distScale = clamp(3.5e11 / dist, 1.0, 2.5);
-    gl_PointSize = clamp(aSize * distScale * uPixelRatio, 1.2, 7.5 * uPixelRatio);
+    float desiredPt = clamp(aSize * distScale * uPixelRatio, 1.2, 7.5 * uPixelRatio);
+    float renderPt = max(desiredPt, 4.8);
+    vDesiredPt = desiredPt;
+    vRenderPt = renderPt;
+    gl_PointSize = renderPt;
   }
 `;
 
 const GAL_STAR_FRAGMENT_SHADER = /* glsl */ `
   varying vec3 vColor;
   varying float vAlpha;
+  varying float vDesiredPt;
+  varying float vRenderPt;
 
   void main() {
     vec2 p = gl_PointCoord - vec2(0.5);
-    float r2 = dot(p, p);
-    if (r2 > 0.25) discard;
-    float psf = exp(-r2 * 18.0);
+    float r2Quad = dot(p, p);
+    if (r2Quad > 0.25) discard;
+    float edgeFade = 1.0 - smoothstep(0.16, 0.25, r2Quad);
+    vec2 pPx = p * vRenderPt;
+    float rPx2 = dot(pPx, pPx);
+    float sigmaNat = vDesiredPt * inversesqrt(36.0);
+    float sigmaEff = max(sigmaNat, 0.68);
+    float gain = pow(clamp(sigmaNat / sigmaEff, 0.01, 1.0), 1.60);
+    float psf = exp(-rPx2 / (2.0 * sigmaEff * sigmaEff)) * gain * edgeFade;
     gl_FragColor = vec4(vColor * psf * vAlpha, 1.0);
   }
 `;

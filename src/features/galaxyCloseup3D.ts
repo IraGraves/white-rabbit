@@ -174,6 +174,8 @@ const FOREIGN_STAR_VERT = /* glsl */ `
   uniform float uFade;
   varying vec3 vColor;
   varying float vFade;
+  varying float vDesiredPt;
+  varying float vRenderPt;
 
   void main() {
     vColor = aColor;
@@ -182,8 +184,11 @@ const FOREIGN_STAR_VERT = /* glsl */ `
     gl_Position = projectionMatrix * mvPos;
     #include <logdepthbuf_vertex>
     float dist = max(-mvPos.z, 0.05);
-    float pt = clamp(aSize * (16.0 / (dist + 2.5)), 1.1, 8.5) * uPixelRatio;
-    gl_PointSize = pt;
+    float desiredPt = clamp(aSize * (16.0 / (dist + 2.5)), 1.1, 8.5) * uPixelRatio;
+    float renderPt = max(desiredPt, 5.2);
+    vDesiredPt = desiredPt;
+    vRenderPt = renderPt;
+    gl_PointSize = renderPt;
   }
 `;
 
@@ -191,16 +196,30 @@ const FOREIGN_STAR_FRAG = /* glsl */ `
   #include <logdepthbuf_pars_fragment>
   varying vec3 vColor;
   varying float vFade;
+  varying float vDesiredPt;
+  varying float vRenderPt;
 
   void main() {
     #include <logdepthbuf_fragment>
     if (vFade < 0.005) discard;
     vec2 p = gl_PointCoord - vec2(0.5);
-    float r2 = dot(p, p);
-    if (r2 > 0.25) discard;
-    float core = exp(-r2 * 44.0);
-    float halo = exp(-r2 * 14.0) * 0.42;
-    float psf = clamp(core + halo, 0.0, 1.35);
+    float r2Quad = dot(p, p);
+    if (r2Quad > 0.25) discard;
+
+    float edgeFade = 1.0 - smoothstep(0.16, 0.25, r2Quad);
+    vec2 pPx = p * vRenderPt;
+    float rPx2 = dot(pPx, pPx);
+    float sigmaNat = vDesiredPt * inversesqrt(88.0);
+    float sigmaEff = max(sigmaNat, 0.68);
+    float coreGain = pow(clamp(sigmaNat / sigmaEff, 0.01, 1.0), 1.60);
+    float core = exp(-rPx2 / (2.0 * sigmaEff * sigmaEff)) * coreGain;
+
+    float haloPt = max(vDesiredPt, 5.2);
+    float haloGain = pow(clamp(vDesiredPt / haloPt, 0.01, 1.0), 1.60);
+    float r2Halo = rPx2 / (haloPt * haloPt);
+    float halo = exp(-r2Halo * 14.0) * 0.42 * haloGain;
+
+    float psf = clamp((core + halo) * edgeFade, 0.0, 1.35);
     vec3 col = mix(vColor, vec3(1.0), core * 0.45);
     gl_FragColor = vec4(col * psf * vFade, clamp(psf * vFade, 0.0, 1.0));
   }
