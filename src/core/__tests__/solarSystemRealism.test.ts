@@ -199,10 +199,22 @@ describe('Solar System Celestial Realism (Sun, Rings, Atmospheres, Moons)', () =
     expect(loop.activeDurationSec).toBeGreaterThanOrEqual(43200);
     expect(loop.activeDurationSec).toBeLessThanOrEqual(172800);
 
-    // Tier 3: Long-lived quiescent prominences (3..14 days)
-    const prom = evaluateSolarFlareLifecycle(t0, 12, 'quiescent_prominence');
-    expect(prom.activeDurationSec).toBeGreaterThanOrEqual(259200);
-    expect(prom.activeDurationSec).toBeLessThanOrEqual(1209600);
+    // Tier 3: Long-lived quiescent prominences (3..14 days) — even slots = Polar Crown (±45°..±67°)
+    const polarCrown = evaluateSolarFlareLifecycle(t0, 12, 'quiescent_prominence');
+    expect(polarCrown.activeDurationSec).toBeGreaterThanOrEqual(259200);
+    expect(polarCrown.activeDurationSec).toBeLessThanOrEqual(1209600);
+    expect(polarCrown.isPolarCrown).toBe(true);
+    expect(Math.abs(polarCrown.latDeg)).toBeGreaterThanOrEqual(45);
+    expect(Math.abs(polarCrown.latDeg)).toBeLessThanOrEqual(67);
+
+    // Odd quiescent slots = mid-latitude filaments (±18°..±40°)
+    const midFil = evaluateSolarFlareLifecycle(t0, 13, 'quiescent_prominence');
+    expect(midFil.isPolarCrown).toBe(false);
+    expect(Math.abs(midFil.latDeg)).toBeGreaterThanOrEqual(18);
+    expect(Math.abs(midFil.latDeg)).toBeLessThanOrEqual(40);
+
+    // Joy's Law: eruptive flares align predominantly East–West (|azimuth| < 45°)
+    expect(Math.abs(THREE.MathUtils.radToDeg(flare.azimuthRad))).toBeLessThan(45);
   });
 
   it('computes exact planetary geodesic distances, spherical polygon areas, and 1-2-5 scale bars', () => {

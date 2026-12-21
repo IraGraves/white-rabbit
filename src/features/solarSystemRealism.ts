@@ -63,8 +63,10 @@ export interface SolarFlareLifecycleState {
   latDeg: number;
   /** Solar heliographic longitude in degrees (0°..360°) */
   lonDeg: number;
-  /** Local magnetic dipole orientation angle in radians */
+  /** Local Joy's Law dipole tilt angle relative to East-West parallel (radians) */
   azimuthRad: number;
+  /** True for high-latitude Polar Crown prominences (±46°..±66°) */
+  isPolarCrown: boolean;
   /** Deterministic phase seed 0..1 for plasma filament turbulence */
   phaseSeed: number;
   /** Flare brightness gain (higher for M/X-class eruptive flares) */
@@ -116,15 +118,44 @@ export function getSolarCycleState(simTimeSec: number): { activity: number; phas
 }
 
 /**
+ * Deterministic long-lived Solar Active Region (AR complex, 10–20 days lifetime) inside
+ * Spörer's Law butterfly latitude belts so flares & coronal loops cluster realistically
+ * rather than scattering uniformly like confetti around 360°.
+ */
+function getSolarActiveRegion(
+  simTimeSec: number,
+  regionIdx: number,
+  cyclePhase: number
+): { latDeg: number; lonDeg: number; hemi: number; arEpoch: number } {
+  const sLife = hashFlareSeed(regionIdx + 40, 0, 53);
+  const sOff = hashFlareSeed(regionIdx + 40, 0, 67);
+  const arLifeSec = (10 + sLife * 10) * 86400; // 10..20 days per active region
+  const shifted = simTimeSec + sOff * arLifeSec;
+  const arEpoch = Math.floor(shifted / arLifeSec);
+
+  const rHemi = hashFlareSeed(regionIdx + 40, arEpoch, 71);
+  const rLat = hashFlareSeed(regionIdx + 40, arEpoch, 79);
+  const rLon = hashFlareSeed(regionIdx + 40, arEpoch, 83);
+  const hemi = (regionIdx + (rHemi < 0.5 ? 0 : 1)) % 2 === 0 ? 1 : -1;
+  // Spörer's Law butterfly migration: ±28° early in cycle -> ±11° near cycle end
+  const beltCenter = 28 - cyclePhase * 17;
+  const latDeg = hemi * THREE.MathUtils.clamp(beltCenter + (rLat - 0.5) * 14, 7, 35);
+  const lonDeg = rLon * 360;
+  return { latDeg, lonDeg, hemi, arEpoch };
+}
+
+/**
  * Evaluates the deterministic, astrophysically-paced lifecycle of a single solar slot at an
  * arbitrary simulation timestamp (`simTimeSec`, Unix seconds), across 3 real solar classes
- * modulated by the 11-year Schwabe solar cycle and Spörer's Law butterfly latitude belts:
+ * calibrated to NASA SDO / GOES physics:
  *
- * - `eruptive_flare` (C/M/X-class): 15–120 min active lifetime (fast impulsive reconnection rise,
- *   white-hot flash peak, exponential decay), 4–16 h quiet interval between eruptions.
- * - `active_loop` (Active-region coronal loops): 12–48 h lifetime, 8–24 h quiet interval.
- * - `quiescent_prominence` (Long-lived solar filaments/prominences): 3–14 days lifetime,
- *   1–4 days quiet interval — visibly rotates across the solar limb over days!
+ * - `eruptive_flare` (C/M/X-class): 15–120 min active lifetime, 4–16 h quiet interval,
+ *   clustered in 4 long-lived Active Regions with Joy's Law East–West dipole alignment.
+ * - `active_loop` (Active-region coronal loops): 12–48 h lifetime, 8–24 h quiet interval,
+ *   clustered in Active Regions with Joy's Law alignment.
+ * - `quiescent_prominence` (Long-lived filaments & Polar Crown prominences): 3–14 days lifetime,
+ *   1–4 days quiet interval — half in mid-latitudes (±18°..±40°), half in the high-latitude
+ *   Polar Crown belt (±46°..±66°) migrating poleward toward Solar Maximum.
  */
 export function evaluateSolarFlareLifecycle(
   simTimeSec: number,
@@ -166,7 +197,7 @@ export function evaluateSolarFlareLifecycle(
   const epoch = Math.floor(shifted / cycleSec);
   const ageSec = shifted - epoch * cycleSec;
 
-  // Deterministic spawn position & magnetic dipole orientation for this (slot, epoch)
+  // Deterministic spawn position & Joy's Law magnetic dipole orientation for this (slot, epoch)
   const rHemi = hashFlareSeed(slotIndex, epoch, 101);
   const rLat = hashFlareSeed(slotIndex, epoch, 107);
   const rLon = hashFlareSeed(slotIndex, epoch, 113);
@@ -174,18 +205,42 @@ export function evaluateSolarFlareLifecycle(
   const rPhase = hashFlareSeed(slotIndex, epoch, 131);
   const rGain = hashFlareSeed(slotIndex, epoch, 137);
 
-  const hemi = rHemi < 0.5 ? 1 : -1;
-  // Spörer's Law butterfly migration: higher latitudes (~22-38°) early in cycle, migrating toward equator (~7-22°)
-  const beltCenter = tier === 'quiescent_prominence' ? 28 - cyclePhase * 12 : 27 - cyclePhase * 16;
-  const latDeg = hemi * THREE.MathUtils.clamp(beltCenter + (rLat - 0.5) * 18, 7, 42);
-  const lonDeg = rLon * 360;
-  const azimuthRad = rAz * Math.PI * 2;
+  let latDeg: number;
+  let lonDeg: number;
+  let azimuthRad: number;
+  let isPolarCrown = false;
+
+  if (tier === 'eruptive_flare' || tier === 'active_loop') {
+    // Cluster active loops & flares tightly inside 4 long-lived Active Regions (AR complexes)
+    const regionIdx = ((slotIndex + Math.abs(epoch)) % 4 + 4) % 4;
+    const ar = getSolarActiveRegion(simTimeSec, regionIdx, cyclePhase);
+    latDeg = ar.hemi * THREE.MathUtils.clamp(Math.abs(ar.latDeg) + (rLat - 0.5) * 9, 6, 37);
+    lonDeg = ((ar.lonDeg + (rLon - 0.5) * 18) % 360 + 360) % 360;
+    // Joy's Law: predominantly East–West aligned with slight equatorward leading-polarity tilt (~10°–22°)
+    const joyDeg = -ar.hemi * (10 + 12 * (Math.abs(latDeg) / 35)) + (rAz - 0.5) * 28;
+    azimuthRad = THREE.MathUtils.degToRad(joyDeg);
+  } else {
+    // Quiescent prominences: half high-latitude Polar Crown (±46°..±66°), half mid-latitude filaments (±18°..±40°)
+    isPolarCrown = slotIndex % 2 === 0;
+    const hemi = rHemi < 0.5 ? 1 : -1;
+    if (isPolarCrown) {
+      // "Rush to the Poles": polar crown rises closer to ±64° around Solar Max
+      const crownBase = 48 + solarCycleActivity * 11;
+      latDeg = hemi * THREE.MathUtils.clamp(crownBase + (rLat - 0.5) * 12, 45, 67);
+    } else {
+      latDeg = hemi * (18 + rLat * 22);
+    }
+    lonDeg = rLon * 360;
+    // Quiescent filaments & polar crowns hug parallels predominantly East–West (±22° natural meander)
+    azimuthRad = THREE.MathUtils.degToRad((rAz - 0.5) * 44);
+  }
+
   const flareGain =
     tier === 'eruptive_flare'
-      ? 0.85 + rGain * 0.65
+      ? 0.90 + rGain * 0.65
       : tier === 'active_loop'
-        ? 0.42 + rGain * 0.30
-        : 0.18 + rGain * 0.22;
+        ? 0.45 + rGain * 0.30
+        : 0.22 + rGain * 0.22;
 
   // Smoothly suppress excess high-activity slots during Solar Minimum
   const cycleGate =
@@ -205,6 +260,7 @@ export function evaluateSolarFlareLifecycle(
       latDeg,
       lonDeg,
       azimuthRad,
+      isPolarCrown,
       phaseSeed: rPhase,
       flareGain,
       activeDurationSec,
@@ -256,6 +312,7 @@ export function evaluateSolarFlareLifecycle(
     latDeg,
     lonDeg,
     azimuthRad,
+    isPolarCrown,
     phaseSeed: rPhase,
     flareGain,
     activeDurationSec,
@@ -451,8 +508,11 @@ export class SolarSystemRealismController implements ISimulationSubsystem {
   private readonly tmpCamWorld = new THREE.Vector3();
   private readonly tmpVec = new THREE.Vector3();
   private readonly tmpVec2 = new THREE.Vector3();
-  private readonly tmpUpAxis = new THREE.Vector3(0, 1, 0);
-  private readonly tmpQuatSpin = new THREE.Quaternion();
+  private readonly tmpEast = new THREE.Vector3();
+  private readonly tmpNorth = new THREE.Vector3();
+  private readonly tmpArchX = new THREE.Vector3();
+  private readonly tmpArchZ = new THREE.Vector3();
+  private readonly tmpBasis = new THREE.Matrix4();
   private readonly tmpInvQuat = new THREE.Quaternion();
   private readonly tmpWorldQuat = new THREE.Quaternion();
   private readonly tmpWorldScale = new THREE.Vector3();
@@ -615,9 +675,9 @@ export class SolarSystemRealismController implements ISimulationSubsystem {
           vec3 dirPos = normalize(position);
           vec3 grownPos = dirPos * (rBase + lift * growScale);
 
-          // Subtle living MHD magnetic plasma oscillation along the arch apex
+          // Subtle living MHD magnetic plasma oscillation along the arch apex (scaled for slender SDO filaments)
           float apexMask = sin(uv.x * 3.14159265);
-          vec3 displaced = grownPos + normal * (sin(uv.x * 10.0 - uTime * 1.4 + uPhase * 6.2831) * 0.055 * apexMask * clamp(uGrowth, 0.15, 1.0));
+          vec3 displaced = grownPos + normal * (sin(uv.x * 10.0 - uTime * 1.4 + uPhase * 6.2831) * 0.024 * apexMask * clamp(uGrowth, 0.15, 1.0));
           vec4 mvPosition = modelViewMatrix * vec4(displaced, 1.0);
           vNormalView = normalize(normalMatrix * normal);
           vRadialView = normalize(normalMatrix * dirPos);
@@ -671,11 +731,11 @@ export class SolarSystemRealismController implements ISimulationSubsystem {
           // ultra-subtle when crossing dead-on against the bright solar disk (no hard bright wires!)
           float limbWeight = smoothstep(0.14, 0.68, 1.0 - abs(dot(normalize(vRadialView), normalize(vViewDir))));
 
-          // Feathered multi-strand plasma sheet profile (breaks up tube geometry into wispy flames!)
+          // Feathered multi-strand plasma sheet profile (crisp luminous SDO AIA 304 Å filaments)
           float ndotv = abs(dot(normalize(vNormalView), normalize(vViewDir)));
           float wispy = pNoise(vec2(along * 16.0 - uTime * 0.55 + uPhase * 19.0, vUv.y * 7.0 + uPhase * 5.0)) * 0.65
                       + pNoise(vec2(along * 34.0 + uTime * 0.9, vUv.y * 14.0 - uTime * 0.3)) * 0.35;
-          float coreProfile = pow(clamp(ndotv, 0.0, 1.0), 2.15) * (0.38 + 0.95 * wispy);
+          float coreProfile = pow(clamp(ndotv, 0.0, 1.0), 1.65) * (0.48 + 0.95 * wispy);
 
           // Flowing magnetic plasma strands streaming along the flux tube
           float flow1 = sin(along * 14.0 - uTime * (1.1 + uFlareGain * 0.7) + uPhase * 25.0) * 0.5 + 0.5;
@@ -712,13 +772,20 @@ export class SolarSystemRealismController implements ISimulationSubsystem {
     // (lat, lon, azimuth) via quaternion whenever a new flare epoch spawns — 0 runtime geometry allocs!
     const rng = createSeededRng(20260711);
     const R = this.sunBaseRadius;
+    // SDO-calibrated solar prominence & flare proportions (R_sun = 695,700 km):
+    //  0: Compact Active Loop         (~38,000 km tall, 6.5° span, slender 15,000 km filament)
+    //  1: Standard Active Loop        (~61,000 km tall, 9.5° span, 19,000 km filament)
+    //  2: Mid-Latitude Prominence     (~87,000 km tall, 13° span, 22,000 km filament)
+    //  3: Polar Crown Prominence      (~101,000 km tall, 15.5° span, 24,000 km filament)
+    //  4: Intense M-Class Flare Loop  (~122,000 km -> 150,000 km at peak eruption)
+    //  5: Rare Monster X-Class Arch   (~191,000 km -> 240,000 km at peak — only 2 slots!)
     const shapeSpecs = [
-      { spanDeg: 13, heightRatio: 0.14, tubeRatio: 0.028, skew: 0.12, lean: -0.08 },
-      { spanDeg: 17, heightRatio: 0.20, tubeRatio: 0.034, skew: -0.18, lean: 0.14 },
-      { spanDeg: 22, heightRatio: 0.28, tubeRatio: 0.044, skew: 0.16, lean: 0.12 },
-      { spanDeg: 25, heightRatio: 0.36, tubeRatio: 0.050, skew: -0.14, lean: -0.16 },
-      { spanDeg: 15, heightRatio: 0.18, tubeRatio: 0.032, skew: 0.22, lean: -0.10 },
-      { spanDeg: 20, heightRatio: 0.31, tubeRatio: 0.046, skew: -0.20, lean: 0.18 },
+      { spanDeg: 6.5, heightRatio: 0.055, tubeRatio: 0.011, skew: 0.14, lean: -0.09 },
+      { spanDeg: 9.5, heightRatio: 0.088, tubeRatio: 0.014, skew: -0.18, lean: 0.14 },
+      { spanDeg: 13.0, heightRatio: 0.125, tubeRatio: 0.016, skew: 0.16, lean: 0.12 },
+      { spanDeg: 15.5, heightRatio: 0.145, tubeRatio: 0.017, skew: -0.14, lean: -0.16 },
+      { spanDeg: 11.5, heightRatio: 0.175, tubeRatio: 0.019, skew: 0.20, lean: -0.10 },
+      { spanDeg: 18.0, heightRatio: 0.275, tubeRatio: 0.023, skew: -0.18, lean: 0.16 },
     ];
 
     const poleNormal = new THREE.Vector3(0, 1, 0);
@@ -758,28 +825,28 @@ export class SolarSystemRealismController implements ISimulationSubsystem {
       geoIdx: number;
       minActivity: number;
     }> = [
-      // 6 Eruptive Flares
-      { tier: 'eruptive_flare', geoIdx: 3, minActivity: 0.0 },
-      { tier: 'eruptive_flare', geoIdx: 2, minActivity: 0.30 },
+      // 6 Eruptive Flares (mostly compact/M-class, only 2 rare monster X-class arches!)
+      { tier: 'eruptive_flare', geoIdx: 4, minActivity: 0.0 },
+      { tier: 'eruptive_flare', geoIdx: 1, minActivity: 0.30 },
       { tier: 'eruptive_flare', geoIdx: 5, minActivity: 0.45 },
-      { tier: 'eruptive_flare', geoIdx: 3, minActivity: 0.58 },
-      { tier: 'eruptive_flare', geoIdx: 1, minActivity: 0.70 },
-      { tier: 'eruptive_flare', geoIdx: 2, minActivity: 0.82 },
-      // 6 Active Coronal Loops
-      { tier: 'active_loop', geoIdx: 1, minActivity: 0.0 },
-      { tier: 'active_loop', geoIdx: 4, minActivity: 0.25 },
-      { tier: 'active_loop', geoIdx: 2, minActivity: 0.42 },
-      { tier: 'active_loop', geoIdx: 0, minActivity: 0.56 },
-      { tier: 'active_loop', geoIdx: 5, minActivity: 0.68 },
-      { tier: 'active_loop', geoIdx: 1, minActivity: 0.80 },
-      // 8 Long-lived Quiescent Prominences (3–14 days)
-      { tier: 'quiescent_prominence', geoIdx: 0, minActivity: 0.0 },
-      { tier: 'quiescent_prominence', geoIdx: 4, minActivity: 0.0 },
-      { tier: 'quiescent_prominence', geoIdx: 1, minActivity: 0.22 },
-      { tier: 'quiescent_prominence', geoIdx: 2, minActivity: 0.34 },
-      { tier: 'quiescent_prominence', geoIdx: 5, minActivity: 0.48 },
-      { tier: 'quiescent_prominence', geoIdx: 0, minActivity: 0.60 },
-      { tier: 'quiescent_prominence', geoIdx: 4, minActivity: 0.72 },
+      { tier: 'eruptive_flare', geoIdx: 4, minActivity: 0.58 },
+      { tier: 'eruptive_flare', geoIdx: 0, minActivity: 0.70 },
+      { tier: 'eruptive_flare', geoIdx: 5, minActivity: 0.82 },
+      // 6 Active Coronal Loops (compact & standard SDO active-region loops)
+      { tier: 'active_loop', geoIdx: 0, minActivity: 0.0 },
+      { tier: 'active_loop', geoIdx: 1, minActivity: 0.25 },
+      { tier: 'active_loop', geoIdx: 0, minActivity: 0.42 },
+      { tier: 'active_loop', geoIdx: 1, minActivity: 0.56 },
+      { tier: 'active_loop', geoIdx: 2, minActivity: 0.68 },
+      { tier: 'active_loop', geoIdx: 0, minActivity: 0.80 },
+      // 8 Long-lived Quiescent Prominences (3–14 days; even slots = Polar Crown, odd = mid-latitude)
+      { tier: 'quiescent_prominence', geoIdx: 3, minActivity: 0.0 },
+      { tier: 'quiescent_prominence', geoIdx: 2, minActivity: 0.0 },
+      { tier: 'quiescent_prominence', geoIdx: 3, minActivity: 0.22 },
+      { tier: 'quiescent_prominence', geoIdx: 1, minActivity: 0.34 },
+      { tier: 'quiescent_prominence', geoIdx: 2, minActivity: 0.48 },
+      { tier: 'quiescent_prominence', geoIdx: 1, minActivity: 0.60 },
+      { tier: 'quiescent_prominence', geoIdx: 3, minActivity: 0.72 },
       { tier: 'quiescent_prominence', geoIdx: 2, minActivity: 0.84 },
     ];
 
@@ -1641,18 +1708,33 @@ export class SolarSystemRealismController implements ISimulationSubsystem {
             entry.minActivityThreshold
           );
 
-          // Respawn flare at its deterministic active-belt coordinates whenever a new epoch begins
+          // Respawn flare at its deterministic Active Region / Polar Crown coordinates with exact Joy's Law orientation
           if (state.epoch !== entry.lastEpoch) {
             entry.lastEpoch = state.epoch;
             const lat = THREE.MathUtils.degToRad(state.latDeg);
             const lon = THREE.MathUtils.degToRad(state.lonDeg);
+            // Exact right-handed tangent frame at (lat, lon):
+            //   normal = radial outward (+Y of canonical arch)
+            //   east   = parallel of latitude (+X before Joy's Law tilt)
+            //   north  = meridian tangent poleward
             this.tmpVec
               .set(Math.cos(lat) * Math.cos(lon), Math.sin(lat), Math.cos(lat) * Math.sin(lon))
               .normalize();
-            this.tmpQuatSpin.setFromAxisAngle(this.tmpUpAxis, state.azimuthRad);
-            entry.mesh.quaternion
-              .setFromUnitVectors(this.tmpUpAxis, this.tmpVec)
-              .multiply(this.tmpQuatSpin);
+            this.tmpEast.set(-Math.sin(lon), 0, Math.cos(lon)).normalize();
+            this.tmpNorth.crossVectors(this.tmpEast, this.tmpVec).normalize();
+
+            const cosT = Math.cos(state.azimuthRad);
+            const sinT = Math.sin(state.azimuthRad);
+            this.tmpArchX
+              .copy(this.tmpEast)
+              .multiplyScalar(cosT)
+              .addScaledVector(this.tmpNorth, sinT)
+              .normalize();
+            this.tmpArchZ.crossVectors(this.tmpArchX, this.tmpVec).normalize();
+
+            this.tmpBasis.makeBasis(this.tmpArchX, this.tmpVec, this.tmpArchZ);
+            entry.mesh.quaternion.setFromRotationMatrix(this.tmpBasis);
+
             entry.inCutawayOctant = this.tmpVec.x > 0 && this.tmpVec.y > 0 && this.tmpVec.z > 0;
             entry.mat.uniforms.uPhase.value = state.phaseSeed;
             entry.mat.uniforms.uFlareGain.value = state.flareGain;
