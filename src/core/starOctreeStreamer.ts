@@ -231,7 +231,7 @@ export class StarOctreeStreamer implements ISimulationSubsystem {
       )
     );
     const neighborhoodOuterFade = 1.0 - outLogT * outLogT * (3 - 2 * outLogT);
-    this.neighborhoodExposureUniform.value = 0.42 * fadeIn * neighborhoodOuterFade;
+    this.neighborhoodExposureUniform.value = 0.34 * fadeIn * neighborhoodOuterFade;
     this.clusterExposureUniform.value = 0.72 * fadeIn;
 
     // Camera position in Equatorial J2000 parsecs (un-swizzle scene X=xEq, Y=zEq, Z=-yEq)
@@ -365,29 +365,34 @@ export class StarOctreeStreamer implements ISimulationSubsystem {
           positions[i3 + 1] = zRel * PARSEC_TO_SCENE;
           positions[i3 + 2] = -yRel * PARSEC_TO_SCENE;
 
-          // Keep Solar Neighborhood Gaia DR4 dwarfs subtle & natural; give deep star clusters a gentle lift
+          // Keep Solar Neighborhood Gaia DR4 dwarfs delicate & hierarchically scaled so bright stars
+          // stand out clearly against dark space instead of forming a dense wall of oversized yellow dwarfs.
           const rawMag = decoded.mags[i];
           const effectiveDisplayMag =
             meta.kind === 'cluster'
               ? Math.max(2.8, rawMag - 2.4)
-              : Math.max(4.8, rawMag - 0.35);
-          sizes[i] = computeStreamedStarVisual(effectiveDisplayMag, decoded.cis[i], rgb);
+              : Math.max(5.0, rawMag + 0.4);
+          let starPtSize = computeStreamedStarVisual(effectiveDisplayMag, decoded.cis[i], rgb);
 
-          // Realistic Purkinje / scotopic night-vision desaturation on faint K/M dwarfs:
-          // ~85% of volume-limited neighborhood stars are cool K/M dwarfs; without scotopic desaturation
-          // they tint the entire interstellar sky uniformly yellow-orange instead of crisp starlight white.
           if (meta.kind === 'neighborhood') {
+            // Steep size & flux taper for faint K/M dwarfs (mag > 7.5): tiny crisp pinpoints, not chunky dots
+            const dwarfT = Math.max(0, Math.min(1, (rawMag - 7.0) / 6.5));
+            const sizeScale = 1.0 - dwarfT * 0.58; // 1.0x for bright stars -> 0.42x sub-pixel pinpoint for faint dwarfs
+            const fluxScale = 1.0 - dwarfT * 0.68; // keeps bright foreground stars prominent & space velvety dark
+            starPtSize = Math.max(0.38, starPtSize * sizeScale);
+
             const faintT = Math.max(0, Math.min(1, (rawMag - 5.5) / 5.5));
-            const desat = 0.28 + faintT * 0.44; // 28% on brighter stars -> 72% on faint M-dwarfs
+            const desat = 0.30 + faintT * 0.48; // 30% on mid stars -> 78% on faint M-dwarfs
             const lum = rgb[0] * 0.299 + rgb[1] * 0.587 + rgb[2] * 0.114;
-            colors[i3] = rgb[0] + (lum - rgb[0]) * desat;
-            colors[i3 + 1] = rgb[1] + (lum - rgb[1]) * desat;
-            colors[i3 + 2] = rgb[2] + (lum - rgb[2]) * desat;
+            colors[i3] = (rgb[0] + (lum - rgb[0]) * desat) * fluxScale;
+            colors[i3 + 1] = (rgb[1] + (lum - rgb[1]) * desat) * fluxScale;
+            colors[i3 + 2] = (rgb[2] + (lum - rgb[2]) * desat) * fluxScale;
           } else {
             colors[i3] = rgb[0];
             colors[i3 + 1] = rgb[1];
             colors[i3 + 2] = rgb[2];
           }
+          sizes[i] = starPtSize;
         }
 
         const geometry = new THREE.BufferGeometry();
