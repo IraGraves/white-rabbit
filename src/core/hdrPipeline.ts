@@ -197,26 +197,60 @@ const FULLSCREEN_VERT = /* glsl */ `
   }
 `;
 
-// Decodes sRGB background (stars, Milky Way, nebulae, galaxies) accurately into Linear HDR
-// while smoothly expanding bright star cores & galaxy nuclei (> 0.68) above 1.0 radiance.
+// Decodes sRGB background (stars, Milky Way, nebulae, galaxies) accurately into Linear HDR:
+// 1) Clamps sRGB <= 1.0 BEFORE IEC sRGB->Linear decoding so unclamped HalfFloat bright stars
+//    never explode exponentially via pow(4.0, 2.2) into giant foggy bloom balls.
+// 2) Applies exact closed-form inverse ACESFilmic curve to [0..1] background so when the final
+//    HDR output applies ACESFilmic (for planets/orbits), Milky Way dust & thousands of faint stars
+//    stay 1:1 crisp and identical to SDR!
+// 3) Smoothly expands only genuine bright star cores (> 0.78 sRGB) into crisp HDR peak radiance.
 const BG_LINEARIZE_FRAG = /* glsl */ `
   precision highp float;
   uniform sampler2D tBg;
   uniform float uStarHdrPeak;
   varying vec2 vUv;
 
-  vec3 srgbToLinear(vec3 c) {
-    return pow(max(c, vec3(0.0)), vec3(2.2));
+  vec3 srgbToLinearExact(vec3 c) {
+    vec3 lo = c / 12.92;
+    vec3 hi = pow((c + 0.055) / 1.055, vec3(2.4));
+    return mix(lo, hi, step(vec3(0.04045), c));
+  }
+
+  // Exact closed-form inverse of Stephen Hill RRT+ODT fit so acesFilmic(invAcesScalar(y)) == y
+  float invAcesChannel(float y) {
+    float yc = clamp(y, 0.0, 0.86);
+    float A = max(1.0 - 0.983729 * yc, 0.04);
+    float B = 0.0245786 - 0.4329510 * yc;
+    float C = -(0.000090537 + 0.238081 * yc);
+    float v = max(0.0, (-B + sqrt(max(0.0, B * B - 4.0 * A * C))) / (2.0 * A));
+    // Smooth zero-lock so pure black background stays exact 0.0
+    return v * 0.6 * smoothstep(0.0, 0.003, yc);
+  }
+
+  vec3 invAcesLumaPreserving(vec3 lin) {
+    float luma = dot(lin, vec3(0.2126, 0.7152, 0.0722));
+    if (luma < 1e-5) return vec3(0.0);
+    float target = invAcesChannel(luma);
+    return lin * (target / luma);
   }
 
   void main() {
-    vec4 s = texture2D(tBg, vUv);
-    vec3 lin = srgbToLinear(s.rgb);
-    float luma = dot(lin, vec3(0.2126, 0.7152, 0.0722));
-    // Lift bright star cores / spikes / bright cores into HDR without touching faint Milky Way dust
-    float highlight = smoothstep(0.42, 0.96, luma);
-    float boost = 1.0 + highlight * highlight * max(0.0, uStarHdrPeak - 1.0);
-    gl_FragColor = vec4(lin * boost, 1.0);
+    vec3 raw = max(texture2D(tBg, vUv).rgb, vec3(0.0));
+    // Separate SDR display range [0..1] from any unclamped HalfFloat star overshoot
+    vec3 baseSrgb = min(raw, vec3(1.0));
+    vec3 overshoot = max(raw - vec3(1.0), vec3(0.0));
+
+    vec3 lin = srgbToLinearExact(baseSrgb);
+    vec3 preAces = invAcesLumaPreserving(lin);
+
+    // Gentle, tight HDR peak only on genuinely blazing star cores (preserves crisp pinpoints!)
+    float srgbLuma = dot(baseSrgb, vec3(0.2126, 0.7152, 0.0722));
+    float coreMask = smoothstep(0.76, 0.99, srgbLuma);
+    float starLift = 1.0 + coreMask * coreMask * max(0.0, uStarHdrPeak - 1.0) * 0.42;
+    // Softly fold any HalfFloat bright-star overshoot without creating 100px bloom fog
+    vec3 hdrExcess = overshoot / (vec3(1.0) + overshoot * 0.85) * (max(0.0, uStarHdrPeak - 1.0) * 0.55);
+
+    gl_FragColor = vec4(preAces * starLift + hdrExcess, 1.0);
   }
 `;
 
@@ -230,7 +264,7 @@ const BLOOM_EXTRACT_FRAG = /* glsl */ `
   varying vec2 vUv;
 
   vec3 extractBright(vec3 c) {
-    c = min(c, vec3(5.5)); // guard against NaN/Inf & single-pixel ocean specular fireflies
+    c = min(c, vec3(3.2)); // prevent single-pixel star/glint fireflies from forming giant bloom balls
     float br = max(c.r, max(c.g, c.b));
     float knee = uThreshold * uSoftKnee + 1e-5;
     float soft = clamp(br - uThreshold + knee, 0.0, 2.0 * knee);
@@ -282,15 +316,16 @@ const BLOOM_DOWN_FRAG = /* glsl */ `
   }
 `;
 
-// Smooth 9-tap tent upsample (blended additively onto next finer mip)
+// Smooth 9-tap tent upsample (weighted additive onto next finer mip for tight, optical glow)
 const BLOOM_UP_FRAG = /* glsl */ `
   precision highp float;
   uniform sampler2D tSource;
   uniform vec2 uTexelSize;
+  uniform float uWeight;
   varying vec2 vUv;
 
   void main() {
-    vec2 t = uTexelSize * 1.15;
+    vec2 t = uTexelSize * 0.92;
     vec3 s = texture2D(tSource, vUv).rgb * 4.0;
     s += (texture2D(tSource, vUv + vec2(-t.x, 0.0)).rgb +
           texture2D(tSource, vUv + vec2( t.x, 0.0)).rgb +
@@ -300,7 +335,7 @@ const BLOOM_UP_FRAG = /* glsl */ `
          texture2D(tSource, vUv + vec2( t.x, -t.y)).rgb +
          texture2D(tSource, vUv + vec2(-t.x,  t.y)).rgb +
          texture2D(tSource, vUv + vec2( t.x,  t.y)).rgb;
-    gl_FragColor = vec4(s / 16.0, 1.0);
+    gl_FragColor = vec4((s / 16.0) * uWeight, 1.0);
   }
 `;
 
@@ -355,21 +390,25 @@ const HDR_OUTPUT_FRAG = /* glsl */ `
     vec3 hdr = (sceneCol + bloomCol * uBloomStrength) * uExposure;
 
     if (uExtendedHdr > 0.5) {
-      // Luminance/hue-preserving soft shoulder into [0 .. uPeakLuminance] linear extended sRGB
+      // Filmic-HDR ODT:
+      // 1) Preserves exact SDR ACESFilmic shadows, dark planet/Moon night sides, rich Earth ocean blues,
+      //    and refined icy-blue orbit lines across [0 .. 0.65] so SDR and HDR share identical color fidelity.
+      // 2) Smoothly expands true HDR emitters (Sun photosphere, corona, bright star cores, specular glints,
+      //    nebula cores) above SDR white up to uPeakLuminance with clean hue-preserving rolloff.
+      vec3 base = acesFilmic(hdr);
       float peak = max(1.25, uPeakLuminance);
-      float knee = 0.85;
-      float luma = dot(hdr, vec3(0.2126, 0.7152, 0.0722));
-      if (luma > knee) {
-        float over = luma - knee;
-        float head = peak - knee;
-        float mapped = knee + head * (over / (over + head));
-        hdr *= (mapped / max(luma, 1e-5));
-      }
-      // Gentle desaturation only at extreme solar peak to avoid harsh gamut clipping
-      float finalLuma = dot(hdr, vec3(0.2126, 0.7152, 0.0722));
-      float desat = smoothstep(peak * 0.65, peak * 1.05, finalLuma) * 0.25;
-      hdr = mix(hdr, vec3(finalLuma), desat);
-      gl_FragColor = vec4(max(hdr, vec3(0.0)), 1.0);
+      float lumaIn = dot(hdr, vec3(0.2126, 0.7152, 0.0722));
+      float lumaBase = dot(base, vec3(0.2126, 0.7152, 0.0722));
+      float over = max(0.0, lumaIn - 0.65);
+      float head = max(0.05, peak - 0.85);
+      float extra = head * (over / (over + head * 1.15));
+      float liftWeight = smoothstep(0.65, 1.45, lumaIn);
+      float targetLuma = lumaBase + extra * liftWeight;
+      vec3 outHdr = base * (targetLuma / max(lumaBase, 1e-5));
+      // Gentle highlight desaturation only near extreme solar peak to avoid harsh gamut clipping
+      float desat = smoothstep(peak * 0.72, peak * 1.08, targetLuma) * 0.22;
+      outHdr = mix(outHdr, vec3(targetLuma), desat);
+      gl_FragColor = vec4(max(outHdr, vec3(0.0)), 1.0);
     } else {
       // Filmic SDR output with selective HDR bloom & clean highlight rolloff
       vec3 mapped = acesFilmic(hdr);
@@ -445,8 +484,8 @@ export class HdrRenderPipeline {
       uniforms: {
         tSource: { value: null },
         uTexelSize: { value: new THREE.Vector2(1 / 512, 1 / 512) },
-        uThreshold: { value: 1.15 },
-        uSoftKnee: { value: 0.35 },
+        uThreshold: { value: 1.38 },
+        uSoftKnee: { value: 0.22 },
       },
       depthTest: false,
       depthWrite: false,
@@ -469,6 +508,7 @@ export class HdrRenderPipeline {
       uniforms: {
         tSource: { value: null },
         uTexelSize: { value: new THREE.Vector2(1 / 256, 1 / 256) },
+        uWeight: { value: 0.65 },
       },
       depthTest: false,
       depthWrite: false,
@@ -738,12 +778,15 @@ export class HdrRenderPipeline {
         this.renderQuad(this.bloomDownMat, dst, true);
       }
 
-      // Progressive additive upsample: 3 -> 2 -> 1 -> 0
+      // Progressive weighted additive upsample: 3 -> 2 -> 1 -> 0
+      // Attenuates coarsest mip (1/16) so Sun & bright stars get a crisp optical glow instead of huge fog halos
+      const upWeights = [0.85, 0.68, 0.42];
       for (let i = this.bloomMips.length - 1; i > 0; i--) {
         const src = this.bloomMips[i];
         const dst = this.bloomMips[i - 1];
         this.bloomUpMat.uniforms.tSource.value = src.texture;
         this.bloomUpMat.uniforms.uTexelSize.value.set(1 / src.width, 1 / src.height);
+        this.bloomUpMat.uniforms.uWeight.value = upWeights[i - 1] ?? 0.55;
         this.renderQuad(this.bloomUpMat, dst, false);
       }
     }
@@ -752,7 +795,7 @@ export class HdrRenderPipeline {
     this.outputMat.uniforms.tScene.value = this.sceneTarget.texture;
     this.outputMat.uniforms.tBloom.value = this.bloomMips[0].texture;
     this.outputMat.uniforms.uExposure.value = this.renderer.toneMappingExposure;
-    this.outputMat.uniforms.uBloomStrength.value = bloomStrength;
+    this.outputMat.uniforms.uBloomStrength.value = bloomStrength * 0.65;
     this.outputMat.uniforms.uPeakLuminance.value = hdrSettings.peakLuminance;
     this.outputMat.uniforms.uExtendedHdr.value = this.extendedHdrActive ? 1.0 : 0.0;
     this.renderQuad(this.outputMat, null, true);

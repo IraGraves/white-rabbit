@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { hdrActiveUniform } from '../../core/hdrPipeline';
 import { getActiveQualitySettings } from '../../core/qualityProfile';
 import { RENDER_ORDER } from '../../core/renderLayers';
 import type { S2PlanetId } from '../../config/tilesetUrls';
@@ -404,6 +405,7 @@ export class S2AtmosphereLayer {
         uSunIntensity: { value: 2.0 },
         uNightAirglow: { value: planetId === 'earth' ? 1.0 : 0.0 },
         uCutawayEnabled: { value: 0.0 },
+        uHdrActive: hdrActiveUniform,
       },
       vertexShader: `
         #include <common>
@@ -431,6 +433,7 @@ export class S2AtmosphereLayer {
         uniform float uIntensity;
         uniform float uSunIntensity;
         uniform float uCutawayEnabled;
+        uniform float uHdrActive;
 
         varying vec3 vNormalView;
         varying vec3 vViewDir;
@@ -448,7 +451,10 @@ export class S2AtmosphereLayer {
           float twilight = smoothstep(-0.10, 0.04, NdotL) * (1.0 - smoothstep(0.04, 0.28, NdotL));
 
           vec3 col = mix(uDayColor, uSunsetColor, twilight * 0.45);
-          float strength = rim * sunlit * uIntensity * min(uSunIntensity, 2.2) * 0.22;
+          // In SDR, AdditiveBlending adds sRGB-encoded values; in Linear RGBA16F HDR, compensate linear strength
+          // so Earth's Rayleigh blue atmospheric rim matches SDR vibrancy seamlessly.
+          float hdrComp = mix(1.0, 2.35, uHdrActive);
+          float strength = rim * sunlit * uIntensity * min(uSunIntensity, 2.2) * 0.22 * hdrComp;
           if (strength < 0.002) discard;
 
           gl_FragColor = vec4(col * strength, 1.0);
@@ -476,6 +482,7 @@ export class S2AtmosphereLayer {
         uSunIntensity: { value: 2.0 },
         uNightAirglow: { value: planetId === 'earth' ? 1.0 : 0.0 },
         uCutawayEnabled: { value: 0.0 },
+        uHdrActive: hdrActiveUniform,
       },
       vertexShader: `
         #include <common>
@@ -504,6 +511,7 @@ export class S2AtmosphereLayer {
         uniform float uSunIntensity;
         uniform float uNightAirglow;
         uniform float uCutawayEnabled;
+        uniform float uHdrActive;
 
         varying vec3 vNormalView;
         varying vec3 vViewDir;
@@ -521,7 +529,8 @@ export class S2AtmosphereLayer {
           float twilight = smoothstep(-0.12, 0.04, NdotL) * (1.0 - smoothstep(0.04, 0.28, NdotL));
 
           vec3 col = mix(uDayColor, uSunsetColor, twilight * 0.40);
-          vec3 outCol = col * (halo * sunlit * uIntensity * min(uSunIntensity, 2.2) * 0.46);
+          float hdrComp = mix(1.0, 1.95, uHdrActive);
+          vec3 outCol = col * (halo * sunlit * uIntensity * min(uSunIntensity, 2.2) * 0.46 * hdrComp);
 
           // Ultra-delicate ISS upper-atmosphere oxygen airglow (557.7 nm) kissing Earth's night limb
           if (uNightAirglow > 0.01) {
