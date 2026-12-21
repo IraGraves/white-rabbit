@@ -70,7 +70,13 @@ import {
   createSunMagneticFieldBasic,
 } from '../systems/magneticFields';
 import { resizeMoons, updateAllMoonOrbitGradients } from '../systems/moons';
-import { getTourHeadlamp, updateAllS2Globes } from '../systems/lod/S2BodyGlobe';
+import { getRegisteredS2Globes, getTourHeadlamp, updateAllS2Globes } from '../systems/lod/S2BodyGlobe';
+import {
+  registerSystemDiagnosticsProvider,
+  type ActiveProcessDiagnostic,
+  type S2BodyDiagnostic,
+  type SystemDiagnosticsSnapshot,
+} from './systemDiagnostics';
 import { warmupS2Shaders } from '../materials/S2ShaderCache';
 import { musicSystem } from '../systems/music';
 import { resizeHeliocentricOrbits, updateAllOrbitGradients } from '../systems/orbits';
@@ -183,6 +189,7 @@ export class Simulation {
   private perfRingCount: number;
   private lastPerfFrameTs: number;
   private perfCaptureEnabled: boolean;
+  private devHarnessActive: boolean;
   private boundOnWindowResize: () => void;
   private fgSunLightCache: THREE.Object3D | null;
   private sunFieldCache: THREE.Object3D | null;
@@ -267,6 +274,7 @@ export class Simulation {
     this.perfRingCount = 0;
     this.lastPerfFrameTs = 0;
     this.perfCaptureEnabled = false;
+    this.devHarnessActive = false;
     this.boundOnWindowResize = this.onWindowResize.bind(this);
     this.fgSunLightCache = null;
     this.sunFieldCache = null;
@@ -768,6 +776,20 @@ export class Simulation {
         updateReferencePlane(config.referencePlane, this.universeGroup);
       }
 
+      // Register live System Diagnostics provider (works in both dev & production; profiling turns on only when System tab is open)
+      registerSystemDiagnosticsProvider({
+        getSnapshot: () => this.buildSystemDiagnosticsSnapshot(),
+        setProfilingActive: (active: boolean) => {
+          const shouldCapture = active || this.devHarnessActive;
+          this.perfCaptureEnabled = shouldCapture;
+          this.subsystems.profilingEnabled = shouldCapture;
+          if (!shouldCapture) {
+            this.lastPerfFrameTs = 0;
+          }
+        },
+      });
+      this.cleanups.push(() => registerSystemDiagnosticsProvider(null));
+
       // Attach dev-only / opt-in URL debug & MCP harness (stripped from normal prod boot)
       const wantsDebugHarness =
         import.meta.env.DEV ||
@@ -784,6 +806,7 @@ export class Simulation {
         this.relativeOrbitGroup &&
         this.universeGroup
       ) {
+        this.devHarnessActive = true;
         this.perfCaptureEnabled = true;
         this.subsystems.profilingEnabled = true;
         const harnessCtx = {
@@ -1295,6 +1318,198 @@ export class Simulation {
       gpuSubmitRender: summarize(this.renderMsRing, this.perfRingCount),
       renderPasses: this.composition ? { ...this.composition.lastFrameStats } : null,
       subsystemsMs: this.subsystems.getTimingsSnapshot(),
+    };
+  }
+
+  /** Builds a live runtime resource & performance snapshot for the Settings -> System debug tab. */
+  private buildSystemDiagnosticsSnapshot(): SystemDiagnosticsSnapshot {
+    const perf = this.getPerfSnapshot() as {
+      frame: { avgMs: number; p95Ms: number };
+      cpuUpdate: { avgMs: number };
+      gpuSubmitRender: { avgMs: number };
+      subsystemsMs: Record<string, number>;
+    };
+    const renderPasses = this.composition?.lastFrameStats ?? null;
+    const renderInfo = this.renderer?.info.render;
+    const memInfo = this.renderer?.info.memory;
+    const programs = this.renderer?.info.programs?.length ?? 0;
+
+    const perfMem = (
+      performance as Performance & {
+        memory?: { usedJSHeapSize: number; totalJSHeapSize: number; jsHeapSizeLimit: number };
+      }
+    ).memory;
+    const heapUsedMB = perfMem ? Number((perfMem.usedJSHeapSize / (1024 * 1024)).toFixed(1)) : null;
+    const heapTotalMB = perfMem ? Number((perfMem.totalJSHeapSize / (1024 * 1024)).toFixed(1)) : null;
+    const heapLimitMB = perfMem ? Number((perfMem.jsHeapSizeLimit / (1024 * 1024)).toFixed(0)) : null;
+    const deviceRamGB =
+      (navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? null;
+
+    // Aggregate S2 terrain globes
+    let s2Visible = 0;
+    let s2Loaded = 0;
+    let s2ActiveReq = 0;
+    let s2QueuedReq = 0;
+    const s2Bodies: S2BodyDiagnostic[] = [];
+    for (const globe of getRegisteredS2Globes()) {
+      const st = globe.getStatus();
+      if (st.active || st.loaded > 0 || st.activeReq > 0 || st.queuedReq > 0) {
+        s2Visible += st.visible;
+        s2Loaded += st.loaded;
+        s2ActiveReq += st.activeReq;
+        s2QueuedReq += st.queuedReq;
+        s2Bodies.push({
+          id: st.planetId,
+          visible: st.visible,
+          loaded: st.loaded,
+          activeReq: st.activeReq,
+          queuedReq: st.queuedReq,
+        });
+      }
+    }
+    s2Bodies.sort((a, b) => b.visible - a.visible || b.loaded - a.loaded);
+
+    const earthHd = this.earthMapOverlay?.getStats() ?? {
+      activeMode: 'off',
+      cached: 0,
+      visible: 0,
+      inFlight: 0,
+      pendingBuilds: 0,
+    };
+
+    const starMgr = this.starsRef.value?.userData?.manager as
+      | { getCounts?: () => { total: number; visible: number } }
+      | undefined;
+    const starCounts = starMgr?.getCounts ? starMgr.getCounts() : { visible: 0, total: 0 };
+    const skyTel = this.skyTileStreamer?.getTelemetry();
+    const octTel = this.starOctreeStreamer?.getTelemetry();
+    const galTel = this.realGalaxyCatalog?.getTelemetry();
+
+    const textures = memInfo?.textures ?? 0;
+    const geometries = memInfo?.geometries ?? 0;
+
+    // Transparent VRAM estimate (WebGL hides physical VRAM):
+    // S2 tiles (~0.55 MB avg compressed KTX2 + 259x259 Float32 DEM), Earth HD tiles (~0.35 MB),
+    // remaining GPU textures (~0.45 MB avg), geometries (~0.18 MB avg) + 24 MB framebuffer/MSAA base.
+    const otherTextures = Math.max(0, textures - s2Loaded * 2 - earthHd.cached);
+    const estimatedVramMB = Math.round(
+      24 + s2Loaded * 0.55 + earthHd.cached * 0.35 + otherTextures * 0.45 + geometries * 0.18
+    );
+
+    const activeProcesses: ActiveProcessDiagnostic[] = [];
+    if (s2ActiveReq + s2QueuedReq > 0) {
+      activeProcesses.push({
+        label: 'S2 Tiles',
+        detail: `↓ ${s2ActiveReq} active · ${s2QueuedReq} queued`,
+        kind: 'download',
+      });
+    }
+    if (earthHd.inFlight + earthHd.pendingBuilds > 0) {
+      activeProcesses.push({
+        label: 'Earth HD',
+        detail: `↓ ${earthHd.inFlight} net · ${earthHd.pendingBuilds} build`,
+        kind: 'download',
+      });
+    }
+    if ((skyTel?.loadingCount ?? 0) > 0) {
+      activeProcesses.push({
+        label: 'Gaia Sky',
+        detail: `↓ ${skyTel!.loadingCount} tiles`,
+        kind: 'stream',
+      });
+    }
+    if ((octTel?.loadingCount ?? 0) > 0) {
+      activeProcesses.push({
+        label: 'Gaia 3D Octree',
+        detail: `↓ ${octTel!.loadingCount} cells`,
+        kind: 'stream',
+      });
+    }
+    if ((galTel?.loadingCount ?? 0) > 0) {
+      activeProcesses.push({
+        label: 'Galaxy Catalog',
+        detail: `↓ ${galTel!.loadingCount} chunks`,
+        kind: 'stream',
+      });
+    }
+    if (s2Visible > 0) {
+      const topBody = s2Bodies[0];
+      activeProcesses.push({
+        label: `S2 ${topBody ? topBody.id.charAt(0).toUpperCase() + topBody.id.slice(1) : 'Globe'}`,
+        detail: `${s2Visible} tiles active`,
+        kind: 'render',
+      });
+    }
+    if (earthHd.visible > 0) {
+      activeProcesses.push({
+        label: 'Earth Auto-HD',
+        detail: `${earthHd.visible} tiles draped`,
+        kind: 'render',
+      });
+    }
+    if (skyTel?.active && (skyTel.starsVisible ?? 0) > 0) {
+      activeProcesses.push({
+        label: 'Gaia Sky Stream',
+        detail: `${(skyTel.starsVisible ?? 0).toLocaleString()} ★`,
+        kind: 'stream',
+      });
+    }
+    if (octTel?.active && (octTel.starsVisible ?? 0) > 0) {
+      activeProcesses.push({
+        label: 'Gaia 3D Octree',
+        detail: `${(octTel.starsVisible ?? 0).toLocaleString()} ★`,
+        kind: 'stream',
+      });
+    }
+
+    const topSubsystems = Object.entries(perf.subsystemsMs || {})
+      .filter(([, ms]) => ms >= 0.05)
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 3)
+      .map(([name, ms]) => ({ name, ms: Number(ms.toFixed(2)) }));
+
+    return {
+      timestamp: new Date().toISOString(),
+      fps: this.currentFps,
+      frameAvgMs: perf.frame.avgMs,
+      frameP95Ms: perf.frame.p95Ms,
+      cpuUpdateAvgMs: perf.cpuUpdate.avgMs,
+      gpuSubmitAvgMs: perf.gpuSubmitRender.avgMs,
+      drawCalls: renderPasses?.totalCalls ?? renderInfo?.calls ?? 0,
+      triangles: renderPasses?.totalTriangles ?? renderInfo?.triangles ?? 0,
+      points: renderPasses?.totalPoints ?? renderInfo?.points ?? 0,
+      lines: renderPasses?.totalLines ?? renderInfo?.lines ?? 0,
+      textures,
+      geometries,
+      programs,
+      heapUsedMB,
+      heapTotalMB,
+      heapLimitMB,
+      deviceRamGB,
+      estimatedVramMB,
+      s2: {
+        visible: s2Visible,
+        loaded: s2Loaded,
+        activeReq: s2ActiveReq,
+        queuedReq: s2QueuedReq,
+        bodies: s2Bodies.slice(0, 4),
+      },
+      earthHd,
+      stars: {
+        visible: starCounts.visible,
+        total: starCounts.total,
+        skyTilesLoaded: (skyTel?.prepackedTilesLoaded ?? 0) + (skyTel?.liveTilesLoaded ?? 0),
+        skyTilesLoading: skyTel?.loadingCount ?? 0,
+        octreeLoaded: octTel?.cellsLoaded ?? 0,
+        octreeLoading: octTel?.loadingCount ?? 0,
+      },
+      galaxies: {
+        loadedChunks: galTel?.chunksLoaded ?? 0,
+        loadingCount: galTel?.loadingCount ?? 0,
+        visible: galTel?.galaxiesVisible ?? 0,
+      },
+      activeProcesses,
+      topSubsystems,
     };
   }
 

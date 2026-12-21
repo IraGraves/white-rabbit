@@ -1020,6 +1020,28 @@ export class EarthMapOverlayController {
     }
   }
 
+  public getStats(): {
+    activeMode: string;
+    cached: number;
+    visible: number;
+    inFlight: number;
+    pendingBuilds: number;
+  } {
+    let visible = 0;
+    if (this.rootGroup.visible) {
+      for (const tile of this.tiles.values()) {
+        if (tile.mesh?.visible) visible++;
+      }
+    }
+    return {
+      activeMode: this.activeSessionKey,
+      cached: this.tiles.size,
+      visible,
+      inFlight: this.inFlight,
+      pendingBuilds: this.pendingMeshBuilds.length,
+    };
+  }
+
   public dispose(): void {
     window.removeEventListener(EARTH_ATLAS_CHANGE_EVENT, this.boundOnStateChange);
     this.clearAllTiles();

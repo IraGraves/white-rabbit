@@ -10,10 +10,15 @@
  */
 import type * as THREE from 'three';
 import { config } from '../../config';
-import { missionData } from '../../data/missions';
+import {
+  getLiveSystemDiagnostics,
+  setSystemDiagnosticsProfiling,
+} from '../../core/systemDiagnostics';
+import { LOCALE_CHANGE_EVENT, t } from '../../i18n';
 import { UX_ICONS } from '../dockIcons';
 import { windowManager } from '../WindowManager';
 import { isZoomToCursorEnabled, setZoomToCursorEnabled } from '../../features/cameraNavigation';
+import { escapeHtml } from '../../utils/safeHtml';
 import { DISPLAY_SYNC_EVENT } from './visual';
 import { getUIPreferences, setUIPreference, UI_PREFS_CHANGE_EVENT } from './uiPreferences';
 
@@ -67,33 +72,54 @@ function ensureCreditsWindow(): void {
   windowManager.hideWindow('credits-window');
 }
 
-function buildSystemDiagnosticsHtml(renderer: THREE.WebGLRenderer): string {
+interface HardwareInfo {
+  gpuRaw: string;
+  gpuShort: string;
+  cores: string;
+  maxTex: string;
+  maxAniso: string;
+  deviceRam: string;
+}
+
+function readHardwareInfo(renderer: THREE.WebGLRenderer): HardwareInfo {
   const gl = renderer.getContext();
-  if (!gl) return '<div class="settings-sys-row">WebGL unavailable</div>';
+  if (!gl) {
+    return {
+      gpuRaw: 'WebGL unavailable',
+      gpuShort: 'WebGL unavailable',
+      cores: '—',
+      maxTex: '—',
+      maxAniso: '—',
+      deviceRam: '—',
+    };
+  }
 
   const debugInfo = gl.getExtension('WEBGL_debug_renderer_info');
-  const gpu = debugInfo ? String(gl.getParameter(debugInfo.UNMASKED_RENDERER_WEBGL)) : 'WebGL2';
-  const maxTex = gl.getParameter(gl.MAX_TEXTURE_SIZE);
-  const maxCube = gl.getParameter(gl.MAX_CUBE_MAP_TEXTURE_SIZE);
+  const gpuRaw = debugInfo ? String(gl.getParameter(debugInfo.UNMASKED_RENDERER_WEBGL)) : 'WebGL2';
+  // Extract concise GPU model out of verbose Chrome ANGLE wrapper if present
+  const angleMatch = gpuRaw.match(/ANGLE\s*\([^,]+,\s*([^,(]+)/i);
+  const gpuShort = angleMatch ? angleMatch[1].trim() : gpuRaw;
+  const maxTexNum = Number(gl.getParameter(gl.MAX_TEXTURE_SIZE)) || 0;
+  const maxTex = maxTexNum >= 1024 ? `${Math.round(maxTexNum / 1024)}K px` : `${maxTexNum} px`;
   const extAniso = gl.getExtension('EXT_texture_filter_anisotropic');
   const maxAniso = extAniso ? `${gl.getParameter(extAniso.MAX_TEXTURE_MAX_ANISOTROPY_EXT)}×` : '—';
-  const cores = navigator.hardwareConcurrency || '—';
+  const cores = navigator.hardwareConcurrency ? `${navigator.hardwareConcurrency}` : '—';
   const mem = (navigator as Navigator & { deviceMemory?: number }).deviceMemory;
 
-  return `
-    <div class="settings-sys-block">
-      <div class="settings-sys-label">GPU</div>
-      <div class="settings-sys-gpu">${gpu}</div>
-    </div>
-    <div class="settings-sys-grid">
-      <div class="settings-sys-cell"><span>CPU</span><strong>${cores} cores</strong></div>
-      <div class="settings-sys-cell"><span>RAM</span><strong>${mem ? `${mem} GB` : '—'}</strong></div>
-      <div class="settings-sys-cell"><span>Max Texture</span><strong>${maxTex} px</strong></div>
-      <div class="settings-sys-cell"><span>Anisotropy</span><strong>${maxAniso}</strong></div>
-      <div class="settings-sys-cell"><span>Max CubeMap</span><strong>${maxCube} px</strong></div>
-      <div class="settings-sys-cell"><span>Missions</span><strong>${missionData.length}</strong></div>
-    </div>
-  `;
+  return {
+    gpuRaw,
+    gpuShort,
+    cores,
+    maxTex,
+    maxAniso,
+    deviceRam: mem ? `${mem} GB` : '—',
+  };
+}
+
+function formatCompactCount(n: number): string {
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(2)}M`;
+  if (n >= 10_000) return `${(n / 1_000).toFixed(1)}K`;
+  return n.toLocaleString();
 }
 
 export function setupSettingsPopover(deps: SettingsPopoverDeps): void {
@@ -132,10 +158,36 @@ export function setupSettingsPopover(deps: SettingsPopoverDeps): void {
   const tabBtns = new Map<string, HTMLButtonElement>();
   const tabPanels = new Map<string, HTMLDivElement>();
 
+  let currentTabId = 'settings';
+  let liveRefreshTimer: number | null = null;
+
+  const stopSystemMonitor = () => {
+    if (liveRefreshTimer !== null) {
+      window.clearInterval(liveRefreshTimer);
+      liveRefreshTimer = null;
+    }
+    setSystemDiagnosticsProfiling(false);
+  };
+
+  const syncSystemMonitorTimer = () => {
+    const shouldRun = card.classList.contains('open') && currentTabId === 'system';
+    if (shouldRun) {
+      setSystemDiagnosticsProfiling(true);
+      refreshLiveStats();
+      if (liveRefreshTimer === null) {
+        liveRefreshTimer = window.setInterval(refreshLiveStats, 500);
+      }
+    } else {
+      stopSystemMonitor();
+    }
+  };
+
   const setActiveTab = (tabId: string) => {
+    currentTabId = tabId;
     for (const [id, b] of tabBtns) b.classList.toggle('active', id === tabId);
     for (const [id, p] of tabPanels) p.style.display = id === tabId ? 'flex' : 'none';
-    if (tabId === 'system') refreshLiveStats();
+    card.classList.toggle('system-wide', tabId === 'system');
+    syncSystemMonitorTimer();
   };
 
   for (const t of tabs) {
@@ -360,29 +412,202 @@ export function setupSettingsPopover(deps: SettingsPopoverDeps): void {
     for (const fn of syncFns) fn();
   });
 
-  // --- Tab 2: System Diagnostics ---
+  // --- Tab 3: Live System Resource & Debug Monitor ---
   const systemPanel = document.createElement('div');
-  systemPanel.className = 'settings-panel';
-  systemPanel.innerHTML = buildSystemDiagnosticsHtml(deps.renderer);
+  systemPanel.className = 'settings-panel settings-sys-panel';
+  const hw = readHardwareInfo(deps.renderer);
 
-  const liveStarBox = document.createElement('div');
-  liveStarBox.className = 'settings-sys-block settings-live-stars';
-  liveStarBox.innerHTML = `
-    <div class="settings-sys-label">Visible Stars</div>
-    <div class="settings-sys-stars-val">—</div>
-  `;
-  systemPanel.appendChild(liveStarBox);
+  const liveMetricsContainer = document.createElement('div');
+  liveMetricsContainer.className = 'settings-sys-live';
+  systemPanel.appendChild(liveMetricsContainer);
+
+  let copyFeedbackActive = false;
+  const copyBtn = document.createElement('button');
+  copyBtn.type = 'button';
+  copyBtn.className = 'settings-about-btn settings-sys-copy-btn';
+  const syncCopyBtnLabel = () => {
+    if (!copyFeedbackActive) {
+      copyBtn.textContent = `📋 ${t('Copy Debug Snapshot')}`;
+    }
+  };
+  syncCopyBtnLabel();
+  copyBtn.addEventListener('click', () => {
+    const snap = getLiveSystemDiagnostics();
+    const payload = {
+      hardware: hw,
+      viewport: {
+        width: window.innerWidth,
+        height: window.innerHeight,
+        dpr: Number((window.devicePixelRatio || 1).toFixed(2)),
+      },
+      diagnostics: snap,
+    };
+    const text = JSON.stringify(payload, null, 2);
+    void navigator.clipboard?.writeText(text).then(
+      () => {
+        copyFeedbackActive = true;
+        copyBtn.textContent = `✓ ${t('Copied!')}`;
+        window.setTimeout(() => {
+          copyFeedbackActive = false;
+          syncCopyBtnLabel();
+        }, 1200);
+      },
+      () => {
+        copyFeedbackActive = false;
+        syncCopyBtnLabel();
+      }
+    );
+  });
+  window.addEventListener(LOCALE_CHANGE_EVENT, () => {
+    syncCopyBtnLabel();
+    if (card.classList.contains('open') && currentTabId === 'system') {
+      refreshLiveStats();
+    }
+  });
+  systemPanel.appendChild(copyBtn);
 
   const refreshLiveStats = () => {
-    const valEl = liveStarBox.querySelector('.settings-sys-stars-val');
-    if (!valEl) return;
+    const snap = getLiveSystemDiagnostics();
     const mgr = deps.starsRef.value?.userData?.manager as StarManagerCounts | undefined;
-    if (mgr?.getCounts) {
-      const { visible, total } = mgr.getCounts();
-      valEl.textContent = `${visible.toLocaleString()} / ${total.toLocaleString()}`;
-    } else {
-      valEl.textContent = 'Loading…';
+    const starCounts = mgr?.getCounts ? mgr.getCounts() : null;
+    const dpr = (window.devicePixelRatio || 1).toFixed(1);
+
+    if (!snap) {
+      liveMetricsContainer.innerHTML = `<div class="settings-sys-block"><div class="settings-sys-label">${escapeHtml(t('Live Monitor'))}</div><div class="settings-sys-gpu">${escapeHtml(t('Initializing…'))}</div></div>`;
+      return;
     }
+
+    const fpsClass = snap.fps >= 50 ? 'good' : snap.fps >= 30 ? 'warn' : 'bad';
+    const budgetMs = 16.67;
+    const cpuPct = Math.min(100, (snap.cpuUpdateAvgMs / budgetMs) * 100);
+    const gpuPct = Math.min(100 - cpuPct, (snap.gpuSubmitAvgMs / budgetMs) * 100);
+
+    const ramText =
+      snap.heapUsedMB !== null
+        ? `${snap.heapUsedMB.toFixed(0)} / ${(snap.heapTotalMB ?? snap.heapUsedMB).toFixed(0)} MB`
+        : hw.deviceRam;
+    const ramPct =
+      snap.heapUsedMB !== null && snap.heapLimitMB && snap.heapLimitMB > 0
+        ? Math.min(100, Math.round((snap.heapUsedMB / snap.heapLimitMB) * 100))
+        : snap.heapUsedMB !== null && snap.heapTotalMB && snap.heapTotalMB > 0
+          ? Math.min(100, Math.round((snap.heapUsedMB / snap.heapTotalMB) * 100))
+          : 0;
+
+    const s2Dl = snap.s2.activeReq + snap.s2.queuedReq;
+    const s2BodySummary =
+      snap.s2.bodies.length > 0
+        ? snap.s2.bodies
+            .slice(0, 3)
+            .map(
+              (b) =>
+                `${b.id.charAt(0).toUpperCase() + b.id.slice(1)} ${b.visible}/${b.loaded}`
+            )
+            .join(' · ')
+        : t('None active');
+
+    const earthHdText =
+      snap.earthHd.cached > 0 || snap.earthHd.inFlight > 0
+        ? `${snap.earthHd.visible} / ${snap.earthHd.cached}${snap.earthHd.inFlight > 0 ? ` · ↓${snap.earthHd.inFlight}` : ''}`
+        : t('Idle');
+
+    const starsText = starCounts
+      ? `${formatCompactCount(starCounts.visible)} / ${formatCompactCount(starCounts.total)}`
+      : `${formatCompactCount(snap.stars.visible)} / ${formatCompactCount(snap.stars.total)}`;
+
+    const procHtml =
+      snap.activeProcesses.length > 0
+        ? snap.activeProcesses
+            .slice(0, 6)
+            .map(
+              (p) =>
+                `<span class="settings-sys-pill is-${p.kind}"><strong>${escapeHtml(p.label)}</strong> ${escapeHtml(p.detail)}</span>`
+            )
+            .join('')
+        : `<span class="settings-sys-pill is-idle">${escapeHtml(t('Idle — no active downloads'))}</span>`;
+
+    const subHtml =
+      snap.topSubsystems.length > 0
+        ? `<div class="settings-sys-subrow">${escapeHtml(t('Top CPU'))}: ${snap.topSubsystems
+            .map((s) => `${escapeHtml(s.name)} ${s.ms.toFixed(1)}ms`)
+            .join(' · ')}</div>`
+        : '';
+
+    liveMetricsContainer.innerHTML = `
+      <div class="settings-sys-block settings-sys-perf-hero">
+        <div class="settings-sys-hero-top">
+          <div class="settings-sys-fps is-${fpsClass}">${snap.fps} <span>FPS</span></div>
+          <div class="settings-sys-frame-ms">
+            <span>${snap.frameAvgMs.toFixed(1)} ms</span>
+            <small>p95 ${snap.frameP95Ms.toFixed(1)} ms</small>
+          </div>
+        </div>
+        <div class="settings-sys-bar" title="Frame budget (16.7 ms = 60 FPS)">
+          <div class="settings-sys-bar-cpu" style="width:${cpuPct.toFixed(1)}%"></div>
+          <div class="settings-sys-bar-gpu" style="width:${gpuPct.toFixed(1)}%"></div>
+        </div>
+        <div class="settings-sys-bar-legend">
+          <span><i class="dot-cpu"></i>CPU ${snap.cpuUpdateAvgMs.toFixed(1)} ms</span>
+          <span><i class="dot-gpu"></i>GPU ${snap.gpuSubmitAvgMs.toFixed(1)} ms</span>
+        </div>
+      </div>
+
+      <div class="settings-sys-grid">
+        <div class="settings-sys-cell">
+          <span>${escapeHtml(t('RAM (JS Heap)'))}</span>
+          <strong>${escapeHtml(ramText)}</strong>
+          ${ramPct > 0 ? `<div class="settings-sys-mini-bar"><div style="width:${ramPct}%"></div></div>` : ''}
+        </div>
+        <div class="settings-sys-cell">
+          <span>${escapeHtml(t('VRAM (Est.)'))}</span>
+          <strong>~${snap.estimatedVramMB} MB</strong>
+        </div>
+        <div class="settings-sys-cell">
+          <span>${escapeHtml(t('Draw Calls'))}</span>
+          <strong>${snap.drawCalls.toLocaleString()}</strong>
+        </div>
+        <div class="settings-sys-cell">
+          <span>${escapeHtml(t('Triangles'))}</span>
+          <strong>${formatCompactCount(snap.triangles)}</strong>
+        </div>
+        <div class="settings-sys-cell">
+          <span>${escapeHtml(t('Textures / Shaders'))}</span>
+          <strong>${snap.textures.toLocaleString()} · ${snap.programs}</strong>
+        </div>
+        <div class="settings-sys-cell">
+          <span>${escapeHtml(t('Geometries'))}</span>
+          <strong>${snap.geometries.toLocaleString()}</strong>
+        </div>
+      </div>
+
+      <div class="settings-sys-block">
+        <div class="settings-sys-label">${escapeHtml(t('Loaded Tiles & Catalogs'))}</div>
+        <div class="settings-sys-kv">
+          <span>${escapeHtml(t('S2 Terrain Tiles'))}</span>
+          <strong>${snap.s2.visible} / ${snap.s2.loaded}${s2Dl > 0 ? ` · ↓${s2Dl}` : ''}</strong>
+        </div>
+        <div class="settings-sys-subnote">${escapeHtml(s2BodySummary)}</div>
+        <div class="settings-sys-kv">
+          <span>${escapeHtml(t('Earth HD Tiles'))}</span>
+          <strong>${escapeHtml(earthHdText)}</strong>
+        </div>
+        <div class="settings-sys-kv">
+          <span>${escapeHtml(t('Visible Stars'))}</span>
+          <strong>${escapeHtml(starsText)}</strong>
+        </div>
+      </div>
+
+      <div class="settings-sys-block">
+        <div class="settings-sys-label">${escapeHtml(t('Active Processes'))}</div>
+        <div class="settings-sys-pills">${procHtml}</div>
+        ${subHtml}
+      </div>
+
+      <div class="settings-sys-block settings-sys-hw">
+        <div class="settings-sys-label">${escapeHtml(t('Hardware'))}</div>
+        <div class="settings-sys-gpu" title="${escapeHtml(hw.gpuRaw)}">${escapeHtml(hw.gpuShort)}</div>
+        <div class="settings-sys-subnote">${escapeHtml(hw.cores)} ${escapeHtml(t('cores'))} · ${window.innerWidth}×${window.innerHeight} @${dpr}× · ${escapeHtml(t('Max Texture'))} ${escapeHtml(hw.maxTex)} · ${escapeHtml(hw.maxAniso)}</div>
+      </div>
+    `;
   };
 
   // --- Tab 3: About, Credits & Quick Feedback ---
@@ -470,6 +695,7 @@ export function setupSettingsPopover(deps: SettingsPopoverDeps): void {
       card.classList.remove('open');
       triggerBtn.classList.remove('active');
       triggerBtn.setAttribute('aria-expanded', 'false');
+      stopSystemMonitor();
     }
   };
 
@@ -480,7 +706,9 @@ export function setupSettingsPopover(deps: SettingsPopoverDeps): void {
     triggerBtn.setAttribute('aria-expanded', String(isOpen));
     if (isOpen) {
       for (const fn of syncFns) fn();
-      refreshLiveStats();
+      syncSystemMonitorTimer();
+    } else {
+      stopSystemMonitor();
     }
   });
 
