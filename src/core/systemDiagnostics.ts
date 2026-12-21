@@ -6,6 +6,8 @@
  * streaming/background processes). Profiling only activates while the System tab is open in prod.
  */
 
+import type { HdrRuntimeStatus } from './hdrPipeline';
+
 export interface S2BodyDiagnostic {
   id: string;
   visible: number;
@@ -92,6 +94,7 @@ export interface SystemDiagnosticsSnapshot {
   activeLayers: string[];
   buildHash: string;
   buildTime: string;
+  hdr: HdrRuntimeStatus;
   errorCount: number;
   recentErrors: RuntimeErrorEntry[];
 }

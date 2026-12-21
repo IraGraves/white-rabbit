@@ -132,6 +132,47 @@ body.cinema-mode .settings-popover-root {
   color: #7ee3ff;
 }
 
+.settings-hdr-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.settings-hdr-badge {
+  font-family: var(--font-mono, monospace);
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  padding: 1px 5px;
+  border-radius: 999px;
+  border: 1px solid rgba(130, 195, 255, 0.25);
+  background: rgba(255, 255, 255, 0.06);
+  color: rgba(185, 215, 245, 0.78);
+}
+
+.settings-hdr-badge.ready {
+  border-color: rgba(255, 200, 90, 0.45);
+  background: rgba(255, 190, 70, 0.14);
+  color: #ffd57a;
+}
+
+.settings-hdr-badge.active {
+  border-color: rgba(95, 235, 175, 0.55);
+  background: rgba(60, 220, 150, 0.18);
+  color: #7fffca;
+}
+
+.settings-hdr-sub {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 6px 8px 6px 10px;
+  margin-top: -4px;
+  border-left: 2px solid rgba(90, 210, 255, 0.35);
+  border-radius: 0 6px 6px 0;
+  background: rgba(100, 195, 255, 0.05);
+}
+
 .settings-range {
   width: 100%;
   accent-color: #36d4ff;

@@ -11,6 +11,14 @@
 import type * as THREE from 'three';
 import { config } from '../../config';
 import {
+  getHdrRuntimeStatus,
+  getHdrSettings,
+  HDR_CHANGE_EVENT,
+  setHdrBloomStrength,
+  setHdrEnabled,
+  setHdrPeakLuminance,
+} from '../../core/hdrPipeline';
+import {
   getDetectedQualityTier,
   getGraphicsQualityMode,
   getResolvedQualityTier,
@@ -221,7 +229,8 @@ export function setupSettingsPopover(deps: SettingsPopoverDeps): void {
     step: number,
     getVal: () => number,
     onVal: (v: number) => void,
-    fmt: (v: number) => string
+    fmt: (v: number) => string,
+    targetPanel: HTMLElement = settingsPanel
   ) => {
     const row = document.createElement('div');
     row.className = 'settings-slider-row';
@@ -254,7 +263,7 @@ export function setupSettingsPopover(deps: SettingsPopoverDeps): void {
     });
 
     row.append(top, input);
-    settingsPanel.appendChild(row);
+    targetPanel.appendChild(row);
     return sync;
   };
 
@@ -369,6 +378,78 @@ export function setupSettingsPopover(deps: SettingsPopoverDeps): void {
       (v) => v.toFixed(2)
     )
   );
+
+  // HDR Mode toggle + capability badge + conditional Peak Brightness & Bloom sliders
+  const hdrRow = document.createElement('label');
+  hdrRow.className = 'settings-toggle-row';
+  const hdrLabelWrap = document.createElement('span');
+  hdrLabelWrap.className = 'settings-hdr-label';
+  const hdrLabelText = document.createElement('span');
+  hdrLabelText.textContent = 'HDR Mode';
+  const hdrCapBadge = document.createElement('span');
+  hdrCapBadge.className = 'settings-hdr-badge';
+  hdrCapBadge.setAttribute('data-i18n-skip', '1');
+  hdrLabelWrap.append(hdrLabelText, hdrCapBadge);
+  const hdrSwitch = document.createElement('input');
+  hdrSwitch.type = 'checkbox';
+  hdrSwitch.className = 'settings-checkbox';
+  hdrRow.append(hdrLabelWrap, hdrSwitch);
+  settingsPanel.appendChild(hdrRow);
+
+  const hdrSubBox = document.createElement('div');
+  hdrSubBox.className = 'settings-hdr-sub';
+  settingsPanel.appendChild(hdrSubBox);
+
+  const syncHdrPeak = makeSlider(
+    'HDR Peak Brightness',
+    1.5,
+    6.0,
+    0.1,
+    () => getHdrSettings().peakLuminance,
+    (v) => setHdrPeakLuminance(v),
+    (v) => `${v.toFixed(1)}×`,
+    hdrSubBox
+  );
+  const syncHdrBloom = makeSlider(
+    'HDR Bloom',
+    0,
+    1.5,
+    0.05,
+    () => getHdrSettings().bloomStrength,
+    (v) => setHdrBloomStrength(v),
+    (v) => `${Math.round(v * 100)}%`,
+    hdrSubBox
+  );
+
+  const syncHdrUi = () => {
+    const status = getHdrRuntimeStatus();
+    hdrSwitch.checked = status.enabled;
+    hdrSubBox.style.display = status.enabled ? 'flex' : 'none';
+    if (status.extendedHdrActive) {
+      hdrCapBadge.textContent = 'HDR16F';
+      hdrCapBadge.className = 'settings-hdr-badge active';
+    } else if (status.displaySupportsHdr) {
+      hdrCapBadge.textContent = 'HDR';
+      hdrCapBadge.className = 'settings-hdr-badge ready';
+    } else {
+      hdrCapBadge.textContent = 'SDR';
+      hdrCapBadge.className = 'settings-hdr-badge sdr';
+    }
+    syncHdrPeak();
+    syncHdrBloom();
+  };
+  hdrSwitch.addEventListener('change', () => {
+    setHdrEnabled(hdrSwitch.checked);
+    syncHdrUi();
+  });
+  syncHdrUi();
+  syncFns.push(syncHdrUi);
+  window.addEventListener(HDR_CHANGE_EVENT, () => {
+    syncHdrUi();
+    if (card.classList.contains('open') && currentTabId === 'system') {
+      refreshLiveStats();
+    }
+  });
 
   syncFns.push(
     makeToggle(
@@ -694,6 +775,7 @@ export function setupSettingsPopover(deps: SettingsPopoverDeps): void {
         <div class="settings-sys-label">${escapeHtml(t('Hardware'))} · ${escapeHtml(modeLabel)} · ${escapeHtml(snap.buildHash)}</div>
         <div class="settings-sys-gpu" title="${escapeHtml(hw.gpuRaw)}">${escapeHtml(hw.gpuShort)}</div>
         <div class="settings-sys-subnote">${escapeHtml(hw.cores)} ${escapeHtml(t('cores'))} · ${renderW}×${renderH} (@${effDpr}× / ${dpr}×) · ${escapeHtml(t('Max Texture'))} ${escapeHtml(hw.maxTex)} · ${escapeHtml(hw.maxAniso)}</div>
+        <div class="settings-sys-subnote">${escapeHtml(t('Display'))}: ${snap.hdr.displaySupportsHdr ? 'HDR' : 'SDR'} · ${escapeHtml(snap.hdr.modeLabel)}</div>
       </div>
     `;
   };

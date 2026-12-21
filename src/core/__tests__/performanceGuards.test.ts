@@ -9,6 +9,14 @@ import {
   computeEffectivePixelRatio,
   setGraphicsQualityMode,
 } from '../qualityProfile';
+import {
+  getHdrRuntimeStatus,
+  getHdrSettings,
+  hdrSunBoostUniform,
+  setHdrBloomStrength,
+  setHdrEnabled,
+  setHdrPeakLuminance,
+} from '../hdrPipeline';
 
 describe('Performance & Resource Regression Guards', () => {
   it('initializeMissions loads zero trajectories when all missions are disabled by default', async () => {
@@ -86,5 +94,23 @@ describe('Performance & Resource Regression Guards', () => {
     expect(perfDpr).toBeLessThan(0.65);
     expect(perfDpr).toBeGreaterThanOrEqual(0.5);
     setGraphicsQualityMode('auto');
+  });
+
+  it('defaults HDR mode to off (zero overhead) and clamps peak luminance / bloom cleanly', () => {
+    expect(getHdrSettings().enabled).toBe(false);
+    expect(hdrSunBoostUniform.value).toBe(1.0);
+    expect(getHdrRuntimeStatus().modeLabel).toBe('Off');
+
+    setHdrEnabled(true);
+    setHdrPeakLuminance(12.0);
+    setHdrBloomStrength(-2.0);
+    expect(getHdrSettings().peakLuminance).toBe(6.0);
+    expect(getHdrSettings().bloomStrength).toBe(0.0);
+    expect(hdrSunBoostUniform.value).toBeGreaterThan(2.5);
+
+    setHdrPeakLuminance(3.2);
+    setHdrBloomStrength(0.45);
+    setHdrEnabled(false);
+    expect(hdrSunBoostUniform.value).toBe(1.0);
   });
 });

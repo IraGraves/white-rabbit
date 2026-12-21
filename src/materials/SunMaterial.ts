@@ -7,6 +7,7 @@
  */
 
 import * as THREE from 'three';
+import { hdrSunBoostUniform } from '../core/hdrPipeline';
 
 export interface SunCustomUniforms {
   uTime: { value: number };
@@ -41,6 +42,7 @@ export function createSunMaterial(customUniforms: SunCustomUniforms): THREE.Mesh
     shader.uniforms.uTime = customUniforms.uTime;
     shader.uniforms.uRealTime = customUniforms.uRealTime!;
     shader.uniforms.uCloseup = customUniforms.uCloseup!;
+    shader.uniforms.uHdrBoost = hdrSunBoostUniform;
 
     // Pass local sphere position and view-space normal/view-dir for seamless 3D granulation & limb darkening
     shader.vertexShader = shader.vertexShader
@@ -72,6 +74,7 @@ export function createSunMaterial(customUniforms: SunCustomUniforms): THREE.Mesh
         uniform float uTime;
         uniform float uRealTime;
         uniform float uCloseup;
+        uniform float uHdrBoost;
         varying vec3 vSunPosLocal;
         varying vec3 vSunNormalView;
         varying vec3 vSunViewDir;
@@ -178,7 +181,8 @@ export function createSunMaterial(customUniforms: SunCustomUniforms): THREE.Mesh
           float chromoRim = pow(1.0 - mu, 4.8);
           solarRgb += vec3(1.0, 0.28, 0.06) * chromoRim * (0.55 + 0.45 * uCloseup);
 
-          diffuseColor.rgb = solarRgb;
+          // In HDR mode (uHdrBoost > 1.0), radiate true solar HDR luminance (> 1.0) while preserving granulation contrast
+          diffuseColor.rgb = solarRgb * uHdrBoost;
         #endif
         `
       );

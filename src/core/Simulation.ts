@@ -85,6 +85,7 @@ import {
   detectHardwareQuality,
   QUALITY_CHANGE_EVENT,
 } from './qualityProfile';
+import { getHdrRuntimeStatus } from './hdrPipeline';
 import {
   ensureRuntimeErrorCapture,
   getAppBuildInfo,
@@ -1586,6 +1587,10 @@ export class Simulation {
     if (cutaways.length > 0) {
       activeLayers.push(`Cutaway: ${cutaways.join(',')}`);
     }
+    const hdrStatus = getHdrRuntimeStatus();
+    if (hdrStatus.enabled) {
+      activeLayers.push(hdrStatus.extendedHdrActive ? `HDR (${hdrStatus.peakLuminance.toFixed(1)}×)` : 'HDR-Bloom');
+    }
 
     const buildInfo = getAppBuildInfo();
     const recentErrors = getRecentRuntimeErrors();
@@ -1636,6 +1641,7 @@ export class Simulation {
       activeLayers,
       buildHash: buildInfo.hash,
       buildTime: buildInfo.builtAt,
+      hdr: hdrStatus,
       errorCount: recentErrors.length,
       recentErrors,
     };

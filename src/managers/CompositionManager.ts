@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { HdrRenderPipeline, isHdrEnabled } from '../core/hdrPipeline';
 import { Logger } from '../utils/logger';
 
 /**
@@ -22,6 +23,9 @@ export class CompositionManager {
   // Cameras
   backgroundCamera: THREE.PerspectiveCamera;
   foregroundCamera: THREE.PerspectiveCamera;
+
+  // Optional opt-in 16-bit float HDR & selective bloom pipeline
+  private readonly hdrPipeline: HdrRenderPipeline;
 
   // Lightweight cumulative multi-pass render stats (zero per-frame allocations)
   public lastFrameStats = {
@@ -56,6 +60,8 @@ export class CompositionManager {
 
     // Disable auto-clear to allow manual composition
     this.renderer.autoClear = false;
+
+    this.hdrPipeline = new HdrRenderPipeline(this.renderer);
 
     Logger.log('CompositionManager initialized');
   }
@@ -120,6 +126,8 @@ export class CompositionManager {
 
     this.foregroundCamera.aspect = aspect;
     this.foregroundCamera.updateProjectionMatrix();
+
+    this.hdrPipeline.onResize();
   }
 
   /**
@@ -143,6 +151,53 @@ export class CompositionManager {
 
     this.updateCameras();
 
+    const info = this.renderer.info.render;
+    const stats = this.lastFrameStats;
+
+    // Opt-in 16-bit float HDR + selective bloom pipeline (zero overhead when disabled)
+    if (isHdrEnabled()) {
+      let totalCalls = 0;
+      let totalTriangles = 0;
+      let totalPoints = 0;
+      let totalLines = 0;
+      stats.fgCalls = 0;
+
+      this.hdrPipeline.render({
+        renderBackground: () => {
+          this.renderer.render(this.backgroundScene, this.backgroundCamera);
+          stats.bgCalls = info.calls;
+          totalCalls += info.calls;
+          totalTriangles += info.triangles;
+          totalPoints += info.points;
+          totalLines += info.lines;
+        },
+        renderWorld: () => {
+          this.renderer.render(this.worldScene, this.worldCamera);
+          stats.worldCalls = info.calls;
+          totalCalls += info.calls;
+          totalTriangles += info.triangles;
+          totalPoints += info.points;
+          totalLines += info.lines;
+        },
+        renderForeground: () => {
+          if (this.hasVisibleForegroundRenderables()) {
+            this.renderer.clearDepth();
+            this.renderer.render(this.foregroundScene, this.foregroundCamera);
+            stats.fgCalls = info.calls;
+            totalCalls += info.calls;
+            totalTriangles += info.triangles;
+            totalPoints += info.points;
+            totalLines += info.lines;
+          }
+        },
+      });
+      stats.totalCalls = totalCalls;
+      stats.totalTriangles = totalTriangles;
+      stats.totalPoints = totalPoints;
+      stats.totalLines = totalLines;
+      return;
+    }
+
     // 1. Clear Screen
     this.renderer.clear();
 
@@ -150,8 +205,6 @@ export class CompositionManager {
     // We want no depth write ideally, but since we render first, just standard render works.
     // Ensure background objects don't write generic deep depth?
     // Usually stars have depthWrite: false.
-    const info = this.renderer.info.render;
-    const stats = this.lastFrameStats;
     this.renderer.render(this.backgroundScene, this.backgroundCamera);
     stats.bgCalls = info.calls;
     let totalCalls = info.calls;
