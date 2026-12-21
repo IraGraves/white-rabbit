@@ -468,6 +468,7 @@ const fr: Record<string, string> = {
   'Land on Earth': 'Atterrir sur Terre',
   'Powers of Ten': 'Puissances de dix',
   'Earth Atlas': 'Atlas terrestre',
+  'Open in Explorer': "Ouvrir dans l'Explorateur",
   'Labels': 'Noms',
   'Info': 'Infos',
   'Navigation Panel': 'Panneau de navigation',

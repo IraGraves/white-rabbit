@@ -468,6 +468,7 @@ const ja: Record<string, string> = {
   'Land on Earth': '地球に着陸',
   'Powers of Ten': 'パワーズ・オブ・テン',
   'Earth Atlas': '地球アトラス',
+  'Open in Explorer': 'エクスプローラーで開く',
   'Labels': '地名ラベル',
   'Info': '情報',
   'Navigation Panel': 'ナビゲーション',

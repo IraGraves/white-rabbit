@@ -29,6 +29,7 @@ import type {
   StarData,
 } from '../../types';
 import { WINDOW_VISIBILITY_EVENT, windowManager } from '../../ui/WindowManager';
+import { getCosmicSearchProvider } from '../../ui/modules/cosmicSearch';
 import { distToSegmentSquared, findClosestObjectScreenSpace } from '../../utils/screenSpace';
 import { formatTooltip } from './formatters';
 
@@ -74,6 +75,31 @@ export function setupTooltipSystem(
   windowManager.hideWindow('object-info');
 
   const infoWindow = infoWindowObj?.element; // Keep reference for existing logic checking .info-window class
+  let currentInfoObjectName = '';
+
+  // Compact "Explorer ↗" shortcut in the Object Info header so users can jump straight from
+  // quick telemetry into the rich Finder entry (photos, overview, moons, surface features).
+  const finderJumpBtn = document.createElement('button');
+  finderJumpBtn.type = 'button';
+  finderJumpBtn.className = 'wr-info-finder-btn';
+  finderJumpBtn.title = 'Open in Explorer';
+  finderJumpBtn.innerHTML = '<span>Explorer</span><span aria-hidden="true">↗</span>';
+  finderJumpBtn.style.display = 'none';
+  finderJumpBtn.addEventListener('mousedown', (e) => e.stopPropagation());
+  finderJumpBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (!currentInfoObjectName) return;
+    getCosmicSearchProvider()?.openObjectInExplorer(currentInfoObjectName);
+  });
+  if (infoWindowObj?.header && infoWindowObj.closeBtn) {
+    infoWindowObj.header.insertBefore(finderJumpBtn, infoWindowObj.closeBtn);
+  }
+
+  const updateFinderJumpTarget = (objectName: string) => {
+    const clean = objectName.trim();
+    currentInfoObjectName = clean && clean !== 'Object Info' ? clean : '';
+    finderJumpBtn.style.display = currentInfoObjectName ? 'inline-flex' : 'none';
+  };
 
   const formatDeepSpaceCard = (
     name: string,
@@ -113,11 +139,12 @@ export function setupTooltipSystem(
     `;
   };
 
-  const setInfoWindowContent = (title: string, htmlContent: string) => {
+  const setInfoWindowContent = (title: string, htmlContent: string, finderTargetName?: string) => {
     if (!infoWindowObj?.content) return;
     infoWindowObj.content.innerHTML = htmlContent;
     const titleEl = infoWindowObj.header?.querySelector('.window-title');
     if (titleEl) titleEl.textContent = title;
+    updateFinderJumpTarget(finderTargetName ?? title);
   };
 
   const populateInfoWindowFromCurrentFocus = (forceFallback = false) => {
@@ -592,9 +619,7 @@ export function setupTooltipSystem(
         tooltip.style.display = 'none';
         const winState = windowManager.getWindow('object-info');
         if (winState && winState.element.style.display !== 'none' && infoWindowObj?.content) {
-          infoWindowObj.content.innerHTML = content;
-          const titleEl = infoWindowObj.header?.querySelector('.window-title');
-          if (titleEl) titleEl.textContent = hoveredExtragalactic.name;
+          setInfoWindowContent(hoveredExtragalactic.name, content);
         }
       }
       return;
@@ -676,6 +701,11 @@ export function setupTooltipSystem(
           const titleEl = infoWindowObj.header.querySelector('.window-title');
           if (titleEl) titleEl.textContent = title;
         }
+        const finderName =
+          closestObject.type === 'dso'
+            ? (closestObject.data as DeepSkyObjectData).id
+            : title;
+        updateFinderJumpTarget(finderName);
       }
     } else {
       tooltip.style.display = 'none';

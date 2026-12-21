@@ -468,6 +468,7 @@ const nl: Record<string, string> = {
   'Land on Earth': 'Landen op Aarde',
   'Powers of Ten': 'Powers of Ten',
   'Earth Atlas': 'Aarde-atlas',
+  'Open in Explorer': 'Openen in Verkenner',
   'Labels': 'Namen',
   'Info': 'Info',
   'Navigation Panel': 'Navigatiepaneel',

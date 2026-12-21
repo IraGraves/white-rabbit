@@ -32,6 +32,8 @@ export interface CosmicSearchProvider {
   warmCatalogs: () => void;
   /** Opens the Explorer window pre-filtered with `query` for rich browsing */
   openExplorerWithQuery: (query: string) => void;
+  /** Opens the Explorer Finder directly on the named object's detail card (or falls back to search) */
+  openObjectInExplorer: (name: string) => boolean;
   /** Total searchable destination count across all registered catalogs */
   getDestinationCount: () => number;
 }

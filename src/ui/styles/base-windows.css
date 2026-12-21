@@ -98,6 +98,46 @@
   transform: translateX(-50%) translateY(0);
 }
 
+/* Unified Global Space-Glass UI Tooltip (replaces all native browser white title tooltips) */
+.wr-ui-tooltip {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 25000;
+  max-width: 280px;
+  padding: 5px 10px;
+  border-radius: 7px;
+  background: rgba(8, 12, 22, 0.94);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid rgba(120, 215, 255, 0.26);
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.58);
+  color: #f0f7ff;
+  font-family: var(--font-family);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.38;
+  white-space: normal;
+  word-wrap: break-word;
+  pointer-events: none;
+  opacity: 0;
+  transform: translateY(3px);
+  transition: opacity 0.13s ease, transform 0.13s ease;
+}
+
+.wr-ui-tooltip.below {
+  transform: translateY(-3px);
+}
+
+.wr-ui-tooltip.visible {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+body.cinema-mode .wr-ui-tooltip {
+  opacity: 0 !important;
+}
+
 .dock-item::after {
   content: '';
   position: absolute;

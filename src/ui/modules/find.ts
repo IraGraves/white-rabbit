@@ -2596,6 +2596,40 @@ export function setupFindControlsCustom(
         searchInput.setSelectionRange(query.length, query.length);
       });
     },
+    openObjectInExplorer: (rawName: string) => {
+      const trimmed = rawName.trim();
+      if (!trimmed) {
+        openExplorerTab();
+        return false;
+      }
+      const lower = trimmed.toLowerCase();
+      let match = findHighlightEntry(trimmed);
+      if (!match) {
+        const results = runSearch(trimmed, 'all');
+        match =
+          results.find(
+            (e) =>
+              e.name.toLowerCase() === lower ||
+              (e.catalogId && e.catalogId.toLowerCase() === lower)
+          ) ?? results[0];
+      }
+      if (match) {
+        openExplorerTab();
+        selectEntry(match);
+        return true;
+      }
+      openExplorerTab();
+      selectedEntry = null;
+      detailEl.style.display = 'none';
+      activeCategory = 'all';
+      filterButtons.forEach((b) => {
+        b.classList.toggle('active', b.dataset.cat === 'all');
+      });
+      searchInput.value = trimmed;
+      clearBtn.classList.toggle('visible', trimmed.length > 0);
+      renderResultsList();
+      return false;
+    },
     getDestinationCount: () => {
       let total = 1 + planets.length + GALACTIC_DSO_3D_CATALOG.length + EXTRAGALACTIC_LANDMARKS.length + ICONIC_SMALL_BODY_CATALOG.length + BUILTIN_TOURS.length + 1;
       for (const p of planets) total += p.moons?.length ?? 0;

@@ -55,7 +55,7 @@ let pendingFlush = false;
 const origTextMap = new WeakMap<Text, string>();
 const origAttrMap = new WeakMap<Element, Record<string, string>>();
 
-const TRANSLATABLE_ATTRS = ['title', 'placeholder', 'aria-label'] as const;
+const TRANSLATABLE_ATTRS = ['title', 'data-wr-tooltip', 'placeholder', 'aria-label'] as const;
 
 const LOCALE_LOADERS: Record<Exclude<LocaleCode, 'en'>, () => Promise<{ default: Dict }>> = {
   de: () => import('./locales/de'),
@@ -311,6 +311,33 @@ function translateNodeSubtree(root: Node): void {
   }
 }
 
+/**
+ * Atomically promotes a native HTML `title` attribute to `data-wr-tooltip` so the browser
+ * never pops up a bright white OS tooltip, while preserving the canonical English original
+ * inside `origAttrMap` so live language switches keep translating the tooltip accurately.
+ */
+export function promoteNativeTitleToTooltip(el: Element): string {
+  const nativeTitle = el.getAttribute('title');
+  if (nativeTitle) {
+    const prevMap = origAttrMap.get(el);
+    const origEnglish = prevMap?.title ?? nativeTitle;
+    isApplyingDom = true;
+    try {
+      el.setAttribute('data-wr-tooltip', nativeTitle);
+      el.removeAttribute('title');
+      const map = prevMap ?? {};
+      map['data-wr-tooltip'] = origEnglish;
+      delete map.title;
+      origAttrMap.set(el, map);
+    } finally {
+      domObserver?.takeRecords();
+      isApplyingDom = false;
+    }
+    return nativeTitle;
+  }
+  return el.getAttribute('data-wr-tooltip') ?? '';
+}
+
 export function applyLocaleToDom(root: Node = document.body): void {
   if (typeof document === 'undefined' || !root) return;
   isApplyingDom = true;
@@ -389,7 +416,7 @@ function startDomObserver(): void {
     subtree: true,
     characterData: true,
     attributes: true,
-    attributeFilter: ['title', 'placeholder', 'aria-label'],
+    attributeFilter: ['title', 'data-wr-tooltip', 'placeholder', 'aria-label'],
   });
 }
 

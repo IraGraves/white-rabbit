@@ -468,6 +468,7 @@ const ar: Record<string, string> = {
   'Land on Earth': 'الهبوط على الأرض',
   'Powers of Ten': 'قوى العشرة',
   'Earth Atlas': 'أطلس الأرض',
+  'Open in Explorer': 'فتح في المستكشف',
   'Labels': 'التسميات',
   'Info': 'معلومات',
   'Navigation Panel': 'لوحة الملاحة',

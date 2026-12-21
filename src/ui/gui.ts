@@ -28,6 +28,7 @@ import { DOCK_ICONS, TAB_ICONS } from './dockIcons';
 import { menuDock } from './MenuDock';
 import { setupMobileShell } from './mobileShell';
 import { setupDiscoveryUX } from './modules/discoveryUX';
+import { setupUnifiedUiTooltips } from './modules/uiTooltip';
 import { setupGaiaHud } from './modules/gaiaHud';
 import { setupEventsControlsCustom } from './modules/events';
 import { setupFindControlsCustom } from './modules/find';
@@ -693,6 +694,9 @@ export function setupGUI(
 
   // --- SLEEK GLASS SETTINGS / SYSTEM / ABOUT POPOVER (replaces legacy lil-gui) ---
   setupSettingsPopover({ renderer, ambientLight, starsRef });
+
+  // --- UNIFIED SPACE-GLASS TOOLTIPS (replaces all native white OS title popups) ---
+  setupUnifiedUiTooltips();
 
   // --- DISCOVERY UX LAYER (Quick Search, Surprise Me, Cosmic Passport, Context Bar, Welcome Chips) ---
   setupDiscoveryUX({

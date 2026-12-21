@@ -470,6 +470,7 @@ const de: Record<string, string> = {
   'Land on Earth': 'Auf Erde landen',
   'Powers of Ten': 'Powers of Ten',
   'Earth Atlas': 'Erd-Atlas',
+  'Open in Explorer': 'Im Entdecker (Finder) öffnen',
   Labels: 'Namen',
   Info: 'Info',
   'Navigation Panel': 'Navigations-Panel',

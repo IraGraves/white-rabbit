@@ -468,6 +468,7 @@ const ru: Record<string, string> = {
   'Land on Earth': 'Посадка на Землю',
   'Powers of Ten': 'Степени десяти',
   'Earth Atlas': 'Атлас Земли',
+  'Open in Explorer': 'Открыть в Обозревателе',
   'Labels': 'Подписи',
   'Info': 'Инфо',
   'Navigation Panel': 'Панель навигации',

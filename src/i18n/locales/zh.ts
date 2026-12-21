@@ -468,6 +468,7 @@ const zh: Record<string, string> = {
   'Land on Earth': '降落地球',
   'Powers of Ten': '十的次方之旅',
   'Earth Atlas': '地球图集',
+  'Open in Explorer': '在浏览器中打开',
   'Labels': '地名标签',
   'Info': '信息',
   'Navigation Panel': '导航面板',

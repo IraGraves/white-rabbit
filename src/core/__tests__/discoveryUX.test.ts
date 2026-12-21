@@ -66,6 +66,7 @@ describe('Discovery UX, Pro-SVG Dock & Cosmic Passport', () => {
       search: () => [],
       warmCatalogs: () => {},
       openExplorerWithQuery: () => {},
+      openObjectInExplorer: () => true,
       getDestinationCount: () => 9420,
     };
     registerCosmicSearchProvider(dummy);

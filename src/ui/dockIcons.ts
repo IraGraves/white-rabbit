@@ -67,6 +67,10 @@ export const UX_ICONS = {
     '<circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><line x1="3" y1="12" x2="21" y2="12"/>',
     14
   ),
+  visuals: svg(
+    '<path d="M2.5 12s3.5-6.5 9.5-6.5S21.5 12 21.5 12s-3.5 6.5-9.5 6.5S2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/>',
+    14
+  ),
   labels: svg(
     '<path d="M20.5 11.5l-8.5 8.5a2 2 0 0 1-2.8 0L3.5 14.3a2 2 0 0 1 0-2.8L12 3h6.5a2 2 0 0 1 2 2v6.5z"/><circle cx="16.2" cy="7.8" r="1.2" fill="currentColor" stroke="none"/>',
     14
