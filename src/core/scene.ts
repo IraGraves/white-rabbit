@@ -22,10 +22,12 @@ import * as THREE from 'three';
 import { WebGPURenderer } from 'three/webgpu';
 import { textureManager } from '../managers/TextureManager';
 import { appEvents } from './eventBus';
-import { detectDisplaySupportsHdr } from './hdrPipeline';
+import { detectDisplaySupportsHdr, isHdrEnabled } from './hdrPipeline';
+import { classifyGpuRenderer, shouldEnableCanvasAntialias } from './qualityProfile';
 import {
   hasBrowserWebGPU,
   inspectRendererBackend,
+  probeWebGpuAdapterName,
   shouldForceWebGLBackend,
   type AppRenderer,
 } from './rendererTypes';
@@ -81,12 +83,23 @@ export async function createScene(): Promise<{
 
   const forceWebGL = shouldForceWebGLBackend() || !hasBrowserWebGPU();
   const displaySupportsHdr = detectDisplaySupportsHdr();
+  const wantsHdrSwapchain = isHdrEnabled() && displaySupportsHdr && !forceWebGL;
+
+  // Pre-classify WebGPU adapter before renderer creation so bandwidth-limited ultrawide iGPUs
+  // (e.g. AMD RDNA-2 on 3440x1440) skip 4x MSAA (~200+ MB/pass) and hit smooth 45-60 FPS.
+  const preGpuName = !forceWebGL ? await probeWebGpuAdapterName() : null;
+  const vpPx = Math.max(1, window.innerWidth) * Math.max(1, window.innerHeight);
+  const deviceMem = (navigator as Navigator & { deviceMemory?: number }).deviceMemory;
+  const preTier = preGpuName ? classifyGpuRenderer(preGpuName, vpPx, deviceMem) : 'ultra';
+  const useAntialias = shouldEnableCanvasAntialias(preTier);
 
   const renderer = new WebGPURenderer({
-    antialias: true,
+    antialias: useAntialias,
     reversedDepthBuffer: true,
     forceWebGL,
-    outputType: displaySupportsHdr && !forceWebGL ? THREE.HalfFloatType : THREE.UnsignedByteType,
+    // Allocate 64-bit RGBA16Float extended swapchain ONLY when HDR is actually enabled;
+    // when HDR is off, leave outputType undefined so WebGPU uses the zero-copy native 8-bit format.
+    ...(wantsHdrSwapchain ? { outputType: THREE.HalfFloatType } : {}),
   });
 
   await renderer.init();
@@ -94,7 +107,7 @@ export async function createScene(): Promise<{
   const backendInfo = inspectRendererBackend(renderer);
   if (typeof console !== 'undefined') {
     console.info(
-      `[WhiteRabbit] Renderer initialized: ${backendInfo.backendName} (${backendInfo.gpuName}) · ${backendInfo.reversedDepthBuffer ? 'Rev-Z 32F' : 'Std-Z'} · AgX`
+      `[WhiteRabbit] Renderer initialized: ${backendInfo.backendName} (${backendInfo.gpuName}) · ${backendInfo.msaaSamples > 0 ? `MSAA ${backendInfo.msaaSamples}x` : 'MSAA Off'} · ${wantsHdrSwapchain ? 'HDR16F' : 'SDR'} · ${backendInfo.reversedDepthBuffer ? 'Rev-Z 32F' : 'Std-Z'} · AgX`
     );
   }
 

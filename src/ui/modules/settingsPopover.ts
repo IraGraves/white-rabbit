@@ -635,7 +635,7 @@ export function setupSettingsPopover(deps: SettingsPopoverDeps): void {
     syncHdrBloom();
   };
   hdrSwitch.addEventListener('change', () => {
-    setHdrEnabled(hdrSwitch.checked);
+    setHdrEnabled(hdrSwitch.checked, { allowReload: true });
     syncHdrUi();
   });
   syncHdrUi();
@@ -924,6 +924,7 @@ export function setupSettingsPopover(deps: SettingsPopoverDeps): void {
 
     const backendInfo = inspectRendererBackend(deps.renderer);
     const depthMode = backendInfo.reversedDepthBuffer ? 'Rev-Z 32F' : 'Log-Z';
+    const msaaLabel = backendInfo.msaaSamples > 0 ? `MSAA ${backendInfo.msaaSamples}×` : 'MSAA Off';
     const tmLabel = deps.renderer.toneMapping === 6 ? 'AgX' : 'ACES'; // THREE.AgXToneMapping === 6
     const backendLabel = backendInfo.backendName;
     const drsState = getDrsRuntimeState();
@@ -1012,7 +1013,7 @@ export function setupSettingsPopover(deps: SettingsPopoverDeps): void {
         <div class="settings-sys-label">${escapeHtml(t('Hardware'))} · ${escapeHtml(modeLabel)} · BUILD ${escapeHtml(snap.buildHash)}</div>
         <div class="settings-sys-gpu" title="${escapeHtml(hw.gpuRaw)}">${escapeHtml(hw.gpuShort)}</div>
         <div class="settings-sys-subnote">${escapeHtml(hw.cores)} ${escapeHtml(t('cores'))} · ${renderW}×${renderH} (@${effDpr}× / ${dpr}×) · ${escapeHtml(drsSummary)}</div>
-        <div class="settings-sys-subnote">${escapeHtml(t('Display'))}: ${snap.hdr.displaySupportsHdr ? 'HDR' : 'SDR'} · ${escapeHtml(snap.hdr.modeLabel)} · ${backendLabel} · ${depthMode} · ${tmLabel} · ${escapeHtml(t('Max Texture'))} ${escapeHtml(hw.maxTex)}</div>
+        <div class="settings-sys-subnote">${escapeHtml(t('Display'))}: ${snap.hdr.displaySupportsHdr ? 'HDR' : 'SDR'} · ${escapeHtml(snap.hdr.modeLabel)} · ${backendLabel} · ${msaaLabel} · ${depthMode} · ${tmLabel} · ${escapeHtml(t('Max Texture'))} ${escapeHtml(hw.maxTex)}</div>
       </div>
     `;
   };

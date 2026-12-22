@@ -18,7 +18,11 @@ import { clamp, dot, float, max, texture, uniform, uv, vec3, vec4 } from 'three/
 import { bloom } from 'three/addons/tsl/display/BloomNode.js';
 import type { AppRenderer } from './rendererTypes';
 import { isWebGPUBackendActive } from './rendererTypes';
-import { getResolvedQualityTier, QUALITY_CHANGE_EVENT } from './qualityProfile';
+import {
+  getDetectedQualityTier,
+  getResolvedQualityTier,
+  QUALITY_CHANGE_EVENT,
+} from './qualityProfile';
 import { tslAgxHdrOdt, tslAgxToneMapping } from '../materials/tsl/commonNodes';
 
 export const HDR_CHANGE_EVENT = 'whiterabbit:hdr-changed';
@@ -151,11 +155,15 @@ export function isHdrEnabled(): boolean {
   return hdrSettings.enabled;
 }
 
-export function setHdrEnabled(enabled: boolean): void {
+export function setHdrEnabled(enabled: boolean, options?: { allowReload?: boolean }): void {
   const next = Boolean(enabled);
   if (hdrSettings.enabled === next) return;
   hdrSettings = { ...hdrSettings, enabled: next };
   saveHdrSettings(hdrSettings);
+  if (options?.allowReload && activePipeline?.needsSwapchainReloadFor(next) && typeof window !== 'undefined') {
+    window.location.reload();
+    return;
+  }
   activePipeline?.syncConfiguration();
   syncSunBoostUniform();
   emitHdrChanged();
@@ -248,13 +256,31 @@ export class HdrRenderPipeline {
     syncSunBoostUniform();
   }
 
+  private hasHalfFloatSwapchain(): boolean {
+    const r = this.renderer as unknown as {
+      outputType?: number;
+      backend?: { parameters?: { outputType?: number } };
+    };
+    const outputType = r.backend?.parameters?.outputType ?? r.outputType;
+    return outputType === THREE.HalfFloatType;
+  }
+
+  /**
+   * On WebGPU + HDR displays, SDR mode runs on the zero-copy native 8-bit swapchain (`outputType: undefined`)
+   * while HDR mode runs on 64-bit `RGBA16Float` (`outputType: HalfFloatType`). Switching between them
+   * requires a quick clean reload so `GPUCanvasContext.configure()` re-binds the swapchain format.
+   */
+  public needsSwapchainReloadFor(nextEnabled: boolean): boolean {
+    if (!detectDisplaySupportsHdr() || !isWebGPUBackendActive(this.renderer)) return false;
+    return this.hasHalfFloatSwapchain() !== nextEnabled;
+  }
+
   public syncConfiguration(): void {
     const displayHdr = detectDisplaySupportsHdr();
     const isWebGPU = isWebGPUBackendActive(this.renderer);
     // WebGPUBackend natively supports HalfFloatType extended canvas tone mapping when display is HDR
     this.browserSupportsFloatBackbuffer = isWebGPU;
-    const outputType = (this.renderer as unknown as { outputType?: number }).outputType;
-    this.extendedHdrActive = hdrSettings.enabled && displayHdr && isWebGPU && outputType === THREE.HalfFloatType;
+    this.extendedHdrActive = hdrSettings.enabled && displayHdr && isWebGPU && this.hasHalfFloatSwapchain();
     syncSunBoostUniform();
   }
 
@@ -265,7 +291,10 @@ export class HdrRenderPipeline {
   }
 
   private getDesiredSamples(): number {
-    return getResolvedQualityTier() === 'performance' ? 0 : 4;
+    const resolved = getResolvedQualityTier();
+    if (resolved === 'performance') return 0;
+    if (getDetectedQualityTier() === 'performance' && resolved !== 'ultra') return 0;
+    return 4;
   }
 
   private ensureTargets(): void {

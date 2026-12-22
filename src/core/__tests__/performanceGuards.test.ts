@@ -19,6 +19,7 @@ import {
   setIdleSuperResEnabled,
   setResolutionScaleOverride,
   setRuntimeMotionState,
+  shouldEnableCanvasAntialias,
   stepDrsController,
 } from '../qualityProfile';
 import {
@@ -100,6 +101,24 @@ describe('Performance & Resource Regression Guards', () => {
     expect(
       classifyGpuRenderer('ANGLE (Intel, Intel(R) UHD Graphics 620 Direct3D11)', 2560 * 1440, 8)
     ).toBe('performance');
+
+    // WebGPU anonymized GPU adapter strings (no model name exposed by Chrome)
+    expect(classifyGpuRenderer('NVIDIA BLACKWELL', 3432 * 1308, 16)).toBe('ultra');
+    expect(classifyGpuRenderer('AMD RDNA-2', 3432 * 1308, 16)).toBe('performance');
+    expect(classifyGpuRenderer('AMD RDNA-2', 1920 * 1080, 16)).toBe('balanced');
+    expect(classifyGpuRenderer('AMD RDNA-3', 3432 * 1308, 16)).toBe('balanced');
+    expect(classifyGpuRenderer('INTEL GEN-12', 3432 * 1308, 16)).toBe('performance');
+
+    // Canvas MSAA gating on bandwidth-limited ultrawide iGPUs vs discrete GPUs
+    setGraphicsQualityMode('auto');
+    expect(shouldEnableCanvasAntialias('ultra')).toBe(true);
+    expect(shouldEnableCanvasAntialias('balanced')).toBe(true);
+    expect(shouldEnableCanvasAntialias('performance')).toBe(false);
+    setGraphicsQualityMode('balanced');
+    expect(shouldEnableCanvasAntialias('performance')).toBe(false);
+    setGraphicsQualityMode('ultra');
+    expect(shouldEnableCanvasAntialias('performance')).toBe(true);
+    setGraphicsQualityMode('auto');
 
     setGraphicsQualityMode('performance');
     const perfDpr = computeEffectivePixelRatio(3392, 1280, 1.0);

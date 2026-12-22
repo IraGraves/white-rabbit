@@ -14,6 +14,7 @@ export interface RendererBackendInfo {
   gpuName: string;
   maxTextureSize: number;
   maxAnisotropy: number;
+  msaaSamples: number;
   reversedDepthBuffer: boolean;
   logarithmicDepthBuffer: boolean;
 }
@@ -75,6 +76,37 @@ export function hasBrowserWebGPU(): boolean {
 }
 
 /**
+ * Lightweight pre-init WebGPU adapter probe so `createScene()` can classify integrated GPUs
+ * (e.g. `AMD RDNA-2`, `INTEL GEN-12`) BEFORE constructing `WebGPURenderer` and avoid allocating
+ * expensive 4x MSAA buffers on bandwidth-limited ultrawide integrated GPUs.
+ */
+export async function probeWebGpuAdapterName(): Promise<string | null> {
+  if (!hasBrowserWebGPU()) return null;
+  try {
+    const gpu = (navigator as unknown as {
+      gpu?: {
+        requestAdapter?: () => Promise<{
+          info?: { description?: string; vendor?: string; architecture?: string };
+        } | null>;
+      };
+    }).gpu;
+    const adapter = await gpu?.requestAdapter?.();
+    const ai = adapter?.info;
+    if (!ai) return null;
+    const desc = ai.description?.trim();
+    if (desc) return desc;
+    const vendor = ai.vendor?.trim();
+    const arch = ai.architecture?.trim();
+    if (vendor || arch) {
+      return [vendor, arch].filter(Boolean).join(' ').toUpperCase();
+    }
+  } catch {
+    // ignore WebGPU probe errors
+  }
+  return null;
+}
+
+/**
  * Returns true if the initialized WebGPURenderer is actively using the WebGPU backend
  * (false when running on its automatic WebGL2 fallback backend).
  */
@@ -95,6 +127,7 @@ export function inspectRendererBackend(renderer: AppRenderer | null | undefined)
     gpuName: 'GPU',
     maxTextureSize: 8192,
     maxAnisotropy: 8,
+    msaaSamples: 0,
     reversedDepthBuffer: false,
     logarithmicDepthBuffer: false,
   };
@@ -108,6 +141,7 @@ export function inspectRendererBackend(renderer: AppRenderer | null | undefined)
       gl?: WebGL2RenderingContext;
       getMaxAnisotropy?: () => number;
     };
+    samples?: number;
     reversedDepthBuffer?: boolean;
     logarithmicDepthBuffer?: boolean;
     getMaxAnisotropy?: () => number;
@@ -169,6 +203,7 @@ export function inspectRendererBackend(renderer: AppRenderer | null | undefined)
     gpuName,
     maxTextureSize,
     maxAnisotropy,
+    msaaSamples: typeof r.samples === 'number' ? r.samples : 0,
     reversedDepthBuffer: Boolean(r.reversedDepthBuffer),
     logarithmicDepthBuffer: Boolean(r.logarithmicDepthBuffer),
   };
