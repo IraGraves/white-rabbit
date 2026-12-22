@@ -1,8 +1,16 @@
+import * as Astronomy from 'astronomy-engine';
 import { describe, expect, it } from 'vitest';
 import { Line2NodeMaterial } from 'three/webgpu';
 import { getS2TilesetUrl, resolveS2PlanetId, S2_PLANETS } from '../../config/tilesetUrls';
 import { EARTH_SHELL_RADIUS, RENDER_ORDER } from '../renderLayers';
 import { missionData } from '../../data/missions';
+import {
+  celestialEvents,
+  cometEvents,
+  conjunctionEvents,
+  lunarEclipseEvents,
+  transitEvents,
+} from '../../features/events';
 import { buildSmoothNonBinaryTrajectory } from '../../features/missions/trajectory';
 import { createMissionLineMaterial } from '../../materials/MissionLineMaterial';
 import { AlphaLine2NodeMaterial } from '../../materials/tsl/line2Nodes';
@@ -190,5 +198,47 @@ describe('QA Audit Regression Suite (S2, Small Bodies, Missions, Earth Atlas & i
     expect(isFxaaEnabled()).toBe(false);
     setFxaaEnabled(true);
     expect(isFxaaEnabled()).toBe(true);
+  });
+
+  it('provides 40 astronomically verified celestial events across all 5 categories with valid timelapse & comet links', () => {
+    expect(celestialEvents.length).toBeGreaterThanOrEqual(40);
+    expect(lunarEclipseEvents.length).toBeGreaterThanOrEqual(8);
+    expect(conjunctionEvents.length).toBeGreaterThanOrEqual(6);
+    expect(transitEvents.length).toBeGreaterThanOrEqual(5);
+    expect(cometEvents.length).toBeGreaterThanOrEqual(5);
+
+    const ids = new Set<string>();
+    for (const ev of celestialEvents) {
+      expect(ids.has(ev.id), `Duplicate event id ${ev.id}`).toBe(false);
+      ids.add(ev.id);
+      expect(Number.isFinite(ev.date.getTime())).toBe(true);
+      expect(ev.timelapse.leadMinutes).toBeGreaterThan(0);
+      expect(ev.timelapse.speed).toBeGreaterThanOrEqual(60);
+      expect(ev.bodies.length).toBeGreaterThan(0);
+    }
+
+    // Every comet perihelion event must map to a valid iconic 3D comet in smallBodies.ts
+    const validSmallBodyIds = new Set(ICONIC_SMALL_BODY_CATALOG.map((b) => b.id));
+    for (const ev of cometEvents) {
+      expect(ev.cometId && validSmallBodyIds.has(ev.cometId), `Missing cometId ${ev.cometId}`).toBe(true);
+    }
+
+    // Cross-verify every Blood Moon peak against Astronomy Engine (within ±90 min)
+    for (const ev of lunarEclipseEvents) {
+      const searchStart = new Date(ev.date.getTime() - 5 * 86400_000);
+      const found = Astronomy.SearchLunarEclipse(searchStart);
+      expect(found.kind, `Expected total lunar eclipse for ${ev.id}`).toBe('total');
+      const diffHours = Math.abs(found.peak.date.getTime() - ev.date.getTime()) / 3600_000;
+      expect(diffHours, `Lunar eclipse ${ev.id} peak mismatch (${diffHours.toFixed(2)}h)`).toBeLessThan(1.5);
+    }
+
+    // Cross-verify every Venus & Mercury transit peak against Astronomy Engine (within ±90 min)
+    for (const ev of transitEvents) {
+      const body = ev.bodies[0] === 'Mercury' ? Astronomy.Body.Mercury : Astronomy.Body.Venus;
+      const searchStart = new Date(ev.date.getTime() - 10 * 86400_000);
+      const found = Astronomy.SearchTransit(body, searchStart);
+      const diffHours = Math.abs(found.peak.date.getTime() - ev.date.getTime()) / 3600_000;
+      expect(diffHours, `Transit ${ev.id} peak mismatch (${diffHours.toFixed(2)}h)`).toBeLessThan(1.5);
+    }
   });
 });

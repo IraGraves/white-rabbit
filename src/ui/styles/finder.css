@@ -966,6 +966,60 @@ body.is-mobile .finder-stats-grid {
   box-shadow: 0 0 7px rgba(255, 145, 30, 0.75);
 }
 
+.eclipse-mini-icon.is-lunar {
+  background: radial-gradient(circle at 38% 35%, #d94a28 0%, #7d1911 65%, #320806 100%);
+  border: 1px solid rgba(255, 118, 80, 0.75);
+  box-shadow: 0 0 8px rgba(220, 58, 32, 0.75);
+}
+
+.eclipse-mini-icon.is-transit {
+  position: relative;
+  background: radial-gradient(circle at 45% 45%, #fff0a8 0%, #ffb638 72%, #d96b16 100%);
+  box-shadow: 0 0 7px rgba(255, 190, 65, 0.7);
+}
+.eclipse-mini-icon.is-transit::after {
+  content: '';
+  position: absolute;
+  width: 4px;
+  height: 4px;
+  top: 5px;
+  left: 6px;
+  border-radius: 50%;
+  background: #080a0f;
+}
+
+.eclipse-mini-icon.is-conjunction {
+  position: relative;
+  background: transparent;
+}
+.eclipse-mini-icon.is-conjunction::before,
+.eclipse-mini-icon.is-conjunction::after {
+  content: '';
+  position: absolute;
+  border-radius: 50%;
+}
+.eclipse-mini-icon.is-conjunction::before {
+  width: 8px;
+  height: 8px;
+  top: 2px;
+  left: 1px;
+  background: radial-gradient(circle, #fff3c4, #e3a857);
+  box-shadow: 0 0 6px rgba(255, 215, 130, 0.8);
+}
+.eclipse-mini-icon.is-conjunction::after {
+  width: 6px;
+  height: 6px;
+  bottom: 2px;
+  right: 1px;
+  background: radial-gradient(circle, #c8e8ff, #6aaeff);
+  box-shadow: 0 0 5px rgba(120, 190, 255, 0.8);
+}
+
+.eclipse-mini-icon.is-comet {
+  background: radial-gradient(circle at 32% 65%, #e4ffff 0%, #5ce8ff 45%, rgba(60, 175, 255, 0.15) 100%);
+  box-shadow: 2px -2px 6px rgba(95, 225, 255, 0.75);
+}
+
 .badge-total {
   color: #ffba82 !important;
   border-color: rgba(255, 130, 90, 0.45) !important;
@@ -976,6 +1030,159 @@ body.is-mobile .finder-stats-grid {
   color: #ffe08a !important;
   border-color: rgba(255, 200, 75, 0.45) !important;
   background: rgba(255, 185, 50, 0.13) !important;
+}
+
+.badge-lunar {
+  color: #ff9a85 !important;
+  border-color: rgba(235, 86, 60, 0.5) !important;
+  background: rgba(215, 52, 34, 0.18) !important;
+}
+
+.badge-transit {
+  color: #ffd578 !important;
+  border-color: rgba(255, 188, 66, 0.48) !important;
+  background: rgba(255, 165, 38, 0.15) !important;
+}
+
+.badge-conjunction {
+  color: #b7d8ff !important;
+  border-color: rgba(120, 175, 255, 0.48) !important;
+  background: rgba(90, 150, 255, 0.16) !important;
+}
+
+.badge-comet {
+  color: #8cf6ff !important;
+  border-color: rgba(95, 228, 255, 0.48) !important;
+  background: rgba(65, 205, 240, 0.15) !important;
+}
+
+.events-detail .finder-actions {
+  flex-wrap: wrap;
+}
+
+.finder-btn-timelapse {
+  border-color: rgba(92, 232, 214, 0.45) !important;
+  color: #9bfcf0 !important;
+  background: rgba(45, 185, 172, 0.14) !important;
+}
+.finder-btn-timelapse:hover,
+.finder-btn-timelapse.active {
+  background: rgba(55, 215, 198, 0.28) !important;
+  border-color: rgba(120, 250, 235, 0.78) !important;
+}
+
+/* Blood Moon Hero Glyph */
+.eclipse-hero-glyph.is-lunar .eclipse-corona {
+  background: radial-gradient(
+    circle,
+    rgba(220, 62, 34, 0.55) 40%,
+    rgba(145, 26, 18, 0.25) 62%,
+    transparent 82%
+  );
+  animation: eclipsePulse 4.5s ease-in-out infinite;
+}
+.eclipse-bloodmoon {
+  position: relative;
+  width: 64px;
+  height: 64px;
+  border-radius: 50%;
+  z-index: 1;
+  background: radial-gradient(circle at 34% 32%, #e06035 0%, #9c2414 48%, #470c08 82%, #1d0403 100%);
+  box-shadow: inset -10px -8px 18px rgba(10, 2, 2, 0.65), 0 0 18px rgba(220, 56, 28, 0.45);
+}
+
+/* Planetary Transit Hero Glyph */
+.event-transit-sun {
+  width: 68px;
+  height: 68px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 42% 40%, #fff7cf 0%, #ffcb54 55%, #eb811c 88%, #b3420a 100%);
+  box-shadow: 0 0 24px rgba(255, 168, 42, 0.62);
+}
+.event-transit-planet {
+  position: absolute;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: #06080d;
+  box-shadow: 0 0 3px rgba(255, 220, 145, 0.85);
+  animation: transitGlide 5.5s ease-in-out infinite;
+}
+@keyframes transitGlide {
+  0% {
+    transform: translate(-22px, 10px);
+  }
+  50% {
+    transform: translate(0px, -2px);
+  }
+  100% {
+    transform: translate(22px, -14px);
+  }
+}
+
+/* Planetary Conjunction Hero Glyph */
+.event-conj-orb {
+  position: absolute;
+  border-radius: 50%;
+}
+.event-conj-orb.is-primary {
+  width: 30px;
+  height: 30px;
+  left: 16px;
+  top: 28px;
+  background: radial-gradient(circle at 35% 35%, #fff5d6 0%, #e0a764 62%, #7d4c24 100%);
+  box-shadow: 0 0 16px rgba(255, 200, 120, 0.65);
+  animation: conjPulseA 4s ease-in-out infinite;
+}
+.event-conj-orb.is-secondary {
+  width: 20px;
+  height: 20px;
+  right: 17px;
+  top: 22px;
+  background: radial-gradient(circle at 35% 35%, #e6f6ff 0%, #7dbfff 65%, #2b5599 100%);
+  box-shadow: 0 0 14px rgba(125, 195, 255, 0.72);
+  animation: conjPulseB 4s ease-in-out infinite;
+}
+@keyframes conjPulseA {
+  0%, 100% { transform: translate(0, 0); }
+  50% { transform: translate(6px, -2px); }
+}
+@keyframes conjPulseB {
+  0%, 100% { transform: translate(0, 0); }
+  50% { transform: translate(-6px, 2px); }
+}
+
+/* Comet Perihelion Hero Glyph */
+.event-comet-coma {
+  position: absolute;
+  left: 16px;
+  bottom: 18px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: radial-gradient(circle, #ffffff 0%, #a4f8ff 45%, rgba(70, 210, 255, 0.1) 100%);
+  box-shadow: 0 0 16px 4px rgba(120, 235, 255, 0.85);
+  z-index: 2;
+}
+.event-comet-tail {
+  position: absolute;
+  left: 22px;
+  bottom: 24px;
+  transform-origin: left center;
+  border-radius: 999px;
+  filter: blur(1px);
+}
+.event-comet-tail.is-ion {
+  width: 56px;
+  height: 5px;
+  transform: rotate(-38deg);
+  background: linear-gradient(90deg, rgba(110, 235, 255, 0.9), rgba(70, 160, 255, 0.35), transparent);
+}
+.event-comet-tail.is-dust {
+  width: 50px;
+  height: 10px;
+  transform: rotate(-24deg);
+  background: linear-gradient(90deg, rgba(255, 232, 175, 0.75), rgba(245, 185, 95, 0.28), transparent);
 }
 
 .event-upcoming-dot {
