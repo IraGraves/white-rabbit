@@ -25,6 +25,7 @@ import {
   normalize,
   positionLocal,
   pow,
+  smoothstep,
   texture,
   uniform,
   vec2,
@@ -104,10 +105,15 @@ export function createMilkyWayBackdrop(backgroundScene: THREE.Object3D): MilkyWa
 
     const tex = mapTexNode.sample(uvMain).grad(ddx, ddy).rgb;
 
-    // Gentle contrast lift in linear space (0.0015 linear ~ 0.015 sRGB) keeps deep inter-arm sky velvet black
-    // while revealing dust lanes & Magellanic Clouds
-    const shaped = pow(max(tex.sub(vec3(0.0015)), vec3(0.0)), vec3(1.25));
-    const col = shaped.mul(uBrightness).mul(uDistanceFade).mul(0.95);
+    // Fade out equirectangular backdrop near North/South Galactic Poles (|b| > 49°..64°):
+    // preserves 100% of the Milky Way, M31 (-21.6°), LMC (-32.9°) & SMC (-44.3°) while completely
+    // eliminating radially-pinched pole star streaks where only crisp 3D Gaia DR3 stars belong.
+    const poleFade = float(1.0).sub(smoothstep(0.75, 0.9, abs(gal.z)));
+
+    // Clean linear dark-sky floor suppresses magnified off-band 4K haze so only luminous Milky Way
+    // dust lanes & Magellanic Clouds glow behind our razor-sharp Gaia DR3 starfield.
+    const shaped = pow(max(tex.sub(vec3(0.0028)), vec3(0.0)), vec3(1.32));
+    const col = shaped.mul(uBrightness).mul(uDistanceFade).mul(poleFade).mul(1.02);
 
     return vec4(col, 1.0);
   })();
@@ -144,6 +150,7 @@ export function createMilkyWayBackdrop(backgroundScene: THREE.Object3D): MilkyWa
       tex.wrapT = THREE.ClampToEdgeWrapping;
       tex.minFilter = THREE.LinearMipmapLinearFilter;
       tex.magFilter = THREE.LinearFilter;
+      tex.anisotropy = 16;
       tex.colorSpace = THREE.SRGBColorSpace;
       tex.needsUpdate = true;
       mapTexNode.value = tex;

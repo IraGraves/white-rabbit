@@ -548,15 +548,15 @@ interface CachedMapTile {
   lastUsed: number;
 }
 
-const MAX_CACHE_TILES = 420;
-const MAX_CONCURRENT_LOADS = 16;
-const AUTO_HD_PREFETCH_ALT_RATIO = 0.118; // ~752 km: silently pre-warm center Z8 tiles before crossfade starts
-const AUTO_HD_START_ALT_RATIO = 0.088; // ~560 km above Earth (right as earth_z6 L6 reaches 1:1 screen density)
-const AUTO_HD_FULL_ALT_RATIO = 0.042; // ~268 km above Earth (smooth 292 km handoff with zero blurry valley!)
+const MAX_CACHE_TILES = 520;
+const MAX_CONCURRENT_LOADS = 24;
+const AUTO_HD_PREFETCH_ALT_RATIO = 0.145; // ~925 km: silently pre-warm Z8 carpet well before crossfade begins
+const AUTO_HD_START_ALT_RATIO = 0.095; // ~605 km above Earth: gentle crossfade onset
+const AUTO_HD_FULL_ALT_RATIO = 0.032; // ~204 km above Earth: silky 400 km handoff with zero hard jump
 const AUTO_HD_SUBMETER_MIN_Z = 13; // Z8..12 = uniform EOX Sentinel-2 Cloudless 10m; Z13..18 = 10-50cm aerial!
-const TILE_FADE_IN_MS = 280;
-const MAX_MESH_BUILDS_PER_FRAME = 4;
-const MAX_MESH_BUILD_BUDGET_MS = 2.5;
+const TILE_FADE_IN_MS = 520;
+const MAX_MESH_BUILDS_PER_FRAME = 6;
+const MAX_MESH_BUILD_BUDGET_MS = 3.0;
 
 interface PendingMeshBuild {
   entry: CachedMapTile;
@@ -594,6 +594,8 @@ export class EarthMapOverlayController {
   private cachedOffsets: Array<{ dx: number; dy: number; d2: number }> = [];
   private inFlight = 0;
   private frameCounter = 0;
+  private autoHdReadyFade = 0;
+  private lastUpdateMs = 0;
   private boundOnStateChange: () => void;
 
   constructor(planets: PlanetWrapper[]) {
@@ -656,6 +658,7 @@ export class EarthMapOverlayController {
     this.tiles.clear();
     this.pendingMeshBuilds.length = 0;
     this.lastAutoTargetZ = -1;
+    this.autoHdReadyFade = 0;
     this.inFlight = 0;
   }
 
@@ -929,6 +932,7 @@ export class EarthMapOverlayController {
       if (altRatio >= AUTO_HD_PREFETCH_ALT_RATIO) {
         this.rootGroup.visible = false;
         this.lastAutoTargetZ = -1;
+        this.autoHdReadyFade = 0;
         return;
       }
       if (altRatio >= AUTO_HD_START_ALT_RATIO) {
@@ -1066,44 +1070,43 @@ export class EarthMapOverlayController {
     const colorSat = 1.0 + 0.08 * closeRelax;
     const colorGamma = 1.0 + 0.08 * closeRelax;
 
-    // Precompute aspect-aware tile span & radial angular feather ring for Auto-HD so the entire
-    // 16:9 / ultrawide viewport stays razor-sharp edge-to-edge while oblique horizon edges dissolve softly
+    // Precompute rotation-safe isotropic circular tile disk & guaranteed-inside radial feather ring
+    // so rotated 16:9 & 21:9 ultrawide viewports stay filled edge-to-edge without hard diagonal cutoffs.
     const nTarget = 1 << targetZ;
     const groundHalfH = effectiveDistRatio * Math.tan(vFovRad * 0.5);
     const groundHalfW = groundHalfH * aspect;
     const groundDiagHalf = Math.hypot(groundHalfW, groundHalfH);
     const cosLat = Math.max(0.28, Math.cos((centerLat * Math.PI) / 180));
     const tileArcRad = ((2 * Math.PI) / nTarget) * cosLat;
-    const neededX = Math.ceil((groundHalfW * 1.18) / Math.max(1e-6, tileArcRad));
-    const neededY = Math.ceil((groundHalfH * 1.18) / Math.max(1e-6, tileArcRad));
-    const spanX = isPrefetchOnly
-      ? 2
+    const neededR = Math.ceil((groundDiagHalf * 1.15) / Math.max(1e-6, tileArcRad));
+    const spanR = isPrefetchOnly
+      ? 3
       : targetZ <= 4
         ? 3
-        : Math.max(2, Math.min(8, neededX));
-    const spanY = isPrefetchOnly
-      ? 2
-      : targetZ <= 4
-        ? 3
-        : Math.max(2, Math.min(5, neededY));
-    const maxLoadedArc = (Math.hypot(spanX, spanY) + 0.25) * tileArcRad;
-    const desiredInnerArc = Math.max(groundDiagHalf * 1.06, (Math.min(spanX, spanY) + 0.15) * tileArcRad);
-    const outerArcRad = Math.min(Math.PI * 0.48, Math.min(maxLoadedArc, desiredInnerArc * 1.18));
-    const innerArcRad = Math.min(desiredInnerArc, outerArcRad * 0.88);
+        : Math.max(2, Math.min(7, neededR));
+    // Keep outer feather strictly inside the loaded circular disk so no hard square tile border ever shows
+    const safeDiskArc = Math.max(0.6, spanR - 0.12) * tileArcRad;
+    const outerArcRad = Math.min(Math.PI * 0.48, safeDiskArc);
+    const innerArcRad = outerArcRad * 0.72;
     const featherOuterCos = Math.cos(outerArcRad);
     const featherInnerCos = Math.cos(innerArcRad);
+
+    const dtSec = this.lastUpdateMs > 0 ? Math.min(0.1, Math.max(0.001, (nowMs - this.lastUpdateMs) / 1000)) : 0.016;
+    this.lastUpdateMs = nowMs;
 
     const isNasaPopOverlay = overlayMode === 'nasa_pop';
     const popBracket = isNasaPopOverlay ? resolveNasaPopBracket(earthAtlasState.nasaPopYear) : null;
 
     const applyUniforms = (tile: CachedMapTile, fadeMultiplier = 1.0) => {
       if (!tile.mesh || !tile.material) return;
-      const ageFade =
-        isAutoHd && tile.readyAtMs > 0
-          ? Math.max(0, Math.min(1, (nowMs - tile.readyAtMs) / TILE_FADE_IN_MS))
-          : 1.0;
-      const tileAlpha = effOpacity * ageFade * fadeMultiplier;
-      if (tileAlpha < 0.015) return;
+      let ageFade = 1.0;
+      if (isAutoHd && tile.readyAtMs > 0) {
+        const raw = Math.max(0, Math.min(1, (nowMs - tile.readyAtMs) / TILE_FADE_IN_MS));
+        ageFade = raw * raw * (3 - 2 * raw); // Cubic smoothstep melt-in
+      }
+      const readyGate = isAutoHd ? this.autoHdReadyFade : 1.0;
+      const tileAlpha = effOpacity * readyGate * ageFade * fadeMultiplier;
+      if (tileAlpha < 0.012) return;
       tile.mesh.visible = true;
       if (isNasaPopOverlay && popBracket) {
         const { e0, e1, blend } = popBracket;
@@ -1154,24 +1157,83 @@ export class EarthMapOverlayController {
       const cy = latDegToTileY(centerLat, targetZ);
       const missingParents = new Set<string>();
 
-      // Request center-out (radial spiral) so the middle of the screen sharpens instantaneously,
-      // then fills all the way out to ultrawide corners without wasting sockets on offscreen corners.
-      const offsetsKey = `${targetZ <= 4 ? 0 : 1}:${spanX}:${spanY}`;
+      // Request center-out circular disk so rotated 16:9 / 21:9 ultrawide screens fill seamlessly
+      const offsetsKey = `${targetZ <= 4 ? 0 : 1}:${spanR}`;
       if (offsetsKey !== this.cachedOffsetsKey) {
         this.cachedOffsetsKey = offsetsKey;
         const nextOffsets: Array<{ dx: number; dy: number; d2: number }> = [];
-        for (let dy = -spanY; dy <= spanY; dy++) {
-          for (let dx = -spanX; dx <= spanX; dx++) {
-            const nx = dx / Math.max(1, spanX);
-            const ny = dy / Math.max(1, spanY);
-            if (targetZ > 4 && nx * nx + ny * ny > 2.15) continue;
-            nextOffsets.push({ dx, dy, d2: dx * dx + dy * dy });
+        const maxD2 = (spanR + 0.45) * (spanR + 0.45);
+        for (let dy = -spanR; dy <= spanR; dy++) {
+          for (let dx = -spanR; dx <= spanR; dx++) {
+            const d2 = dx * dx + dy * dy;
+            if (targetZ > 4 && d2 > maxD2) continue;
+            nextOffsets.push({ dx, dy, d2 });
           }
         }
         nextOffsets.sort((a, b) => a.d2 - b.d2);
         this.cachedOffsets = nextOffsets;
       }
       const offsets = this.cachedOffsets;
+
+      // In Auto-HD, first measure core readiness (targetZ or cached HD ancestor) so an uncached dive
+      // reveals smoothly as one unified landscape instead of popping in tile-by-tile!
+      if (isAutoHd && !isPrefetchOnly) {
+        let coreTotal = 0;
+        let coreCovered = 0;
+        const ancestorFloor = Math.max(8, targetZ - 3);
+        for (const { dx, dy, d2 } of offsets) {
+          if (d2 > 4) break; // central 13 tiles
+          const ty = cy + dy;
+          if (ty < 0 || ty >= n) continue;
+          const tx = (((cx + dx) % n) + n) % n;
+          coreTotal++;
+          const exact = this.tiles.get(`${this.activeSessionKey}:${targetZ}/${tx}/${ty}`);
+          if (exact && exact.state === 'ready') {
+            coreCovered++;
+            continue;
+          }
+          let pz = targetZ - 1;
+          let px = tx >> 1;
+          let py = ty >> 1;
+          while (pz >= ancestorFloor) {
+            const p = this.tiles.get(`${this.activeSessionKey}:${pz}/${px}/${py}`);
+            if (p && p.state === 'ready') {
+              coreCovered++;
+              break;
+            }
+            pz--;
+            px >>= 1;
+            py >>= 1;
+          }
+        }
+        const coverage = coreTotal > 0 ? coreCovered / coreTotal : 1;
+        const targetReady = coverage >= 0.72 ? 1.0 : coverage >= 0.45 ? 0.35 : 0.0;
+        const rate = targetReady > this.autoHdReadyFade ? 3.2 : 1.5;
+        this.autoHdReadyFade += (targetReady - this.autoHdReadyFade) * Math.min(1, dtSec * rate);
+        if (Math.abs(targetReady - this.autoHdReadyFade) < 0.005) {
+          this.autoHdReadyFade = targetReady;
+        }
+      }
+
+      // Prioritize coarse parent carpet (targetZ - 1) BEFORE fine targetZ sockets so fast dives
+      // fill the entire viewport uniformly in ~120ms and child tiles then melt in softly on top!
+      if (isAutoHd && !isPrefetchOnly && targetZ > 8) {
+        const parentZ = targetZ - 1;
+        const parentSeen = new Set<string>();
+        for (const { dx, dy } of offsets) {
+          const ty = cy + dy;
+          if (ty < 0 || ty >= n) continue;
+          const tx = (((cx + dx) % n) + n) % n;
+          const exact = this.tiles.get(`${this.activeSessionKey}:${targetZ}/${tx}/${ty}`);
+          if (exact && exact.state === 'ready') continue;
+          const px = tx >> 1;
+          const py = ty >> 1;
+          const pk = `${px}/${py}`;
+          if (parentSeen.has(pk)) continue;
+          parentSeen.add(pk);
+          this.requestTile(provider, parentZ, px, py, drapeOnTerrain, isAutoHd);
+        }
+      }
 
       for (const { dx, dy } of offsets) {
         const ty = cy + dy;
@@ -1200,7 +1262,7 @@ export class EarthMapOverlayController {
               foundAncestor = true;
               break;
             }
-            if (pz === ancestorFloor && tile.state !== 'ready') {
+            if (tile.state !== 'ready' && (pz === targetZ - 1 || pz === ancestorFloor)) {
               missingParents.add(`${pz}/${px}/${py}`);
             }
             pz--;
