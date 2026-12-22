@@ -701,42 +701,45 @@ export function setupTooltipSystem(
 
       let minLineDist = SCREEN_HIT_RADIUS;
 
+      const p1 = new THREE.Vector3();
+      const p2 = new THREE.Vector3();
+      const checkSegment = (lineObj: THREE.Object3D) => {
+        p1.applyMatrix4(lineObj.matrixWorld);
+        p2.applyMatrix4(lineObj.matrixWorld);
+
+        const s1 = p1.project(camera);
+        const s2 = p2.project(camera);
+        if (s1.z < -1 || s1.z > 1 || s2.z < -1 || s2.z > 1) return;
+
+        const x1 = (s1.x * 0.5 + 0.5) * window.innerWidth;
+        const y1 = (-(s1.y * 0.5) + 0.5) * window.innerHeight;
+        const x2 = (s2.x * 0.5 + 0.5) * window.innerWidth;
+        const y2 = (-(s2.y * 0.5) + 0.5) * window.innerHeight;
+
+        const dist = distToSegmentSquared(mouseX, mouseY, x1, y1, x2, y2);
+        if (dist < minLineDist * minLineDist) {
+          minLineDist = Math.sqrt(dist);
+          closestObject = { type: 'asterism', data: lineObj.userData } as ObjectHitResult;
+        }
+      };
+
       groupsToCheck.forEach((group) => {
         group.children.forEach((line) => {
+          const segs = line.userData?.segments as Float32Array | undefined;
+          if (segs && segs.length >= 6) {
+            for (let i = 0; i < segs.length; i += 6) {
+              p1.set(segs[i], segs[i + 1], segs[i + 2]);
+              p2.set(segs[i + 3], segs[i + 4], segs[i + 5]);
+              checkSegment(line);
+            }
+            return;
+          }
           if (!(line instanceof THREE.Line)) return;
-
           const positions = (line as THREE.Line).geometry.attributes.position;
-          const p1 = new THREE.Vector3();
-          const p2 = new THREE.Vector3();
-
-          // Iterate segments
           for (let i = 0; i < positions.count - 1; i++) {
             p1.fromBufferAttribute(positions, i);
             p2.fromBufferAttribute(positions, i + 1);
-
-            // Transform to world space then project
-            p1.applyMatrix4(line.matrixWorld);
-            p2.applyMatrix4(line.matrixWorld);
-
-            const s1 = p1.clone().project(camera);
-            const s2 = p2.clone().project(camera);
-
-            // Check if in front of camera
-            if (s1.z < -1 || s1.z > 1 || s2.z < -1 || s2.z > 1) continue;
-
-            // Convert to screen coords
-            const x1 = (s1.x * 0.5 + 0.5) * window.innerWidth;
-            const y1 = (-(s1.y * 0.5) + 0.5) * window.innerHeight;
-            const x2 = (s2.x * 0.5 + 0.5) * window.innerWidth;
-            const y2 = (-(s2.y * 0.5) + 0.5) * window.innerHeight;
-
-            // Distance from point (mouseX, mouseY) to segment (x1,y1)-(x2,y2)
-            const dist = distToSegmentSquared(mouseX, mouseY, x1, y1, x2, y2);
-
-            if (dist < minLineDist * minLineDist) {
-              minLineDist = Math.sqrt(dist);
-              closestObject = { type: 'asterism', data: line.userData } as ObjectHitResult;
-            }
+            checkSegment(line);
           }
         });
       });

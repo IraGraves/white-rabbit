@@ -17,7 +17,10 @@
  * This ensures accurate visual representation as seen by the human eye.
  */
 import * as THREE from 'three';
-import { LineBasicNodeMaterial, PointsNodeMaterial } from 'three/webgpu';
+import { LineSegments2 } from 'three/examples/jsm/lines/LineSegments2.js';
+import { LineSegmentsGeometry } from 'three/examples/jsm/lines/LineSegmentsGeometry.js';
+import { PointsNodeMaterial } from 'three/webgpu';
+import { AlphaLine2NodeMaterial, asLine2Material } from '../materials/tsl/line2Nodes';
 import {
   abs,
   attribute,
@@ -36,7 +39,6 @@ import {
   min,
   mix,
   normalize,
-  positionLocal,
   pow,
   screenDPR,
   sign,
@@ -287,23 +289,16 @@ interface StarPointsNodeMaterial extends PointsNodeMaterial {
   uniforms?: Record<string, TslNode>;
 }
 
-/** GPU Proper-Motion Asterism Line NodeMaterial (zero CPU vertex updates!). */
-function createAsterismLineMaterial(
-  hexColor: number,
-  opacity: number,
-  uDeltaYearsNode: TslNode
-): LineBasicNodeMaterial {
-  const mat = new LineBasicNodeMaterial({
+/** Analytically anti-aliased WebGPU/TSL Line2 material for constellation asterisms & zodiacs. */
+function createAsterismLineMaterial(hexColor: number, opacity: number): AlphaLine2NodeMaterial {
+  return new AlphaLine2NodeMaterial({
     color: hexColor,
+    linewidth: 1.25,
     transparent: true,
     opacity,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
-    fog: false,
   });
-  const velAttr = attribute('velocity', 'vec3');
-  mat.positionNode = positionLocal.add(velAttr.mul(uDeltaYearsNode));
-  return mat;
 }
 
 export const STARS_CHANGED_EVENT = 'whiterabbit:stars-changed';
@@ -418,9 +413,22 @@ class StarManager {
     this.hydratedMetaChunks = new Set();
   }
 
+  private asterismEpochCallback: ((deltaYears: number) => void) | null = null;
+  private lastAsterismDeltaYears = 0;
+
+  registerAsterismEpochUpdater(cb: (deltaYears: number) => void): void {
+    this.asterismEpochCallback = cb;
+    const cur = this.deltaYearsUniform.value;
+    if (Math.abs(cur) >= 15) {
+      this.lastAsterismDeltaYears = cur;
+      cb(cur);
+    }
+  }
+
   /**
    * Zero-CPU-loop GPU proper motion update (Paket C).
-   * Updates ONE shared float uniform (`uDeltaYears`) for all 200k+ stars and 748 asterism lines.
+   * Updates ONE shared float uniform (`uDeltaYears`) for all 200k+ stars, and refreshes
+   * LineSegments2 asterism endpoints lazily only when epoch shifts by >= 15 Julian years.
    */
   setEpoch(date: Date): void {
     const enabled = config.enableProperMotion !== false;
@@ -430,7 +438,12 @@ class StarManager {
     }
     this.lastProperMotionEnabled = enabled;
     this.lastEpochMs = ms;
-    this.deltaYearsUniform.value = enabled ? (ms - J2000_UNIX_MS) / MS_PER_JULIAN_YEAR : 0.0;
+    const dy = enabled ? (ms - J2000_UNIX_MS) / MS_PER_JULIAN_YEAR : 0.0;
+    this.deltaYearsUniform.value = dy;
+    if (this.asterismEpochCallback && Math.abs(dy - this.lastAsterismDeltaYears) >= 15) {
+      this.lastAsterismDeltaYears = dy;
+      this.asterismEpochCallback(dy);
+    }
   }
 
   /**
@@ -1331,11 +1344,17 @@ export async function createAsterisms(
       });
     });
 
-    const deltaYearsUniform = starManager ? starManager.deltaYearsUniform : uniform(0.0);
+    // Analytically anti-aliased LineSegments2 materials (crisp even with MSAA Off & 50% DRS!)
+    const zodiacMaterial = createAsterismLineMaterial(0x77aaee, 0.48);
+    const starMaterial = createAsterismLineMaterial(0xbbccee, 0.38);
 
-    // GPU-driven proper-motion line materials (TSL LineBasicNodeMaterial, zero CPU cost per frame!)
-    const zodiacMaterial = createAsterismLineMaterial(0x77aaee, 0.45, deltaYearsUniform);
-    const starMaterial = createAsterismLineMaterial(0xbbccee, 0.35, deltaYearsUniform);
+    interface AsterismDynamicEntry {
+      geometry: LineSegmentsGeometry;
+      basePos: Float32Array;
+      vels: Float32Array;
+      livePos: Float32Array;
+    }
+    const dynamicEntries: AsterismDynamicEntry[] = [];
 
     let zodiacCount = 0;
     let otherCount = 0;
@@ -1345,33 +1364,68 @@ export async function createAsterisms(
       const targetGroup = isZodiac ? zodiacGroup : asterismsGroup;
       const material = isZodiac ? zodiacMaterial : starMaterial;
 
+      const segPos: number[] = [];
+      const segVel: number[] = [];
+
       for (const starIds of lineStrips) {
         const points: THREE.Vector3[] = [];
-        const vels: number[] = [];
+        const vels: THREE.Vector3[] = [];
         let missing = false;
         for (const id of starIds) {
           const entry = starPositionMap.get(id);
           if (entry) {
             points.push(entry.pos);
-            vels.push(entry.vel.x, entry.vel.y, entry.vel.z);
+            vels.push(entry.vel);
           } else {
             missing = true;
           }
         }
 
         if (!missing && points.length >= 2) {
-          const geometry = new THREE.BufferGeometry().setFromPoints(points);
-          geometry.setAttribute('velocity', new THREE.Float32BufferAttribute(vels, 3));
-          const line = new THREE.Line(geometry, material);
-          line.frustumCulled = false;
-          line.userData = { type: 'asterism', id: asterismId };
-          targetGroup.add(line);
+          for (let i = 0; i < points.length - 1; i++) {
+            const p0 = points[i];
+            const p1 = points[i + 1];
+            const v0 = vels[i];
+            const v1 = vels[i + 1];
+            segPos.push(p0.x, p0.y, p0.z, p1.x, p1.y, p1.z);
+            segVel.push(v0.x, v0.y, v0.z, v1.x, v1.y, v1.z);
+          }
         }
+      }
+
+      if (segPos.length >= 6) {
+        const basePos = new Float32Array(segPos);
+        const livePos = new Float32Array(segPos);
+        const velArr = new Float32Array(segVel);
+        const geometry = new LineSegmentsGeometry();
+        geometry.setPositions(livePos);
+        const line = new LineSegments2(geometry, asLine2Material(material));
+        line.frustumCulled = false;
+        line.userData = { type: 'asterism', id: asterismId, segments: livePos };
+        targetGroup.add(line);
+        dynamicEntries.push({ geometry, basePos, vels: velArr, livePos });
       }
       if (isZodiac) zodiacCount++;
       else otherCount++;
     }
-    Logger.log(`Created ${zodiacCount} zodiacs and ${otherCount} other asterisms (GPU proper motion enabled).`);
+
+    if (starManager && dynamicEntries.length > 0) {
+      starManager.registerAsterismEpochUpdater((dy: number) => {
+        for (let e = 0; e < dynamicEntries.length; e++) {
+          const item = dynamicEntries[e];
+          const bp = item.basePos;
+          const v = item.vels;
+          const lp = item.livePos;
+          for (let i = 0; i < bp.length; i++) {
+            lp[i] = bp[i] + v[i] * dy;
+          }
+          item.geometry.setPositions(lp);
+        }
+      });
+    }
+    Logger.log(
+      `Created ${zodiacCount} zodiacs and ${otherCount} other asterisms (analytical AA LineSegments2 + proper motion).`
+    );
   } catch (err) {
     Logger.error('Error creating asterisms', err);
   }
@@ -1384,10 +1438,11 @@ export async function createConstellations(group: THREE.Group): Promise<void> {
 
     const json = await response.json();
 
-    const material = new THREE.LineBasicMaterial({
-      color: 0x556677, // Subtle slate blue/grey with slight glow
+    const material = new AlphaLine2NodeMaterial({
+      color: 0x556677, // Subtle slate blue/grey with analytical subpixel AA
+      linewidth: 1.15,
       transparent: true,
-      opacity: 0.4,
+      opacity: 0.44,
       blending: THREE.AdditiveBlending,
       depthWrite: false, // Don't block stars
     });
@@ -1412,7 +1467,9 @@ export async function createConstellations(group: THREE.Group): Promise<void> {
       properties?: { name?: string; [key: string]: unknown };
     }
 
-    // Process constellations
+    const allSegments: number[] = [];
+
+    // Process constellations into one single batched LineSegments2 draw call!
     (json.features as Feature[]).forEach((feature) => {
       if (!feature.geometry) return;
 
@@ -1420,51 +1477,42 @@ export async function createConstellations(group: THREE.Group): Promise<void> {
       const allRings: Ring[] = [];
 
       if (type === 'Polygon') {
-        // [ [ [ra, dec], ... ] ]
-        // Cast is necessary because union type access needs narrowing
         allRings.push(...(feature.geometry.coordinates as Polygon));
       } else if (type === 'MultiPolygon') {
-        // [ [ [ [ra, dec], ... ] ], ... ]
         (feature.geometry.coordinates as MultiPolygon).forEach((polygon) => {
           allRings.push(...polygon);
         });
       }
 
       allRings.forEach((ring) => {
-        const points: THREE.Vector3[] = [];
+        const pts: THREE.Vector3[] = [];
         ring.forEach(([ra, dec]: [number, number]) => {
-          // RA is usually 0-360 or 0-24h (GeoJSON usually decimal degrees 0-360 or -180 to 180)
-          // Dec is -90 to 90
-
-          // GeoJSON use [long, lat] -> [RA, Dec]
-          // Ideally RA increases Eastward.
-          // 3D conversion:
           const raRad = THREE.MathUtils.degToRad(ra);
           const decRad = THREE.MathUtils.degToRad(dec);
-
-          // Standard Celestial (Z=North, X=Vernal)
-          // x = r * cos(dec) * cos(ra)
-          // y = r * cos(dec) * sin(ra)
-          // z = r * sin(dec)
           const xRaw = RADIUS * Math.cos(decRad) * Math.cos(raRad);
           const yRaw = RADIUS * Math.cos(decRad) * Math.sin(raRad);
           const zRaw = RADIUS * Math.sin(decRad);
-
-          // Swizzle to Scene (Y=North, X=Vernal, Z=-RA 6h)
-          // Scene X = xRaw
-          // Scene Y = zRaw
-          // Scene Z = -yRaw
-          points.push(new THREE.Vector3(xRaw, zRaw, -yRaw));
+          pts.push(new THREE.Vector3(xRaw, zRaw, -yRaw));
         });
 
-        const geometry = new THREE.BufferGeometry().setFromPoints(points);
-        const line = new THREE.Line(geometry, material);
-        line.userData = { type: 'constellation', id: feature.id || feature.properties?.id };
-        group.add(line);
+        for (let i = 0; i < pts.length - 1; i++) {
+          const p0 = pts[i];
+          const p1 = pts[i + 1];
+          allSegments.push(p0.x, p0.y, p0.z, p1.x, p1.y, p1.z);
+        }
       });
     });
 
-    Logger.log('Created constellation boundaries from GeoJSON');
+    if (allSegments.length >= 6) {
+      const geometry = new LineSegmentsGeometry();
+      geometry.setPositions(allSegments);
+      const line = new LineSegments2(geometry, asLine2Material(material));
+      line.frustumCulled = false;
+      line.userData = { type: 'constellation', id: 'iau_boundaries' };
+      group.add(line);
+    }
+
+    Logger.log('Created constellation boundaries from GeoJSON (1 batched LineSegments2 draw call, analytical AA)');
   } catch (err) {
     Logger.error('Failed to load constellations', err);
   }
