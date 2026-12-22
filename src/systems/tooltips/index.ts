@@ -249,6 +249,7 @@ export function setupTooltipSystem(
     const incStr = `${sat.inclinationDeg.toFixed(1)}°`;
     const latStr = `${Math.abs(sat.subLatDeg).toFixed(1)}° ${sat.subLatDeg >= 0 ? 'N' : 'S'}`;
     const lonStr = `${Math.abs(sat.subLonDeg).toFixed(1)}° ${sat.subLonDeg >= 0 ? 'E' : 'W'}`;
+    const footprintStr = `±${Math.round(sat.footprintRadiusKm).toLocaleString()} km`;
     return `
       <div class="tooltip-container">
         <div class="tooltip-header" style="display:flex;align-items:center;gap:6px;">
@@ -266,6 +267,7 @@ export function setupTooltipSystem(
           <div class="tooltip-row"><span class="tooltip-label">Period</span><span class="tooltip-value">${periodStr}</span></div>
           <div class="tooltip-row"><span class="tooltip-label">Inclination</span><span class="tooltip-value">${incStr}</span></div>
           <div class="tooltip-row"><span class="tooltip-label">Sub-Satellite</span><span class="tooltip-value">${latStr}, ${lonStr}</span></div>
+          <div class="tooltip-row"><span class="tooltip-label">Horizon Footprint</span><span class="tooltip-value">${footprintStr}</span></div>
           ${includeHint ? `<div style="font-size:10.5px;opacity:0.65;margin-top:6px;color:#8de8ff;">Click for Quick Info &amp; Full Orbit</div>` : ''}
         </div>
       </div>

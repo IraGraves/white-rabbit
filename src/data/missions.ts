@@ -681,7 +681,7 @@ export const missionData: MissionData[] = [
     summary:
       'Humanity’s first crewed Moon landing. Launched July 16, 1969 from Kennedy Space Center, Eagle touched down at Mare Tranquillitatis on July 20, and Columbia splashed down in the Pacific on July 24.',
     image: 'assets/missions/voyager.jpg',
-    modelPath: 'assets/models/apollo_lm.glb',
+    modelPath: 'procedural:apollo_csm_lm',
     wikiUrl: 'https://en.wikipedia.org/wiki/Apollo_11',
     timeline: [
       { date: '1969-07-16T13:32:00Z', label: 'Saturn V Launch' },
@@ -712,7 +712,7 @@ export const missionData: MissionData[] = [
     summary:
       'First human spaceflight in history. Yuri Gagarin completed one full orbit around Earth in 108 minutes on April 12, 1961, reaching an apogee of 327 km.',
     image: 'assets/missions/voyager.jpg',
-    modelPath: 'assets/models/iss.glb',
+    modelPath: 'procedural:vostok',
     wikiUrl: 'https://en.wikipedia.org/wiki/Vostok_1',
     timeline: [
       { date: '1961-04-12T06:07:00Z', label: 'Baikonur Launch' },
@@ -765,7 +765,7 @@ export const missionData: MissionData[] = [
     summary:
       'First woman in space. Valentina Tereshkova completed 48 orbits around Earth over nearly three days (70 hours 50 minutes) in June 1963—still the only solo spaceflight by a woman.',
     image: 'assets/missions/voyager.jpg',
-    modelPath: 'assets/models/iss.glb',
+    modelPath: 'procedural:vostok',
     wikiUrl: 'https://en.wikipedia.org/wiki/Vostok_6',
     timeline: [
       { date: '1963-06-16T09:29:52Z', label: 'Baikonur Launch' },
@@ -795,7 +795,7 @@ export const missionData: MissionData[] = [
     summary:
       'First crewed spacecraft to leave Low Earth Orbit and orbit the Moon (10 lunar orbits on Christmas Eve 1968), capturing the iconic “Earthrise” photograph.',
     image: 'assets/missions/voyager.jpg',
-    modelPath: 'assets/models/apollo_lm.glb',
+    modelPath: 'procedural:apollo_csm',
     wikiUrl: 'https://en.wikipedia.org/wiki/Apollo_8',
     timeline: [
       { date: '1968-12-21T12:51:00Z', label: 'Saturn V Launch' },
@@ -828,7 +828,7 @@ export const missionData: MissionData[] = [
     summary:
       'After an oxygen tank ruptured 321,860 km from Earth, the crew used Lunar Module Aquarius as a lifeboat, looping around the lunar far side (setting the human distance record of 400,171 km from Earth) for a safe return.',
     image: 'assets/missions/voyager.jpg',
-    modelPath: 'assets/models/apollo_lm.glb',
+    modelPath: 'procedural:apollo_csm_lm',
     wikiUrl: 'https://en.wikipedia.org/wiki/Apollo_13',
     timeline: [
       { date: '1970-04-11T19:13:00Z', label: 'Saturn V Launch' },
@@ -860,7 +860,7 @@ export const missionData: MissionData[] = [
     summary:
       'Final crewed Apollo Moon landing (Taurus–Littrow valley), setting records for longest lunar stay (75 h), longest EVA distance (35.9 km by Lunar Rover), and largest sample return (110.5 kg), plus the famous “Blue Marble” photograph.',
     image: 'assets/missions/voyager.jpg',
-    modelPath: 'assets/models/apollo_lm.glb',
+    modelPath: 'procedural:apollo_csm_lm',
     wikiUrl: 'https://en.wikipedia.org/wiki/Apollo_17',
     timeline: [
       { date: '1972-12-07T05:33:00Z', label: 'Night Saturn V Launch' },
@@ -892,7 +892,7 @@ export const missionData: MissionData[] = [
     summary:
       'Maiden orbital test flight of the Space Shuttle program—the first crewed reusable winged spacecraft in history, completing 36 orbits and landing on a runway at Edwards AFB.',
     image: 'assets/missions/voyager.jpg',
-    modelPath: 'assets/models/iss.glb',
+    modelPath: 'procedural:space_shuttle',
     wikiUrl: 'https://en.wikipedia.org/wiki/STS-1',
     timeline: [
       { date: '1981-04-12T12:00:03Z', label: 'Columbia Launch' },
@@ -1009,7 +1009,7 @@ export const missionData: MissionData[] = [
     summary:
       'First crewed orbital test flight of a commercial spacecraft. Doug Hurley and Bob Behnken docked with the ISS for 64 days before splashing down in the Gulf of Mexico.',
     image: 'assets/missions/voyager.jpg',
-    modelPath: 'assets/models/iss.glb',
+    modelPath: 'procedural:crew_dragon',
     wikiUrl: 'https://en.wikipedia.org/wiki/Crew_Dragon_Demo-2',
     timeline: [
       { date: '2020-05-30T19:22:45Z', label: 'LC-39A Launch' },
@@ -1040,7 +1040,7 @@ export const missionData: MissionData[] = [
     summary:
       'First crewed mission beyond Low Earth Orbit since Apollo 17 (1972). A 10-day free-return lunar flyby carrying four astronauts—including the first woman, first person of color, and first Canadian to journey around the Moon.',
     image: 'assets/missions/voyager.jpg',
-    modelPath: 'assets/models/apollo_lm.glb',
+    modelPath: 'procedural:orion_esm',
     wikiUrl: 'https://en.wikipedia.org/wiki/Artemis_II',
     timeline: [
       { date: '2026-04-01T12:00:00Z', label: 'SLS Launch (LC-39B)' },

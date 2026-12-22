@@ -111,6 +111,7 @@ import {
 import {
   fetchSpaceportLaunchManifest,
   getCuratedSpaceportManifest,
+  resolveLaunchMissionLink,
   type SpaceportLaunchRecord,
   type SpaceportManifestResult,
 } from '../../features/spaceportLaunches';
@@ -563,6 +564,7 @@ export function setupFindControlsCustom(
         { label: 'Period', value: periodStr },
         { label: 'Inclination', value: `${sat.inclinationDeg.toFixed(1)}°` },
         { label: 'Sub-Satellite', value: `${latStr}, ${lonStr}` },
+        { label: 'Horizon Footprint', value: `±${Math.round(sat.footprintRadiusKm).toLocaleString()} km` },
       ],
       customGoTo: focusSatAroundEarth,
       customLookAt: () => {
@@ -2377,8 +2379,14 @@ export function setupFindControlsCustom(
             items.length > 0
               ? items
                   .slice(0, 10)
-                  .map(
-                    (l, idx) => `
+                  .map((l, idx) => {
+                    const link = resolveLaunchMissionLink(l);
+                    const linkBtnHtml = link.missionId
+                      ? `<button type="button" class="finder-launch-mission-link" data-mission-id="${escapeHtml(link.missionId)}" title="${escapeHtml(t('Open in Missions'))}">🚀</button>`
+                      : link.fleetId
+                        ? `<button type="button" class="finder-launch-mission-link is-fleet" data-fleet-id="${escapeHtml(link.fleetId)}" title="${escapeHtml(t('Go To 3D Spacecraft'))}">🛰️</button>`
+                        : '';
+                    return `
                     <div class="finder-launch-row">
                       <span class="finder-launch-date">${escapeHtml(l.dateLabel)}</span>
                       <div class="finder-launch-info">
@@ -2386,9 +2394,10 @@ export function setupFindControlsCustom(
                         <div class="finder-launch-rocket" title="${escapeHtml(l.rocket)}">${escapeHtml(l.rocket)}</div>
                       </div>
                       <span class="finder-launch-status is-${l.statusKind}">${escapeHtml(l.status)}</span>
+                      ${linkBtnHtml}
                       <button type="button" class="finder-launch-jump" data-launch-idx="${idx}" title="${escapeHtml(t('Set Simulation Time'))}">🕒</button>
-                    </div>`
-                  )
+                    </div>`;
+                  })
                   .join('')
               : `<div class="finder-launch-empty">${escapeHtml(t('No launches listed'))}</div>`;
 
@@ -2408,6 +2417,24 @@ export function setupFindControlsCustom(
             btn.onclick = () => {
               activeLaunchTab = btn.dataset.ltab === 'past' ? 'past' : 'upcoming';
               renderManifest();
+            };
+          });
+          manifestEl.querySelectorAll<HTMLButtonElement>('.finder-launch-mission-link').forEach((btn) => {
+            btn.onclick = (ev) => {
+              ev.stopPropagation();
+              const missionId = btn.dataset.missionId;
+              const fleetId = btn.dataset.fleetId;
+              if (missionId) {
+                openMissionInExplorer(missionId);
+                return;
+              }
+              if (fleetId && camera && controls) {
+                const target = getSpacecraftFleetEntries().find((f) => f.id === fleetId);
+                if (target) {
+                  focusSpacecraftFleetEntry(target, camera, controls);
+                  showFocusNotification(target.name);
+                }
+              }
             };
           });
           manifestEl.querySelectorAll<HTMLButtonElement>('.finder-launch-jump').forEach((btn) => {

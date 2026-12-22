@@ -19,6 +19,7 @@ import { TrajectoryLoader } from '../../services/TrajectoryLoader';
 import type { MissionData, PlanetWrapper } from '../../types';
 import { ModelPreview } from '../../ui/components/ModelPreview';
 import { ensureMissionLoaded } from './geometry';
+import { buildProceduralSpacecraft, isProceduralSpacecraftPath } from './proceduralSpacecraft';
 import { getBodyPosition } from './trajectory';
 
 /**
@@ -244,6 +245,18 @@ function loadMissionProbe(missionId: string, modelPath: string): Promise<void> {
     mainScene.add(probeGroup);
     missionProbes[missionId] = probeGroup;
     return Promise.resolve();
+  }
+
+  // Synchronous procedural 3D spacecraft models (Apollo CSM/LM, Orion, Crew Dragon, Shuttle, Vostok)
+  if (isProceduralSpacecraftPath(modelPath)) {
+    const built = buildProceduralSpacecraft(modelPath);
+    if (built) {
+      ModelPreview.modelCache.set(modelPath, { scene: built });
+      const probeGroup = buildNormalizedProbeGroup(built, missionId);
+      mainScene.add(probeGroup);
+      missionProbes[missionId] = probeGroup;
+      return Promise.resolve();
+    }
   }
 
   // Load if not cached (dispose DRACOLoader worker once settled to prevent Web Worker leaks)

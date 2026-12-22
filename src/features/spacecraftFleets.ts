@@ -21,6 +21,7 @@ import { AU_TO_SCENE, config } from '../config';
 import type { CelestialBodyData, FocusableObject, MoonData, OriginAwareControls, PlanetWrapper } from '../types';
 import { ensureAutoRealScale } from './autoScale';
 import { parseTle, propagateTleInEarthRadii, type ParsedTle } from './earthConstellations';
+import { createOrbitalFootprintVisual, type OrbitalFootprintVisual } from './orbitalFootprint';
 import {
   focusOnObject,
   getFocusedObject,
@@ -59,6 +60,7 @@ export interface FleetObjectEntry {
   surfaceRing?: THREE.Mesh;
   trailLine?: THREE.Line;
   trailColor: number;
+  footprint?: OrbitalFootprintVisual;
   modelLoaded: boolean;
   modelLoading: boolean;
   requiresRealScale: boolean;
@@ -418,6 +420,8 @@ export class SpacecraftFleetsController {
   private readonly tmpLocalParent = new THREE.Vector3();
   private readonly tmpQuat = new THREE.Quaternion();
   private readonly tmpInvGroupQuat = new THREE.Quaternion();
+  private readonly tmpFootprintUnit = new THREE.Vector3();
+  private earthFootprintsGroup: THREE.Group;
   private readonly tmpTrailPt = new THREE.Vector3();
 
   constructor(universeGroup: THREE.Group, planets: PlanetWrapper[], sun: THREE.Mesh) {
@@ -442,6 +446,10 @@ export class SpacecraftFleetsController {
     this.group.name = 'SpacecraftFleetsGroup';
     this.group.visible = config.showSpacecraftFleets;
     universeGroup.add(this.group);
+
+    this.earthFootprintsGroup = new THREE.Group();
+    this.earthFootprintsGroup.name = 'EarthOrbitalFootprintsGroup';
+    this.group.add(this.earthFootprintsGroup);
 
     this.gltfLoader = new GLTFLoader();
     const draco = new DRACOLoader();
@@ -726,6 +734,17 @@ export class SpacecraftFleetsController {
           this.group.add(trailLine);
         }
 
+        const footprintColors: Record<string, number> = {
+          iss: 0x6ef6ff,
+          tiangong: 0xffbe5c,
+          hubble: 0xa89cff,
+        };
+        let footprint: OrbitalFootprintVisual | undefined;
+        if (spec.parentBody === 'Earth' && footprintColors[spec.id] !== undefined) {
+          footprint = createOrbitalFootprintVisual(footprintColors[spec.id], 0.56);
+          this.earthFootprintsGroup.add(footprint.group);
+        }
+
         const entry: FleetObjectEntry = {
           ...spec,
           mesh,
@@ -733,6 +752,7 @@ export class SpacecraftFleetsController {
           surfaceRing,
           trailLine,
           trailColor: col,
+          footprint,
           modelLoaded: false,
           modelLoading: false,
         };
@@ -1135,6 +1155,21 @@ export class SpacecraftFleetsController {
     this.group.updateWorldMatrix(true, false);
     this.group.getWorldQuaternion(this.tmpInvGroupQuat).invert();
 
+    // Sync Earth-centered live horizon footprint group (1.0 unit = Earth visual radius)
+    const earthParent = this.bodyLookup.get('Earth');
+    if (earthParent && earthParent.mesh.visible) {
+      earthParent.mesh.updateWorldMatrix(true, false);
+      earthParent.mesh.getWorldPosition(this.tmpVec2);
+      this.tmpLocalParent.copy(this.tmpVec2);
+      this.group.worldToLocal(this.tmpLocalParent);
+      this.earthFootprintsGroup.position.copy(this.tmpLocalParent);
+      this.earthFootprintsGroup.scale.setScalar(earthParent.radius * config.planetScale);
+      this.earthFootprintsGroup.visible = true;
+    } else {
+      this.earthFootprintsGroup.visible = false;
+    }
+    const footprintTimeSec = performance.now() * 0.001;
+
     for (let i = 0; i < this.entries.length; i++) {
       const e = this.entries[i];
       const parent = this.bodyLookup.get(e.parentBody);
@@ -1144,6 +1179,7 @@ export class SpacecraftFleetsController {
       if (!parent || !parent.mesh.visible || (!bodyEnabled && !isFocusedEntry)) {
         e.mesh.visible = false;
         if (e.trailLine) e.trailLine.visible = false;
+        if (e.footprint) e.footprint.group.visible = false;
         continue;
       }
 
@@ -1167,6 +1203,7 @@ export class SpacecraftFleetsController {
       e.mesh.visible = isFocused || isHighlightedSite || isNearParent;
       if (!e.mesh.visible) {
         if (e.trailLine) e.trailLine.visible = false;
+        if (e.footprint) e.footprint.group.visible = false;
         continue;
       }
 
@@ -1327,6 +1364,22 @@ export class SpacecraftFleetsController {
           } else {
             e.trailLine.visible = false;
           }
+        }
+      }
+
+      // Live 3D Earth-surface horizon visibility footprint for ISS, Tiangong & Hubble
+      if (e.footprint) {
+        const showFootprint =
+          this.earthFootprintsGroup.visible &&
+          (isFocused || (camToParent > parentVisualR * 1.15 && camToParent < parentVisualR * 11.0));
+        e.footprint.group.visible = showFootprint;
+        if (showFootprint && parentVisualR > 1e-12) {
+          this.tmpFootprintUnit
+            .copy(e.mesh.position)
+            .sub(this.tmpLocalParent)
+            .divideScalar(parentVisualR);
+          e.footprint.setOpacity(isFocused ? 0.85 : 0.46);
+          e.footprint.update(this.tmpFootprintUnit, footprintTimeSec);
         }
       }
 

@@ -908,7 +908,8 @@
   border-color: rgba(255, 120, 85, 0.36);
 }
 
-.finder-launch-jump {
+.finder-launch-jump,
+.finder-launch-mission-link {
   border: 1px solid rgba(255, 255, 255, 0.1);
   background: rgba(255, 255, 255, 0.04);
   color: #cfe6ff;
@@ -920,9 +921,15 @@
   transition: all 0.14s ease;
 }
 
-.finder-launch-jump:hover {
-  background: rgba(0, 225, 255, 0.18);
-  border-color: rgba(0, 225, 255, 0.5);
+.finder-launch-mission-link {
+  border-color: rgba(110, 240, 255, 0.28);
+  background: rgba(0, 220, 255, 0.09);
+}
+
+.finder-launch-jump:hover,
+.finder-launch-mission-link:hover {
+  background: rgba(0, 225, 255, 0.22);
+  border-color: rgba(0, 225, 255, 0.58);
 }
 
 .finder-launch-empty {

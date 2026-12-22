@@ -35,6 +35,11 @@ import { createInstancedPointsSprite, makeInstancedAttr } from '../materials/tsl
 import { config } from '../config';
 import { classifyEarthSatellite } from './earthSatelliteMetadata';
 import { registerSpacecraftClickHandler } from './focusMode';
+import {
+  computeHorizonFootprint,
+  createOrbitalFootprintVisual,
+  type OrbitalFootprintVisual,
+} from './orbitalFootprint';
 
 const EARTH_RADIUS_KM = 6371.0;
 const MU_EARTH_KM3_S2 = 398600.4418;
@@ -76,6 +81,7 @@ export interface PickedEarthSatellite {
   semiMajorAxisKm: number;
   subLatDeg: number;
   subLonDeg: number;
+  footprintRadiusKm: number;
   screenX: number;
   screenY: number;
 }
@@ -299,6 +305,8 @@ export class EarthConstellationsController {
   private selectedSatIndex = -1;
   private selectedOrbitLine: THREE.Line | null = null;
   private selectedMarker: THREE.Sprite | null = null;
+  private selectedFootprint: OrbitalFootprintVisual | null = null;
+  private readonly tmpFootprintPos = new THREE.Vector3();
   private readonly tmpPos = new THREE.Vector3();
   private readonly tmpPrev = new THREE.Vector3();
   private readonly tmpWorld = new THREE.Vector3();
@@ -422,6 +430,7 @@ export class EarthConstellationsController {
       .normalize();
     const subLatDeg = Math.asin(Math.max(-1, Math.min(1, this.tmpLocalBody.y))) * (180 / Math.PI);
     const subLonDeg = Math.atan2(-this.tmpLocalBody.z, this.tmpLocalBody.x) * (180 / Math.PI);
+    const footprintRadiusKm = computeHorizonFootprint(altitudeKm).groundRadiusKm;
 
     return {
       index,
@@ -443,6 +452,7 @@ export class EarthConstellationsController {
       semiMajorAxisKm: sat.semiMajorAxisKm,
       subLatDeg,
       subLonDeg,
+      footprintRadiusKm,
       screenX,
       screenY,
     };
@@ -490,6 +500,7 @@ export class EarthConstellationsController {
     this.selectedSatIndex = -1;
     if (this.selectedOrbitLine) this.selectedOrbitLine.visible = false;
     if (this.selectedMarker) this.selectedMarker.visible = false;
+    if (this.selectedFootprint) this.selectedFootprint.group.visible = false;
   }
 
   private ensureSelectionVisuals(): void {
@@ -539,6 +550,10 @@ export class EarthConstellationsController {
       this.selectedMarker.visible = false;
       this.group.add(this.selectedMarker);
     }
+    if (!this.selectedFootprint) {
+      this.selectedFootprint = createOrbitalFootprintVisual(0x70f4ff, 0.78);
+      this.group.add(this.selectedFootprint.group);
+    }
   }
 
   public selectSatellite(index: number): void {
@@ -578,6 +593,15 @@ export class EarthConstellationsController {
       Math.min(1, rgb[2] * 1.15)
     );
     this.selectedOrbitLine.visible = true;
+    if (this.selectedFootprint) {
+      this.selectedFootprint.setColor(
+        new THREE.Color(
+          Math.min(1, rgb[0] * 1.15),
+          Math.min(1, rgb[1] * 1.15),
+          Math.min(1, rgb[2] * 1.15)
+        )
+      );
+    }
     this.syncSelectedMarker();
   }
 
@@ -595,6 +619,11 @@ export class EarthConstellationsController {
     this.selectedMarker.position.set(arr[off], arr[off + 1], arr[off + 2]);
     this.selectedMarker.scale.setScalar(0.14);
     this.selectedMarker.visible = true;
+    if (this.selectedFootprint) {
+      this.tmpFootprintPos.set(arr[off], arr[off + 1], arr[off + 2]);
+      this.selectedFootprint.group.visible = true;
+      this.selectedFootprint.update(this.tmpFootprintPos, performance.now() * 0.001);
+    }
   }
 
   public pickVisibleSatelliteAtScreen(
@@ -1025,6 +1054,9 @@ export class EarthConstellationsController {
 
     // Skip all 260 TLE propagations & trail uploads when simulation time and trail toggle are unchanged
     if (dateMs === this.lastSatsDateMs && showTrails === this.lastSatsShowTrails) {
+      if (this.selectedSatIndex >= 0 && this.selectedFootprint?.group.visible) {
+        this.syncSelectedMarker();
+      }
       return;
     }
     this.lastSatsDateMs = dateMs;

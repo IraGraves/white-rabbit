@@ -3,6 +3,10 @@ import { WebGPURenderer } from 'three/webgpu';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls';
 import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader';
+import {
+  buildProceduralSpacecraft,
+  isProceduralSpacecraftPath,
+} from '../../features/missions/proceduralSpacecraft';
 
 /**
  * A reusable class to render a 3D model preview in a given DOM container.
@@ -140,6 +144,18 @@ export class ModelPreview {
       const gltf = ModelPreview.modelCache.get(path)!;
       this.displayModel(gltf.scene.clone());
       return;
+    }
+
+    // Synchronous procedural 3D crewed spacecraft models (Apollo CSM/LM, Orion, Crew Dragon, Shuttle, Vostok)
+    if (isProceduralSpacecraftPath(path)) {
+      const built = buildProceduralSpacecraft(path);
+      if (built) {
+        ModelPreview.modelCache.set(path, { scene: built });
+        if (!this.isDisposed) {
+          this.displayModel(built.clone(true));
+        }
+        return;
+      }
     }
 
     const loader = ModelPreview.getSharedLoader();

@@ -14,6 +14,50 @@ export interface SpaceportLaunchRecord {
   status: string;
   statusKind: 'go' | 'tbc' | 'tbd' | 'success' | 'historic' | 'partial';
   source: 'live' | 'curated';
+  /** Optional linked 3D Mission ID in `src/data/missions.ts` (opens directly in Missions tab) */
+  missionId?: string;
+  /** Optional linked live 3D Fleet ID in `src/features/spacecraftFleets.ts` (e.g. 'iss', 'jwst', 'tiangong') */
+  fleetId?: string;
+}
+
+/**
+ * Resolves a Spaceport launch record (curated OR live Launch Library 2) to a matching
+ * 3D Mission or live 3D Fleet spacecraft so users can jump straight from any launch row into 3D!
+ */
+export function resolveLaunchMissionLink(
+  record: Pick<SpaceportLaunchRecord, 'mission' | 'rocket' | 'missionId' | 'fleetId'>
+): { missionId?: string; fleetId?: string } {
+  if (record.missionId || record.fleetId) {
+    return { missionId: record.missionId, fleetId: record.fleetId };
+  }
+  const text = `${record.mission} ${record.rocket}`.toLowerCase();
+  if (text.includes('apollo 11')) return { missionId: 'apollo11' };
+  if (text.includes('apollo 8')) return { missionId: 'apollo8' };
+  if (text.includes('apollo 13')) return { missionId: 'apollo13' };
+  if (text.includes('apollo 17')) return { missionId: 'apollo17' };
+  if (text.includes('artemis ii') || text.includes('artemis 2') || text.includes('artemis iii') || text.includes('artemis 3') || text.includes('artemis i')) {
+    return { missionId: 'artemis2' };
+  }
+  if (text.includes('europa clipper')) return { missionId: 'europaClipper' };
+  if (text.includes('juice')) return { missionId: 'juice' };
+  if (text.includes('rosetta')) return { missionId: 'rosetta' };
+  if (text.includes('hayabusa2') || text.includes('hayabusa 2')) return { missionId: 'hayabusa2' };
+  if (text.includes('vostok 1')) return { missionId: 'vostok1' };
+  if (text.includes('vostok 6')) return { missionId: 'vostok6' };
+  if (text.includes('shenzhou 5')) return { missionId: 'shenzhou5' };
+  if (text.includes('sts-1')) return { missionId: 'sts1' };
+  if (text.includes('sts-31') || text.includes('hubble')) return { missionId: 'sts31', fleetId: 'hubble' };
+  if (text.includes('demo-2') || text.includes('crew dragon') || text.includes('crew-')) {
+    return { missionId: 'crewDemo2', fleetId: 'iss' };
+  }
+  if (text.includes('james webb') || text.includes('jwst')) return { fleetId: 'jwst' };
+  if (text.includes('tiangong') || text.includes('shenzhou') || text.includes('tianzhou')) {
+    return { fleetId: 'tiangong' };
+  }
+  if (text.includes('iss') || text.includes('soyuz ms') || text.includes('progress ms') || text.includes('cygnus') || text.includes('crs-')) {
+    return { fleetId: 'iss' };
+  }
+  return {};
 }
 
 export interface SpaceportManifestResult {
@@ -51,6 +95,7 @@ export const CURATED_SPACEPORT_LAUNCHES: Record<
         status: 'TBD',
         statusKind: 'tbd',
         source: 'curated',
+        missionId: 'artemis2',
       },
       {
         id: 'ksc-griffin1',
@@ -71,9 +116,21 @@ export const CURATED_SPACEPORT_LAUNCHES: Record<
         status: 'TBC',
         statusKind: 'tbc',
         source: 'curated',
+        fleetId: 'iss',
       },
     ],
     past: [
+      {
+        id: 'ksc-artemis2',
+        dateIso: '2026-04-01T12:00:00Z',
+        dateLabel: '2026-04-01',
+        rocket: 'SLS Block 1',
+        mission: 'Artemis II — Crewed Orion Lunar Flyby',
+        status: '★',
+        statusKind: 'historic',
+        source: 'curated',
+        missionId: 'artemis2',
+      },
       {
         id: 'ksc-europa',
         dateIso: '2024-10-14T16:06:00Z',
@@ -83,6 +140,7 @@ export const CURATED_SPACEPORT_LAUNCHES: Record<
         status: '★',
         statusKind: 'historic',
         source: 'curated',
+        missionId: 'europaClipper',
       },
       {
         id: 'ksc-artemis1',
@@ -93,6 +151,7 @@ export const CURATED_SPACEPORT_LAUNCHES: Record<
         status: '★',
         statusKind: 'historic',
         source: 'curated',
+        missionId: 'artemis2',
       },
       {
         id: 'ksc-demo2',
@@ -103,6 +162,7 @@ export const CURATED_SPACEPORT_LAUNCHES: Record<
         status: '★',
         statusKind: 'historic',
         source: 'curated',
+        missionId: 'crewDemo2',
       },
       {
         id: 'ksc-hubble',
@@ -113,6 +173,8 @@ export const CURATED_SPACEPORT_LAUNCHES: Record<
         status: '★',
         statusKind: 'historic',
         source: 'curated',
+        missionId: 'sts31',
+        fleetId: 'hubble',
       },
       {
         id: 'ksc-sts1',
@@ -123,6 +185,7 @@ export const CURATED_SPACEPORT_LAUNCHES: Record<
         status: '★',
         statusKind: 'historic',
         source: 'curated',
+        missionId: 'sts1',
       },
       {
         id: 'ksc-apollo11',
@@ -133,6 +196,7 @@ export const CURATED_SPACEPORT_LAUNCHES: Record<
         status: '★',
         statusKind: 'historic',
         source: 'curated',
+        missionId: 'apollo11',
       },
     ],
   },
@@ -179,6 +243,7 @@ export const CURATED_SPACEPORT_LAUNCHES: Record<
         status: '★',
         statusKind: 'historic',
         source: 'curated',
+        missionId: 'juice',
       },
       {
         id: 'kourou-jwst',
@@ -189,6 +254,7 @@ export const CURATED_SPACEPORT_LAUNCHES: Record<
         status: '★',
         statusKind: 'historic',
         source: 'curated',
+        fleetId: 'jwst',
       },
       {
         id: 'kourou-rosetta',
@@ -199,6 +265,7 @@ export const CURATED_SPACEPORT_LAUNCHES: Record<
         status: '★',
         statusKind: 'historic',
         source: 'curated',
+        missionId: 'rosetta',
       },
       {
         id: 'kourou-ariane1',
@@ -223,6 +290,7 @@ export const CURATED_SPACEPORT_LAUNCHES: Record<
         status: 'TBC',
         statusKind: 'tbc',
         source: 'curated',
+        fleetId: 'iss',
       },
       {
         id: 'baikonur-progress',
@@ -233,6 +301,7 @@ export const CURATED_SPACEPORT_LAUNCHES: Record<
         status: 'TBC',
         statusKind: 'tbc',
         source: 'curated',
+        fleetId: 'iss',
       },
     ],
     past: [
@@ -245,6 +314,8 @@ export const CURATED_SPACEPORT_LAUNCHES: Record<
         status: '★',
         statusKind: 'historic',
         source: 'curated',
+        missionId: 'issExp1',
+        fleetId: 'iss',
       },
       {
         id: 'baikonur-mir',
@@ -265,6 +336,7 @@ export const CURATED_SPACEPORT_LAUNCHES: Record<
         status: '★',
         statusKind: 'historic',
         source: 'curated',
+        missionId: 'vostok6',
       },
       {
         id: 'baikonur-vostok1',
@@ -275,6 +347,7 @@ export const CURATED_SPACEPORT_LAUNCHES: Record<
         status: '★',
         statusKind: 'historic',
         source: 'curated',
+        missionId: 'vostok1',
       },
       {
         id: 'baikonur-sputnik1',
@@ -443,6 +516,7 @@ export const CURATED_SPACEPORT_LAUNCHES: Record<
         status: '★',
         statusKind: 'historic',
         source: 'curated',
+        missionId: 'hayabusa2',
       },
       {
         id: 'tanegashima-kaguya',
@@ -467,6 +541,7 @@ export const CURATED_SPACEPORT_LAUNCHES: Record<
         status: 'TBC',
         statusKind: 'tbc',
         source: 'curated',
+        fleetId: 'tiangong',
       },
     ],
     past: [
@@ -489,6 +564,7 @@ export const CURATED_SPACEPORT_LAUNCHES: Record<
         status: '★',
         statusKind: 'historic',
         source: 'curated',
+        fleetId: 'tiangong',
       },
       {
         id: 'jiuquan-shenzhou5',
@@ -499,6 +575,7 @@ export const CURATED_SPACEPORT_LAUNCHES: Record<
         status: '★',
         statusKind: 'historic',
         source: 'curated',
+        missionId: 'shenzhou5',
       },
       {
         id: 'jiuquan-dfh1',
@@ -623,6 +700,7 @@ function parseLl2Item(item: Ll2LaunchItem, isPast: boolean): SpaceportLaunchReco
     statusText = low.includes('partial') ? '~' : '✕';
   }
 
+  const link = resolveLaunchMissionLink({ mission, rocket });
   return {
     id: `ll2:${item.id || `${dateIso}:${mission}`}`,
     dateIso,
@@ -632,6 +710,8 @@ function parseLl2Item(item: Ll2LaunchItem, isPast: boolean): SpaceportLaunchReco
     status: statusText,
     statusKind,
     source: 'live',
+    ...(link.missionId ? { missionId: link.missionId } : {}),
+    ...(link.fleetId ? { fleetId: link.fleetId } : {}),
   };
 }
 

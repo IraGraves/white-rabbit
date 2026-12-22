@@ -2,6 +2,15 @@ import { describe, expect, it } from 'vitest';
 import { getS2TilesetUrl, resolveS2PlanetId, S2_PLANETS } from '../../config/tilesetUrls';
 import { EARTH_SHELL_RADIUS, RENDER_ORDER } from '../renderLayers';
 import { missionData } from '../../data/missions';
+import {
+  buildProceduralSpacecraft,
+  isProceduralSpacecraftPath,
+} from '../../features/missions/proceduralSpacecraft';
+import { computeHorizonFootprint } from '../../features/orbitalFootprint';
+import {
+  CURATED_SPACEPORT_LAUNCHES,
+  resolveLaunchMissionLink,
+} from '../../features/spaceportLaunches';
 import { EARTH_MAP_PROVIDERS, HD_SATELLITE_SOURCE_IDS } from '../../features/earthMapOverlay';
 import { ICONIC_SMALL_BODY_CATALOG } from '../../features/smallBodies';
 import { resolveWikiTitle } from '../../ui/modules/finderMedia';
@@ -59,7 +68,13 @@ describe('QA Audit Regression Suite (S2, Small Bodies, Missions, Earth Atlas & i
       expect(m.name).toBeTruthy();
       expect(m.waypoints.length).toBeGreaterThanOrEqual(2);
       if (m.modelPath) {
-        expect(m.modelPath).toMatch(/^assets\/models\/.+\.glb$/);
+        if (isProceduralSpacecraftPath(m.modelPath)) {
+          const built = buildProceduralSpacecraft(m.modelPath);
+          expect(built, `Procedural spacecraft ${m.modelPath} failed to build`).not.toBeNull();
+          expect(built!.children.length).toBeGreaterThan(0);
+        } else {
+          expect(m.modelPath).toMatch(/^assets\/models\/.+\.glb$/);
+        }
       }
       if (m.image) {
         expect(m.image).toMatch(/^assets\/missions\/.+\.(jpg|png|webp)$/);
@@ -95,5 +110,36 @@ describe('QA Audit Regression Suite (S2, Small Bodies, Missions, Earth Atlas & i
     expect(EARTH_SHELL_RADIUS.S2_CLOUDS).toBeLessThan(EARTH_SHELL_RADIUS.GLOBAL_MAP_OVERLAY);
     expect(EARTH_SHELL_RADIUS.GLOBAL_MAP_OVERLAY).toBeLessThan(EARTH_SHELL_RADIUS.PC_GLOBE);
     expect(EARTH_SHELL_RADIUS.GLOBAL_WINDS).toBeLessThan(EARTH_SHELL_RADIUS.AURORA_BASE);
+  });
+
+  it('computes physically exact Earth horizon footprints & resolves Spaceport launch links to 3D missions', () => {
+    // ISS at ~420 km altitude: horizon half-angle ~20.3 deg -> ground-range radius ~2,255 km
+    const issFp = computeHorizonFootprint(420);
+    expect(issFp.groundRadiusKm).toBeGreaterThan(2150);
+    expect(issFp.groundRadiusKm).toBeLessThan(2360);
+    expect(issFp.surfaceAreaMillionKm2).toBeGreaterThan(14);
+    expect(issFp.surfaceAreaMillionKm2).toBeLessThan(18);
+
+    // Hubble at ~535 km has a strictly larger footprint than ISS at 420 km
+    const hubbleFp = computeHorizonFootprint(535);
+    expect(hubbleFp.groundRadiusKm).toBeGreaterThan(issFp.groundRadiusKm);
+
+    // Spaceport launch -> mission/fleet direct links (both curated and live LL2 records)
+    const kscPast = CURATED_SPACEPORT_LAUNCHES.ksc.past;
+    const apollo11Launch = kscPast.find((l) => l.id === 'ksc-apollo11')!;
+    expect(resolveLaunchMissionLink(apollo11Launch).missionId).toBe('apollo11');
+    const demo2Launch = kscPast.find((l) => l.id === 'ksc-demo2')!;
+    expect(resolveLaunchMissionLink(demo2Launch).missionId).toBe('crewDemo2');
+    const liveDragon = resolveLaunchMissionLink({
+      mission: 'SpaceX Crew-10 (ISS)',
+      rocket: 'Falcon 9 Block 5',
+    });
+    expect(liveDragon.missionId).toBe('crewDemo2');
+    expect(liveDragon.fleetId).toBe('iss');
+    const liveJwst = resolveLaunchMissionLink({
+      mission: 'James Webb Space Telescope',
+      rocket: 'Ariane 5',
+    });
+    expect(liveJwst.fleetId).toBe('jwst');
   });
 });
