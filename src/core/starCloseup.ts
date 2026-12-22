@@ -10,8 +10,41 @@
  */
 
 import * as THREE from 'three';
+import { MeshBasicNodeMaterial, SpriteNodeMaterial } from 'three/webgpu';
+import {
+  abs,
+  atan,
+  clamp,
+  cos,
+  Discard,
+  dot,
+  exp,
+  float,
+  floor,
+  Fn,
+  If,
+  length,
+  max,
+  min,
+  mix,
+  mod,
+  normalView,
+  normalize,
+  positionLocal,
+  positionViewDirection,
+  pow,
+  sin,
+  smoothstep,
+  step,
+  uniform,
+  uv,
+  vec2,
+  vec3,
+  vec4,
+} from 'three/tsl';
 import { AU_TO_SCENE, config, PARSEC_TO_SCENE } from '../config';
 import { getActiveBinaryStarOrbits } from '../features/binaryStarOrbits';
+import type { TslNode } from '../materials/tsl/commonNodes';
 import type { StarData } from '../types';
 import { getActiveProceduralGalaxyStars } from './proceduralGalaxyStars';
 
@@ -169,196 +202,104 @@ export function getSpectralProfile(spectralType?: string, temperatureK?: number)
   return base;
 }
 
-const PHOTOSPHERE_VERT = /* glsl */ `
-  varying vec3 vLocalDir;
-  varying vec3 vNormalView;
-  varying vec3 vViewDir;
+// Seamless 3D Simplex Noise (Ashima) in TSL — zero UV pole seams!
+const tslPermute4 = Fn(([x_immutable]: [TslNode]) => {
+  const x = vec4(x_immutable);
+  return mod(x.mul(34.0).add(1.0).mul(x), 289.0);
+});
 
-  void main() {
-    vLocalDir = normalize(position);
-    vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
-    vNormalView = normalize(normalMatrix * normal);
-    vViewDir = normalize(-mvPos.xyz);
-    gl_Position = projectionMatrix * mvPos;
-  }
-`;
+const tslTaylorInvSqrt4 = Fn(([r_immutable]: [TslNode]) => {
+  const r = vec4(r_immutable);
+  return vec4(1.79284291400159).sub(r.mul(0.85373472095314));
+});
 
-const PHOTOSPHERE_FRAG = /* glsl */ `
-  uniform float uTime;
-  uniform float uCellFreq;
-  uniform float uSpotStrength;
-  uniform float uLimbPower;
-  uniform vec3 uCoreColor;
-  uniform vec3 uMidColor;
-  uniform vec3 uLimbColor;
-  uniform vec3 uSpotColor;
+const tslSnoise3D = Fn(([v_immutable]: [TslNode]) => {
+  const v = vec3(v_immutable);
+  const cX = float(1.0 / 6.0);
+  const cY = float(1.0 / 3.0);
 
-  varying vec3 vLocalDir;
-  varying vec3 vNormalView;
-  varying vec3 vViewDir;
+  const i = floor(v.add(dot(v, vec3(cY)))).toVar();
+  const x0 = v.sub(i).add(dot(i, vec3(cX)));
 
-  // Seamless 3D Simplex Noise (Ashima) — zero UV pole seams!
-  vec4 permute(vec4 x) { return mod(((x * 34.0) + 1.0) * x, 289.0); }
-  vec4 taylorInvSqrt(vec4 r) { return 1.79284291400159 - 0.85373472095314 * r; }
+  const g = step(x0.yzx, x0.xyz);
+  const l = vec3(1.0).sub(g);
+  const i1 = min(g.xyz, l.zxy);
+  const i2 = max(g.xyz, l.zxy);
 
-  float snoise(vec3 v) {
-    const vec2 C = vec2(1.0 / 6.0, 1.0 / 3.0);
-    const vec4 D = vec4(0.0, 0.5, 1.0, 2.0);
-    vec3 i  = floor(v + dot(v, C.yyy));
-    vec3 x0 = v - i + dot(i, C.xxx);
-    vec3 g = step(x0.yzx, x0.xyz);
-    vec3 l = 1.0 - g;
-    vec3 i1 = min(g.xyz, l.zxy);
-    vec3 i2 = max(g.xyz, l.zxy);
-    vec3 x1 = x0 - i1 + C.xxx;
-    vec3 x2 = x0 - i2 + C.yyy;
-    vec3 x3 = x0 - D.yyy;
-    i = mod(i, 289.0);
-    vec4 p = permute(permute(permute(
-              i.z + vec4(0.0, i1.z, i2.z, 1.0))
-            + i.y + vec4(0.0, i1.y, i2.y, 1.0))
-            + i.x + vec4(0.0, i1.x, i2.x, 1.0));
-    float n_ = 1.0 / 7.0;
-    vec3 ns = n_ * D.wyz - D.xzx;
-    vec4 j = p - 49.0 * floor(p * ns.z * ns.z);
-    vec4 x_ = floor(j * ns.z);
-    vec4 y_ = floor(j - 7.0 * x_);
-    vec4 x = x_ * ns.x + ns.yyyy;
-    vec4 y = y_ * ns.x + ns.yyyy;
-    vec4 h = 1.0 - abs(x) - abs(y);
-    vec4 b0 = vec4(x.xy, y.xy);
-    vec4 b1 = vec4(x.zw, y.zw);
-    vec4 s0 = floor(b0) * 2.0 + 1.0;
-    vec4 s1 = floor(b1) * 2.0 + 1.0;
-    vec4 sh = -step(h, vec4(0.0));
-    vec4 a0 = b0.xzyw + s0.xzyw * sh.xxyy;
-    vec4 a1 = b1.xzyw + s1.xzyw * sh.zzww;
-    vec3 p0 = vec3(a0.xy, h.x);
-    vec3 p1 = vec3(a0.zw, h.y);
-    vec3 p2 = vec3(a1.xy, h.z);
-    vec3 p3 = vec3(a1.zw, h.w);
-    vec4 norm = taylorInvSqrt(vec4(dot(p0, p0), dot(p1, p1), dot(p2, p2), dot(p3, p3)));
-    p0 *= norm.x; p1 *= norm.y; p2 *= norm.z; p3 *= norm.w;
-    vec4 m = max(0.6 - vec4(dot(x0, x0), dot(x1, x1), dot(x2, x2), dot(x3, x3)), 0.0);
-    m = m * m;
-    return 42.0 * dot(m * m, vec4(dot(p0, x0), dot(p1, x1), dot(p2, x2), dot(p3, x3)));
-  }
+  const x1 = x0.sub(i1).add(vec3(cX));
+  const x2 = x0.sub(i2).add(vec3(cY));
+  const x3 = x0.sub(vec3(0.5));
 
-  float fbm(vec3 p) {
-    float v = 0.0;
-    float a = 0.52;
-    for (int i = 0; i < 4; i++) {
-      v += a * snoise(p);
-      p = p * 2.06 + vec3(13.7, -7.3, 5.1);
-      a *= 0.5;
-    }
-    return v;
-  }
+  i.assign(mod(i, 289.0));
+  const p = tslPermute4(
+    tslPermute4(
+      tslPermute4(vec4(0.0, i1.z, i2.z, 1.0).add(i.z)).add(
+        vec4(0.0, i1.y, i2.y, 1.0).add(i.y)
+      )
+    ).add(vec4(0.0, i1.x, i2.x, 1.0).add(i.x))
+  );
 
-  void main() {
-    vec3 dir = normalize(vLocalDir);
+  const n_ = float(1.0 / 7.0);
+  const ns = vec3(2.0, 0.5, 1.0).mul(n_).sub(vec3(0.0, 1.0, 0.0));
 
-    // Domain-warped boiling granulation & convection cells
-    vec3 warp = vec3(
-      snoise(dir * (uCellFreq * 0.45) + vec3(uTime * 0.35, 0.0, -uTime * 0.22)),
-      snoise(dir * (uCellFreq * 0.45) + vec3(-uTime * 0.28, uTime * 0.31, 4.2)),
-      snoise(dir * (uCellFreq * 0.45) + vec3(2.1, -uTime * 0.25, uTime * 0.29))
-    ) * 0.26;
+  const j = p.sub(floor(p.mul(ns.z).mul(ns.z)).mul(49.0));
+  const x_ = floor(j.mul(ns.z));
+  const y_ = floor(j.sub(x_.mul(7.0)));
 
-    // Sharp cellular convection ridges (1 - abs(noise) creates realistic glowing granules + dark intergranular lanes)
-    float gran1 = 1.0 - abs(snoise((dir + warp) * uCellFreq + vec3(0.0, uTime * 0.18, 0.0)));
-    float gran2 = 1.0 - abs(snoise((dir + warp * 0.6) * (uCellFreq * 2.35) - vec3(uTime * 0.24, 0.0, 0.0)));
-    float granules = pow(clamp(gran1 * 0.68 + gran2 * 0.32, 0.0, 1.0), 1.45);
+  const x = x_.mul(ns.x).add(ns.y);
+  const y = y_.mul(ns.x).add(ns.y);
+  const h = vec4(1.0).sub(abs(x)).sub(abs(y));
 
-    // Large-scale supergranulation & cool starspots / dark convective blotches
-    float macro = fbm(dir * (uCellFreq * 0.28) + vec3(uTime * 0.06, -uTime * 0.04, 0.0));
-    float spots = smoothstep(-0.18, -0.58, macro) * uSpotStrength;
-    float faculae = smoothstep(0.18, 0.55, macro) * 0.42;
+  const b0 = vec4(x.xy, y.xy);
+  const b1 = vec4(x.zw, y.zw);
 
-    float tempVal = clamp(granules * 0.78 + 0.22 + faculae - spots * 0.92, 0.0, 1.25);
+  const s0 = floor(b0).mul(2.0).add(1.0);
+  const s1 = floor(b1).mul(2.0).add(1.0);
+  const sh = step(h, vec4(0.0)).negate();
 
-    // Color ramp: cool starspot -> limb/orange -> mid photosphere -> incandescent core
-    vec3 col = mix(uSpotColor, uLimbColor, smoothstep(0.0, 0.35, tempVal));
-    col = mix(col, uMidColor, smoothstep(0.28, 0.74, tempVal));
-    col = mix(col, uCoreColor, smoothstep(0.66, 1.12, tempVal));
+  const a0 = b0.xzyw.add(s0.xzyw.mul(sh.xxyy));
+  const a1 = b1.xzyw.add(s1.xzyw.mul(sh.zzww));
 
-    // Astrophysical Eddington limb darkening + subtle hot chromospheric rim flare
-    float mu = clamp(dot(normalize(vNormalView), normalize(vViewDir)), 0.0, 1.0);
-    float limbDark = mix(0.32, 1.0, pow(mu, 0.48));
-    float chromoRim = pow(1.0 - mu, uLimbPower + 1.8) * 0.45;
-    col = col * limbDark + uLimbColor * chromoRim;
+  const p0 = vec3(a0.xy, h.x).toVar();
+  const p1 = vec3(a0.zw, h.y).toVar();
+  const p2 = vec3(a1.xy, h.z).toVar();
+  const p3 = vec3(a1.zw, h.w).toVar();
 
-    gl_FragColor = vec4(col, 1.0);
-  }
-`;
+  const norm = tslTaylorInvSqrt4(vec4(dot(p0, p0), dot(p1, p1), dot(p2, p2), dot(p3, p3)));
+  p0.mulAssign(norm.x);
+  p1.mulAssign(norm.y);
+  p2.mulAssign(norm.z);
+  p3.mulAssign(norm.w);
 
-const CORONA_VERT = /* glsl */ `
-  varying vec3 vNormalView;
-  varying vec3 vViewDir;
-  varying vec3 vLocalDir;
+  const m = max(
+    vec4(0.6).sub(vec4(dot(x0, x0), dot(x1, x1), dot(x2, x2), dot(x3, x3))),
+    vec4(0.0)
+  ).toVar();
+  m.assign(m.mul(m));
+  return float(42.0).mul(dot(m.mul(m), vec4(dot(p0, x0), dot(p1, x1), dot(p2, x2), dot(p3, x3))));
+});
 
-  void main() {
-    vLocalDir = normalize(position);
-    vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
-    vNormalView = normalize(normalMatrix * normal);
-    vViewDir = normalize(-mvPos.xyz);
-    gl_Position = projectionMatrix * mvPos;
-  }
-`;
+const tslSnoiseFbm3D = Fn(([p_immutable]: [TslNode]) => {
+  const p = vec3(p_immutable).toVar();
+  const v = float(0.0).toVar();
+  const a = float(0.52).toVar();
+  const shift = vec3(13.7, -7.3, 5.1);
 
-const CORONA_FRAG = /* glsl */ `
-  uniform float uTime;
-  uniform vec3 uCoronaColor;
-  uniform vec3 uCoreColor;
-  uniform float uOpacity;
+  v.addAssign(tslSnoise3D(p).mul(a));
+  p.assign(p.mul(2.06).add(shift));
+  a.mulAssign(0.5);
 
-  varying vec3 vNormalView;
-  varying vec3 vViewDir;
-  varying vec3 vLocalDir;
+  v.addAssign(tslSnoise3D(p).mul(a));
+  p.assign(p.mul(2.06).add(shift));
+  a.mulAssign(0.5);
 
-  void main() {
-    // BackSide shell: ndotv is highest near center and 0 at outer edge of corona shell
-    float ndotv = abs(dot(normalize(vNormalView), normalize(vViewDir)));
-    // Soft radial streamers using low-freq trigonometric harmonics
-    float angle1 = atan(vLocalDir.y, vLocalDir.x);
-    float angle2 = atan(vLocalDir.z, vLocalDir.y);
-    float streamers = 0.84 + 0.16 * sin(angle1 * 6.0 + uTime * 0.35) * cos(angle2 * 5.0 - uTime * 0.25);
+  v.addAssign(tslSnoise3D(p).mul(a));
+  p.assign(p.mul(2.06).add(shift));
+  a.mulAssign(0.5);
 
-    float glow = pow(ndotv, 3.2) * streamers;
-    vec3 col = mix(uCoronaColor, uCoreColor, pow(ndotv, 5.0) * 0.55);
-    gl_FragColor = vec4(col * glow * 1.15, glow * uOpacity);
-  }
-`;
-
-const HALO_VERT = /* glsl */ `
-  varying vec2 vUv;
-  void main() {
-    vUv = uv;
-    // Camera-facing billboard in view space
-    vec4 mvCenter = modelViewMatrix * vec4(0.0, 0.0, 0.0, 1.0);
-    float scaleX = length(modelMatrix[0].xyz);
-    mvCenter.xy += position.xy * scaleX;
-    gl_Position = projectionMatrix * mvCenter;
-  }
-`;
-
-const HALO_FRAG = /* glsl */ `
-  uniform vec3 uCoronaColor;
-  uniform vec3 uCoreColor;
-  uniform float uOpacity;
-  varying vec2 vUv;
-
-  void main() {
-    vec2 p = vUv - vec2(0.5);
-    float r = length(p) * 2.0;
-    if (r > 1.0) discard;
-    float inner = exp(-r * r * 14.0);
-    float outer = exp(-r * 3.8) * (1.0 - smoothstep(0.65, 1.0, r));
-    vec3 col = mix(uCoronaColor, uCoreColor, inner * 0.7);
-    float alpha = (inner * 0.55 + outer * 0.42) * uOpacity;
-    gl_FragColor = vec4(col * alpha, alpha);
-  }
-`;
+  v.addAssign(tslSnoise3D(p).mul(a));
+  return v;
+});
 
 export interface StarCloseupController {
   group: THREE.Group;
@@ -408,66 +349,151 @@ export function createStarCloseup(rootScene: THREE.Scene): StarCloseupController
   rootScene.add(group);
 
   const photoUniforms = {
-    uTime: { value: 0 },
-    uCellFreq: { value: 10.5 },
-    uSpotStrength: { value: 0.35 },
-    uLimbPower: { value: 2.0 },
-    uCoreColor: { value: new THREE.Color(0xfffbe0) },
-    uMidColor: { value: new THREE.Color(0xffd268) },
-    uLimbColor: { value: new THREE.Color(0xf27b18) },
-    uSpotColor: { value: new THREE.Color(0x6e2708) },
+    uTime: uniform(0),
+    uCellFreq: uniform(10.5),
+    uSpotStrength: uniform(0.35),
+    uLimbPower: uniform(2.0),
+    uCoreColor: uniform(new THREE.Color(0xfffbe0)),
+    uMidColor: uniform(new THREE.Color(0xffd268)),
+    uLimbColor: uniform(new THREE.Color(0xf27b18)),
+    uSpotColor: uniform(new THREE.Color(0x6e2708)),
   };
 
   const photosphereGeo = new THREE.SphereGeometry(1.0, 64, 64);
-  const photosphereMat = new THREE.ShaderMaterial({
-    uniforms: photoUniforms,
-    vertexShader: PHOTOSPHERE_VERT,
-    fragmentShader: PHOTOSPHERE_FRAG,
+  const photosphereMat = new MeshBasicNodeMaterial({
     depthWrite: true,
     depthTest: true,
-  });
+    fog: false,
+  }) as MeshBasicNodeMaterial & { uniforms?: typeof photoUniforms };
+
+  photosphereMat.colorNode = Fn(() => {
+    const dir = normalize(positionLocal);
+    const t = photoUniforms.uTime;
+    const cellFreq = photoUniforms.uCellFreq;
+
+    // Domain-warped boiling granulation & convection cells
+    const warpFreq = cellFreq.mul(0.45);
+    const warp = vec3(
+      tslSnoise3D(dir.mul(warpFreq).add(vec3(t.mul(0.35), 0.0, t.mul(-0.22)))),
+      tslSnoise3D(dir.mul(warpFreq).add(vec3(t.mul(-0.28), t.mul(0.31), 4.2))),
+      tslSnoise3D(dir.mul(warpFreq).add(vec3(2.1, t.mul(-0.25), t.mul(0.29))))
+    ).mul(0.26);
+
+    // Sharp cellular convection ridges (1 - abs(noise) creates realistic glowing granules + dark intergranular lanes)
+    const gran1 = float(1.0).sub(
+      abs(tslSnoise3D(dir.add(warp).mul(cellFreq).add(vec3(0.0, t.mul(0.18), 0.0))))
+    );
+    const gran2 = float(1.0).sub(
+      abs(
+        tslSnoise3D(
+          dir
+            .add(warp.mul(0.6))
+            .mul(cellFreq.mul(2.35))
+            .sub(vec3(t.mul(0.24), 0.0, 0.0))
+        )
+      )
+    );
+    const granules = pow(clamp(gran1.mul(0.68).add(gran2.mul(0.32)), 0.0, 1.0), 1.45);
+
+    // Large-scale supergranulation & cool starspots / dark convective blotches
+    const macro = tslSnoiseFbm3D(
+      dir.mul(cellFreq.mul(0.28)).add(vec3(t.mul(0.06), t.mul(-0.04), 0.0))
+    );
+    // WGSL-safe falling smoothstep (-0.58 < -0.18)
+    const spots = float(1.0).sub(smoothstep(-0.58, -0.18, macro)).mul(photoUniforms.uSpotStrength);
+    const faculae = smoothstep(0.18, 0.55, macro).mul(0.42);
+
+    const tempVal = clamp(
+      granules.mul(0.78).add(0.22).add(faculae).sub(spots.mul(0.92)),
+      0.0,
+      1.25
+    );
+
+    // Color ramp: cool starspot -> limb/orange -> mid photosphere -> incandescent core
+    const col1 = mix(photoUniforms.uSpotColor, photoUniforms.uLimbColor, smoothstep(0.0, 0.35, tempVal));
+    const col2 = mix(col1, photoUniforms.uMidColor, smoothstep(0.28, 0.74, tempVal));
+    const col3 = mix(col2, photoUniforms.uCoreColor, smoothstep(0.66, 1.12, tempVal));
+
+    // Astrophysical Eddington limb darkening + subtle hot chromospheric rim flare
+    const mu = clamp(dot(normalize(normalView), normalize(positionViewDirection)), 0.0, 1.0);
+    const limbDark = mix(float(0.32), float(1.0), pow(mu, 0.48));
+    const chromoRim = pow(float(1.0).sub(mu), photoUniforms.uLimbPower.add(1.8)).mul(0.45);
+    const finalCol = col3.mul(limbDark).add(photoUniforms.uLimbColor.mul(chromoRim));
+
+    return vec4(finalCol, 1.0);
+  })();
+  photosphereMat.uniforms = photoUniforms;
+
   const photosphereMesh = new THREE.Mesh(photosphereGeo, photosphereMat);
   photosphereMesh.name = 'StarCloseupPhotosphere';
   photosphereMesh.frustumCulled = false;
   group.add(photosphereMesh);
 
   const coronaUniforms = {
-    uTime: { value: 0 },
-    uCoronaColor: { value: new THREE.Color(0xffaa38) },
-    uCoreColor: { value: new THREE.Color(0xfffbe0) },
-    uOpacity: { value: 0.9 },
+    uTime: uniform(0),
+    uCoronaColor: uniform(new THREE.Color(0xffaa38)),
+    uCoreColor: uniform(new THREE.Color(0xfffbe0)),
+    uOpacity: uniform(0.9),
   };
   const coronaGeo = new THREE.SphereGeometry(1.42, 48, 48);
-  const coronaMat = new THREE.ShaderMaterial({
-    uniforms: coronaUniforms,
-    vertexShader: CORONA_VERT,
-    fragmentShader: CORONA_FRAG,
+  const coronaMat = new MeshBasicNodeMaterial({
     transparent: true,
     side: THREE.BackSide,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
-  });
+    fog: false,
+  }) as MeshBasicNodeMaterial & { uniforms?: typeof coronaUniforms };
+
+  coronaMat.colorNode = Fn(() => {
+    const localDir = normalize(positionLocal);
+    const ndotv = abs(dot(normalize(normalView), normalize(positionViewDirection)));
+    const angle1 = atan(localDir.y, localDir.x);
+    const angle2 = atan(localDir.z, localDir.y);
+    const streamers = float(0.84).add(
+      sin(angle1.mul(6.0).add(coronaUniforms.uTime.mul(0.35)))
+        .mul(cos(angle2.mul(5.0).sub(coronaUniforms.uTime.mul(0.25))))
+        .mul(0.16)
+    );
+    const glow = pow(ndotv, 3.2).mul(streamers);
+    const col = mix(coronaUniforms.uCoronaColor, coronaUniforms.uCoreColor, pow(ndotv, 5.0).mul(0.55));
+    return vec4(col.mul(glow).mul(1.15), glow.mul(coronaUniforms.uOpacity));
+  })();
+  coronaMat.uniforms = coronaUniforms;
+
   const coronaMesh = new THREE.Mesh(coronaGeo, coronaMat);
   coronaMesh.frustumCulled = false;
   coronaMesh.raycast = () => {};
   group.add(coronaMesh);
 
   const haloUniforms = {
-    uCoronaColor: { value: new THREE.Color(0xffaa38) },
-    uCoreColor: { value: new THREE.Color(0xfffbe0) },
-    uOpacity: { value: 0.85 },
+    uCoronaColor: uniform(new THREE.Color(0xffaa38)),
+    uCoreColor: uniform(new THREE.Color(0xfffbe0)),
+    uOpacity: uniform(0.85),
   };
-  const haloGeo = new THREE.PlaneGeometry(7.5, 7.5);
-  const haloMat = new THREE.ShaderMaterial({
-    uniforms: haloUniforms,
-    vertexShader: HALO_VERT,
-    fragmentShader: HALO_FRAG,
+  const haloMat = new SpriteNodeMaterial({
     transparent: true,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
     depthTest: true,
-  });
-  const haloMesh = new THREE.Mesh(haloGeo, haloMat);
+    fog: false,
+  }) as SpriteNodeMaterial & { uniforms?: typeof haloUniforms };
+
+  haloMat.colorNode = Fn(() => {
+    const p = uv().sub(vec2(0.5));
+    const r = length(p).mul(2.0);
+    If(r.greaterThan(1.0), () => {
+      Discard();
+    });
+    const inner = exp(r.mul(r).mul(-14.0));
+    const outer = exp(r.mul(-3.8)).mul(float(1.0).sub(smoothstep(0.65, 1.0, r)));
+    const col = mix(haloUniforms.uCoronaColor, haloUniforms.uCoreColor, inner.mul(0.7));
+    const alpha = inner.mul(0.55).add(outer.mul(0.42)).mul(haloUniforms.uOpacity);
+    return vec4(col.mul(alpha), alpha);
+  })();
+  haloMat.uniforms = haloUniforms;
+
+  const haloMesh = new THREE.Sprite(haloMat as unknown as THREE.SpriteMaterial);
+  haloMesh.scale.set(7.5, 7.5, 1);
   haloMesh.frustumCulled = false;
   haloMesh.raycast = () => {};
   group.add(haloMesh);

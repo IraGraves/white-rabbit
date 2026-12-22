@@ -19,8 +19,16 @@
  * realistic shadows while other planets remain illuminated by the point light at the Sun.
  */
 import * as THREE from 'three';
+import { WebGPURenderer } from 'three/webgpu';
 import { textureManager } from '../managers/TextureManager';
 import { appEvents } from './eventBus';
+import { detectDisplaySupportsHdr } from './hdrPipeline';
+import {
+  hasBrowserWebGPU,
+  inspectRendererBackend,
+  shouldForceWebGLBackend,
+  type AppRenderer,
+} from './rendererTypes';
 // Note: ArcballControls import moved to VirtualCameraControls.js
 // import { ArcballControls } from 'three/addons/controls/ArcballControls';
 
@@ -46,36 +54,19 @@ import { appEvents } from './eventBus';
  * @returns {THREE.Group} returns.zodiacGroup - Group for zodiac constellation lines
  */
 /**
- * Probes WebGL2 EXT_clip_control support cleanly before creating the main WebGLRenderer
- * so we can enable hardware Reversed-Z depth (restoring GPU Early-Z culling!) without any
- * fallback warning, and gracefully fall back to logarithmicDepthBuffer on older drivers.
+ * Creates and asynchronously initializes the Three.js scene with WebGPURenderer (TSL)
+ * and automatic WebGL2 backend fallback when WebGPU is unavailable or `?backend=webgl` is requested.
  */
-function probeReversedDepthSupport(): boolean {
-  if (typeof document === 'undefined') return false;
-  try {
-    const probeCanvas = document.createElement('canvas');
-    probeCanvas.width = 1;
-    probeCanvas.height = 1;
-    const gl = probeCanvas.getContext('webgl2');
-    if (!gl) return false;
-    const supported = Boolean(gl.getExtension('EXT_clip_control'));
-    gl.getExtension('WEBGL_lose_context')?.loseContext();
-    return supported;
-  } catch {
-    return false;
-  }
-}
-
-export function createScene(): {
+export async function createScene(): Promise<{
   scene: THREE.Scene;
   camera: THREE.PerspectiveCamera;
-  renderer: THREE.WebGLRenderer;
+  renderer: AppRenderer;
   orbitGroup: THREE.Group;
   zodiacGroup: THREE.Group;
   sunLight: THREE.PointLight;
   shadowLight: THREE.SpotLight;
   ambientLight: THREE.AmbientLight;
-} {
+}> {
   // --- Scene Setup ---
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(
@@ -88,12 +79,25 @@ export function createScene(): {
   camera.up.set(0, 1, 0); // Explicitly set up vector to prevent any inversion assumptions
   camera.lookAt(0, 0, 0); // Orient camera toward origin - required for ArcballControls in Three.js 0.174+
 
-  const useReversedDepth = probeReversedDepthSupport();
-  const renderer = new THREE.WebGLRenderer({
+  const forceWebGL = shouldForceWebGLBackend() || !hasBrowserWebGPU();
+  const displaySupportsHdr = detectDisplaySupportsHdr();
+
+  const renderer = new WebGPURenderer({
     antialias: true,
-    reversedDepthBuffer: useReversedDepth,
-    logarithmicDepthBuffer: !useReversedDepth,
+    reversedDepthBuffer: true,
+    forceWebGL,
+    outputType: displaySupportsHdr && !forceWebGL ? THREE.HalfFloatType : THREE.UnsignedByteType,
   });
+
+  await renderer.init();
+
+  const backendInfo = inspectRendererBackend(renderer);
+  if (typeof console !== 'undefined') {
+    console.info(
+      `[WhiteRabbit] Renderer initialized: ${backendInfo.backendName} (${backendInfo.gpuName}) · ${backendInfo.reversedDepthBuffer ? 'Rev-Z 32F' : 'Std-Z'} · AgX`
+    );
+  }
+
   renderer.setSize(window.innerWidth, window.innerHeight);
   // Cap pixel ratio at 2x: razor-sharp Retina/HiDPI without burning 9x-12x GPU fillrate on DPR 3x-4x phones
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
@@ -103,34 +107,38 @@ export function createScene(): {
   renderer.shadowMap.type = THREE.PCFShadowMap;
   document.body.appendChild(renderer.domElement);
 
-  // Graceful WebGL context-loss & automatic restoration handling (GPU sleep / mobile tab suspend)
+  // Graceful GPU device-lost / WebGL context-loss & restoration handling
   let contextLostBanner: HTMLDivElement | null = null;
+  const showContextLostBanner = (msg: string) => {
+    if (!contextLostBanner) {
+      contextLostBanner = document.createElement('div');
+      contextLostBanner.id = 'webgl-context-lost-banner';
+      Object.assign(contextLostBanner.style, {
+        position: 'fixed',
+        top: '50%',
+        left: '50%',
+        transform: 'translate(-50%, -50%)',
+        padding: '14px 22px',
+        borderRadius: '12px',
+        background: 'rgba(8, 12, 22, 0.92)',
+        border: '1px solid rgba(120, 195, 255, 0.35)',
+        color: '#e8f4ff',
+        fontSize: '13px',
+        zIndex: '100000',
+        backdropFilter: 'blur(12px)',
+        pointerEvents: 'none',
+      });
+      document.body.appendChild(contextLostBanner);
+    }
+    contextLostBanner.textContent = msg;
+    appEvents.emit('whiterabbit:webgl-context-lost');
+  };
+
   renderer.domElement.addEventListener(
     'webglcontextlost',
     (ev) => {
       ev.preventDefault();
-      if (!contextLostBanner) {
-        contextLostBanner = document.createElement('div');
-        contextLostBanner.id = 'webgl-context-lost-banner';
-        Object.assign(contextLostBanner.style, {
-          position: 'fixed',
-          top: '50%',
-          left: '50%',
-          transform: 'translate(-50%, -50%)',
-          padding: '14px 22px',
-          borderRadius: '12px',
-          background: 'rgba(8, 12, 22, 0.92)',
-          border: '1px solid rgba(120, 195, 255, 0.35)',
-          color: '#e8f4ff',
-          fontSize: '13px',
-          zIndex: '100000',
-          backdropFilter: 'blur(12px)',
-          pointerEvents: 'none',
-        });
-        contextLostBanner.textContent = 'WebGL context paused — restoring 3D graphics…';
-        document.body.appendChild(contextLostBanner);
-      }
-      appEvents.emit('whiterabbit:webgl-context-lost');
+      showContextLostBanner('3D GPU context paused — restoring graphics…');
     },
     false
   );
@@ -145,7 +153,18 @@ export function createScene(): {
     false
   );
 
-  // Initialize KTX2Loader support
+  // WebGPU device-lost handler
+  const gpuDevice = (renderer as unknown as { backend?: { device?: { lost?: Promise<{ reason?: string }> } } })
+    .backend?.device;
+  if (gpuDevice?.lost) {
+    void gpuDevice.lost.then((info) => {
+      if (info?.reason !== 'destroyed') {
+        showContextLostBanner('WebGPU device lost — reload to restore 3D graphics.');
+      }
+    });
+  }
+
+  // Initialize KTX2Loader support (WebGPURenderer is already initialized above)
   textureManager.setupKTX2(renderer);
 
   // NOTE: Controls (VirtualCameraControls) are created in Simulation.js

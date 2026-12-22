@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import type { AppRenderer } from '../core/rendererTypes';
 import { S2AtmosphereLayer } from '../systems/lod/S2AtmosphereLayer';
 import { S2HeightmapMaterial } from './S2HeightmapMaterial';
 
@@ -36,7 +37,7 @@ interface RendererShaderCacheState {
   totalCompileMs: number;
 }
 
-const rendererCaches = new WeakMap<THREE.WebGLRenderer, RendererShaderCacheState>();
+const rendererCaches = new WeakMap<AppRenderer, RendererShaderCacheState>();
 
 function createDummyTileGeometry(): THREE.BufferGeometry {
   const geom = new THREE.BufferGeometry();
@@ -55,7 +56,7 @@ function createDummyTexture(): THREE.DataTexture {
   return tex;
 }
 
-function getOrCreateCacheState(renderer: THREE.WebGLRenderer): RendererShaderCacheState {
+function getOrCreateCacheState(renderer: AppRenderer): RendererShaderCacheState {
   let state = rendererCaches.get(renderer);
   if (!state) {
     state = {
@@ -90,7 +91,7 @@ function waitMs(ms: number): Promise<void> {
 }
 
 async function compileBatchAsync(
-  renderer: THREE.WebGLRenderer,
+  renderer: AppRenderer,
   batchRoot: THREE.Object3D,
   camera: THREE.Camera,
   targetScene?: THREE.Scene | null
@@ -148,7 +149,7 @@ function orderVariants(
  * anchor meshes per `WebGLRenderer` so `S2Tileset.dispose()` never evicts compiled GPU programs.
  */
 export function warmupS2Shaders(
-  renderer: THREE.WebGLRenderer,
+  renderer: AppRenderer,
   camera: THREE.Camera,
   targetScene?: THREE.Scene | null,
   options: WarmupS2ShadersOptions = {}
@@ -270,7 +271,7 @@ export function warmupS2Shaders(
  * Drops stale anchor references after a WebGL context loss/restore so programs
  * can be cleanly re-compiled in the new context.
  */
-export function resetS2ShaderCache(renderer: THREE.WebGLRenderer): void {
+export function resetS2ShaderCache(renderer: AppRenderer): void {
   const existing = rendererCaches.get(renderer);
   if (existing) {
     existing.generation++;
@@ -278,7 +279,7 @@ export function resetS2ShaderCache(renderer: THREE.WebGLRenderer): void {
   rendererCaches.delete(renderer);
 }
 
-export function getS2ShaderCacheStats(renderer: THREE.WebGLRenderer): {
+export function getS2ShaderCacheStats(renderer: AppRenderer): {
   started: boolean;
   orbitalDone: boolean;
   landingDone: boolean;

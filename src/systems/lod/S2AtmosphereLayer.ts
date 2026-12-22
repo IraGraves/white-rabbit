@@ -1,8 +1,41 @@
 import * as THREE from 'three';
-import { hdrActiveUniform } from '../../core/hdrPipeline';
+import { MeshBasicNodeMaterial } from 'three/webgpu';
+import {
+  abs,
+  clamp,
+  cross,
+  dot,
+  float,
+  Fn,
+  fract,
+  length,
+  max,
+  min,
+  mix,
+  normalLocal,
+  normalView,
+  normalize,
+  positionLocal,
+  positionViewDirection,
+  pow,
+  screenCoordinate,
+  sin,
+  smoothstep,
+  sqrt,
+  texture,
+  uniform,
+  uv,
+  vec2,
+  vec3,
+  vec4,
+  Discard,
+  If,
+} from 'three/tsl';
+import { hdrActiveNode } from '../../core/hdrPipeline';
 import { getActiveQualitySettings } from '../../core/qualityProfile';
 import { RENDER_ORDER } from '../../core/renderLayers';
 import type { S2PlanetId } from '../../config/tilesetUrls';
+import { tslValueNoise3D } from '../../materials/tsl/commonNodes';
 
 export interface S2AtmospherePreset {
   dayColor: [number, number, number];
@@ -16,8 +49,8 @@ export interface S2AtmospherePreset {
 
 const ATMOSPHERE_PRESETS: Partial<Record<S2PlanetId, S2AtmospherePreset>> = {
   earth: {
-    dayColor: [0.16, 0.40, 0.95], // Pure Rayleigh azure-blue (avoids ACES turquoise shift!)
-    sunsetColor: [0.16, 0.26, 0.54], // Authentic deep twilight indigo along terminator (no cartoon red band)
+    dayColor: [0.16, 0.4, 0.95], // Pure Rayleigh azure-blue
+    sunsetColor: [0.16, 0.26, 0.54], // Authentic deep twilight indigo along terminator
     intensity: 0.44,
     haloScale: 1.018, // Crisp Apollo/Himawari-8 thin blue horizon line
     hasClouds: true,
@@ -72,7 +105,7 @@ function getSharedCloudTexture(): THREE.Texture {
 }
 
 /**
- * Shared photorealistic Cloud Deck + Rayleigh Atmosphere Halo for S2 planetary globes.
+ * Shared photorealistic Cloud Deck + Rayleigh Atmosphere Halo for S2 planetary globes (WebGPU + TSL).
  *
  * Operates in planet-local physical meters (Y-up GLTF ellipsoid frame) so it attaches identically
  * to both `S2BodyGlobe` (Main Simulation) and `s2-viewer` (S2 Custom Viewer).
@@ -91,12 +124,33 @@ export class S2AtmosphereLayer {
   public revealFade: number = 1.0;
 
   private cloudMesh: THREE.Mesh | null = null;
-  private cloudMat: THREE.ShaderMaterial | null = null;
+  private cloudMat: MeshBasicNodeMaterial | null = null;
   private haloMesh: THREE.Mesh;
-  private haloMat: THREE.ShaderMaterial;
+  private haloMat: MeshBasicNodeMaterial;
   private limbMesh: THREE.Mesh;
-  private limbMat: THREE.ShaderMaterial;
+  private limbMat: MeshBasicNodeMaterial;
   private sharedGeo: THREE.SphereGeometry;
+
+  // Live TSL uniform nodes for zero-allocation per-frame updates
+  private cloudTexNode: ReturnType<typeof texture> | null = null;
+  private liveCloudTexNode: ReturnType<typeof texture> | null = null;
+  private readonly uCloudIsKtx2 = uniform(0.0);
+  private readonly uUseLiveClouds = uniform(0.0);
+  private readonly uSunDirLocal = uniform(new THREE.Vector3(1, 0, 0));
+  private readonly uSunIntensity = uniform(2.0);
+  private readonly uAmbientIntensity = uniform(0.015);
+  private readonly uCloudOpacity = uniform(0.88);
+  private readonly uDrift = uniform(0.0);
+  private readonly uCloseFade = uniform(1.0);
+  private readonly uCloudRadii = uniform(new THREE.Vector3(6378137, 6356752, 6378137));
+  private readonly uEclipseOccluder = uniform(new THREE.Vector4(0, 0, 0, 0));
+  private readonly uEclipseSunAngRad = uniform(0.00465);
+  private readonly uEclipseHighlight = uniform(0.0);
+  private readonly uCutawayEnabled = uniform(0.0);
+  private readonly uFastClouds = uniform(0.0);
+
+  private readonly uAtmoIntensity = uniform(0.44);
+  private readonly uNightAirglow = uniform(0.0);
 
   private radii: THREE.Vector3 = new THREE.Vector3(6378137, 6356752, 6378137);
   private invWorldMatrix: THREE.Matrix4 = new THREE.Matrix4();
@@ -112,457 +166,264 @@ export class S2AtmosphereLayer {
     this.cloudsEnabled = preset.hasClouds;
     this.cloudOpacity = preset.cloudOpacity;
     this.atmosphereIntensity = preset.intensity;
+    this.uCloudOpacity.value = preset.cloudOpacity;
+    this.uAtmoIntensity.value = preset.intensity;
+    this.uNightAirglow.value = planetId === 'earth' ? 1.0 : 0.0;
 
     this.group = new THREE.Group();
     this.group.name = `s2-atmosphere-${planetId}`;
-
     this.sharedGeo = new THREE.SphereGeometry(1.0, 96, 64);
 
     // 1. Cloud Deck (Earth)
     if (preset.hasClouds) {
       const cloudTex = getSharedCloudTexture();
-      this.cloudMat = new THREE.ShaderMaterial({
-        uniforms: {
-          uCloudMap: { value: cloudTex },
-          uCloudIsKtx2: { value: 0.0 },
-          uLiveCloudMap: { value: cloudTex },
-          uUseLiveClouds: { value: 0.0 },
-          uSunDirLocal: { value: new THREE.Vector3(1, 0, 0) },
-          uSunIntensity: { value: 2.0 },
-          uAmbientIntensity: { value: 0.015 },
-          uOpacity: { value: preset.cloudOpacity },
-          uDrift: { value: 0.0 },
-          uCloseFade: { value: 1.0 },
-          uCloudRadii: { value: new THREE.Vector3(6378137, 6356752, 6378137) },
-          uEclipseOccluder: { value: new THREE.Vector4(0, 0, 0, 0) },
-          uEclipseSunAngRad: { value: 0.00465 },
-          uEclipseHighlight: { value: 0.0 },
-          uCutawayEnabled: { value: 0.0 },
-          uFastClouds: { value: 0.0 },
-          uHdrActive: hdrActiveUniform,
-        },
-        vertexShader: `
-          #include <common>
-          #include <logdepthbuf_pars_vertex>
-          varying vec2 vUv;
-          varying vec3 vNormalLocal;
-          varying vec3 vPosLocal;
-          void main() {
-            vUv = uv;
-            vNormalLocal = normalize(normal);
-            vPosLocal = position;
-            vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
-            gl_Position = projectionMatrix * mvPosition;
-            #include <logdepthbuf_vertex>
-          }
-        `,
-        fragmentShader: `
-          precision highp float;
-          #include <common>
-          #include <logdepthbuf_pars_fragment>
+      const sp = normalize(positionLocal);
+      const vUv = uv();
+      const vCoord = mix(vUv.y, float(1.0).sub(vUv.y), this.uCloudIsKtx2);
+      const cuv = vec2(vUv.x.add(this.uDrift), clamp(vCoord, 0.001, 0.999));
+      const liveUv = vec2(vUv.x, clamp(vUv.y, 0.001, 0.999));
 
-          uniform sampler2D uCloudMap;
-          uniform float uCloudIsKtx2;
-          uniform sampler2D uLiveCloudMap;
-          uniform float uUseLiveClouds;
-          uniform vec3 uSunDirLocal;
-          uniform float uSunIntensity;
-          uniform float uAmbientIntensity;
-          uniform float uOpacity;
-          uniform float uDrift;
-          uniform float uCloseFade;
-          uniform vec3 uCloudRadii;
-          uniform vec4 uEclipseOccluder;
-          uniform float uEclipseSunAngRad;
-          uniform float uEclipseHighlight;
-          uniform float uCutawayEnabled;
-          uniform float uFastClouds;
-          uniform float uHdrActive;
+      const cloudSample = texture(cloudTex, cuv);
+      const liveSample = texture(cloudTex, liveUv);
+      this.cloudTexNode = cloudSample;
+      this.liveCloudTexNode = liveSample;
 
-          varying vec2 vUv;
-          varying vec3 vNormalLocal;
-          varying vec3 vPosLocal;
+      // Convert live thermal-IR into natural visible-light cloud optical thickness
+      const normIr = clamp(liveSample.r.sub(0.3).div(0.7), 0.0, 1.0);
+      const liveCloud = pow(normIr, 3.0).mul(0.82);
+      const polarBlend = smoothstep(0.82, 0.91, abs(sp.y));
+      const baseCloud = this.uUseLiveClouds
+        .greaterThan(0.5)
+        .and(polarBlend.lessThan(0.999))
+        .select(mix(liveCloud, cloudSample.r, polarBlend), cloudSample.r);
 
-          float hash31(vec3 p) {
-            p = fract(p * 0.1031);
-            p += dot(p, p.yzx + 33.33);
-            return fract((p.x + p.y) * p.z);
-          }
+      // Subtle 3D spherical wispy turbulence (skipped in Performance mode)
+      const wispDrift = mix(this.uDrift, float(0.0), this.uUseLiveClouds);
+      const wisp = tslValueNoise3D(sp.mul(56.0).add(vec3(wispDrift.mul(14.0), wispDrift.mul(4.0), 0.0)))
+        .mul(0.62)
+        .add(tslValueNoise3D(sp.mul(132.0).sub(vec3(wispDrift.mul(26.0), 0.0, wispDrift.mul(6.0)))).mul(0.38));
+      const wispAmp = mix(float(0.22), float(0.13), this.uCloudIsKtx2);
+      const cloudWithWisp = clamp(
+        baseCloud.add(wisp.sub(0.5).mul(wispAmp).mul(smoothstep(0.06, 0.52, baseCloud))),
+        0.0,
+        1.0
+      );
+      const cloudRaw = this.uFastClouds.lessThan(0.5).select(cloudWithWisp, baseCloud);
+      const cloud = smoothstep(0.045, 0.92, cloudRaw);
+      const alpha = cloud.mul(this.uCloudOpacity).mul(this.uCloseFade);
 
-          float noise3(vec3 p) {
-            vec3 i = floor(p);
-            vec3 f = fract(p);
-            f = f * f * (3.0 - 2.0 * f);
-            float n000 = hash31(i + vec3(0.0, 0.0, 0.0));
-            float n100 = hash31(i + vec3(1.0, 0.0, 0.0));
-            float n010 = hash31(i + vec3(0.0, 1.0, 0.0));
-            float n110 = hash31(i + vec3(1.0, 1.0, 0.0));
-            float n001 = hash31(i + vec3(0.0, 0.0, 1.0));
-            float n101 = hash31(i + vec3(1.0, 0.0, 1.0));
-            float n011 = hash31(i + vec3(0.0, 1.0, 1.0));
-            float n111 = hash31(i + vec3(1.0, 1.0, 1.0));
-            float nx00 = mix(n000, n100, f.x);
-            float nx10 = mix(n010, n110, f.x);
-            float nx01 = mix(n001, n101, f.x);
-            float nx11 = mix(n011, n111, f.x);
-            return mix(mix(nx00, nx10, f.y), mix(nx01, nx11, f.y), f.z);
-          }
+      const n = normalize(normalLocal);
+      const sunDir = normalize(this.uSunDirLocal);
+      const NdotL = dot(n, sunDir);
+      const dayTerm = smoothstep(-0.2, 0.26, NdotL);
+      const lit = max(NdotL, 0.0);
 
-          // Fast 4-tap C2 Cubic B-Spline texture filter on 8192x4096 clouds: eliminates bilinear diamonds
-          // in Low Earth Orbit while letting hardware RepeatWrapping handle horizontal wrap seamlessly!
-          vec3 sampleCloudBicubic(vec2 uv) {
-            vec2 texSz = vec2(8192.0, 4096.0);
-            vec2 tc = uv * texSz - 0.5;
-            vec2 f = fract(tc);
-            vec2 tcBase = tc - f;
-            vec2 f2 = f * f;
-            vec2 f3 = f2 * f;
-            vec2 w0 = (1.0 / 6.0) * (1.0 - f) * (1.0 - f) * (1.0 - f);
-            vec2 w1 = (1.0 / 6.0) * (3.0 * f3 - 6.0 * f2 + 4.0);
-            vec2 w2 = (1.0 / 6.0) * (-3.0 * f3 + 3.0 * f2 + 3.0 * f + 1.0);
-            vec2 w3 = (1.0 / 6.0) * f3;
-            vec2 s0 = w0 + w1;
-            vec2 s1 = w2 + w3;
-            vec2 t0 = -1.0 + w1 / s0;
-            vec2 t1 =  1.0 + w3 / s1;
-            vec2 uv0 = (tcBase + 0.5 + t0) / texSz;
-            vec2 uv1 = (tcBase + 0.5 + t1) / texSz;
-            vec3 c00 = texture2D(uCloudMap, vec2(uv0.x, clamp(uv0.y, 0.001, 0.999)), -4.0).rgb;
-            vec3 c10 = texture2D(uCloudMap, vec2(uv1.x, clamp(uv0.y, 0.001, 0.999)), -4.0).rgb;
-            vec3 c01 = texture2D(uCloudMap, vec2(uv0.x, clamp(uv1.y, 0.001, 0.999)), -4.0).rgb;
-            vec3 c11 = texture2D(uCloudMap, vec2(uv1.x, clamp(uv1.y, 0.001, 0.999)), -4.0).rgb;
-            return (c00 * s0.x + c10 * s1.x) * s0.y + (c01 * s0.x + c11 * s1.x) * s1.y;
-          }
+      // 3D Cloud-Top Relief & Directional Self-Shadowing
+      const eastRaw = vec3(sp.z, float(0.0), sp.x.negate());
+      const cosLat = length(eastRaw);
+      const tanEast = cosLat.greaterThan(1e-4).select(eastRaw.div(max(cosLat, 1e-4)), vec3(0.0, 0.0, -1.0));
+      const tanNorth = normalize(cross(sp, tanEast));
+      const sunE = dot(sunDir, tanEast);
+      const sunN = dot(sunDir, tanNorth);
+      const vSignNasa = mix(float(1.0), float(-1.0), this.uCloudIsKtx2);
+      const uScale = float(0.5).div(max(cosLat, 0.3));
+      const sunUvNasaRaw = vec2(sunE.mul(uScale), sunN.mul(vSignNasa));
+      const sunUvLen = max(length(sunUvNasaRaw), 0.01);
+      const sunUvNasa = sunUvNasaRaw.div(sunUvLen);
+      const stepBase = mix(float(0.0012), float(0.00058), this.uCloudIsKtx2);
 
-          float sampleLiveCloudClean(vec2 uv, float lodBias) {
-            // Rely on hardware RepeatWrapping for uv.x (NEVER fract() -> avoids 1-px mipmap seam line!)
-            vec2 wUv = vec2(uv.x, clamp(uv.y, 0.001, 0.999));
-            float rawIr = texture2D(uLiveCloudMap, wUv, lodBias).r;
-            // Convert compressed thermal-IR brightness temperature into natural visible-light optical thickness
-            // (matches NASA MODIS visible cloud translucency ~0.22 mean without chalk-white clipping!)
-            float normIr = clamp((rawIr - 0.30) / 0.70, 0.0, 1.0);
-            return pow(normIr, 3.0) * 0.82;
-          }
+      const h0 = pow(max(baseCloud, 0.0), 0.82);
+      const h1 = pow(max(texture(cloudTex, cuv.add(sunUvNasa.mul(stepBase))).r, 0.0), 0.82);
+      const h2 = pow(max(texture(cloudTex, cuv.add(sunUvNasa.mul(stepBase.mul(2.5)))).r, 0.0), 0.82);
+      const reliefFade = smoothstep(-0.08, 0.16, NdotL);
+      const lowSunRelief = mix(float(1.55), float(0.6), smoothstep(0.06, 0.72, lit)).mul(reliefFade);
+      const reliefEnabled = this.uFastClouds.lessThan(0.5).and(reliefFade.greaterThan(0.001));
+      const selfOcc = reliefEnabled.select(
+        clamp(max(h1.sub(h0), 0.0).mul(1.1).add(max(h2.sub(h0), 0.0).mul(0.7)).mul(lowSunRelief), 0.0, 0.62),
+        float(0.0)
+      );
+      const sunwardBoost = reliefEnabled.select(
+        clamp(max(h0.sub(h1), 0.0).mul(0.62).mul(lowSunRelief), 0.0, 0.24),
+        float(0.0)
+      );
 
-          float sampleCloudHeightAt(vec2 nasaUv, vec2 liveUv, float polarBlend) {
-            vec2 wNasa = vec2(nasaUv.x, clamp(nasaUv.y, 0.001, 0.999));
-            // Mipmap LOD bias +1.4 gives a hardware-smoothed cloud-top relief heightfield in 1 tap
-            float hNasa = texture2D(uCloudMap, wNasa, 1.4).r;
-            float h = hNasa;
-            if (uUseLiveClouds > 0.5 && polarBlend < 0.999) {
-              float hLive = sampleLiveCloudClean(liveUv, 1.2);
-              h = mix(hLive, hNasa, polarBlend);
-            }
-            return pow(max(h, 0.0), 0.82);
-          }
+      // Analytical Moon eclipse shadow across Earth's cloud deck
+      const cloudPosM = positionLocal.mul(this.uCloudRadii);
+      const toOcc = this.uEclipseOccluder.xyz.sub(cloudPosM);
+      const tProj = dot(toOcc, sunDir);
+      const perp2 = max(dot(toOcc, toOcc).sub(tProj.mul(tProj)), 0.0);
+      const sepAng = sqrt(perp2).div(max(tProj, 1e-4));
+      const occAng = this.uEclipseOccluder.w.div(max(tProj, 1e-4));
+      const sunAng = max(this.uEclipseSunAngRad, 1e-5);
+      const outerAng = sunAng.add(occAng);
+      const innerAng = abs(occAng.sub(sunAng));
+      const pen = clamp(sepAng.sub(innerAng).div(max(outerAng.sub(innerAng), 1e-6)), 0.0, 1.0);
+      const penSmooth = pen.mul(pen).mul(float(3.0).sub(pen.mul(2.0)));
+      const coreVis = occAng
+        .greaterThanEqual(sunAng)
+        .select(float(0.0), clamp(float(1.0).sub(occAng.mul(occAng).div(sunAng.mul(sunAng))), 0.0, 1.0));
+      const rawEclipse = sepAng.lessThan(outerAng).select(mix(coreVis, float(1.0), penSmooth), float(1.0));
+      const coreSpot = float(1.0).sub(smoothstep(max(innerAng, outerAng.mul(0.08)), outerAng.mul(0.24), sepAng));
+      const hiEclipse = mix(
+        rawEclipse,
+        pow(rawEclipse, 2.1).mul(float(1.0).sub(coreSpot.mul(0.72))),
+        this.uEclipseHighlight
+      );
+      const cloudEclipse = this.uEclipseOccluder.w
+        .greaterThan(0.0)
+        .and(NdotL.greaterThan(-0.05))
+        .and(tProj.greaterThan(0.0))
+        .select(hiEclipse, float(1.0));
 
-          void main() {
-            #include <logdepthbuf_fragment>
-            vec3 sp = normalize(vPosLocal);
-            if (uCutawayEnabled > 0.5 && sp.x > 0.0 && sp.y > 0.0 && sp.z > 0.0) discard;
-            // KTX2 textures use flipY=false (+90N at v=0); WebP fallback uses flipY=true (+90N at v=1)
-            float vCoord = mix(vUv.y, 1.0 - vUv.y, uCloudIsKtx2);
-            // Continuous unwrapped U (hardware RepeatWrapping wraps seamlessly with zero meridian seam!)
-            vec2 cuv = vec2(vUv.x + uDrift, vCoord);
-            vec3 cTex = texture2D(uCloudMap, cuv).rgb;
-            // Blend into C2 Cubic B-Spline ONLY when magnifying in Low Earth Orbit (skipped in Performance mode)
-            if (uCloudIsKtx2 > 0.5 && uFastClouds < 0.5) {
-              float texelsPerPx = fwidth(cuv.x) * 8192.0;
-              float bicubicWeight = 1.0 - smoothstep(0.75, 1.85, texelsPerPx);
-              if (bicubicWeight > 0.005) {
-                cTex = mix(cTex, sampleCloudBicubic(cuv), bicubicWeight);
-              }
-            }
-            float baseCloud = cTex.r;
-            // Geostationary live satellites cover +/-60 deg cleanly; blend seamlessly into NASA 8K polar clouds above +/-56 deg
-            float polarBlend = smoothstep(0.82, 0.91, abs(sp.y));
-            vec2 liveUv = vec2(vUv.x, vUv.y);
-            if (uUseLiveClouds > 0.5 && polarBlend < 0.999) {
-              float liveCloud = sampleLiveCloudClean(liveUv, 0.0);
-              baseCloud = mix(liveCloud, baseCloud, polarBlend);
-            }
-            float baseHeight = uFastClouds < 0.5 ? sampleCloudHeightAt(cuv, liveUv, polarBlend) : baseCloud;
+      // Continuous C2-smooth atmospheric twilight wrap
+      const wrapLit = clamp(NdotL.add(0.12).div(1.12), 0.0, 1.0);
+      const wrapEase = wrapLit.mul(wrapLit).mul(float(3.0).sub(wrapLit.mul(2.0)));
+      const solarCurve = mix(wrapEase.mul(wrapEase), pow(wrapLit, 1.05), smoothstep(0.04, 0.42, wrapLit));
 
-            // Subtle 3D spherical wispy turbulence (skipped in Performance mode to save 16 hash31/px!)
-            float cloud = baseCloud;
-            if (uFastClouds < 0.5) {
-              float wispDrift = mix(uDrift, 0.0, uUseLiveClouds);
-              float wisp =
-                noise3(sp * 56.0 + vec3(wispDrift * 14.0, wispDrift * 4.0, 0.0)) * 0.62 +
-                noise3(sp * 132.0 - vec3(wispDrift * 26.0, 0.0, wispDrift * 6.0)) * 0.38;
-              float wispAmp = mix(0.22, 0.13, uCloudIsKtx2);
-              cloud = clamp(baseCloud + (wisp - 0.5) * wispAmp * smoothstep(0.06, 0.52, baseCloud), 0.0, 1.0);
-            }
-            cloud = smoothstep(0.045, 0.92, cloud);
+      const twilight = smoothstep(-0.1, 0.06, NdotL).mul(float(1.0).sub(smoothstep(0.06, 0.34, NdotL)));
+      const cloudCol = mix(vec3(0.96, 0.98, 1.0), vec3(0.94, 0.85, 0.76), twilight.mul(0.3));
+      const shadedCloudCol = mix(cloudCol, cloudCol.mul(vec3(0.76, 0.84, 0.98)), selfOcc.mul(0.72));
 
-            float alpha = cloud * uOpacity * uCloseFade;
-            if (alpha < 0.004) discard;
+      const reliefLit = float(1.0).sub(selfOcc.mul(0.5)).add(sunwardBoost.mul(float(0.55).add(cloud.mul(0.45))));
+      const diffuse = solarCurve.mul(reliefLit).mul(cloudEclipse).mul(this.uSunIntensity);
+      const nightTint = vec3(0.025, 0.04, 0.075).mul(this.uAmbientIntensity.mul(0.22));
+      const dither = fract(sin(dot(screenCoordinate.xy, vec2(12.9898, 78.233))).mul(43758.5453))
+        .sub(0.5)
+        .div(255.0);
+      const finalRgb = max(
+        shadedCloudCol.mul(diffuse).add(mix(nightTint, shadedCloudCol.mul(this.uAmbientIntensity.mul(0.55)), dayTerm)).add(dither),
+        vec3(0.0)
+      );
 
-            vec3 n = normalize(vNormalLocal);
-            vec3 sunDir = normalize(uSunDirLocal);
-            float NdotL = dot(n, sunDir);
-            float dayTerm = smoothstep(-0.20, 0.26, NdotL);
-            float lit = max(NdotL, 0.0);
+      const baseEffAlpha = alpha.mul(mix(float(0.32), float(1.0), dayTerm));
+      const effAlpha = hdrActiveNode
+        .greaterThan(0.5)
+        .select(pow(clamp(baseEffAlpha, 0.0, 1.0), 1.85), baseEffAlpha);
 
-            // 3D Cloud-Top Relief & Directional Self-Shadowing (skipped in Performance mode)
-            float sunwardBoost = 0.0;
-            float selfOcc = 0.0;
-            float reliefFade = smoothstep(-0.08, 0.16, NdotL);
-            if (uFastClouds < 0.5 && reliefFade > 0.001) {
-              vec3 eastRaw = vec3(sp.z, 0.0, -sp.x);
-              float cosLat = length(eastRaw);
-              vec3 tanEast = (cosLat > 1e-4) ? (eastRaw / cosLat) : vec3(0.0, 0.0, -1.0);
-              vec3 tanNorth = normalize(cross(sp, tanEast));
-              float sunE = dot(sunDir, tanEast);
-              float sunN = dot(sunDir, tanNorth);
-              // Northward motion decreases v in KTX2 (v=0 at North Pole) and increases v in JPEG/WebP (v=1 at North Pole)
-              float vSignNasa = mix(1.0, -1.0, uCloudIsKtx2);
-              float uScale = 0.5 / max(cosLat, 0.30);
-              vec2 sunUvNasa = vec2(sunE * uScale, sunN * vSignNasa);
-              vec2 sunUvLive = vec2(sunE * uScale, sunN);
-              float sunUvLen = length(sunUvNasa);
-              if (sunUvLen > 0.01) {
-                sunUvNasa /= sunUvLen;
-                sunUvLive /= max(length(sunUvLive), 0.01);
-                float stepBase = mix(0.0012, 0.00058, uCloudIsKtx2);
-                float h1 = sampleCloudHeightAt(cuv + sunUvNasa * stepBase, liveUv + sunUvLive * stepBase, polarBlend);
-                float h2 = sampleCloudHeightAt(cuv + sunUvNasa * (stepBase * 2.5), liveUv + sunUvLive * (stepBase * 2.5), polarBlend);
-                float lowSunRelief = mix(1.55, 0.60, smoothstep(0.06, 0.72, lit)) * reliefFade;
-                selfOcc = clamp((max(h1 - baseHeight, 0.0) * 1.10 + max(h2 - baseHeight, 0.0) * 0.70) * lowSunRelief, 0.0, 0.62);
-                sunwardBoost = clamp(max(baseHeight - h1, 0.0) * 0.62 * lowSunRelief, 0.0, 0.24);
-              }
-            }
-
-            // Analytical Moon eclipse shadow across Earth's cloud deck (exact match with S2 surface shadow!)
-            float cloudEclipse = 1.0;
-            if (uEclipseOccluder.w > 0.0 && NdotL > -0.05) {
-              vec3 cloudPosM = vPosLocal * uCloudRadii;
-              vec3 toOcc = uEclipseOccluder.xyz - cloudPosM;
-              float tProj = dot(toOcc, sunDir);
-              if (tProj > 0.0) {
-                float perp2 = max(dot(toOcc, toOcc) - tProj * tProj, 0.0);
-                float sepAng = sqrt(perp2) / tProj;
-                float occAng = uEclipseOccluder.w / tProj;
-                float sunAng = max(uEclipseSunAngRad, 1e-5);
-                float outerAng = sunAng + occAng;
-                if (sepAng < outerAng) {
-                  float innerAng = abs(occAng - sunAng);
-                  float pen = clamp((sepAng - innerAng) / max(outerAng - innerAng, 1e-6), 0.0, 1.0);
-                  float penSmooth = pen * pen * (3.0 - 2.0 * pen);
-                  float coreVis = (occAng >= sunAng)
-                    ? 0.0
-                    : clamp(1.0 - (occAng * occAng) / (sunAng * sunAng), 0.0, 1.0);
-                  cloudEclipse = mix(coreVis, 1.0, penSmooth);
-                  if (uEclipseHighlight > 0.01) {
-                    float coreSpot = 1.0 - smoothstep(max(innerAng, outerAng * 0.08), outerAng * 0.24, sepAng);
-                    cloudEclipse = mix(cloudEclipse, pow(cloudEclipse, 2.1) * (1.0 - 0.72 * coreSpot), uEclipseHighlight);
-                  }
-                }
-              }
-            }
-
-            // Continuous C2-smooth atmospheric twilight wrap (zero kink at NdotL=0, zero dark-grey shelf!)
-            float wrapLit = clamp((NdotL + 0.12) / 1.12, 0.0, 1.0);
-            float wrapEase = wrapLit * wrapLit * (3.0 - 2.0 * wrapLit);
-            float solarCurve = mix(wrapEase * wrapEase, pow(wrapLit, 1.05), smoothstep(0.04, 0.42, wrapLit));
-
-            // Subtle photographic dusk warmth on grazing high-altitude cloud tops + cool sky-blue self-shadows
-            float twilight = smoothstep(-0.10, 0.06, NdotL) * (1.0 - smoothstep(0.06, 0.34, NdotL));
-            vec3 cloudCol = mix(vec3(0.96, 0.98, 1.0), vec3(0.94, 0.85, 0.76), twilight * 0.30);
-            vec3 shadedCloudCol = mix(cloudCol, cloudCol * vec3(0.76, 0.84, 0.98), selfOcc * 0.72);
-
-            // Soft forward scatter + 3D relief self-shading on day side, smoothly melting into subtle night veil
-            float reliefLit = (1.0 - selfOcc * 0.50) + sunwardBoost * (0.55 + 0.45 * cloud);
-            float diffuse = solarCurve * reliefLit * cloudEclipse * uSunIntensity;
-            vec3 nightTint = vec3(0.025, 0.04, 0.075) * (uAmbientIntensity * 0.22);
-            vec3 finalRgb = shadedCloudCol * diffuse + mix(nightTint, shadedCloudCol * (uAmbientIntensity * 0.55), dayTerm);
-            float effAlpha = alpha * mix(0.32, 1.0, dayTerm);
-            // Compensate linear-space alpha blending in RGBA16F HDR (where linear a=0.25 over dark ocean
-            // displays as sRGB 0.56 -> 2x thicker wisps!) so cloud coverage matches SDR 1:1.
-            if (uHdrActive > 0.5) {
-              effAlpha = pow(clamp(effAlpha, 0.0, 1.0), 1.85);
-            }
-
-            // Subtle 8-bit display anti-banding dither across smooth twilight gradients
-            float dither = (fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) - 0.5) / 255.0;
-            finalRgb = max(finalRgb + dither, vec3(0.0));
-
-            gl_FragColor = vec4(finalRgb, effAlpha);
-            #include <tonemapping_fragment>
-            #include <colorspace_fragment>
-          }
-        `,
+      this.cloudMat = new MeshBasicNodeMaterial({
         transparent: true,
         depthWrite: false,
         side: THREE.FrontSide,
       });
+      this.cloudMat.colorNode = Fn(() => {
+        If(
+          this.uCutawayEnabled
+            .greaterThan(0.5)
+            .and(sp.x.greaterThan(0.0))
+            .and(sp.y.greaterThan(0.0))
+            .and(sp.z.greaterThan(0.0)),
+          () => {
+            Discard();
+          }
+        );
+        If(alpha.lessThan(0.004), () => {
+          Discard();
+        });
+        return vec4(finalRgb, effAlpha);
+      })();
+
       this.cloudMesh = new THREE.Mesh(this.sharedGeo, this.cloudMat);
       this.cloudMesh.renderOrder = RENDER_ORDER.S2_CLOUDS;
       this.cloudMesh.frustumCulled = false;
       this.group.add(this.cloudMesh);
     }
 
+    const uDayColor = uniform(new THREE.Color(...preset.dayColor));
+    const uSunsetColor = uniform(new THREE.Color(...preset.sunsetColor));
+    const nLocal = normalize(normalLocal);
+    const nView = normalize(normalView);
+    const vDir = normalize(positionViewDirection);
+    const sunDirAtmo = normalize(this.uSunDirLocal);
+    const NdotLAtmo = dot(nLocal, sunDirAtmo);
+
     // 2. Inner Rayleigh Limb Scattering Shell (FrontSide)
-    this.limbMat = new THREE.ShaderMaterial({
-      uniforms: {
-        uSunDirLocal: { value: new THREE.Vector3(1, 0, 0) },
-        uDayColor: { value: new THREE.Color(...preset.dayColor) },
-        uSunsetColor: { value: new THREE.Color(...preset.sunsetColor) },
-        uIntensity: { value: preset.intensity },
-        uSunIntensity: { value: 2.0 },
-        uNightAirglow: { value: planetId === 'earth' ? 1.0 : 0.0 },
-        uCutawayEnabled: { value: 0.0 },
-        uHdrActive: hdrActiveUniform,
-      },
-      vertexShader: `
-        #include <common>
-        #include <logdepthbuf_pars_vertex>
-        varying vec3 vNormalView;
-        varying vec3 vViewDir;
-        varying vec3 vNormalLocal;
-        void main() {
-          vNormalLocal = normalize(normal);
-          vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
-          vViewDir = normalize(-mvPos.xyz);
-          vNormalView = normalize(normalMatrix * normal);
-          gl_Position = projectionMatrix * mvPos;
-          #include <logdepthbuf_vertex>
-        }
-      `,
-      fragmentShader: `
-        precision highp float;
-        #include <common>
-        #include <logdepthbuf_pars_fragment>
+    {
+      const rim = pow(float(1.0).sub(max(dot(nView, vDir), 0.0)), 4.8);
+      const sunlit = smoothstep(-0.08, 0.3, NdotLAtmo);
+      const twilight = smoothstep(-0.1, 0.04, NdotLAtmo).mul(float(1.0).sub(smoothstep(0.04, 0.28, NdotLAtmo)));
+      const col = mix(uDayColor, uSunsetColor, twilight.mul(0.45));
+      const hdrComp = mix(float(1.0), float(2.35), hdrActiveNode);
+      const strength = rim
+        .mul(sunlit)
+        .mul(this.uAtmoIntensity)
+        .mul(min(this.uSunIntensity, 2.2))
+        .mul(0.22)
+        .mul(hdrComp);
 
-        uniform vec3 uSunDirLocal;
-        uniform vec3 uDayColor;
-        uniform vec3 uSunsetColor;
-        uniform float uIntensity;
-        uniform float uSunIntensity;
-        uniform float uCutawayEnabled;
-        uniform float uHdrActive;
+      this.limbMat = new MeshBasicNodeMaterial({
+        transparent: true,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.FrontSide,
+      });
+      this.limbMat.colorNode = Fn(() => {
+        If(
+          this.uCutawayEnabled
+            .greaterThan(0.5)
+            .and(nLocal.x.greaterThan(0.0))
+            .and(nLocal.y.greaterThan(0.0))
+            .and(nLocal.z.greaterThan(0.0)),
+          () => {
+            Discard();
+          }
+        );
+        If(strength.lessThan(0.002), () => {
+          Discard();
+        });
+        return vec4(col.mul(strength), 1.0);
+      })();
 
-        varying vec3 vNormalView;
-        varying vec3 vViewDir;
-        varying vec3 vNormalLocal;
-
-        void main() {
-          #include <logdepthbuf_fragment>
-          if (uCutawayEnabled > 0.5 && vNormalLocal.x > 0.0 && vNormalLocal.y > 0.0 && vNormalLocal.z > 0.0) discard;
-          vec3 nV = normalize(vNormalView);
-          vec3 vD = normalize(vViewDir);
-          float rim = pow(1.0 - max(dot(nV, vD), 0.0), 4.8);
-
-          float NdotL = dot(normalize(vNormalLocal), normalize(uSunDirLocal));
-          float sunlit = smoothstep(-0.08, 0.30, NdotL);
-          float twilight = smoothstep(-0.10, 0.04, NdotL) * (1.0 - smoothstep(0.04, 0.28, NdotL));
-
-          vec3 col = mix(uDayColor, uSunsetColor, twilight * 0.45);
-          // In SDR, AdditiveBlending adds sRGB-encoded values; in Linear RGBA16F HDR, compensate linear strength
-          // so Earth's Rayleigh blue atmospheric rim matches SDR vibrancy seamlessly.
-          float hdrComp = mix(1.0, 2.35, uHdrActive);
-          float strength = rim * sunlit * uIntensity * min(uSunIntensity, 2.2) * 0.22 * hdrComp;
-          if (strength < 0.002) discard;
-
-          gl_FragColor = vec4(col * strength, 1.0);
-          #include <tonemapping_fragment>
-          #include <colorspace_fragment>
-        }
-      `,
-      transparent: true,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-      side: THREE.FrontSide,
-    });
-    this.limbMesh = new THREE.Mesh(this.sharedGeo, this.limbMat);
-    this.limbMesh.renderOrder = RENDER_ORDER.S2_ATMOSPHERE_LIMB;
-    this.limbMesh.frustumCulled = false;
-    this.group.add(this.limbMesh);
+      this.limbMesh = new THREE.Mesh(this.sharedGeo, this.limbMat);
+      this.limbMesh.renderOrder = RENDER_ORDER.S2_ATMOSPHERE_LIMB;
+      this.limbMesh.frustumCulled = false;
+      this.group.add(this.limbMesh);
+    }
 
     // 3. Outer Atmospheric Horizon Halo (BackSide)
-    this.haloMat = new THREE.ShaderMaterial({
-      uniforms: {
-        uSunDirLocal: { value: new THREE.Vector3(1, 0, 0) },
-        uDayColor: { value: new THREE.Color(...preset.dayColor) },
-        uSunsetColor: { value: new THREE.Color(...preset.sunsetColor) },
-        uIntensity: { value: preset.intensity },
-        uSunIntensity: { value: 2.0 },
-        uNightAirglow: { value: planetId === 'earth' ? 1.0 : 0.0 },
-        uCutawayEnabled: { value: 0.0 },
-        uHdrActive: hdrActiveUniform,
-      },
-      vertexShader: `
-        #include <common>
-        #include <logdepthbuf_pars_vertex>
-        varying vec3 vNormalView;
-        varying vec3 vViewDir;
-        varying vec3 vNormalLocal;
-        void main() {
-          vNormalLocal = normalize(normal);
-          vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
-          vViewDir = normalize(-mvPos.xyz);
-          vNormalView = normalize(normalMatrix * normal);
-          gl_Position = projectionMatrix * mvPos;
-          #include <logdepthbuf_vertex>
-        }
-      `,
-      fragmentShader: `
-        precision highp float;
-        #include <common>
-        #include <logdepthbuf_pars_fragment>
+    {
+      // On BackSide, Three.js flips normalView automatically in some paths; use abs-safe dot(-nView, vDir) via local-to-view or front-facing
+      const edge = clamp(dot(nView, vDir).negate(), 0.0, 1.0);
+      const halo = pow(edge, 6.8).mul(smoothstep(0.0, 0.28, edge));
+      const sunlit = smoothstep(-0.1, 0.28, NdotLAtmo);
+      const twilight = smoothstep(-0.12, 0.04, NdotLAtmo).mul(float(1.0).sub(smoothstep(0.04, 0.28, NdotLAtmo)));
+      const col = mix(uDayColor, uSunsetColor, twilight.mul(0.4));
+      const hdrComp = mix(float(1.0), float(1.95), hdrActiveNode);
 
-        uniform vec3 uSunDirLocal;
-        uniform vec3 uDayColor;
-        uniform vec3 uSunsetColor;
-        uniform float uIntensity;
-        uniform float uSunIntensity;
-        uniform float uNightAirglow;
-        uniform float uCutawayEnabled;
-        uniform float uHdrActive;
+      const nightLimb = float(1.0).sub(smoothstep(-0.18, 0.04, NdotLAtmo));
+      const thinAirglow = pow(edge, 11.0).mul(smoothstep(0.0, 0.22, edge));
+      const airglowAdd = vec3(0.08, 0.28, 0.22).mul(thinAirglow.mul(nightLimb).mul(this.uNightAirglow).mul(0.09));
+      const outCol = col
+        .mul(halo.mul(sunlit).mul(this.uAtmoIntensity).mul(min(this.uSunIntensity, 2.2)).mul(0.46).mul(hdrComp))
+        .add(airglowAdd);
 
-        varying vec3 vNormalView;
-        varying vec3 vViewDir;
-        varying vec3 vNormalLocal;
-
-        void main() {
-          #include <logdepthbuf_fragment>
-          if (uCutawayEnabled > 0.5 && vNormalLocal.x > 0.0 && vNormalLocal.y > 0.0 && vNormalLocal.z > 0.0) discard;
-          // BackSide shell: normal faces outward, so -dot(nV, vD) peaks near the inner planet edge and fades smoothly to 0 at outer rim
-          float edge = clamp(-dot(normalize(vNormalView), normalize(vViewDir)), 0.0, 1.0);
-          float halo = pow(edge, 6.8) * smoothstep(0.0, 0.28, edge);
-
-          float NdotL = dot(normalize(vNormalLocal), normalize(uSunDirLocal));
-          float sunlit = smoothstep(-0.10, 0.28, NdotL);
-          float twilight = smoothstep(-0.12, 0.04, NdotL) * (1.0 - smoothstep(0.04, 0.28, NdotL));
-
-          vec3 col = mix(uDayColor, uSunsetColor, twilight * 0.40);
-          float hdrComp = mix(1.0, 1.95, uHdrActive);
-          vec3 outCol = col * (halo * sunlit * uIntensity * min(uSunIntensity, 2.2) * 0.46 * hdrComp);
-
-          // Ultra-delicate ISS upper-atmosphere oxygen airglow (557.7 nm) kissing Earth's night limb
-          if (uNightAirglow > 0.01) {
-            float nightLimb = 1.0 - smoothstep(-0.18, 0.04, NdotL);
-            float thinAirglow = pow(edge, 11.0) * smoothstep(0.0, 0.22, edge);
-            vec3 airglowCol = vec3(0.08, 0.28, 0.22);
-            outCol += airglowCol * (thinAirglow * nightLimb * uNightAirglow * 0.09);
+      this.haloMat = new MeshBasicNodeMaterial({
+        transparent: true,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.BackSide,
+      });
+      this.haloMat.colorNode = Fn(() => {
+        If(
+          this.uCutawayEnabled
+            .greaterThan(0.5)
+            .and(nLocal.x.greaterThan(0.0))
+            .and(nLocal.y.greaterThan(0.0))
+            .and(nLocal.z.greaterThan(0.0)),
+          () => {
+            Discard();
           }
+        );
+        If(max(outCol.r, max(outCol.g, outCol.b)).lessThan(0.0018), () => {
+          Discard();
+        });
+        return vec4(outCol, 1.0);
+      })();
 
-          if (max(outCol.r, max(outCol.g, outCol.b)) < 0.0018) discard;
-
-          gl_FragColor = vec4(outCol, 1.0);
-          #include <tonemapping_fragment>
-          #include <colorspace_fragment>
-        }
-      `,
-      transparent: true,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-      side: THREE.BackSide,
-    });
-    this.haloMesh = new THREE.Mesh(this.sharedGeo, this.haloMat);
-    this.haloMesh.renderOrder = RENDER_ORDER.S2_ATMOSPHERE_HALO;
-    this.haloMesh.frustumCulled = false;
-    this.group.add(this.haloMesh);
+      this.haloMesh = new THREE.Mesh(this.sharedGeo, this.haloMat);
+      this.haloMesh.renderOrder = RENDER_ORDER.S2_ATMOSPHERE_HALO;
+      this.haloMesh.frustumCulled = false;
+      this.group.add(this.haloMesh);
+    }
 
     if (ellipsoidRadii) {
       this.setEllipsoidRadii(ellipsoidRadii);
@@ -575,32 +436,28 @@ export class S2AtmosphereLayer {
     this.radii.copy(radii);
     if (this.cloudMesh) {
       this.cloudMesh.scale.copy(radii).multiplyScalar(this.preset.cloudAltitudeScale);
-      if (this.cloudMat) {
-        this.cloudMat.uniforms.uCloudRadii.value
-          .copy(radii)
-          .multiplyScalar(this.preset.cloudAltitudeScale);
-      }
+      this.uCloudRadii.value.copy(radii).multiplyScalar(this.preset.cloudAltitudeScale);
     }
     this.limbMesh.scale.copy(radii).multiplyScalar(1.0026);
     this.haloMesh.scale.copy(radii).multiplyScalar(this.preset.haloScale);
   }
 
   public setCloudTexture(tex: THREE.Texture | null, isKtx2: boolean = true): void {
-    if (!this.cloudMat) return;
+    if (!this.cloudTexNode) return;
     const nextTex = tex ?? getSharedCloudTexture();
     const nextIsKtx2 = tex ? (isKtx2 ? 1.0 : 0.0) : 0.0;
-    if (this.cloudMat.uniforms.uCloudMap.value !== nextTex) {
-      this.cloudMat.uniforms.uCloudMap.value = nextTex;
+    if (this.cloudTexNode.value !== nextTex) {
+      this.cloudTexNode.value = nextTex;
     }
-    this.cloudMat.uniforms.uCloudIsKtx2.value = nextIsKtx2;
+    this.uCloudIsKtx2.value = nextIsKtx2;
   }
 
   public setLiveCloudTexture(tex: THREE.Texture | null, enabled: boolean): void {
-    if (!this.cloudMat) return;
-    if (tex && this.cloudMat.uniforms.uLiveCloudMap.value !== tex) {
-      this.cloudMat.uniforms.uLiveCloudMap.value = tex;
+    if (!this.liveCloudTexNode) return;
+    if (tex && this.liveCloudTexNode.value !== tex) {
+      this.liveCloudTexNode.value = tex;
     }
-    this.cloudMat.uniforms.uUseLiveClouds.value = enabled && tex ? 1.0 : 0.0;
+    this.uUseLiveClouds.value = enabled && tex ? 1.0 : 0.0;
   }
 
   public setEclipseOccluder(
@@ -608,11 +465,9 @@ export class S2AtmosphereLayer {
     sunAngRad: number,
     highlight: number = 0.0
   ): void {
-    if (this.cloudMat) {
-      this.cloudMat.uniforms.uEclipseOccluder.value.copy(occluderLocal);
-      this.cloudMat.uniforms.uEclipseSunAngRad.value = sunAngRad;
-      this.cloudMat.uniforms.uEclipseHighlight.value = highlight;
-    }
+    this.uEclipseOccluder.value.copy(occluderLocal);
+    this.uEclipseSunAngRad.value = sunAngRad;
+    this.uEclipseHighlight.value = highlight;
   }
 
   public update(
@@ -626,10 +481,12 @@ export class S2AtmosphereLayer {
     this.group.updateWorldMatrix(true, false);
     this.invWorldMatrix.copy(this.group.matrixWorld).invert();
 
-    // Transform world sun direction into planet-local space (ignoring translation & uniform scale)
     this.localSunDir.copy(sunDirWorld).transformDirection(this.invWorldMatrix).normalize();
+    this.uSunDirLocal.value.copy(this.localSunDir);
+    this.uSunIntensity.value = sunIntensity;
+    this.uAmbientIntensity.value = ambientIntensity;
+    this.uCutawayEnabled.value = this.cutawayEnabled ? 1.0 : 0.0;
 
-    // Compute local camera altitude above planet surface so clouds fade cleanly when diving beneath them
     this.localCamPos.setFromMatrixPosition(camera.matrixWorld).applyMatrix4(this.invWorldMatrix);
     const meanR = (this.radii.x + this.radii.y + this.radii.z) / 3.0;
     const camAlt = this.localCamPos.length() - meanR;
@@ -639,23 +496,15 @@ export class S2AtmosphereLayer {
       const showClouds = this.cloudsEnabled && this.cloudOpacity > 0.005;
       this.cloudMesh.visible = showClouds;
       if (showClouds) {
-        // Part clouds smoothly between ~260 km and ~75 km altitude as camera descends toward
-        // Auto-HD ground imagery so close-up views aren't veiled by magnified orbital cloud wisps.
         const closeFade = THREE.MathUtils.smoothstep(camAlt, cloudAlt * 3.6, cloudAlt * 13.0);
-        this.cloudMat.uniforms.uSunDirLocal.value.copy(this.localSunDir);
-        this.cloudMat.uniforms.uSunIntensity.value = sunIntensity;
-        this.cloudMat.uniforms.uAmbientIntensity.value = ambientIntensity;
-        this.cloudMat.uniforms.uOpacity.value = this.cloudOpacity * this.revealFade;
+        this.uCloudOpacity.value = this.cloudOpacity * this.revealFade;
         const rawDrift =
           explicitCloudDriftCycles !== undefined
             ? explicitCloudDriftCycles
             : elapsedSeconds * this.cloudDriftSpeed;
-        this.cloudMat.uniforms.uDrift.value = ((rawDrift % 1.0) + 1.0) % 1.0;
-        this.cloudMat.uniforms.uCloseFade.value = closeFade;
-        this.cloudMat.uniforms.uCutawayEnabled.value = this.cutawayEnabled ? 1.0 : 0.0;
-        this.cloudMat.uniforms.uFastClouds.value = getActiveQualitySettings().fastEarthClouds
-          ? 1.0
-          : 0.0;
+        this.uDrift.value = ((rawDrift % 1.0) + 1.0) % 1.0;
+        this.uCloseFade.value = closeFade;
+        this.uFastClouds.value = getActiveQualitySettings().fastEarthClouds ? 1.0 : 0.0;
       }
     }
 
@@ -663,18 +512,8 @@ export class S2AtmosphereLayer {
     this.limbMesh.visible = showAtmo;
     this.haloMesh.visible = showAtmo;
     if (showAtmo) {
-      // Gently fade outer halo when deep inside atmosphere near ground
       const altFade = THREE.MathUtils.smoothstep(camAlt, meanR * 0.004, meanR * 0.04);
-      const effIntensity = this.atmosphereIntensity * altFade * this.revealFade;
-      this.limbMat.uniforms.uSunDirLocal.value.copy(this.localSunDir);
-      this.limbMat.uniforms.uIntensity.value = effIntensity;
-      this.limbMat.uniforms.uSunIntensity.value = sunIntensity;
-      this.limbMat.uniforms.uCutawayEnabled.value = this.cutawayEnabled ? 1.0 : 0.0;
-
-      this.haloMat.uniforms.uSunDirLocal.value.copy(this.localSunDir);
-      this.haloMat.uniforms.uIntensity.value = effIntensity;
-      this.haloMat.uniforms.uSunIntensity.value = sunIntensity;
-      this.haloMat.uniforms.uCutawayEnabled.value = this.cutawayEnabled ? 1.0 : 0.0;
+      this.uAtmoIntensity.value = this.atmosphereIntensity * altFade * this.revealFade;
     }
   }
 

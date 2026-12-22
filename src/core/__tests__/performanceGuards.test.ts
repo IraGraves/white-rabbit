@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { config } from '../../config';
 import { ensureMissionLoaded, initializeMissions } from '../../features/missions/geometry';
 import { missionLines } from '../../features/missions/state';
+import type { AppRenderer } from '../rendererTypes';
 import { CompositionManager } from '../../managers/CompositionManager';
 import {
   classifyGpuRenderer,
@@ -47,7 +48,7 @@ describe('Performance & Resource Regression Guards', () => {
       render: () => {
         renderCalls++;
       },
-    } as unknown as THREE.WebGLRenderer;
+    } as unknown as AppRenderer;
 
     const cam = new THREE.PerspectiveCamera(60, 16 / 9, 0.1, 1000);
     const comp = new CompositionManager(mockRenderer, cam);
@@ -129,5 +130,30 @@ describe('Performance & Resource Regression Guards', () => {
     setHdrBloomStrength(0.45);
     setHdrEnabled(false);
     expect(hdrSunBoostUniform.value).toBe(1.0);
+  });
+
+  it('keeps src/ 100% free of legacy WebGLRenderer, GLSL ShaderMaterial, onBeforeCompile, and LineMaterial', () => {
+    const sources = import.meta.glob<string>('../../**/*.{ts,tsx}', {
+      query: '?raw',
+      import: 'default',
+      eager: true,
+    });
+    const forbidden =
+      /new THREE\.(?:ShaderMaterial|RawShaderMaterial|WebGLRenderer|LineLoop)\b|\.onBeforeCompile\s*=|(?!import\s+type\b).*from\s+['"]three\/examples\/jsm\/lines\/LineMaterial\.js['"]/;
+    const violations: string[] = [];
+
+    for (const [relPath, text] of Object.entries(sources)) {
+      if (relPath.includes('/__tests__/')) continue;
+      for (const line of text.split(/\r?\n/)) {
+        const trimmed = line.trim();
+        if (trimmed.startsWith('//') || trimmed.startsWith('*') || trimmed.startsWith('import type')) continue;
+        if (forbidden.test(trimmed)) {
+          violations.push(relPath);
+          break;
+        }
+      }
+    }
+    expect(Object.keys(sources).length).toBeGreaterThan(50);
+    expect(violations).toEqual([]);
   });
 });

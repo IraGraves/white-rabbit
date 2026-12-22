@@ -21,6 +21,26 @@
  *    - Full Orbit/Pan/Zoom preserved while measuring (clean clicks < 5 px place points)
  */
 import * as THREE from 'three';
+import { LineBasicNodeMaterial, MeshBasicNodeMaterial, PointsNodeMaterial } from 'three/webgpu';
+import {
+  clamp,
+  dot,
+  float,
+  Fn,
+  If,
+  instancedBufferAttribute,
+  length,
+  mix,
+  normalize,
+  positionLocal,
+  smoothstep,
+  uniform,
+  uv,
+  vec3,
+  vec4,
+  Discard,
+} from 'three/tsl';
+import { createInstancedPointsSprite, makeInstancedAttr } from '../materials/tsl/billboardPoints';
 import type { FrameUpdateContext, ISimulationSubsystem } from '../core/subsystem';
 import { getLocale } from '../i18n';
 import { getUIPreferences, UI_PREFS_CHANGE_EVENT } from '../ui/modules/uiPreferences';
@@ -400,15 +420,17 @@ export class PlanetaryMeasureController implements ISimulationSubsystem {
 
   // --- 3D Visuals (parented to boundMesh so everything rotates & orbits with the planet!) ---
   private overlayGroup: THREE.Group;
-  private lineMat: THREE.ShaderMaterial;
-  private previewLineMat: THREE.ShaderMaterial;
-  private fillMat: THREE.ShaderMaterial;
-  private pointsMat: THREE.ShaderMaterial;
+  private lineMat: LineBasicNodeMaterial & { uniforms: { uColor: { value: THREE.Color }; uOpacity: { value: number }; uCamDirLocal: { value: THREE.Vector3 }; uHorizonCos: { value: number } } };
+  private previewLineMat: LineBasicNodeMaterial & { uniforms: { uColor: { value: THREE.Color }; uOpacity: { value: number }; uCamDirLocal: { value: THREE.Vector3 }; uHorizonCos: { value: number } } };
+  private fillMat: MeshBasicNodeMaterial & { uniforms: { uColor: { value: THREE.Color }; uOpacity: { value: number }; uCamDirLocal: { value: THREE.Vector3 }; uHorizonCos: { value: number } } };
+  private pointsMat: PointsNodeMaterial & { uniforms: { uCamDirLocal: { value: THREE.Vector3 }; uHorizonCos: { value: number }; uPixelRatio: { value: number } } };
+  private pinPosAttr: THREE.InstancedBufferAttribute;
+  private readonly pinPosBuf = new Float32Array(256 * 3);
 
   private mainLine: THREE.Line;
   private previewLine: THREE.Line;
   private fillMesh: THREE.Mesh;
-  private pinsPoints: THREE.Points;
+  private pinsPoints: THREE.Sprite;
 
   // Pointer click-vs-drag tracking
   private downX = 0;
@@ -441,129 +463,102 @@ export class PlanetaryMeasureController implements ISimulationSubsystem {
     this.domElement = domElement;
     activeController = this;
 
-    // Shared horizon-occluded shaders (always crisp above S2 mountains, hidden behind planet limb!)
-    const commonVert = /* glsl */ `
-      #include <common>
-      #include <logdepthbuf_pars_vertex>
-      varying vec3 vUnitLocal;
-      void main() {
-        vUnitLocal = normalize(position);
-        vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
-        gl_Position = projectionMatrix * mvPosition;
-        #include <logdepthbuf_vertex>
-      }
-    `;
+    // Shared horizon-occluded TSL materials (always crisp above S2 mountains, hidden behind planet limb!)
+    const makeHorizonLineMat = (colorHex: number, opacity: number) => {
+      const uColor = uniform(new THREE.Color(colorHex));
+      const uOpacity = uniform(opacity);
+      const uCamDirLocal = uniform(new THREE.Vector3(0, 0, 1));
+      const uHorizonCos = uniform(0.0);
+      const mat = new LineBasicNodeMaterial({
+        transparent: true,
+        depthTest: false,
+        depthWrite: false,
+      }) as typeof this.lineMat;
+      mat.colorNode = Fn(() => {
+        const facing = dot(normalize(positionLocal), normalize(uCamDirLocal));
+        const vis = smoothstep(uHorizonCos.sub(0.03), uHorizonCos.add(0.02), facing);
+        If(vis.lessThan(0.02), () => {
+          Discard();
+        });
+        return vec4(uColor, uOpacity.mul(vis));
+      })();
+      mat.uniforms = {
+        uColor: uColor as unknown as { value: THREE.Color },
+        uOpacity: uOpacity as unknown as { value: number },
+        uCamDirLocal: uCamDirLocal as unknown as { value: THREE.Vector3 },
+        uHorizonCos: uHorizonCos as unknown as { value: number },
+      };
+      return mat;
+    };
 
-    this.lineMat = new THREE.ShaderMaterial({
-      uniforms: {
-        uColor: { value: new THREE.Color(0x52f2ff) },
-        uOpacity: { value: 0.96 },
-        uCamDirLocal: { value: new THREE.Vector3(0, 0, 1) },
-        uHorizonCos: { value: 0.0 },
-      },
-      vertexShader: commonVert,
-      fragmentShader: /* glsl */ `
-        precision highp float;
-        #include <common>
-        #include <logdepthbuf_pars_fragment>
-        uniform vec3 uColor;
-        uniform float uOpacity;
-        uniform vec3 uCamDirLocal;
-        uniform float uHorizonCos;
-        varying vec3 vUnitLocal;
-        void main() {
-          #include <logdepthbuf_fragment>
-          float facing = dot(normalize(vUnitLocal), normalize(uCamDirLocal));
-          float vis = smoothstep(uHorizonCos - 0.03, uHorizonCos + 0.02, facing);
-          if (vis < 0.02) discard;
-          gl_FragColor = vec4(uColor, uOpacity * vis);
-        }
-      `,
-      transparent: true,
-      depthTest: false,
-      depthWrite: false,
-    });
+    this.lineMat = makeHorizonLineMat(0x52f2ff, 0.96);
+    this.previewLineMat = makeHorizonLineMat(0xffdf7a, 0.72);
 
-    this.previewLineMat = this.lineMat.clone();
-    this.previewLineMat.uniforms.uColor.value = new THREE.Color(0xffdf7a);
-    this.previewLineMat.uniforms.uOpacity.value = 0.72;
+    {
+      const uColor = uniform(new THREE.Color(0x36e6ff));
+      const uOpacity = uniform(0.24);
+      const uCamDirLocal = uniform(new THREE.Vector3(0, 0, 1));
+      const uHorizonCos = uniform(0.0);
+      const mat = new MeshBasicNodeMaterial({
+        transparent: true,
+        depthTest: false,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      }) as typeof this.fillMat;
+      mat.colorNode = Fn(() => {
+        const facing = dot(normalize(positionLocal), normalize(uCamDirLocal));
+        const vis = smoothstep(uHorizonCos.sub(0.02), uHorizonCos.add(0.03), facing);
+        If(vis.lessThan(0.02), () => {
+          Discard();
+        });
+        return vec4(uColor, uOpacity.mul(vis));
+      })();
+      mat.uniforms = {
+        uColor: uColor as unknown as { value: THREE.Color },
+        uOpacity: uOpacity as unknown as { value: number },
+        uCamDirLocal: uCamDirLocal as unknown as { value: THREE.Vector3 },
+        uHorizonCos: uHorizonCos as unknown as { value: number },
+      };
+      this.fillMat = mat;
+    }
 
-    this.fillMat = new THREE.ShaderMaterial({
-      uniforms: {
-        uColor: { value: new THREE.Color(0x36e6ff) },
-        uOpacity: { value: 0.24 },
-        uCamDirLocal: { value: new THREE.Vector3(0, 0, 1) },
-        uHorizonCos: { value: 0.0 },
-      },
-      vertexShader: commonVert,
-      fragmentShader: /* glsl */ `
-        precision highp float;
-        #include <common>
-        #include <logdepthbuf_pars_fragment>
-        uniform vec3 uColor;
-        uniform float uOpacity;
-        uniform vec3 uCamDirLocal;
-        uniform float uHorizonCos;
-        varying vec3 vUnitLocal;
-        void main() {
-          #include <logdepthbuf_fragment>
-          float facing = dot(normalize(vUnitLocal), normalize(uCamDirLocal));
-          float vis = smoothstep(uHorizonCos - 0.02, uHorizonCos + 0.03, facing);
-          if (vis < 0.02) discard;
-          gl_FragColor = vec4(uColor, uOpacity * vis);
-        }
-      `,
-      transparent: true,
-      depthTest: false,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-    });
-
-    this.pointsMat = new THREE.ShaderMaterial({
-      uniforms: {
-        uCamDirLocal: { value: new THREE.Vector3(0, 0, 1) },
-        uHorizonCos: { value: 0.0 },
-        uPixelRatio: { value: Math.min(window.devicePixelRatio || 1, 2) },
-      },
-      vertexShader: /* glsl */ `
-        #include <common>
-        #include <logdepthbuf_pars_vertex>
-        uniform float uPixelRatio;
-        varying vec3 vUnitLocal;
-        void main() {
-          vUnitLocal = normalize(position);
-          vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
-          gl_Position = projectionMatrix * mvPosition;
-          gl_PointSize = 11.0 * uPixelRatio;
-          #include <logdepthbuf_vertex>
-        }
-      `,
-      fragmentShader: /* glsl */ `
-        precision highp float;
-        #include <common>
-        #include <logdepthbuf_pars_fragment>
-        uniform vec3 uCamDirLocal;
-        uniform float uHorizonCos;
-        varying vec3 vUnitLocal;
-        void main() {
-          #include <logdepthbuf_fragment>
-          float facing = dot(normalize(vUnitLocal), normalize(uCamDirLocal));
-          float vis = smoothstep(uHorizonCos - 0.03, uHorizonCos + 0.02, facing);
-          if (vis < 0.02) discard;
-          vec2 d = gl_PointCoord - 0.5;
-          float r = length(d);
-          if (r > 0.5) discard;
-          float core = smoothstep(0.32, 0.14, r);
-          float ring = smoothstep(0.50, 0.36, r) * smoothstep(0.24, 0.34, r);
-          vec3 col = mix(vec3(0.32, 0.95, 1.0), vec3(1.0, 1.0, 1.0), core);
-          float alpha = clamp(core + ring * 0.92, 0.0, 1.0) * vis;
-          gl_FragColor = vec4(col, alpha);
-        }
-      `,
-      transparent: true,
-      depthTest: false,
-      depthWrite: false,
-    });
+    this.pinPosAttr = makeInstancedAttr(this.pinPosBuf, 3, THREE.DynamicDrawUsage);
+    {
+      const uCamDirLocal = uniform(new THREE.Vector3(0, 0, 1));
+      const uHorizonCos = uniform(0.0);
+      const uPixelRatio = uniform(Math.min(window.devicePixelRatio || 1, 2));
+      const pinPosNode = instancedBufferAttribute<'vec3'>(this.pinPosAttr);
+      const mat = new PointsNodeMaterial({
+        transparent: true,
+        depthTest: false,
+        depthWrite: false,
+        sizeAttenuation: false,
+      }) as typeof this.pointsMat;
+      mat.positionNode = pinPosNode;
+      mat.sizeNode = float(11.0);
+      mat.colorNode = Fn(() => {
+        const facing = dot(normalize(pinPosNode), normalize(uCamDirLocal));
+        const vis = smoothstep(uHorizonCos.sub(0.03), uHorizonCos.add(0.02), facing);
+        If(vis.lessThan(0.02), () => {
+          Discard();
+        });
+        const r = length(uv().sub(0.5));
+        If(r.greaterThan(0.5), () => {
+          Discard();
+        });
+        const core = smoothstep(0.32, 0.14, r);
+        const ring = smoothstep(0.5, 0.36, r).mul(smoothstep(0.24, 0.34, r));
+        const col = mix(vec3(0.32, 0.95, 1.0), vec3(1.0, 1.0, 1.0), core);
+        const alpha = clamp(core.add(ring.mul(0.92)), 0.0, 1.0).mul(vis);
+        return vec4(col, alpha);
+      })();
+      mat.uniforms = {
+        uCamDirLocal: uCamDirLocal as unknown as { value: THREE.Vector3 },
+        uHorizonCos: uHorizonCos as unknown as { value: number },
+        uPixelRatio: uPixelRatio as unknown as { value: number },
+      };
+      this.pointsMat = mat;
+    }
 
     this.overlayGroup = new THREE.Group();
     this.overlayGroup.name = 'PlanetaryMeasureOverlay';
@@ -582,8 +577,7 @@ export class PlanetaryMeasureController implements ISimulationSubsystem {
     this.fillMesh.frustumCulled = false;
     this.fillMesh.renderOrder = 61;
 
-    this.pinsPoints = new THREE.Points(new THREE.BufferGeometry(), this.pointsMat);
-    this.pinsPoints.frustumCulled = false;
+    this.pinsPoints = createInstancedPointsSprite(this.pointsMat, 0, 'PlanetaryMeasurePins');
     this.pinsPoints.renderOrder = 64;
 
     this.overlayGroup.add(this.fillMesh, this.previewLine, this.mainLine, this.pinsPoints);
@@ -907,17 +901,16 @@ export class PlanetaryMeasureController implements ISimulationSubsystem {
     const pts = this.pointsLocalUnit;
     const r = this.boundBaseRadius * 1.0012;
 
-    // 1. Waypoint Pins
-    const pinPos = new Float32Array(pts.length * 3);
-    for (let i = 0; i < pts.length; i++) {
-      pinPos[i * 3] = pts[i].x * r;
-      pinPos[i * 3 + 1] = pts[i].y * r;
-      pinPos[i * 3 + 2] = pts[i].z * r;
+    // 1. Waypoint Pins (instanced Sprite with PointsNodeMaterial)
+    const count = Math.min(pts.length, 256);
+    for (let i = 0; i < count; i++) {
+      this.pinPosBuf[i * 3] = pts[i].x * r;
+      this.pinPosBuf[i * 3 + 1] = pts[i].y * r;
+      this.pinPosBuf[i * 3 + 2] = pts[i].z * r;
     }
-    this.pinsPoints.geometry.dispose();
-    const pinGeo = new THREE.BufferGeometry();
-    pinGeo.setAttribute('position', new THREE.BufferAttribute(pinPos, 3));
-    this.pinsPoints.geometry = pinGeo;
+    this.pinPosAttr.needsUpdate = true;
+    this.pinsPoints.count = count;
+    this.pinsPoints.visible = count > 0;
 
     // 2. Geodesic Arc Polyline (+ closing edge in Area mode)
     const lineVerts: number[] = [];

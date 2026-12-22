@@ -23,7 +23,7 @@ describe('Solar System Celestial Realism (Sun, Rings, Atmospheres, Moons)', () =
       uTime: { value: 12.5 },
     };
     const mat = createSunMaterial(uniforms);
-    expect(mat).toBeInstanceOf(THREE.MeshBasicMaterial);
+    expect((mat as unknown as { isNodeMaterial?: boolean; isMeshBasicMaterial?: boolean }).isNodeMaterial || mat instanceof THREE.MeshBasicMaterial).toBe(true);
     expect(uniforms.uRealTime?.value).toBe(0);
     expect(uniforms.uCloseup?.value).toBe(0);
     mat.dispose();
@@ -37,7 +37,7 @@ describe('Solar System Celestial Realism (Sun, Rings, Atmospheres, Moons)', () =
       createRing(data!, mesh);
       const ring = mesh.userData.planetaryRing as THREE.Mesh | undefined;
       expect(ring).toBeDefined();
-      expect(ring?.material).toBeInstanceOf(THREE.ShaderMaterial);
+      expect((ring?.material as unknown as { isNodeMaterial?: boolean })?.isNodeMaterial).toBe(true);
       const u = ring?.userData.ringUniforms as PlanetaryRingUniforms | undefined;
       expect(u?.uMap.value).toBeInstanceOf(THREE.DataTexture);
       expect(u?.uPlanetRadius.value).toBe(data!.radius);

@@ -16,9 +16,37 @@
  */
 
 import * as THREE from 'three';
+import { PointsNodeMaterial } from 'three/webgpu';
+import {
+  abs,
+  attribute,
+  clamp,
+  Discard,
+  dot,
+  exp,
+  float,
+  Fn,
+  If,
+  inversesqrt,
+  max,
+  mix,
+  modelViewMatrix,
+  pow,
+  screenDPR,
+  select,
+  sign,
+  smoothstep,
+  sqrt,
+  uniform,
+  uv,
+  varying,
+  vec2,
+  vec3,
+  vec4,
+} from 'three/tsl';
 import { config, PARSEC_TO_SCENE } from '../config';
 import { getGalaxyChunkUrl, getGalaxyManifestUrl } from '../config/tilesetUrls';
-import { STAR_SUBPIXEL_ERF_CHUNK } from '../materials/shaderChunks';
+import type { TslNode } from '../materials/tsl/commonNodes';
 import { Logger } from '../utils/logger';
 import {
   decodeGalaxyBinary,
@@ -55,7 +83,7 @@ interface GalaxyManifest {
 
 interface LoadedGalaxyChunk {
   meta: GalaxyChunkMeta;
-  points: THREE.Points;
+  points: THREE.Sprite;
   count: number;
 }
 
@@ -71,111 +99,164 @@ export interface RealGalaxyTelemetry {
   camDistMly: number;
 }
 
-const GALAXY_VERT = /* glsl */ `
-  #include <common>
-  #include <logdepthbuf_pars_vertex>
+const tslWrErf2 = Fn(([x_immutable]: [TslNode]) => {
+  const x = vec2(x_immutable);
+  const s = sign(x);
+  const a = abs(x);
+  const t = vec2(1.0).div(vec2(1.0).add(a.mul(0.3275911)));
+  const poly = t
+    .mul(1.061405429)
+    .sub(1.453152027)
+    .mul(t)
+    .add(1.421413741)
+    .mul(t)
+    .sub(0.284496736)
+    .mul(t)
+    .add(0.254829592)
+    .mul(t);
+  const y = vec2(1.0).sub(poly.mul(exp(a.mul(a).negate())));
+  return s.mul(y);
+});
 
-  attribute vec3 aColor;
-  attribute float aSizeKpc;
-  attribute float aMorph;
-  attribute float aLum;
+const tslWrErfBox2D = Fn(([pPx_immutable, sigmaPx_immutable]: [TslNode, TslNode]) => {
+  const pPx = vec2(pPx_immutable);
+  const sigmaPx = float(sigmaPx_immutable);
+  const inv = float(0.70710678).div(max(sigmaPx, 0.05));
+  const d = tslWrErf2(pPx.add(0.5).mul(inv)).sub(tslWrErf2(pPx.sub(0.5).mul(inv))).mul(0.5);
+  return max(float(0.0), d.x.mul(d.y));
+});
 
-  uniform float uPixelRatio;
-  uniform float uOpacity;
-  uniform float uDistBoost;
+function createSpriteQuadGeometry(): THREE.BufferGeometry {
+  const geo = new THREE.BufferGeometry();
+  const quadPos = new Float32Array([
+    -0.5, -0.5, 0,
+     0.5, -0.5, 0,
+     0.5,  0.5, 0,
+    -0.5,  0.5, 0,
+  ]);
+  const quadUv = new Float32Array([
+    0, 0,
+    1, 0,
+    1, 1,
+    0, 1,
+  ]);
+  geo.setIndex([0, 1, 2, 0, 2, 3]);
+  geo.setAttribute('position', new THREE.BufferAttribute(quadPos, 3));
+  geo.setAttribute('uv', new THREE.BufferAttribute(quadUv, 2));
+  return geo;
+}
 
-  varying vec3 vColor;
-  varying float vMorph;
-  varying float vAlpha;
-  varying float vDesiredPt;
-  varying float vRenderPt;
+type RealGalaxyMaterial = PointsNodeMaterial & {
+  uniforms: {
+    uOpacity: { value: number };
+    uDistBoost: { value: number };
+  };
+};
 
-  void main() {
-    vColor = aColor;
-    vMorph = aMorph;
-    vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
-    gl_Position = projectionMatrix * mvPos;
-    #include <logdepthbuf_vertex>
+function createRealGalaxyMaterial(initialOpacity: number): RealGalaxyMaterial {
+  const uOpacity = uniform(initialOpacity);
+  const uDistBoost = uniform(1.0);
 
-    float distRender = max(-mvPos.z, 0.5);
-    // Physical diameter in render units: 1 kpc = 0.001 Mpc = 1.0 render unit!
-    float angularPx = (aSizeKpc * 520.0) / distRender;
-    // Luminous galaxies & quasars stay crisply visible across hundreds of Mpc without sub-pixel flicker
-    float baseMin = aMorph > 4.5 ? 2.1 : (1.55 + aLum * 0.95);
-    float desiredPt = clamp(max(baseMin, angularPx * uDistBoost), 1.3, 18.0) * uPixelRatio;
-    float renderPt = max(desiredPt, 5.2);
-    vDesiredPt = desiredPt;
-    vRenderPt = renderPt;
-    gl_PointSize = renderPt;
+  const aPos = attribute('aPos', 'vec3');
+  const aColor = attribute('aColor', 'vec3');
+  const aSizeKpc = attribute('aSizeKpc', 'float');
+  const aMorph = attribute('aMorph', 'float');
+  const aLum = attribute('aLum', 'float');
 
-    // Gentle distance attenuation so nearby Virgo/Laniakea filaments pop cleanly without white-out
-    float nearBoost = clamp(180000.0 / (distRender + 35000.0), 0.38, 1.35);
-    vAlpha = uOpacity * (0.42 + 0.58 * aLum) * nearBoost;
-  }
-`;
+  const calcVertexGal = Fn(() => {
+    const mvPos = modelViewMatrix.mul(vec4(aPos, 1.0));
+    const distRender = max(mvPos.z.negate(), 0.5);
+    const angularPx = aSizeKpc.mul(520.0).div(distRender);
+    const baseMin = select(aMorph.greaterThan(4.5), float(2.1), float(1.55).add(aLum.mul(0.95)));
+    const desiredPt = clamp(max(baseMin, angularPx.mul(uDistBoost)), 1.3, 18.0).mul(screenDPR);
+    const renderPt = max(desiredPt, 5.2);
+    const nearBoost = clamp(float(180000.0).div(distRender.add(35000.0)), 0.38, 1.35);
+    const alpha = uOpacity.mul(float(0.42).add(aLum.mul(0.58))).mul(nearBoost);
+    return vec3(alpha, desiredPt, renderPt);
+  });
 
-const GALAXY_FRAG = /* glsl */ `
-  #include <logdepthbuf_pars_fragment>
+  const vGal = varying(calcVertexGal(), 'vRealGalData');
+  const sizeNode = vGal.z.div(max(screenDPR, 1.0));
 
-  varying vec3 vColor;
-  varying float vMorph;
-  varying float vAlpha;
-  varying float vDesiredPt;
-  varying float vRenderPt;
+  const colorNode = Fn(() => {
+    const vAlpha = vGal.x;
+    const vDesiredPt = vGal.y;
+    const vRenderPt = vGal.z;
+    const vColor = aColor;
+    const vMorph = aMorph;
 
-  ${STAR_SUBPIXEL_ERF_CHUNK}
+    const p = uv().sub(vec2(0.5));
+    const r2Quad = dot(p, p);
+    If(r2Quad.greaterThan(0.25), () => {
+      Discard();
+    });
 
-  void main() {
-    #include <logdepthbuf_fragment>
-    vec2 p = gl_PointCoord - vec2(0.5);
-    float r2Quad = dot(p, p);
-    if (r2Quad > 0.25) discard;
+    const edgeFade = float(1.0).sub(smoothstep(0.16, 0.25, r2Quad));
+    const pPx = p.mul(vRenderPt);
+    const optPt = max(vDesiredPt, 5.2);
+    const optGain = pow(clamp(vDesiredPt.div(optPt), 0.01, 1.0), 1.55);
+    const pOpt = pPx.div(optPt);
+    const r2 = dot(pOpt, pOpt);
 
-    float edgeFade = 1.0 - smoothstep(0.16, 0.25, r2Quad);
-    vec2 pPx = p * vRenderPt;
-    float optPt = max(vDesiredPt, 5.2);
-    float optGain = pow(clamp(vDesiredPt / optPt, 0.01, 1.0), 1.55);
-    vec2 pOpt = pPx / optPt;
-    float r2 = dot(pOpt, pOpt);
+    const psf = float(0.0).toVar();
+    const col = vec3(vColor).toVar();
 
-    float psf = 0.0;
-    vec3 col = vColor;
+    If(vMorph.greaterThan(4.5), () => {
+      const sLin = vDesiredPt.mul(inversesqrt(116.0)).mul(0.67419986);
+      const linCore = tslWrErfBox2D(pPx, max(sLin, 0.34)).mul(sLin.mul(sLin).mul(6.2831853));
+      const sHalo = vDesiredPt.mul(0.175).mul(0.67419986);
+      const linHalo = tslWrErfBox2D(pPx, max(sHalo, 0.72)).mul(sHalo.mul(sHalo).mul(6.2831853)).mul(0.173);
+      const core = pow(max(linCore, 0.0), 0.454545);
+      const sp = exp(abs(pOpt.y).mul(-26.0))
+        .mul(exp(abs(pOpt.x).mul(-7.5)))
+        .add(exp(abs(pOpt.x).mul(-26.0)).mul(exp(abs(pOpt.y).mul(-7.5))))
+        .mul(0.28)
+        .mul(optGain);
+      psf.assign(pow(max(linCore.add(linHalo).mul(edgeFade), 0.0), 0.454545).add(sp.mul(edgeFade)));
+      col.assign(mix(vColor, vec3(0.95, 0.99, 1.0), core.mul(0.7)));
+    })
+      .ElseIf(vMorph.greaterThan(1.5).and(vMorph.lessThan(3.5)), () => {
+        const r = sqrt(max(r2, 0.0));
+        const sLin = vDesiredPt.mul(inversesqrt(76.0)).mul(0.67419986);
+        const linCore = tslWrErfBox2D(pPx, max(sLin, 0.36)).mul(sLin.mul(sLin).mul(6.2831853)).mul(0.27);
+        const linHalo = pow(max(exp(r.mul(-6.5)).mul(1.15).mul(optGain), 0.0), 2.2);
+        psf.assign(pow(max(linCore.add(linHalo).mul(edgeFade), 0.0), 0.454545));
+        col.assign(mix(vColor, vec3(1.0, 0.96, 0.86), exp(r2.mul(-34.0)).mul(0.55)));
+      })
+      .Else(() => {
+        const ep = vec2(pOpt.x, pOpt.y.mul(1.38));
+        const er2 = dot(ep, ep);
+        const sLin = vDesiredPt.mul(inversesqrt(88.0)).mul(0.67419986);
+        const linCore = tslWrErfBox2D(pPx, max(sLin, 0.36)).mul(sLin.mul(sLin).mul(6.2831853)).mul(0.89);
+        const linDisk = pow(max(exp(er2.mul(-11.5)).mul(0.58).mul(optGain), 0.0), 2.2);
+        const core = pow(max(linCore, 0.0), 0.454545);
+        psf.assign(pow(max(linCore.add(linDisk).mul(edgeFade), 0.0), 0.454545));
+        col.assign(mix(vColor, vec3(1.0, 0.94, 0.82), core.mul(0.52)));
+      });
 
-    if (vMorph > 4.5) {
-      // Quasar (AGN): analytical erf sub-pixel nucleus + soft halo + delicate 4-ray diffraction glint
-      float sLin = (vDesiredPt * inversesqrt(116.0)) * 0.67419986;
-      float linCore = wrErfBox2D(pPx, max(sLin, 0.34)) * (6.2831853 * sLin * sLin);
-      float sHalo = (vDesiredPt * 0.175) * 0.67419986;
-      float linHalo = wrErfBox2D(pPx, max(sHalo, 0.72)) * (6.2831853 * sHalo * sHalo) * 0.173;
-      float core = pow(max(linCore, 0.0), 0.454545);
-      float sp = (exp(-abs(pOpt.y) * 26.0) * exp(-abs(pOpt.x) * 7.5) + exp(-abs(pOpt.x) * 26.0) * exp(-abs(pOpt.y) * 7.5)) * 0.28 * optGain;
-      psf = pow(max((linCore + linHalo) * edgeFade, 0.0), 0.454545) + sp * edgeFade;
-      col = mix(vColor, vec3(0.95, 0.99, 1.0), core * 0.7);
-    } else if (vMorph > 1.5 && vMorph < 3.5) {
-      // Elliptical / Lenticular: warm golden de Vaucouleurs core + smooth halo
-      float r = sqrt(r2);
-      float sLin = (vDesiredPt * inversesqrt(76.0)) * 0.67419986;
-      float linCore = wrErfBox2D(pPx, max(sLin, 0.36)) * (6.2831853 * sLin * sLin) * 0.27;
-      float linHalo = pow(max(exp(-r * 6.5) * 1.15 * optGain, 0.0), 2.2);
-      psf = pow(max((linCore + linHalo) * edgeFade, 0.0), 0.454545);
-      col = mix(vColor, vec3(1.0, 0.96, 0.86), exp(-r2 * 34.0) * 0.55);
-    } else {
-      // Spiral / Barred Spiral / Irregular: bright galactic nucleus + soft extended star-forming disk
-      vec2 ep = vec2(pOpt.x * 1.0, pOpt.y * 1.38);
-      float er2 = dot(ep, ep);
-      float sLin = (vDesiredPt * inversesqrt(88.0)) * 0.67419986;
-      float linCore = wrErfBox2D(pPx, max(sLin, 0.36)) * (6.2831853 * sLin * sLin) * 0.89;
-      float linDisk = pow(max(exp(-er2 * 11.5) * 0.58 * optGain, 0.0), 2.2);
-      float core = pow(max(linCore, 0.0), 0.454545);
-      psf = pow(max((linCore + linDisk) * edgeFade, 0.0), 0.454545);
-      col = mix(vColor, vec3(1.0, 0.94, 0.82), core * 0.52);
-    }
+    const a = clamp(psf.mul(vAlpha), 0.0, 1.0);
+    If(a.lessThan(0.004), () => {
+      Discard();
+    });
+    return vec4(col.mul(psf).mul(vAlpha), a);
+  })();
 
-    float a = clamp(psf * vAlpha, 0.0, 1.0);
-    if (a < 0.004) discard;
-    gl_FragColor = vec4(col * psf * vAlpha, a);
-  }
-`;
+  const mat = new PointsNodeMaterial({
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    sizeAttenuation: false,
+  }) as RealGalaxyMaterial;
+  mat.alphaToCoverage = false;
+  mat.positionNode = aPos;
+  mat.sizeNode = sizeNode;
+  mat.colorNode = colorNode;
+  mat.uniforms = {
+    uOpacity: uOpacity as unknown as { value: number },
+    uDistBoost: uDistBoost as unknown as { value: number },
+  };
+  return mat;
+}
 
 export interface RealSurveyGalaxyPick {
   record: NamedGalaxyRecord;
@@ -206,8 +287,8 @@ export class RealGalaxyCatalogController implements ISimulationSubsystem {
   readonly name = 'realGalaxyCatalog';
 
   private readonly group: THREE.Group;
-  private readonly material: THREE.ShaderMaterial;
-  private readonly quasarMaterial: THREE.ShaderMaterial;
+  private readonly material: RealGalaxyMaterial;
+  private readonly quasarMaterial: RealGalaxyMaterial;
 
   private manifest: GalaxyManifest | null = null;
   private manifestPromise: Promise<void> | null = null;
@@ -233,33 +314,8 @@ export class RealGalaxyCatalogController implements ISimulationSubsystem {
     this.group.visible = false;
     rootScene.add(this.group);
 
-    const dpr = typeof window !== 'undefined' ? Math.min(window.devicePixelRatio || 1, 2) : 1;
-
-    this.material = new THREE.ShaderMaterial({
-      uniforms: {
-        uPixelRatio: { value: dpr },
-        uOpacity: { value: 0.88 },
-        uDistBoost: { value: 1.0 },
-      },
-      vertexShader: GALAXY_VERT,
-      fragmentShader: GALAXY_FRAG,
-      transparent: true,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-    });
-
-    this.quasarMaterial = new THREE.ShaderMaterial({
-      uniforms: {
-        uPixelRatio: { value: dpr },
-        uOpacity: { value: 0.92 },
-        uDistBoost: { value: 1.0 },
-      },
-      vertexShader: GALAXY_VERT,
-      fragmentShader: GALAXY_FRAG,
-      transparent: true,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-    });
+    this.material = createRealGalaxyMaterial(0.88);
+    this.quasarMaterial = createRealGalaxyMaterial(0.92);
   }
 
   private ensureManifestLoaded(): void {
@@ -315,15 +371,23 @@ export class RealGalaxyCatalogController implements ISimulationSubsystem {
           lum[i] = Math.max(0.15, Math.min(1.0, (-dec.absMags[i] - 15.0) / 8.0));
         }
 
-        const geo = new THREE.BufferGeometry();
-        geo.setAttribute('position', new THREE.Float32BufferAttribute(dec.posMpc, 3));
-        geo.setAttribute('aColor', new THREE.Float32BufferAttribute(colors, 3));
-        geo.setAttribute('aSizeKpc', new THREE.Float32BufferAttribute(dec.sizeKpc, 1));
-        geo.setAttribute('aMorph', new THREE.Float32BufferAttribute(morphFloat, 1));
-        geo.setAttribute('aLum', new THREE.Float32BufferAttribute(lum, 1));
+        const geo = createSpriteQuadGeometry();
+        const posBuf = count > 0 ? dec.posMpc : new Float32Array(3);
+        const colBuf = count > 0 ? colors : new Float32Array(3);
+        const szBuf = count > 0 ? dec.sizeKpc : new Float32Array(1);
+        const mpBuf = count > 0 ? morphFloat : new Float32Array(1);
+        const lmBuf = count > 0 ? lum : new Float32Array(1);
+        geo.setAttribute('aPos', new THREE.InstancedBufferAttribute(posBuf, 3));
+        geo.setAttribute('aColor', new THREE.InstancedBufferAttribute(colBuf, 3));
+        geo.setAttribute('aSizeKpc', new THREE.InstancedBufferAttribute(szBuf, 1));
+        geo.setAttribute('aMorph', new THREE.InstancedBufferAttribute(mpBuf, 1));
+        geo.setAttribute('aLum', new THREE.InstancedBufferAttribute(lmBuf, 1));
 
         const isQso = Boolean(meta.isQuasar || (dec.flags & GALAXY_FLAG_QUASAR) !== 0);
-        const pts = new THREE.Points(geo, isQso ? this.quasarMaterial : this.material);
+        const mat = isQso ? this.quasarMaterial : this.material;
+        const pts = new THREE.Sprite(mat as unknown as THREE.SpriteMaterial);
+        pts.geometry = geo;
+        pts.count = count;
         pts.name = `RealGalaxyChunk_${meta.id}`;
         pts.frustumCulled = false;
         this.group.add(pts);
@@ -474,7 +538,7 @@ export class RealGalaxyCatalogController implements ISimulationSubsystem {
 
     for (const chunk of this.loadedChunks.values()) {
       if (!chunk.points.visible) continue;
-      const posAttr = chunk.points.geometry.getAttribute('position') as THREE.BufferAttribute | undefined;
+      const posAttr = chunk.points.geometry.getAttribute('aPos') as THREE.BufferAttribute | undefined;
       const lumAttr = chunk.points.geometry.getAttribute('aLum') as THREE.BufferAttribute | undefined;
       if (!posAttr) continue;
       const pos = posAttr.array as Float32Array;
@@ -516,7 +580,7 @@ export class RealGalaxyCatalogController implements ISimulationSubsystem {
 
     if (!bestChunk || bestIdx < 0) return null;
 
-    const pos = (bestChunk.points.geometry.getAttribute('position') as THREE.BufferAttribute)
+    const pos = (bestChunk.points.geometry.getAttribute('aPos') as THREE.BufferAttribute)
       .array as Float32Array;
     const sizeAttr = bestChunk.points.geometry.getAttribute('aSizeKpc') as THREE.BufferAttribute | undefined;
     const morphAttr = bestChunk.points.geometry.getAttribute('aMorph') as THREE.BufferAttribute | undefined;

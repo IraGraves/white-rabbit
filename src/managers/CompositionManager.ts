@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { HdrRenderPipeline, isHdrEnabled } from '../core/hdrPipeline';
+import { readRenderPassInfo, type AppRenderer } from '../core/rendererTypes';
 import { Logger } from '../utils/logger';
 
 /**
@@ -12,7 +13,7 @@ import { Logger } from '../utils/logger';
  * - Layer 3: Foreground (Cockpit/Probes/UI) - Rendered LAST, Clear Depth, Linear Depth (simulated via tight near/far).
  */
 export class CompositionManager {
-  renderer: THREE.WebGLRenderer;
+  renderer: AppRenderer;
   worldCamera: THREE.PerspectiveCamera;
 
   // Scenes
@@ -38,7 +39,7 @@ export class CompositionManager {
     fgCalls: 0,
   };
 
-  constructor(renderer: THREE.WebGLRenderer, worldCamera: THREE.PerspectiveCamera) {
+  constructor(renderer: AppRenderer, worldCamera: THREE.PerspectiveCamera) {
     this.renderer = renderer;
     this.worldCamera = worldCamera;
 
@@ -151,11 +152,9 @@ export class CompositionManager {
 
     this.updateCameras();
 
-    const info = this.renderer.info.render;
     const stats = this.lastFrameStats;
 
-    // Unified linear RGBA16F + 32-bit float Reversed-Z depth + AgX pipeline
-    // (used for BOTH HDR mode and hardware Reversed-Z SDR mode; skips bloom when HDR is off)
+    // Opt-in linear RGBA16F HDR + selective TSL Bloom pipeline
     if (isHdrEnabled() || this.hdrPipeline.usesReversedDepthFloatTarget) {
       let totalCalls = 0;
       let totalTriangles = 0;
@@ -166,6 +165,7 @@ export class CompositionManager {
       this.hdrPipeline.render({
         renderBackground: () => {
           this.renderer.render(this.backgroundScene, this.backgroundCamera);
+          const info = readRenderPassInfo(this.renderer);
           stats.bgCalls = info.calls;
           totalCalls += info.calls;
           totalTriangles += info.triangles;
@@ -174,6 +174,7 @@ export class CompositionManager {
         },
         renderWorld: () => {
           this.renderer.render(this.worldScene, this.worldCamera);
+          const info = readRenderPassInfo(this.renderer);
           stats.worldCalls = info.calls;
           totalCalls += info.calls;
           totalTriangles += info.triangles;
@@ -184,6 +185,7 @@ export class CompositionManager {
           if (this.hasVisibleForegroundRenderables()) {
             this.renderer.clearDepth();
             this.renderer.render(this.foregroundScene, this.foregroundCamera);
+            const info = readRenderPassInfo(this.renderer);
             stats.fgCalls = info.calls;
             totalCalls += info.calls;
             totalTriangles += info.triangles;
@@ -203,35 +205,35 @@ export class CompositionManager {
     this.renderer.clear();
 
     // 2. Render Background
-    // We want no depth write ideally, but since we render first, just standard render works.
-    // Ensure background objects don't write generic deep depth?
-    // Usually stars have depthWrite: false.
     this.renderer.render(this.backgroundScene, this.backgroundCamera);
-    stats.bgCalls = info.calls;
-    let totalCalls = info.calls;
-    let totalTriangles = info.triangles;
-    let totalPoints = info.points;
-    let totalLines = info.lines;
+    const bgInfo = readRenderPassInfo(this.renderer);
+    stats.bgCalls = bgInfo.calls;
+    let totalCalls = bgInfo.calls;
+    let totalTriangles = bgInfo.triangles;
+    let totalPoints = bgInfo.points;
+    let totalLines = bgInfo.lines;
 
     // 3. Render World
     this.renderer.clearDepth();
     this.renderer.render(this.worldScene, this.worldCamera);
-    stats.worldCalls = info.calls;
-    totalCalls += info.calls;
-    totalTriangles += info.triangles;
-    totalPoints += info.points;
-    totalLines += info.lines;
+    const worldInfo = readRenderPassInfo(this.renderer);
+    stats.worldCalls = worldInfo.calls;
+    totalCalls += worldInfo.calls;
+    totalTriangles += worldInfo.triangles;
+    totalPoints += worldInfo.points;
+    totalLines += worldInfo.lines;
 
     // 4. Render Foreground (skip empty clearDepth + render pass when no probes/foreground meshes are visible)
     stats.fgCalls = 0;
     if (this.hasVisibleForegroundRenderables()) {
       this.renderer.clearDepth();
       this.renderer.render(this.foregroundScene, this.foregroundCamera);
-      stats.fgCalls = info.calls;
-      totalCalls += info.calls;
-      totalTriangles += info.triangles;
-      totalPoints += info.points;
-      totalLines += info.lines;
+      const fgInfo = readRenderPassInfo(this.renderer);
+      stats.fgCalls = fgInfo.calls;
+      totalCalls += fgInfo.calls;
+      totalTriangles += fgInfo.triangles;
+      totalPoints += fgInfo.points;
+      totalLines += fgInfo.lines;
     }
     stats.totalCalls = totalCalls;
     stats.totalTriangles = totalTriangles;

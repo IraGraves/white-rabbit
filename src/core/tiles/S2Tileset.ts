@@ -10,6 +10,7 @@ import { gltfDirToS2FaceUv, sampleProceduralLandingHeightMeters } from './S2Terr
 import { resetS2ShaderCache } from '../../materials/S2ShaderCache';
 import { textureManager } from '../../managers/TextureManager';
 import { getActiveQualitySettings } from '../qualityProfile';
+import { asThreeRenderer, type AppRenderer } from '../rendererTypes';
 
 interface SharedS2RendererPool {
   dracoLoader: DRACOLoader;
@@ -34,9 +35,9 @@ interface SharedS2RendererPool {
   earthSeasonsListeners: Array<(tex: THREE.Texture) => void>;
 }
 
-const sharedRendererPools = new WeakMap<THREE.WebGLRenderer, SharedS2RendererPool>();
+const sharedRendererPools = new WeakMap<AppRenderer, SharedS2RendererPool>();
 
-function getSharedRendererPool(renderer: THREE.WebGLRenderer): SharedS2RendererPool {
+function getSharedRendererPool(renderer: AppRenderer): SharedS2RendererPool {
   let pool = sharedRendererPools.get(renderer);
   if (!pool) {
     const dracoLoader = new DRACOLoader();
@@ -46,7 +47,7 @@ function getSharedRendererPool(renderer: THREE.WebGLRenderer): SharedS2RendererP
     // a duplicate 12-worker pool, cutting Basis transcoder RAM nearly in half.
     const ktx2Loader = textureManager.ktx2Loader;
     ktx2Loader.setTranscoderPath('/basis/');
-    ktx2Loader.detectSupport(renderer);
+    ktx2Loader.detectSupport(asThreeRenderer(renderer));
 
     pool = {
       dracoLoader,
@@ -75,7 +76,7 @@ function getSharedRendererPool(renderer: THREE.WebGLRenderer): SharedS2RendererP
   return pool;
 }
 
-function resetSharedRendererGpuResources(renderer: THREE.WebGLRenderer): void {
+function resetSharedRendererGpuResources(renderer: AppRenderer): void {
   const pool = sharedRendererPools.get(renderer);
   if (pool) {
     // Drop old GPU references after context loss without calling .dispose() on dead handles
@@ -97,7 +98,7 @@ function resetSharedRendererGpuResources(renderer: THREE.WebGLRenderer): void {
     pool.earthSeasonsMap = null;
     pool.earthSeasonsLoading = false;
     pool.earthSeasonsListeners = [];
-    pool.ktx2Loader.detectSupport(renderer);
+    pool.ktx2Loader.detectSupport(asThreeRenderer(renderer));
   }
   resetS2ShaderCache(renderer);
 }
@@ -160,7 +161,7 @@ export class S2Tileset {
   public scheduler: RequestScheduler;
 
   // Loaders
-  private renderer: THREE.WebGLRenderer;
+  private renderer: AppRenderer;
   private gltfLoader: GLTFLoader;
   private dracoLoader: DRACOLoader;
   private ktx2Loader: KTX2Loader;
@@ -259,7 +260,7 @@ export class S2Tileset {
     scene: THREE.Object3D,
     camera: THREE.Camera,
     baseUrl: string,
-    renderer: THREE.WebGLRenderer
+    renderer: AppRenderer
   ) {
     this.scene = scene;
     this.camera = camera;
@@ -841,7 +842,7 @@ export class S2Tileset {
       `${this.earthCloudMap ? 1 : 0}|${this.useLiveClouds && this.earthLiveCloudMap ? 1 : 0}|${this.cloudShadowStrength.toFixed(3)}|${this.earthSeasonsMap ? 1 : 0}|${this.seasonsEnabled ? this.seasonMonth.toFixed(3) : '6.000'}|` +
       `${this.eclipseSunDirLocal.x.toFixed(4)},${this.eclipseSunDirLocal.y.toFixed(4)},${this.eclipseSunDirLocal.z.toFixed(4)}|` +
       `${this.eclipseOccluder.w > 0 ? `${this.eclipseOccluder.x.toFixed(0)},${this.eclipseOccluder.y.toFixed(0)},${this.eclipseOccluder.z.toFixed(0)},${this.eclipseOccluder.w.toFixed(0)}|${this.eclipseParams.x.toFixed(5)},${this.eclipseParams.y.toFixed(2)},${this.eclipseParams.z.toFixed(2)}` : '0'}|` +
-      `${this.virtualLanding.enabled ? this.virtualLanding.displacementStrength : 0}|${this.cutawayEnabled ? 1 : 0}`;
+      `${this.virtualLanding.enabled ? this.virtualLanding.displacementStrength : 0}|${this.cutawayEnabled ? 1 : 0}|${this.revealOpacity.toFixed(3)}`;
     if (uSig !== this.lastUniformSig) {
       this.lastUniformSig = uSig;
       this.uniformVersion++;

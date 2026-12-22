@@ -12,6 +12,33 @@
  * Zero startup cost: loads & builds lazily only when toggled ON; cutaway & logdepthbuf aware.
  */
 import * as THREE from 'three';
+import { LineBasicNodeMaterial, MeshBasicNodeMaterial } from 'three/webgpu';
+import {
+  abs,
+  asin,
+  atan,
+  attribute,
+  clamp,
+  Discard,
+  float,
+  Fn,
+  fract,
+  If,
+  max,
+  mix,
+  mod,
+  normalize,
+  positionLocal,
+  pow,
+  sin,
+  smoothstep,
+  uniform,
+  varying,
+  vec2,
+  vec3,
+  vec4,
+} from 'three/tsl';
+import { createTextureSlot, getS2FallbackBlackTex } from '../materials/tsl/s2TerrainNodes';
 import { EARTH_SHELL_RADIUS, RENDER_ORDER } from '../core/renderLayers';
 import { config } from '../config';
 import type { PlanetWrapper } from '../types';
@@ -40,123 +67,170 @@ export interface LiveAuroraSummary {
   updatedAt: number;
 }
 
-const AURORA_VERT = /* glsl */ `
-  #include <common>
-  #include <logdepthbuf_pars_vertex>
-  varying vec3 vUnitPos;
-  void main() {
-    vUnitPos = normalize(position);
-    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-    #include <logdepthbuf_vertex>
-  }
-`;
+interface AuroraNodeMat extends MeshBasicNodeMaterial {
+  uniforms: {
+    uAuroraTex: { value: THREE.Texture | null };
+    uHeightFrac: { value: number };
+    uTime: { value: number };
+    uCutawayEnabled: { value: number };
+    uGain: { value: number };
+  };
+}
 
-const AURORA_FRAG = /* glsl */ `
-  #include <logdepthbuf_pars_fragment>
-  uniform sampler2D uAuroraTex;
-  uniform float uHeightFrac; // 0.0 (lower ~100 km) -> 1.0 (upper ~300 km)
-  uniform float uTime;
-  uniform float uCutawayEnabled;
-  uniform float uGain;
+interface FlowLineNodeMat extends LineBasicNodeMaterial {
+  uniforms: {
+    uTime: { value: number };
+    uOpacity: { value: number };
+    uPulseFreq: { value: number };
+    uCutawayEnabled: { value: number };
+  };
+}
 
-  varying vec3 vUnitPos;
+function createAuroraShellMaterial(
+  auroraTex: THREE.Texture,
+  heightFrac: number
+): AuroraNodeMat {
+  const auroraSlot = createTextureSlot(auroraTex, getS2FallbackBlackTex());
+  const uHeightFrac = uniform(heightFrac);
+  const uTime = uniform(0.0);
+  const uCutawayEnabled = uniform(0.0);
+  const uGain = uniform(1.45);
+  const vUnitPos = varying(normalize(positionLocal));
 
-  void main() {
-    #include <logdepthbuf_fragment>
-    vec3 dir = normalize(vUnitPos);
-    if (uCutawayEnabled > 0.5 && dir.x > 0.0 && dir.y > 0.0 && dir.z > 0.0) {
-      discard;
-    }
+  const mat = new MeshBasicNodeMaterial({
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+    toneMapped: false,
+  }) as AuroraNodeMat;
 
-    float lon = atan(-dir.z, dir.x); // -pi .. +pi
-    float lat = asin(clamp(dir.y, -1.0, 1.0)); // -pi/2 .. +pi/2
-    float lonDeg = mod(lon * 57.2957795 + 360.0, 360.0); // 0..360 matching NOAA OVATION
-    float u = lonDeg / 360.0;
-    float v = (lat * 57.2957795 + 90.0) / 180.0; // 0 = -90 S, 1 = +90 N
+  mat.colorNode = Fn(() => {
+    const dir = normalize(vUnitPos);
+    const lon = atan(dir.z.negate(), dir.x); // -pi .. +pi
+    const lat = asin(clamp(dir.y, -1.0, 1.0)); // -pi/2 .. +pi/2
+    const lonDeg = mod(lon.mul(57.2957795).add(360.0), 360.0); // 0..360 matching NOAA OVATION
+    const uCoord = lonDeg.div(360.0);
+    const vCoord = lat.mul(57.2957795).add(90.0).div(180.0); // 0 = -90 S, 1 = +90 N
 
-    float rawProb = texture2D(uAuroraTex, vec2(u, v)).r;
+    // Explicit LOD 0 sampling before conditional discards guarantees WGSL uniformity
+    const rawProb = auroraSlot.sample(vec2(uCoord, vCoord), float(0.0)).r;
+
+    If(
+      uCutawayEnabled
+        .greaterThan(0.5)
+        .and(dir.x.greaterThan(0.0))
+        .and(dir.y.greaterThan(0.0))
+        .and(dir.z.greaterThan(0.0)),
+      () => {
+        Discard();
+      }
+    );
+
     // Suppress stray equatorial NOAA grid artifacts; auroral ovals physically live at high latitudes (> ~26 deg)
-    float polarMask = smoothstep(0.44, 0.68, abs(dir.y));
-    float strength = smoothstep(0.035, 0.55, rawProb * uGain) * polarMask;
-    if (strength < 0.01) discard;
+    const polarMask = smoothstep(0.44, 0.68, abs(dir.y));
+    const strength = smoothstep(0.035, 0.55, rawProb.mul(uGain)).mul(polarMask);
+    If(strength.lessThan(0.01), () => {
+      Discard();
+    });
 
     // Animated vertical geomagnetic curtain folds & rippling rays
-    float fold1 = 0.55 + 0.45 * sin(lon * 22.0 + uTime * 0.95 + sin(lat * 14.0) * 2.2);
-    float fold2 = 0.60 + 0.40 * sin(lon * 47.0 - uTime * 1.45 + uHeightFrac * 2.4);
-    float rays = mix(0.65, 1.25, fold1 * fold2);
+    const fold1 = float(0.55).add(
+      sin(lon.mul(22.0).add(uTime.mul(0.95)).add(sin(lat.mul(14.0)).mul(2.2))).mul(0.45)
+    );
+    const fold2 = float(0.6).add(
+      sin(lon.mul(47.0).sub(uTime.mul(1.45)).add(uHeightFrac.mul(2.4))).mul(0.4)
+    );
+    const rays = mix(float(0.65), float(1.25), fold1.mul(fold2));
 
     // Physical altitude emission spectrum:
     // Lower edge (~105 km): intense Oxygen 557.7 nm emerald green
     // Mid curtain (~180 km): cyan-emerald shimmer
     // Upper tips (~260-310 km): Nitrogen/Oxygen 630 nm violet-magenta glow
-    vec3 colGreen = vec3(0.08, 1.0, 0.52);
-    vec3 colCyan  = vec3(0.14, 0.92, 0.96);
-    vec3 colViolet = vec3(0.72, 0.24, 1.0);
-    vec3 colCrimson = vec3(1.0, 0.22, 0.62);
+    const colGreen = vec3(0.08, 1.0, 0.52);
+    const colCyan = vec3(0.14, 0.92, 0.96);
+    const colViolet = vec3(0.72, 0.24, 1.0);
+    const colCrimson = vec3(1.0, 0.22, 0.62);
 
-    vec3 col = mix(colGreen, colCyan, smoothstep(0.20, 0.58, uHeightFrac));
-    col = mix(col, colViolet, smoothstep(0.45, 0.85, uHeightFrac));
-    col = mix(col, colCrimson, smoothstep(0.75, 1.0, uHeightFrac) * smoothstep(0.45, 0.95, strength));
+    const col = mix(colGreen, colCyan, smoothstep(0.2, 0.58, uHeightFrac)).toVar();
+    col.assign(mix(col, colViolet, smoothstep(0.45, 0.85, uHeightFrac)));
+    col.assign(
+      mix(col, colCrimson, smoothstep(0.75, 1.0, uHeightFrac).mul(smoothstep(0.45, 0.95, strength)))
+    );
 
     // Vertical bell profile: bright crisp lower edge, softly tapering upper curtain
-    float altEnvelope = smoothstep(0.0, 0.14, uHeightFrac + 0.06) * (1.0 - smoothstep(0.28, 1.02, uHeightFrac));
-    float alpha = strength * rays * altEnvelope * 0.42;
-    if (alpha < 0.008) discard;
+    const altEnvelope = smoothstep(0.0, 0.14, uHeightFrac.add(0.06)).mul(
+      float(1.0).sub(smoothstep(0.28, 1.02, uHeightFrac))
+    );
+    const alpha = strength.mul(rays).mul(altEnvelope).mul(0.42);
+    If(alpha.lessThan(0.008), () => {
+      Discard();
+    });
 
-    gl_FragColor = vec4(col * (1.0 + strength * 0.45), clamp(alpha, 0.0, 0.82));
-  }
-`;
+    return vec4(col.mul(float(1.0).add(strength.mul(0.45))), clamp(alpha, 0.0, 0.82));
+  })();
 
-const FLOW_VERT = /* glsl */ `
-  #include <common>
-  #include <logdepthbuf_pars_vertex>
-  attribute vec3 aColor;
-  attribute float aFlowT;    // 0..1 progress along streamline
-  attribute float aSeed;     // per-streamline random phase offset
-  attribute float aSpeed;    // normalized flow speed multiplier
-  varying vec3 vColor;
-  varying float vFlowT;
-  varying float vSeed;
-  varying float vSpeed;
-  varying vec3 vUnitPos;
-  void main() {
-    vColor = aColor;
-    vFlowT = aFlowT;
-    vSeed = aSeed;
-    vSpeed = aSpeed;
-    vUnitPos = normalize(position);
-    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-    #include <logdepthbuf_vertex>
-  }
-`;
+  mat.uniforms = {
+    uAuroraTex: auroraSlot.uniform,
+    uHeightFrac,
+    uTime,
+    uCutawayEnabled,
+    uGain,
+  };
+  return mat;
+}
 
-const FLOW_FRAG = /* glsl */ `
-  #include <logdepthbuf_pars_fragment>
-  uniform float uTime;
-  uniform float uOpacity;
-  uniform float uPulseFreq;
-  uniform float uCutawayEnabled;
-  varying vec3 vColor;
-  varying float vFlowT;
-  varying float vSeed;
-  varying float vSpeed;
-  varying vec3 vUnitPos;
-  void main() {
-    #include <logdepthbuf_fragment>
-    if (uCutawayEnabled > 0.5 && vUnitPos.x > 0.0 && vUnitPos.y > 0.0 && vUnitPos.z > 0.0) {
-      discard;
-    }
+function createFlowLineMaterial(opacity: number, pulseFreq: number): FlowLineNodeMat {
+  const uTime = uniform(0.0);
+  const uOpacity = uniform(opacity);
+  const uPulseFreq = uniform(pulseFreq);
+  const uCutawayEnabled = uniform(0.0);
+
+  const vColor = varying(attribute('aColor', 'vec3'));
+  const vFlowT = varying(attribute('aFlowT', 'float'));
+  const vSeed = varying(attribute('aSeed', 'float'));
+  const vSpeed = varying(attribute('aSpeed', 'float'));
+  const vUnitPos = varying(normalize(positionLocal));
+
+  const mat = new LineBasicNodeMaterial({
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    toneMapped: false,
+  }) as FlowLineNodeMat;
+
+  mat.colorNode = Fn(() => {
+    If(
+      uCutawayEnabled
+        .greaterThan(0.5)
+        .and(vUnitPos.x.greaterThan(0.0))
+        .and(vUnitPos.y.greaterThan(0.0))
+        .and(vUnitPos.z.greaterThan(0.0)),
+      () => {
+        Discard();
+      }
+    );
     // Directional flowing luminous comet pulses moving forward along the streamline
-    float phase = fract(vFlowT * uPulseFreq - uTime * (0.28 + vSpeed * 0.42) + vSeed);
+    const phase = fract(
+      vFlowT.mul(uPulseFreq).sub(uTime.mul(float(0.28).add(vSpeed.mul(0.42)))).add(vSeed)
+    );
     // Sharp glowing head near phase=1, long fading tail toward phase=0
-    float comet = pow(phase, 3.2);
-    float baseLine = 0.14;
-    float edgeFade = smoothstep(0.0, 0.08, vFlowT) * (1.0 - smoothstep(0.92, 1.0, vFlowT));
-    float intensity = (baseLine + comet * 0.92) * edgeFade;
-    vec3 col = mix(vColor, vec3(1.0, 0.98, 0.95), comet * 0.42);
-    gl_FragColor = vec4(col, intensity * uOpacity);
-  }
-`;
+    const comet = pow(max(phase, float(0.0)), 3.2);
+    const baseLine = float(0.14);
+    const edgeFade = smoothstep(0.0, 0.08, vFlowT).mul(float(1.0).sub(smoothstep(0.92, 1.0, vFlowT)));
+    const intensity = baseLine.add(comet.mul(0.92)).mul(edgeFade);
+    const col = mix(vColor, vec3(1.0, 0.98, 0.95), comet.mul(0.42));
+    return vec4(col, intensity.mul(uOpacity));
+  })();
+
+  mat.uniforms = {
+    uTime,
+    uOpacity,
+    uPulseFreq,
+    uCutawayEnabled,
+  };
+  return mat;
+}
 
 /** Realistic analytical 3-cell atmospheric wind field (deg/step in lon, lat) + Rossby Jetstream waves. */
 function sampleGlobalWind(latDeg: number, lonDeg: number): { dLon: number; dLat: number; speed: number } {
@@ -262,7 +336,7 @@ export class EarthAtmosphereFlowController {
   private auroraGroup: THREE.Group | null = null;
   private auroraTex: THREE.DataTexture | null = null;
   private auroraData = new Uint8Array(360 * 181 * 4);
-  private auroraMaterials: THREE.ShaderMaterial[] = [];
+  private auroraMaterials: AuroraNodeMat[] = [];
   private auroraSummary: LiveAuroraSummary = {
     status: 'idle',
     forecastTime: '',
@@ -272,10 +346,10 @@ export class EarthAtmosphereFlowController {
   };
 
   // 2) Global Winds & Jetstream
-  private windsObj: { mesh: THREE.LineSegments; material: THREE.ShaderMaterial } | null = null;
+  private windsObj: { mesh: THREE.LineSegments; material: FlowLineNodeMat } | null = null;
 
   // 3) Ocean Currents
-  private currentsObj: { mesh: THREE.LineSegments; material: THREE.ShaderMaterial } | null = null;
+  private currentsObj: { mesh: THREE.LineSegments; material: FlowLineNodeMat } | null = null;
 
   private elapsed = 0;
   private boundOnStateChange: () => void;
@@ -341,21 +415,7 @@ export class EarthAtmosphereFlowController {
       const hFrac = i / (SHELLS - 1);
       const r = this.earthRadius * (EARTH_SHELL_RADIUS.AURORA_BASE + hFrac * EARTH_SHELL_RADIUS.AURORA_SPAN);
       const geo = new THREE.SphereGeometry(r, 96, 48);
-      const mat = new THREE.ShaderMaterial({
-        vertexShader: AURORA_VERT,
-        fragmentShader: AURORA_FRAG,
-        uniforms: {
-          uAuroraTex: { value: this.auroraTex },
-          uHeightFrac: { value: hFrac },
-          uTime: { value: 0 },
-          uCutawayEnabled: { value: 0 },
-          uGain: { value: 1.45 },
-        },
-        transparent: true,
-        depthWrite: false,
-        side: THREE.DoubleSide,
-        blending: THREE.AdditiveBlending,
-      });
+      const mat = createAuroraShellMaterial(this.auroraTex, hFrac);
       const mesh = new THREE.Mesh(geo, mat);
       mesh.renderOrder = RENDER_ORDER.EARTH_AURORA_BASE + i;
       grp.add(mesh);
@@ -498,19 +558,7 @@ export class EarthAtmosphereFlowController {
     geo.setAttribute('aSeed', new THREE.Float32BufferAttribute(seeds, 1));
     geo.setAttribute('aSpeed', new THREE.Float32BufferAttribute(speeds, 1));
 
-    const material = new THREE.ShaderMaterial({
-      vertexShader: FLOW_VERT,
-      fragmentShader: FLOW_FRAG,
-      uniforms: {
-        uTime: { value: 0 },
-        uOpacity: { value: 0.85 },
-        uPulseFreq: { value: 2.0 },
-        uCutawayEnabled: { value: 0 },
-      },
-      transparent: true,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-    });
+    const material = createFlowLineMaterial(0.85, 2.0);
     const mesh = new THREE.LineSegments(geo, material);
     mesh.frustumCulled = false;
     mesh.renderOrder = RENDER_ORDER.EARTH_WIND_STREAMLINES;
@@ -570,19 +618,7 @@ export class EarthAtmosphereFlowController {
     geo.setAttribute('aSeed', new THREE.Float32BufferAttribute(seeds, 1));
     geo.setAttribute('aSpeed', new THREE.Float32BufferAttribute(speeds, 1));
 
-    const material = new THREE.ShaderMaterial({
-      vertexShader: FLOW_VERT,
-      fragmentShader: FLOW_FRAG,
-      uniforms: {
-        uTime: { value: 0 },
-        uOpacity: { value: 0.92 },
-        uPulseFreq: { value: 3.0 },
-        uCutawayEnabled: { value: 0 },
-      },
-      transparent: true,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-    });
+    const material = createFlowLineMaterial(0.92, 3.0);
     const mesh = new THREE.LineSegments(geo, material);
     mesh.frustumCulled = false;
     mesh.renderOrder = RENDER_ORDER.EARTH_OCEAN_CURRENTS;

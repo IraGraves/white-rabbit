@@ -20,7 +20,35 @@
  *     ground-view presets, instant Night/Sunset/Noon solar time jumps, and Stellarium quick toggles.
  */
 import * as THREE from 'three';
+import { MeshBasicNodeMaterial } from 'three/webgpu';
+import {
+  abs,
+  acos,
+  atan,
+  clamp,
+  cos,
+  cross,
+  Discard,
+  dot,
+  exp,
+  float,
+  Fn,
+  If,
+  length,
+  max,
+  mix,
+  normalize,
+  positionLocal,
+  pow,
+  sin,
+  smoothstep,
+  uniform,
+  uv,
+  vec3,
+  vec4,
+} from 'three/tsl';
 import { config } from '../config';
+import type { TslNode } from '../materials/tsl/commonNodes';
 import { html, rawHtml } from '../utils/safeHtml';
 import type { OriginAwareControls, PlanetWrapper } from '../types';
 import { applyScalePreset } from './autoScale';
@@ -53,13 +81,418 @@ import {
   type NavStarEntry,
   type SkyPreset,
 } from './stellarium/presets';
-import {
-  ECLIPSE_CORONA_FRAG,
-  ECLIPSE_CORONA_VERT,
-  SKY_DOME_FRAG,
-  SKY_DOME_VERT,
-} from './stellarium/shaders';
 export { STELLARIUM_PRESETS, type SkyPreset };
+
+interface SkyDomeUniforms {
+  uZenithDir: TslNode & { value: THREE.Vector3 };
+  uSunDir: TslNode & { value: THREE.Vector3 };
+  uMoonDir: TslNode & { value: THREE.Vector3 };
+  uMoonIllum: TslNode & { value: number };
+  uLunarEclipse: TslNode & { value: number };
+  uBortle: TslNode & { value: number };
+  uSunElev: TslNode & { value: number };
+  uAtmoType: TslNode & { value: number };
+  uTotality: TslNode & { value: number };
+  uDiamondRing: TslNode & { value: number };
+  uEnabled: TslNode & { value: number };
+  uTime: TslNode & { value: number };
+}
+
+interface EclipseBillboardUniforms {
+  uTotality: TslNode & { value: number };
+  uDiamondRing: TslNode & { value: number };
+  uTime: TslNode & { value: number };
+}
+
+type SkyDomeNodeMaterial = MeshBasicNodeMaterial & { uniforms: SkyDomeUniforms };
+type EclipseBillboardNodeMaterial = MeshBasicNodeMaterial & { uniforms: EclipseBillboardUniforms };
+
+function createSkyDomeNodeMaterial(): SkyDomeNodeMaterial {
+  const uZenithDir = uniform(new THREE.Vector3(0, 1, 0));
+  const uSunDir = uniform(new THREE.Vector3(1, 0, 0));
+  const uMoonDir = uniform(new THREE.Vector3(0, 1, 0));
+  const uMoonIllum = uniform(0.0);
+  const uLunarEclipse = uniform(0.0);
+  const uBortle = uniform(2.0);
+  const uSunElev = uniform(-0.5);
+  const uAtmoType = uniform(1.0);
+  const uTotality = uniform(0.0);
+  const uDiamondRing = uniform(0.0);
+  const uEnabled = uniform(1.0);
+  const uTime = uniform(0.0);
+
+  const mat = new MeshBasicNodeMaterial({
+    side: THREE.BackSide,
+    transparent: true,
+    depthTest: false,
+    depthWrite: false,
+    fog: false,
+  }) as SkyDomeNodeMaterial;
+
+  mat.colorNode = Fn(() => {
+    If(uEnabled.lessThan(0.01).or(uAtmoType.lessThan(0.5)), () => {
+      Discard();
+    });
+
+    const dir = normalize(positionLocal);
+    const zen = normalize(uZenithDir);
+    const sunD = normalize(uSunDir);
+    const cosZen = dot(dir, zen);
+
+    // Below local horizon: draw an opaque dark horizon-ground blocker behind S2 terrain
+    const aboveHorizon = smoothstep(-0.025, 0.018, cosZen);
+    const belowGroundMask = float(1.0).sub(smoothstep(-0.035, 0.005, cosZen));
+
+    const h = clamp(cosZen, 0.0, 1.0);
+    const cosSun = dot(dir, sunD);
+    const sunAngle = acos(clamp(cosSun, -1.0, 1.0));
+
+    // Effective solar illumination depressed dramatically during Total Solar Eclipse!
+    const effSunElev = mix(uSunElev, float(-0.11), uTotality.mul(0.94));
+
+    const dayFactor = smoothstep(-0.035, 0.24, effSunElev);
+    const twilight = smoothstep(-0.3, -0.015, effSunElev).mul(
+      float(1.0).sub(smoothstep(0.06, 0.26, effSunElev))
+    );
+    const goldenBand = smoothstep(-0.14, 0.01, effSunElev).mul(
+      float(1.0).sub(smoothstep(0.05, 0.22, effSunElev))
+    );
+    const sunAzAlign = smoothstep(-0.15, 0.95, cosSun);
+    const antiSunAlign = smoothstep(0.1, 0.95, cosSun.negate());
+
+    // Kasten-Young optical airmass approximation (1 at zenith, ~10 near horizon)
+    const airmass = clamp(
+      float(1.0).div(h.add(pow(h.add(0.09), -0.35).mul(0.11))),
+      1.0,
+      9.5
+    );
+    const horizonDepth = clamp(airmass.sub(1.0).div(8.5), 0.0, 1.0);
+
+    const skyCol = vec3(0.0).toVar();
+    const skyAlpha = float(0.0).toVar();
+
+    If(uAtmoType.lessThan(1.5), () => {
+      // === EARTH (ShowMySky-inspired): Rayleigh + Chappuis Ozone + Belt of Venus + Lunar Halo ===
+      const dayZenith = vec3(0.042, 0.195, 0.58);
+      const dayMid = vec3(0.16, 0.44, 0.82);
+      const dayHorizon = vec3(0.56, 0.76, 0.95);
+      const daySky = mix(dayZenith, dayMid, smoothstep(0.0, 0.45, horizonDepth)).toVar();
+      daySky.assign(mix(daySky, dayHorizon, smoothstep(0.32, 1.0, horizonDepth)));
+
+      // Mie forward solar aureole + subtle warm horizon glow near Sun
+      const posCosSun = max(float(0.0), cosSun);
+      const mie = pow(posCosSun, 10.0).mul(0.38).add(pow(posCosSun, 96.0).mul(0.92));
+      daySky.addAssign(vec3(1.0, 0.94, 0.8).mul(mie).mul(dayFactor));
+
+      // Chappuis ozone deep cobalt-sapphire twilight zenith + rich sunset amber
+      const twiZenith = vec3(0.018, 0.052, 0.22);
+      const twiHorizon = mix(
+        vec3(0.14, 0.2, 0.38),
+        vec3(0.98, 0.39, 0.13),
+        pow(sunAzAlign, 1.15)
+      );
+      const twiSky = mix(twiHorizon, twiZenith, pow(h, 0.34)).toVar();
+
+      // Belt of Venus (pinkish-rose antitwilight arch) above Earth's rising shadow wedge
+      const beltDelta = h.sub(0.16).div(0.11);
+      const beltArch = exp(beltDelta.mul(beltDelta).negate()).mul(antiSunAlign).mul(goldenBand);
+      const earthShadow = float(1.0).sub(smoothstep(0.01, 0.11, h)).mul(antiSunAlign).mul(goldenBand);
+      twiSky.addAssign(vec3(0.76, 0.34, 0.48).mul(beltArch).mul(0.48));
+      twiSky.assign(mix(twiSky, vec3(0.04, 0.07, 0.18), earthShadow.mul(0.62)));
+
+      // Subtle night airglow + faint horizon atmospheric mist
+      const oneMinusH = float(1.0).sub(h);
+      const nightAirglow = vec3(0.016, 0.042, 0.085).mul(pow(oneMinusH, 4.8));
+
+      // Bortle Light Pollution Sky-Glow Dome
+      const bortleNorm = clamp(uBortle.sub(1.5).div(7.5), 0.0, 1.0);
+      const nightWeight = clamp(float(1.0).sub(dayFactor.mul(1.35)), 0.0, 1.0);
+      const cityGlow = vec3(0.72, 0.44, 0.22)
+        .mul(pow(oneMinusH, mix(float(4.2), float(1.65), bortleNorm)))
+        .mul(bortleNorm)
+        .mul(0.44)
+        .mul(nightWeight);
+      const cityGlowAlpha = pow(oneMinusH, mix(float(3.6), float(1.4), bortleNorm))
+        .mul(bortleNorm)
+        .mul(0.42)
+        .mul(nightWeight);
+
+      // Zodiacal Light & Gegenschein along true J2000 Ecliptic
+      const zodiGlow = vec3(0.0).toVar();
+      const zodiAlpha = float(0.0).toVar();
+      const darkSite = clamp(float(1.0).sub(uBortle.sub(1.0).div(4.2)), 0.0, 1.0)
+        .mul(nightWeight)
+        .mul(float(1.0).sub(twilight.mul(0.7)));
+      If(darkSite.greaterThan(0.05), () => {
+        const eclPole = normalize(vec3(0.0, 0.917482, 0.397777));
+        const eclLat = abs(dot(dir, eclPole));
+        const eclArg = eclLat.div(0.16);
+        const eclBand = exp(eclArg.mul(eclArg).negate());
+        const sunCone = pow(max(float(0.0), cosSun), 2.2).mul(
+          float(1.0).sub(smoothstep(0.0, 0.75, h))
+        );
+        const gegenschein = pow(max(float(0.0), cosSun.negate()), 16.0).mul(0.42);
+        const zodiStrength = eclBand.mul(sunCone.mul(0.11).add(gegenschein.mul(0.07))).mul(darkSite);
+        zodiGlow.assign(vec3(0.76, 0.8, 0.92).mul(zodiStrength));
+        zodiAlpha.assign(zodiStrength.mul(0.75));
+      });
+
+      // Atmospheric Lunar Halo & subtle moonlight sky-glow (copper-red during Blood Moon!)
+      const moonGlow = vec3(0.0).toVar();
+      const moonGlowAlpha = float(0.0).toVar();
+      If(uMoonIllum.greaterThan(0.03), () => {
+        const moonD = normalize(uMoonDir);
+        const cosMoon = max(float(0.0), dot(dir, moonD));
+        const aureole = pow(cosMoon, 32.0).mul(0.14).add(pow(cosMoon, 340.0).mul(0.55));
+        const skyScatter = float(0.012).add(horizonDepth.mul(0.028)).mul(uMoonIllum);
+        const haloTint = mix(vec3(0.68, 0.8, 0.98), vec3(0.92, 0.24, 0.08), uLunarEclipse);
+        const lumScale = mix(float(1.0), float(0.42), uLunarEclipse);
+        moonGlow.assign(
+          haloTint.mul(aureole.mul(uMoonIllum).add(skyScatter)).mul(nightWeight).mul(lumScale)
+        );
+        moonGlowAlpha.assign(
+          clamp(
+            aureole.mul(0.65).add(skyScatter.mul(1.5)).mul(uMoonIllum).mul(nightWeight).mul(lumScale),
+            0.0,
+            0.48
+          )
+        );
+      });
+
+      skyCol.assign(
+        daySky
+          .mul(dayFactor)
+          .add(twiSky.mul(twilight))
+          .add(nightAirglow.mul(float(1.0).sub(dayFactor)))
+          .add(cityGlow)
+          .add(zodiGlow)
+          .add(moonGlow)
+      );
+
+      // 360-degree amber-coral-to-violet sunset horizon ring during Total Solar Eclipse!
+      If(uTotality.greaterThan(0.02), () => {
+        const eclipseHorizon = vec3(0.95, 0.43, 0.16).mul(pow(oneMinusH, 4.0)).mul(uTotality).mul(0.78);
+        const ecMidArg = h.sub(0.18).div(0.16);
+        const eclipseMid = vec3(0.24, 0.14, 0.3)
+          .mul(exp(ecMidArg.mul(ecMidArg).negate()))
+          .mul(uTotality)
+          .mul(0.35);
+        const eclipseZenith = vec3(0.014, 0.034, 0.115).mul(uTotality).mul(0.36);
+        skyCol.addAssign(eclipseHorizon.add(eclipseMid).add(eclipseZenith));
+      });
+
+      skyAlpha.assign(
+        clamp(
+          dayFactor
+            .mul(mix(float(0.95), float(0.8), h))
+            .add(twilight.mul(mix(float(0.78), float(0.28), h)))
+            .add(float(1.0).sub(dayFactor).mul(pow(oneMinusH, 5.2)).mul(0.15))
+            .add(uTotality.mul(pow(oneMinusH, 4.0).mul(0.4)))
+            .add(cityGlowAlpha)
+            .add(zodiAlpha)
+            .add(moonGlowAlpha),
+          0.0,
+          0.97
+        )
+      );
+
+      // === PEARLESCENT SOLAR CORONA + RADIAL STREAMERS + DIAMOND RING DURING TOTALITY ===
+      If(uTotality.greaterThan(0.05), () => {
+        const rSun = sunAngle.div(0.00465);
+        If(rSun.lessThan(16.0), () => {
+          const refUp = abs(sunD.y).lessThan(0.9).select(vec3(0.0, 1.0, 0.0), vec3(1.0, 0.0, 0.0));
+          const tX = normalize(cross(refUp, sunD));
+          const tY = cross(sunD, tX);
+          const delta = dir.sub(sunD.mul(cosSun));
+          const phi = atan(dot(delta, tY), dot(delta, tX));
+
+          const streamer = float(0.65).add(
+            pow(cos(phi.mul(2.0).add(0.35)).mul(0.5).add(0.5), 2.0).mul(0.35)
+          );
+          const fineRays = float(0.8).add(
+            sin(phi.mul(14.0).add(uTime.mul(0.25)))
+              .mul(cos(phi.mul(9.0).sub(0.5)))
+              .mul(0.2)
+          );
+          const innerCrown = smoothstep(0.92, 1.08, rSun).mul(exp(rSun.sub(1.0).mul(-1.45)));
+          const outerCrown = smoothstep(0.95, 1.25, rSun)
+            .mul(exp(rSun.sub(1.0).mul(-0.34)))
+            .mul(streamer)
+            .mul(fineRays);
+          const corona = innerCrown.mul(1.45).add(outerCrown.mul(0.72)).mul(uTotality);
+
+          const chromoArg = rSun.sub(1.02).div(0.09);
+          const chromo = exp(chromoArg.mul(chromoArg).negate()).mul(uTotality).mul(0.85);
+          const coronaCol = vec3(0.86, 0.94, 1.0)
+            .mul(corona)
+            .add(vec3(1.0, 0.24, 0.48).mul(chromo))
+            .toVar();
+
+          If(uDiamondRing.greaterThan(0.02), () => {
+            const dAngle = abs(phi.sub(0.8));
+            const rArg = rSun.sub(1.02).div(0.16);
+            const aArg = dAngle.div(0.22);
+            const dSpot = exp(rArg.mul(rArg).negate()).mul(exp(aArg.mul(aArg).negate()));
+            const flare = exp(abs(rSun.sub(1.02)).mul(-0.6))
+              .mul(exp(abs(dAngle).mul(-2.5)))
+              .mul(0.35);
+            coronaCol.addAssign(
+              vec3(1.0, 0.98, 0.92).mul(dSpot.mul(3.2).add(flare)).mul(uDiamondRing)
+            );
+          });
+
+          skyCol.addAssign(coronaCol);
+          skyAlpha.assign(max(skyAlpha, clamp(corona.add(chromo).mul(1.25), 0.0, 0.98)));
+        });
+      });
+    })
+      .ElseIf(uAtmoType.lessThan(2.5), () => {
+        // === MARS: Dusty Butterscotch Optical-Depth Sky + Curiosity Blue Mie Sunset! ===
+        const marsDayZen = vec3(0.42, 0.22, 0.12);
+        const marsDayHor = vec3(0.79, 0.5, 0.3);
+        const marsDay = mix(marsDayZen, marsDayHor, smoothstep(0.0, 1.0, horizonDepth));
+        const blueSunset = vec3(0.32, 0.62, 0.96)
+          .mul(pow(max(float(0.0), cosSun), 7.0))
+          .mul(twilight.mul(1.15).add(dayFactor.mul(0.3)));
+        const marsTwi = mix(vec3(0.46, 0.25, 0.16), vec3(0.05, 0.06, 0.11), pow(h, 0.42)).add(
+          blueSunset
+        );
+        skyCol.assign(marsDay.mul(dayFactor).add(marsTwi.mul(twilight)));
+        skyAlpha.assign(clamp(dayFactor.mul(0.8).add(twilight.mul(0.58)), 0.0, 0.86));
+      })
+      .ElseIf(uAtmoType.lessThan(3.5), () => {
+        // === TITAN: Thick Golden-Amber Methane/Nitrogen Haze ===
+        const titZen = vec3(0.48, 0.3, 0.08);
+        const titHor = vec3(0.78, 0.52, 0.16);
+        skyCol.assign(mix(titHor, titZen, pow(h, 0.5)).mul(dayFactor.mul(0.75).add(0.25)));
+        skyAlpha.assign(clamp(dayFactor.mul(0.4).add(0.42), 0.0, 0.88));
+      })
+      .ElseIf(uAtmoType.lessThan(4.5), () => {
+        // === VENUS: Dense Sulfuric Golden-Cream High-Pressure Cloud Sky ===
+        const venZen = vec3(0.68, 0.5, 0.18);
+        const venHor = vec3(0.92, 0.72, 0.32);
+        skyCol.assign(mix(venHor, venZen, pow(h, 0.48)).mul(dayFactor.mul(0.78).add(0.22)));
+        skyAlpha.assign(clamp(dayFactor.mul(0.38).add(0.55), 0.0, 0.94));
+      })
+      .Else(() => {
+        // === PLUTO & TRITON: Delicate Ice-Blue Tenuous Nitrogen Horizon Haze ===
+        const rim = pow(float(1.0).sub(h), 5.2);
+        const iceBlue = vec3(0.26, 0.62, 0.96);
+        skyCol.assign(
+          iceBlue.mul(rim).mul(max(float(0.0), dayFactor.add(twilight)).mul(0.55).add(0.45))
+        );
+        skyAlpha.assign(clamp(rim.mul(0.62), 0.0, 0.65));
+      });
+
+    const groundFallback = mix(
+      vec3(0.008, 0.011, 0.018),
+      vec3(0.045, 0.042, 0.038),
+      clamp(dayFactor.add(twilight.mul(0.4)), 0.0, 1.0)
+    );
+    const outCol = mix(skyCol, groundFallback, belowGroundMask);
+    const outAlpha = max(skyAlpha.mul(aboveHorizon), belowGroundMask);
+    If(outAlpha.lessThan(0.004), () => {
+      Discard();
+    });
+    return vec4(outCol, outAlpha);
+  })();
+
+  mat.uniforms = {
+    uZenithDir,
+    uSunDir,
+    uMoonDir,
+    uMoonIllum,
+    uLunarEclipse,
+    uBortle,
+    uSunElev,
+    uAtmoType,
+    uTotality,
+    uDiamondRing,
+    uEnabled,
+    uTime,
+  };
+  return mat;
+}
+
+function createEclipseCoronaNodeMaterial(): EclipseBillboardNodeMaterial {
+  const uTotality = uniform(0);
+  const uDiamondRing = uniform(0);
+  const uTime = uniform(0);
+
+  const mat = new MeshBasicNodeMaterial({
+    transparent: true,
+    depthTest: false,
+    depthWrite: false,
+    fog: false,
+  }) as EclipseBillboardNodeMaterial;
+
+  mat.colorNode = Fn(() => {
+    If(uTotality.lessThan(0.04), () => {
+      Discard();
+    });
+    const vUv = uv().mul(2.0).sub(1.0);
+    const r = length(vUv);
+    If(r.greaterThan(1.0), () => {
+      Discard();
+    });
+
+    const moonR = float(0.135);
+    const outRgba = vec4(0.0).toVar();
+
+    If(r.lessThan(moonR.mul(0.98)), () => {
+      // Pitch-black Moon disc cleanly occluding the bright Sun behind it
+      outRgba.assign(vec4(0.01, 0.015, 0.03, clamp(uTotality.mul(1.15), 0.0, 0.99)));
+    }).Else(() => {
+      const phi = atan(vUv.y, vUv.x);
+      const rOut = r.sub(moonR).div(float(1.0).sub(moonR));
+      const helmet = float(0.55).add(
+        pow(cos(phi.mul(2.0).add(0.25)).mul(0.5).add(0.5), 2.2).mul(0.45)
+      );
+      const plumes = float(0.78).add(
+        sin(phi.mul(18.0).add(uTime.mul(0.35)))
+          .mul(cos(phi.mul(11.0).sub(0.6)))
+          .mul(0.22)
+      );
+      const innerCrown = exp(rOut.mul(-8.5)).mul(1.6);
+      const outerCrown = exp(rOut.mul(-2.6)).mul(helmet).mul(plumes).mul(0.92);
+      const corona = innerCrown.add(outerCrown).mul(uTotality);
+
+      const chromoArg = r.sub(moonR.mul(1.03)).div(0.014);
+      const chromo = exp(chromoArg.mul(chromoArg).negate()).mul(uTotality).mul(0.95);
+      const col = vec3(0.84, 0.93, 1.0)
+        .mul(corona)
+        .add(vec3(1.0, 0.22, 0.48).mul(chromo))
+        .toVar();
+
+      If(uDiamondRing.greaterThan(0.02), () => {
+        const dAng = abs(atan(sin(phi.sub(0.75)), cos(phi.sub(0.75))));
+        const rArg = r.sub(moonR.mul(1.04)).div(0.032);
+        const aArg = dAng.div(0.26);
+        const dSpot = exp(rArg.mul(rArg).negate()).mul(exp(aArg.mul(aArg).negate()));
+        const rayArg = dAng.div(0.12);
+        const ray = exp(rOut.mul(-3.0)).mul(exp(rayArg.mul(rayArg).negate())).mul(0.65);
+        col.addAssign(vec3(1.0, 0.98, 0.92).mul(dSpot.mul(3.4).add(ray)).mul(uDiamondRing));
+      });
+
+      const edgeFade = float(1.0).sub(smoothstep(0.72, 1.0, r));
+      const alpha = clamp(
+        corona.add(chromo).add(uDiamondRing.mul(0.4)).mul(edgeFade),
+        0.0,
+        0.98
+      );
+      outRgba.assign(vec4(col, alpha));
+    });
+
+    return outRgba;
+  })();
+
+  mat.uniforms = {
+    uTotality,
+    uDiamondRing,
+    uTime,
+  };
+  return mat;
+}
 
 interface InspectedSkyTarget {
   kind: 'body' | 'star';
@@ -101,11 +534,11 @@ export class StellariumSkyController {
 
   // 3D Atmospheric Sky Dome (centered on camera at origin in worldScene)
   private skyDomeMesh: THREE.Mesh;
-  private skyDomeMat: THREE.ShaderMaterial;
+  private skyDomeMat: SkyDomeNodeMaterial;
 
   // Foreground Total Solar Eclipse Corona + Black Moon Occulter billboard (visible only during totality)
   private eclipseBillboard: THREE.Mesh;
-  private eclipseBillboardMat: THREE.ShaderMaterial;
+  private eclipseBillboardMat: EclipseBillboardNodeMaterial;
 
   // 3D Horizon-aligned Alt/Az Coordinate Grid
   private altAzGrid: THREE.LineSegments;
@@ -114,7 +547,7 @@ export class StellariumSkyController {
   // 3D J2000 Equatorial (RA/Dec) Grid & Golden Ecliptic Line
   private eqGrid: THREE.LineSegments;
   private eqGridMat: THREE.LineBasicMaterial;
-  private eclipticLine: THREE.LineLoop;
+  private eclipticLine: THREE.Line;
   private eclipticLineMat: THREE.LineBasicMaterial;
 
   // 3D Meteor Showers & Angular Distance Ruler great-circle arc
@@ -186,28 +619,7 @@ export class StellariumSkyController {
 
     // 1) Atmospheric Sky Dome (worldScene origin, rendered before planets/Sun, after background stars)
     const domeGeo = new THREE.SphereGeometry(250, 64, 32);
-    this.skyDomeMat = new THREE.ShaderMaterial({
-      vertexShader: SKY_DOME_VERT,
-      fragmentShader: SKY_DOME_FRAG,
-      uniforms: {
-        uZenithDir: { value: new THREE.Vector3(0, 1, 0) },
-        uSunDir: { value: new THREE.Vector3(1, 0, 0) },
-        uMoonDir: { value: new THREE.Vector3(0, 1, 0) },
-        uMoonIllum: { value: 0.0 },
-        uLunarEclipse: { value: 0.0 },
-        uBortle: { value: 2.0 },
-        uSunElev: { value: -0.5 },
-        uAtmoType: { value: 1.0 },
-        uTotality: { value: 0.0 },
-        uDiamondRing: { value: 0.0 },
-        uEnabled: { value: 1.0 },
-        uTime: { value: 0.0 },
-      },
-      side: THREE.BackSide,
-      transparent: true,
-      depthTest: false,
-      depthWrite: false,
-    });
+    this.skyDomeMat = createSkyDomeNodeMaterial();
     this.skyDomeMesh = new THREE.Mesh(domeGeo, this.skyDomeMat);
     this.skyDomeMesh.name = 'StellariumSkyDome';
     this.skyDomeMesh.frustumCulled = false;
@@ -217,18 +629,7 @@ export class StellariumSkyController {
 
     // 1b) Foreground Total Solar Eclipse Corona + Black Lunar Disc billboard (rendered over Sun during totality)
     const corGeo = new THREE.PlaneGeometry(1, 1);
-    this.eclipseBillboardMat = new THREE.ShaderMaterial({
-      vertexShader: ECLIPSE_CORONA_VERT,
-      fragmentShader: ECLIPSE_CORONA_FRAG,
-      uniforms: {
-        uTotality: { value: 0 },
-        uDiamondRing: { value: 0 },
-        uTime: { value: 0 },
-      },
-      transparent: true,
-      depthTest: false,
-      depthWrite: false,
-    });
+    this.eclipseBillboardMat = createEclipseCoronaNodeMaterial();
     this.eclipseBillboard = new THREE.Mesh(corGeo, this.eclipseBillboardMat);
     this.eclipseBillboard.name = 'StellariumEclipseCorona';
     this.eclipseBillboard.frustumCulled = false;
@@ -544,12 +945,12 @@ export class StellariumSkyController {
     return lines;
   }
 
-  private buildEclipticLine(radius: number): THREE.LineLoop {
+  private buildEclipticLine(radius: number): THREE.Line {
     const eps = THREE.MathUtils.degToRad(23.4392911);
     const cosE = Math.cos(eps);
     const sinE = Math.sin(eps);
     const pts: number[] = [];
-    for (let lon = 0; lon < 360; lon += 3) {
+    for (let lon = 0; lon <= 360; lon += 3) {
       const l = THREE.MathUtils.degToRad(lon);
       const xEq = Math.cos(l);
       const yEq = Math.sin(l) * cosE;
@@ -558,7 +959,7 @@ export class StellariumSkyController {
     }
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
-    const loop = new THREE.LineLoop(geo, this.eclipticLineMat);
+    const loop = new THREE.Line(geo, this.eclipticLineMat);
     loop.frustumCulled = false;
     return loop;
   }

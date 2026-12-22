@@ -9,6 +9,7 @@
  * - About:    White Rabbit emblem (click to replay ALICE flyby), GitHub link & Credits/Notices
  */
 import type * as THREE from 'three';
+import { inspectRendererBackend, type AppRenderer } from '../../core/rendererTypes';
 import { config } from '../../config';
 import {
   getHdrRuntimeStatus,
@@ -44,7 +45,7 @@ import { DISPLAY_SYNC_EVENT } from './visual';
 import { getUIPreferences, setUIPreference, UI_PREFS_CHANGE_EVENT } from './uiPreferences';
 
 interface SettingsPopoverDeps {
-  renderer: THREE.WebGLRenderer;
+  renderer: AppRenderer;
   ambientLight: THREE.AmbientLight | null;
   starsRef: { value: THREE.Group | null };
 }
@@ -102,30 +103,17 @@ interface HardwareInfo {
   deviceRam: string;
 }
 
-function readHardwareInfo(renderer: THREE.WebGLRenderer): HardwareInfo {
-  const gl = renderer.getContext();
-  if (!gl) {
-    return {
-      gpuRaw: 'WebGL unavailable',
-      gpuShort: 'WebGL unavailable',
-      cores: '—',
-      maxTex: '—',
-      maxAniso: '—',
-      deviceRam: '—',
-    };
-  }
-
-  const debugInfo = gl.getExtension('WEBGL_debug_renderer_info');
-  const gpuRaw = debugInfo ? String(gl.getParameter(debugInfo.UNMASKED_RENDERER_WEBGL)) : 'WebGL2';
+function readHardwareInfo(renderer: AppRenderer): HardwareInfo {
+  const bInfo = inspectRendererBackend(renderer);
+  const gpuRaw = bInfo.gpuName || bInfo.backendName;
   // Extract full GPU model out of Chrome ANGLE wrapper while keeping (TM)/(R) intact (stop at PCI ID or backend)
   const angleMatch = gpuRaw.match(
     /ANGLE\s*\([^,]+,\s*(.+?)(?:\s*\(0x|\s+Direct3D|\s+OpenGL|\s+Vulkan|\s+Metal|,|$)/i
   );
   const gpuShort = angleMatch ? angleMatch[1].trim() : gpuRaw;
-  const maxTexNum = Number(gl.getParameter(gl.MAX_TEXTURE_SIZE)) || 0;
+  const maxTexNum = bInfo.maxTextureSize || 0;
   const maxTex = maxTexNum >= 1024 ? `${Math.round(maxTexNum / 1024)}K px` : `${maxTexNum} px`;
-  const extAniso = gl.getExtension('EXT_texture_filter_anisotropic');
-  const maxAniso = extAniso ? `${gl.getParameter(extAniso.MAX_TEXTURE_MAX_ANISOTROPY_EXT)}×` : '—';
+  const maxAniso = bInfo.maxAnisotropy ? `${bInfo.maxAnisotropy}×` : '—';
   const cores = navigator.hardwareConcurrency ? `${navigator.hardwareConcurrency}` : '—';
   const mem = (navigator as Navigator & { deviceMemory?: number }).deviceMemory;
 
@@ -764,8 +752,10 @@ export function setupSettingsPopover(deps: SettingsPopoverDeps): void {
         ? `${t('Auto')} (${tierLabel(getDetectedQualityTier())})`
         : tierLabel(resolvedTier);
 
-    const depthMode = deps.renderer.capabilities?.reversedDepthBuffer ? 'Rev-Z 32F' : 'Log-Z';
+    const backendInfo = inspectRendererBackend(deps.renderer);
+    const depthMode = backendInfo.reversedDepthBuffer ? 'Rev-Z 32F' : 'Log-Z';
     const tmLabel = deps.renderer.toneMapping === 6 ? 'AgX' : 'ACES'; // THREE.AgXToneMapping === 6
+    const backendLabel = backendInfo.backendName;
 
     liveMetricsContainer.innerHTML = `
       <div class="settings-sys-block settings-sys-perf-hero">
@@ -846,7 +836,7 @@ export function setupSettingsPopover(deps: SettingsPopoverDeps): void {
         <div class="settings-sys-label">${escapeHtml(t('Hardware'))} · ${escapeHtml(modeLabel)} · ${escapeHtml(snap.buildHash)}</div>
         <div class="settings-sys-gpu" title="${escapeHtml(hw.gpuRaw)}">${escapeHtml(hw.gpuShort)}</div>
         <div class="settings-sys-subnote">${escapeHtml(hw.cores)} ${escapeHtml(t('cores'))} · ${renderW}×${renderH} (@${effDpr}× / ${dpr}×) · ${escapeHtml(t('Max Texture'))} ${escapeHtml(hw.maxTex)} · ${escapeHtml(hw.maxAniso)}</div>
-        <div class="settings-sys-subnote">${escapeHtml(t('Display'))}: ${snap.hdr.displaySupportsHdr ? 'HDR' : 'SDR'} · ${escapeHtml(snap.hdr.modeLabel)} · ${depthMode} · ${tmLabel}</div>
+        <div class="settings-sys-subnote">${escapeHtml(t('Display'))}: ${snap.hdr.displaySupportsHdr ? 'HDR' : 'SDR'} · ${escapeHtml(snap.hdr.modeLabel)} · ${backendLabel} · ${depthMode} · ${tmLabel}</div>
       </div>
     `;
   };

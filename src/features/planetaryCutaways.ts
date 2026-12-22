@@ -12,6 +12,34 @@
  * - All layer labels are OFF by default and gated behind explicit user toggles.
  */
 import * as THREE from 'three';
+import { MeshBasicNodeMaterial } from 'three/webgpu';
+import {
+  abs,
+  clamp,
+  cos,
+  dot,
+  exp,
+  float,
+  Fn,
+  length,
+  max,
+  min,
+  mix,
+  normalLocal,
+  normalView,
+  normalize,
+  positionLocal,
+  positionViewDirection,
+  pow,
+  sin,
+  smoothstep,
+  uniform,
+  vec3,
+  vec4,
+  Discard,
+  If,
+} from 'three/tsl';
+import { tslFbm3D } from '../materials/tsl/commonNodes';
 import { config } from '../config';
 import type { PlanetWrapper } from '../types';
 import { isSurfaceLabelsVisibleForBody } from './planetaryNomenclature';
@@ -430,238 +458,122 @@ function createSevenEighthsSphereGeometry(radius: number): THREE.BufferGeometry 
   return merged;
 }
 
-const NOISE_GLSL = /* glsl */ `
-  float hash31(vec3 p) {
-    p = fract(p * 0.3183099 + 0.1);
-    p *= 17.0;
-    return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
-  }
-
-  float noise3(vec3 x) {
-    vec3 i = floor(x);
-    vec3 f = fract(x);
-    f = f * f * (3.0 - 2.0 * f);
-    return mix(
-      mix(mix(hash31(i + vec3(0,0,0)), hash31(i + vec3(1,0,0)), f.x),
-          mix(hash31(i + vec3(0,1,0)), hash31(i + vec3(1,1,0)), f.x), f.y),
-      mix(mix(hash31(i + vec3(0,0,1)), hash31(i + vec3(1,0,1)), f.x),
-          mix(hash31(i + vec3(0,1,1)), hash31(i + vec3(1,1,1)), f.x), f.y),
-      f.z
-    );
-  }
-
-  float fbm3(vec3 p) {
-    float v = 0.0;
-    float a = 0.52;
-    for (int i = 0; i < 4; i++) {
-      v += a * noise3(p);
-      p = p * 2.08 + vec3(1.7, -2.3, 1.1);
-      a *= 0.48;
-    }
-    return v;
-  }
-`;
-
-function createParameterizedCutawayWallMaterial(spec: BodyCutawaySpec): THREE.ShaderMaterial {
-  const MAX_LAYERS = 5;
-  const rMaxArr: number[] = [];
-  const colInArr: THREE.Color[] = [];
-  const colOutArr: THREE.Color[] = [];
-  const colAccArr: THREE.Color[] = [];
-  const styleArr: number[] = [];
-  const glowArr: number[] = [];
-
-  for (let i = 0; i < MAX_LAYERS; i++) {
-    const L = spec.layers[Math.min(i, spec.layers.length - 1)];
-    rMaxArr.push(i < spec.layers.length ? L.rMax : 2.0);
-    colInArr.push(new THREE.Color(L.colorInner));
-    colOutArr.push(new THREE.Color(L.colorOuter));
-    colAccArr.push(new THREE.Color(L.colorAccent));
-    styleArr.push(L.flowStyle);
-    glowArr.push(L.selfGlow);
-  }
-
-  return new THREE.ShaderMaterial({
-    uniforms: {
-      uFlowTime: { value: 0 },
-      uSunDirLocal: { value: new THREE.Vector3(1, 0.2, 0.3).normalize() },
-      uLayerCount: { value: spec.layers.length },
-      uRMax: { value: rMaxArr },
-      uColIn: { value: colInArr },
-      uColOut: { value: colOutArr },
-      uColAcc: { value: colAccArr },
-      uStyle: { value: styleArr },
-      uGlow: { value: glowArr },
-    },
-    vertexShader: /* glsl */ `
-      #include <common>
-      #include <logdepthbuf_pars_vertex>
-      varying vec3 vUnitPos;
-      varying vec3 vLocalNormal;
-      void main() {
-        vUnitPos = position;
-        vLocalNormal = normalize(normal);
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-        #include <logdepthbuf_vertex>
-      }
-    `,
-    fragmentShader: /* glsl */ `
-      #include <common>
-      #include <logdepthbuf_pars_fragment>
-      uniform float uFlowTime;
-      uniform vec3 uSunDirLocal;
-      uniform int uLayerCount;
-      uniform float uRMax[5];
-      uniform vec3 uColIn[5];
-      uniform vec3 uColOut[5];
-      uniform vec3 uColAcc[5];
-      uniform float uStyle[5];
-      uniform float uGlow[5];
-      varying vec3 vUnitPos;
-      varying vec3 vLocalNormal;
-
-      ${NOISE_GLSL}
-
-      void main() {
-        float r = length(vUnitPos);
-        if (r > 1.001) discard;
-        vec3 dir = vUnitPos / max(r, 1e-4);
-        float t = uFlowTime;
-
-        // Subtle 3D shading across the 3 orthogonal 90° cutaway walls + crease ambient occlusion
-        float sunWrap = 0.66 + 0.34 * clamp(dot(vLocalNormal, normalize(uSunDirLocal)), -0.35, 1.0);
-        float edgeDist = min(min(abs(vUnitPos.x), abs(vUnitPos.y)), abs(vUnitPos.z));
-        float cornerAo = 0.84 + 0.16 * smoothstep(0.0, 0.085, edgeDist);
-
-        // Identify active concentric shell
-        int idx = 0;
-        float rPrev = 0.0;
-        for (int i = 0; i < 5; i++) {
-          if (i >= uLayerCount) break;
-          if (r <= uRMax[i] || i == uLayerCount - 1) {
-            idx = i;
-            break;
-          }
-          rPrev = uRMax[i];
-        }
-
-        float rCurr = uRMax[idx];
-        float frac = clamp((r - rPrev) / max(rCurr - rPrev, 1e-4), 0.0, 1.0);
-        vec3 cIn = uColIn[idx];
-        vec3 cOut = uColOut[idx];
-        vec3 cAcc = uColAcc[idx];
-        float style = uStyle[idx];
-        float selfGlow = uGlow[idx];
-
-        vec3 col = mix(cIn, cOut, smoothstep(0.0, 1.0, frac));
-
-        if (style > 0.5 && style < 1.5) {
-          // Style 1: Helical geodynamo / liquid metallic swirl
-          float ca = cos(t * 0.42);
-          float sa = sin(t * 0.42);
-          vec3 p = vUnitPos * 6.5;
-          vec3 sw = vec3(p.x * ca - p.z * sa, p.y - t * 0.30, p.x * sa + p.z * ca);
-          float n = fbm3(sw + vec3(fbm3(sw * 1.4) * 0.82));
-          col *= 0.84 + 0.36 * n;
-          col = mix(col, cAcc, smoothstep(0.56, 0.84, n) * 0.52);
-        } else if (style > 1.5 && style < 2.5) {
-          // Style 2: Rising thermal plumes (silicate mantle / solar convection / volcanic Io)
-          vec3 mf = vUnitPos * 5.2 - dir * (t * 0.22);
-          float pl = fbm3(mf + vec3(fbm3(mf * 1.7 + vec3(2.4)) * 0.72));
-          float fine = fbm3(vUnitPos * 14.0 - dir * (t * 0.32));
-          col = mix(col, cAcc, smoothstep(0.46, 0.78, pl) * 0.62);
-          col *= 0.82 + 0.28 * fine;
-        } else if (style > 2.5) {
-          // Style 3: Shimmering subsurface ocean / superionic fluid currents
-          float ca = cos(t * 0.24);
-          float sa = sin(t * 0.24);
-          vec3 p = vUnitPos * 8.0;
-          vec3 fl = vec3(p.x * ca - p.z * sa, p.y + sin(t * 0.3) * 0.15, p.x * sa + p.z * ca);
-          float wave = fbm3(fl + vec3(fbm3(fl * 1.8) * 0.55));
-          col *= 0.86 + 0.28 * wave;
-          col = mix(col, cAcc, smoothstep(0.58, 0.86, wave) * 0.46);
-        } else {
-          // Style 0: Solid rocky / icy crust texture
-          float grain = fbm3(vUnitPos * 15.0);
-          col *= 0.82 + 0.34 * grain;
-          col = mix(col, cAcc, smoothstep(0.62, 0.85, grain) * 0.25);
-        }
-
-        // Crisp subtle boundary rings between physical layers
-        for (int i = 0; i < 4; i++) {
-          if (i >= uLayerCount - 1) break;
-          float bLine = exp(-pow((r - uRMax[i]) / 0.0042, 2.0));
-          col += (uColAcc[i] * 0.22) * bLine;
-        }
-
-        float shade = mix(sunWrap, 1.0, selfGlow * 0.68) * cornerAo;
-        col *= shade;
-        gl_FragColor = vec4(col, 1.0);
-        #include <logdepthbuf_fragment>
-      }
-    `,
-    side: THREE.DoubleSide,
-  });
+interface CutawayNodeMat extends MeshBasicNodeMaterial {
+  uniforms: {
+    uFlowTime: { value: number };
+    uSunDirLocal: { value: THREE.Vector3 };
+  };
 }
 
-function createProtrudingCoreMaterial(spec: BodyCutawaySpec): THREE.ShaderMaterial {
-  return new THREE.ShaderMaterial({
-    uniforms: {
-      uFlowTime: { value: 0 },
-      uColIn: { value: new THREE.Color(spec.coreColorInner) },
-      uColOut: { value: new THREE.Color(spec.coreColorOuter) },
-      uRotate: { value: spec.coreFlowStyle > 0 ? 1.0 : 0.0 },
-    },
-    vertexShader: /* glsl */ `
-      #include <common>
-      #include <logdepthbuf_pars_vertex>
-      varying vec3 vNormalLocal;
-      varying vec3 vNormalView;
-      varying vec3 vViewDir;
-      void main() {
-        vNormalLocal = normalize(normal);
-        vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
-        vNormalView = normalize(normalMatrix * normal);
-        vViewDir = normalize(-mvPos.xyz);
-        gl_Position = projectionMatrix * mvPos;
-        #include <logdepthbuf_vertex>
+function createParameterizedCutawayWallMaterial(spec: BodyCutawaySpec): CutawayNodeMat {
+  const uFlowTime = uniform(0.0);
+  const uSunDirLocal = uniform(new THREE.Vector3(1, 0.2, 0.3).normalize());
+
+  const mat = new MeshBasicNodeMaterial({ side: THREE.DoubleSide }) as CutawayNodeMat;
+  mat.colorNode = Fn(() => {
+    const r = length(positionLocal);
+    If(r.greaterThan(1.001), () => {
+      Discard();
+    });
+    const dir = positionLocal.div(max(r, 1e-4));
+    const sunWrap = float(0.66).add(clamp(dot(normalize(normalLocal), normalize(uSunDirLocal)), -0.35, 1.0).mul(0.34));
+    const edgeDist = min(min(abs(positionLocal.x), abs(positionLocal.y)), abs(positionLocal.z));
+    const cornerAo = float(0.84).add(smoothstep(0.0, 0.085, edgeDist).mul(0.16));
+
+    const col = vec3(0.0).toVar();
+    const selfGlow = float(0.0).toVar();
+    let prevR = 0.0;
+
+    for (let i = 0; i < spec.layers.length; i++) {
+      const L = spec.layers[i];
+      const rPrevVal = prevR;
+      const rCurrVal = L.rMax;
+      const isLast = i === spec.layers.length - 1;
+      const inLayer = isLast
+        ? r.greaterThanEqual(rPrevVal)
+        : r.greaterThanEqual(rPrevVal).and(r.lessThanEqual(rCurrVal));
+
+      const frac = clamp(r.sub(rPrevVal).div(Math.max(rCurrVal - rPrevVal, 1e-4)), 0.0, 1.0);
+      const cIn = vec3(...new THREE.Color(L.colorInner).toArray());
+      const cOut = vec3(...new THREE.Color(L.colorOuter).toArray());
+      const cAcc = vec3(...new THREE.Color(L.colorAccent).toArray());
+
+      let layerCol = mix(cIn, cOut, smoothstep(0.0, 1.0, frac));
+      if (L.flowStyle === 1) {
+        const ca = cos(uFlowTime.mul(0.42));
+        const sa = sin(uFlowTime.mul(0.42));
+        const p = positionLocal.mul(6.5);
+        const sw = vec3(p.x.mul(ca).sub(p.z.mul(sa)), p.y.sub(uFlowTime.mul(0.3)), p.x.mul(sa).add(p.z.mul(ca)));
+        const n = tslFbm3D(sw.add(vec3(tslFbm3D(sw.mul(1.4)).mul(0.82))));
+        layerCol = mix(layerCol.mul(float(0.84).add(n.mul(0.36))), cAcc, smoothstep(0.56, 0.84, n).mul(0.52));
+      } else if (L.flowStyle === 2) {
+        const mf = positionLocal.mul(5.2).sub(dir.mul(uFlowTime.mul(0.22)));
+        const pl = tslFbm3D(mf.add(vec3(tslFbm3D(mf.mul(1.7).add(vec3(2.4))).mul(0.72))));
+        const fine = tslFbm3D(positionLocal.mul(14.0).sub(dir.mul(uFlowTime.mul(0.32))));
+        layerCol = mix(layerCol, cAcc, smoothstep(0.46, 0.78, pl).mul(0.62)).mul(float(0.82).add(fine.mul(0.28)));
+      } else if (L.flowStyle === 3) {
+        const ca = cos(uFlowTime.mul(0.24));
+        const sa = sin(uFlowTime.mul(0.24));
+        const p = positionLocal.mul(8.0);
+        const fl = vec3(p.x.mul(ca).sub(p.z.mul(sa)), p.y.add(sin(uFlowTime.mul(0.3)).mul(0.15)), p.x.mul(sa).add(p.z.mul(ca)));
+        const wave = tslFbm3D(fl.add(vec3(tslFbm3D(fl.mul(1.8)).mul(0.55))));
+        layerCol = mix(layerCol.mul(float(0.86).add(wave.mul(0.28))), cAcc, smoothstep(0.58, 0.86, wave).mul(0.46));
+      } else {
+        const grain = tslFbm3D(positionLocal.mul(15.0));
+        layerCol = mix(layerCol.mul(float(0.82).add(grain.mul(0.34))), cAcc, smoothstep(0.62, 0.85, grain).mul(0.25));
       }
-    `,
-    fragmentShader: /* glsl */ `
-      #include <common>
-      #include <logdepthbuf_pars_fragment>
-      uniform float uFlowTime;
-      uniform vec3 uColIn;
-      uniform vec3 uColOut;
-      uniform float uRotate;
-      varying vec3 vNormalLocal;
-      varying vec3 vNormalView;
-      varying vec3 vViewDir;
 
-      ${NOISE_GLSL}
+      If(inLayer, () => {
+        col.assign(layerCol);
+        selfGlow.assign(L.selfGlow);
+      });
+      prevR = rCurrVal;
+    }
 
-      void main() {
-        float ang = uFlowTime * 0.28 * uRotate;
-        float ca = cos(ang);
-        float sa = sin(ang);
-        vec3 p = vec3(
-          vNormalLocal.x * ca - vNormalLocal.z * sa,
-          vNormalLocal.y,
-          vNormalLocal.x * sa + vNormalLocal.z * ca
-        );
-        float tex = fbm3(p * 6.5);
-        float ndv = clamp(dot(normalize(vNormalView), normalize(vViewDir)), 0.0, 1.0);
-        float fresnel = pow(1.0 - ndv, 2.2);
+    for (let i = 0; i < spec.layers.length - 1; i++) {
+      const L = spec.layers[i];
+      const cAcc = vec3(...new THREE.Color(L.colorAccent).toArray());
+      const diff = r.sub(L.rMax).div(0.0042);
+      const bLine = exp(diff.mul(diff).negate());
+      col.addAssign(cAcc.mul(0.22).mul(bLine));
+    }
 
-        vec3 col = mix(uColOut, uColIn, 0.42 + 0.48 * ndv);
-        col *= 0.90 + 0.18 * tex;
-        col += uColOut * (fresnel * 0.35);
+    const shade = mix(sunWrap, float(1.0), selfGlow.mul(0.68)).mul(cornerAo);
+    return vec4(col.mul(shade), 1.0);
+  })();
+  mat.uniforms = {
+    uFlowTime: uFlowTime as unknown as { value: number },
+    uSunDirLocal: uSunDirLocal as unknown as { value: THREE.Vector3 },
+  };
+  return mat;
+}
 
-        gl_FragColor = vec4(col, 1.0);
-        #include <logdepthbuf_fragment>
-      }
-    `,
-  });
+function createProtrudingCoreMaterial(spec: BodyCutawaySpec): CutawayNodeMat {
+  const uFlowTime = uniform(0.0);
+  const cIn = vec3(...new THREE.Color(spec.coreColorInner).toArray());
+  const cOut = vec3(...new THREE.Color(spec.coreColorOuter).toArray());
+  const rotSpeed = spec.coreFlowStyle > 0 ? 0.28 : 0.0;
+
+  const ang = uFlowTime.mul(rotSpeed);
+  const ca = cos(ang);
+  const sa = sin(ang);
+  const nl = normalize(normalLocal);
+  const p = vec3(nl.x.mul(ca).sub(nl.z.mul(sa)), nl.y, nl.x.mul(sa).add(nl.z.mul(ca)));
+  const tex = tslFbm3D(p.mul(6.5));
+  const ndv = clamp(dot(normalize(normalView), normalize(positionViewDirection)), 0.0, 1.0);
+  const fresnel = pow(float(1.0).sub(ndv), 2.2);
+
+  const col = mix(cOut, cIn, float(0.42).add(ndv.mul(0.48)))
+    .mul(float(0.9).add(tex.mul(0.18)))
+    .add(cOut.mul(fresnel.mul(0.35)));
+
+  const mat = new MeshBasicNodeMaterial() as CutawayNodeMat;
+  mat.colorNode = vec4(col, 1.0);
+  mat.uniforms = {
+    uFlowTime: uFlowTime as unknown as { value: number },
+    uSunDirLocal: { value: new THREE.Vector3(1, 0, 0) },
+  };
+  return mat;
 }
 
 interface BodyTarget {
@@ -671,8 +583,8 @@ interface BodyTarget {
   radius: number;
   built: boolean;
   group?: THREE.Group;
-  wallMat?: THREE.ShaderMaterial;
-  coreMat?: THREE.ShaderMaterial;
+  wallMat?: CutawayNodeMat;
+  coreMat?: CutawayNodeMat;
   calloutEls?: HTMLDivElement[];
   calloutPositions?: THREE.Vector3[];
   originalGeo?: THREE.BufferGeometry;
@@ -770,7 +682,7 @@ export class PlanetaryCutawaysController {
     wallY0.frustumCulled = false;
     group.add(wallY0);
 
-    let coreMat: THREE.ShaderMaterial | undefined;
+    let coreMat: CutawayNodeMat | undefined;
     if (spec.protrudingCoreR > 0.02) {
       coreMat = createProtrudingCoreMaterial(spec);
       const coreMesh = new THREE.Mesh(

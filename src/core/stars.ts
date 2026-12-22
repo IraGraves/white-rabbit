@@ -17,10 +17,44 @@
  * This ensures accurate visual representation as seen by the human eye.
  */
 import * as THREE from 'three';
+import { LineBasicNodeMaterial, PointsNodeMaterial } from 'three/webgpu';
+import {
+  abs,
+  attribute,
+  clamp,
+  cos,
+  Discard,
+  dot,
+  exp,
+  float,
+  Fn,
+  fract,
+  If,
+  instancedBufferAttribute,
+  inverseSqrt,
+  max,
+  min,
+  mix,
+  normalize,
+  positionLocal,
+  pow,
+  screenDPR,
+  sign,
+  sin,
+  smoothstep,
+  uniform,
+  uv,
+  varying,
+  vec2,
+  vec3,
+  vec4,
+} from 'three/tsl';
 import { config, PARSEC_TO_SCENE } from '../config';
 import { getDeepStarChunkUrl } from '../config/tilesetUrls';
 import { ZODIAC_IDS } from '../data/zodiac';
 import { STAR_SUBPIXEL_ERF_CHUNK } from '../materials/shaderChunks';
+import { createInstancedPointsSprite, makeInstancedAttr } from '../materials/tsl/billboardPoints';
+import type { TslNode } from '../materials/tsl/commonNodes';
 import { Logger } from '../utils/logger';
 import { Octree } from '../utils/Octree';
 import {
@@ -208,25 +242,69 @@ export const STAR_FRAGMENT_SHADER = /* glsl */ `
   }
 `;
 
-// GPU Proper-Motion Asterism Line Shaders (zero CPU vertex updates!)
-const ASTERISM_LINE_VERTEX_SHADER = /* glsl */ `
-  attribute vec3 velocity;
-  uniform float uDeltaYears;
+// Analytical 2D pixel-box ERF PSF in TSL (Abramowitz & Stegun 7.1.26)
+// Eliminates sub-pixel rotation flicker across DPR 1x-2x while preserving razor-sharp pinpoints.
+const tslWrErf2 = Fn(([x_immutable]: [TslNode]) => {
+  const x = vec2(x_immutable);
+  const s = sign(x);
+  const a = abs(x);
+  const t = vec2(1.0).div(a.mul(0.3275911).add(1.0));
+  const poly = t
+    .mul(1.061405429)
+    .sub(1.453152027)
+    .mul(t)
+    .add(1.421413741)
+    .mul(t)
+    .sub(0.284496736)
+    .mul(t)
+    .add(0.254829592);
+  const y = vec2(1.0).sub(poly.mul(t).mul(exp(a.mul(a).negate())));
+  return s.mul(y);
+});
 
-  void main() {
-    vec3 displaced = position + velocity * uDeltaYears;
-    gl_Position = projectionMatrix * modelViewMatrix * vec4(displaced, 1.0);
-  }
-`;
+const tslWrErfBox2D = Fn(([pPx_immutable, sigmaPx_immutable]: [TslNode, TslNode]) => {
+  const pPx = vec2(pPx_immutable);
+  const sigmaPx = float(sigmaPx_immutable);
+  const inv = float(0.70710678).div(max(sigmaPx, 0.05));
+  const d = tslWrErf2(pPx.add(0.5).mul(inv))
+    .sub(tslWrErf2(pPx.sub(0.5).mul(inv)))
+    .mul(0.5);
+  return max(float(0.0), d.x.mul(d.y));
+});
 
-const ASTERISM_LINE_FRAGMENT_SHADER = /* glsl */ `
-  uniform vec3 uColor;
-  uniform float uOpacity;
+export interface LinkedStarAttributes {
+  position: THREE.InstancedBufferAttribute;
+  color: THREE.InstancedBufferAttribute;
+  starSize: THREE.InstancedBufferAttribute;
+  starMag: THREE.InstancedBufferAttribute;
+  velocity?: THREE.InstancedBufferAttribute | null;
+}
 
-  void main() {
-    gl_FragColor = vec4(uColor, uOpacity);
-  }
-`;
+type FloatUniformNode = TslNode & { value: number };
+type Vec3UniformNode = TslNode & { value: THREE.Vector3 };
+
+interface StarPointsNodeMaterial extends PointsNodeMaterial {
+  uniforms?: Record<string, TslNode>;
+}
+
+/** GPU Proper-Motion Asterism Line NodeMaterial (zero CPU vertex updates!). */
+function createAsterismLineMaterial(
+  hexColor: number,
+  opacity: number,
+  uDeltaYearsNode: TslNode
+): LineBasicNodeMaterial {
+  const mat = new LineBasicNodeMaterial({
+    color: hexColor,
+    transparent: true,
+    opacity,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    fog: false,
+  });
+  const velAttr = attribute('velocity', 'vec3');
+  mat.positionNode = positionLocal.add(velAttr.mul(uDeltaYearsNode));
+  return mat;
+}
 
 export const STARS_CHANGED_EVENT = 'whiterabbit:stars-changed';
 
@@ -256,7 +334,8 @@ const CHUNKS: StarChunkConfig[] = [
 import type { StarData } from '../types';
 
 interface LoadedStarChunk {
-  points: THREE.Points;
+  points: THREE.Sprite;
+  material: PointsNodeMaterial;
   octree: Octree | null;
   data: StarData[];
   mags: Float32Array;
@@ -273,20 +352,20 @@ class StarManager {
   currentBrightness: number;
   currentLimit: number;
   saturation: number;
-  // Shared shader uniforms across all star chunks & asterism lines (zero per-chunk overhead!)
-  brightnessUniform: { value: number };
-  opacityUniform: { value: number };
-  sizeScaleUniform: { value: number };
-  saturationUniform: { value: number };
-  fovScaleUniform: { value: number };
-  pixelRatioUniform: { value: number };
-  deltaYearsUniform: { value: number };
-  skyZenithUniform: { value: THREE.Vector3 };
-  skyAtmoStrengthUniform: { value: number };
-  skyBortleUniform: { value: number };
-  skyTimeUniform: { value: number };
-  telescopeMagGainUniform: { value: number };
-  exposureBoostUniform: { value: number };
+  // Shared TSL uniform nodes across all star chunks, Gaia streamers & asterism lines (zero per-chunk overhead!)
+  brightnessUniform: FloatUniformNode;
+  opacityUniform: FloatUniformNode;
+  sizeScaleUniform: FloatUniformNode;
+  saturationUniform: FloatUniformNode;
+  fovScaleUniform: FloatUniformNode;
+  pixelRatioUniform: FloatUniformNode;
+  deltaYearsUniform: FloatUniformNode;
+  skyZenithUniform: Vec3UniformNode;
+  skyAtmoStrengthUniform: FloatUniformNode;
+  skyBortleUniform: FloatUniformNode;
+  skyTimeUniform: FloatUniformNode;
+  telescopeMagGainUniform: FloatUniformNode;
+  exposureBoostUniform: FloatUniformNode;
   private lastFov: number = 60;
   private lastEpochMs: number = Number.NaN;
   private lastProperMotionEnabled: boolean = true;
@@ -314,21 +393,21 @@ class StarManager {
     this.currentLimit = config.magnitudeLimit ?? 6.0;
     this.saturation = config.starSaturation !== undefined ? config.starSaturation : 1.0;
 
-    this.brightnessUniform = { value: 1.2 };
-    this.opacityUniform = { value: 0.9 };
-    this.sizeScaleUniform = { value: 1.0 };
-    this.saturationUniform = { value: this.saturation };
-    this.fovScaleUniform = { value: 1.0 };
-    this.pixelRatioUniform = {
-      value: typeof window !== 'undefined' ? Math.min(window.devicePixelRatio || 1, 2) : 1,
-    };
-    this.deltaYearsUniform = { value: 0.0 };
-    this.skyZenithUniform = { value: new THREE.Vector3(0, 1, 0) };
-    this.skyAtmoStrengthUniform = { value: 0.0 };
-    this.skyBortleUniform = { value: 3.0 };
-    this.skyTimeUniform = { value: 0.0 };
-    this.telescopeMagGainUniform = { value: 0.0 };
-    this.exposureBoostUniform = { value: 1.0 };
+    this.brightnessUniform = uniform(1.2);
+    this.opacityUniform = uniform(0.9);
+    this.sizeScaleUniform = uniform(1.0);
+    this.saturationUniform = uniform(this.saturation);
+    this.fovScaleUniform = uniform(1.0);
+    this.pixelRatioUniform = uniform(
+      typeof window !== 'undefined' ? Math.min(window.devicePixelRatio || 1, 2) : 1
+    );
+    this.deltaYearsUniform = uniform(0.0);
+    this.skyZenithUniform = uniform(new THREE.Vector3(0, 1, 0));
+    this.skyAtmoStrengthUniform = uniform(0.0);
+    this.skyBortleUniform = uniform(3.0);
+    this.skyTimeUniform = uniform(0.0);
+    this.telescopeMagGainUniform = uniform(0.0);
+    this.exposureBoostUniform = uniform(1.0);
 
     this.applyBrightness(this.currentBrightness);
     this.setEpoch(config.date);
@@ -709,49 +788,30 @@ class StarManager {
         this.hydratedMetaChunks.add(chunkId);
       }
 
-      // Geometry
-      const geometry = new THREE.BufferGeometry();
-      geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-      geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
-      geometry.setAttribute('starSize', new THREE.Float32BufferAttribute(sizes, 1));
-      geometry.setAttribute('starMag', new THREE.Float32BufferAttribute(mags, 1));
-      if (velocitiesScene) {
-        geometry.setAttribute('velocity', new THREE.Float32BufferAttribute(velocitiesScene, 3));
-      }
+      // WebGPU-native instanced billboard starfield (PointsNodeMaterial + instanced THREE.Sprite)
+      const posAttr = makeInstancedAttr(positions, 3);
+      const colAttr = makeInstancedAttr(colors, 3);
+      const sizeAttr = makeInstancedAttr(sizes, 1);
+      const magAttr = makeInstancedAttr(mags, 1);
+      const velAttr = velocitiesScene ? makeInstancedAttr(velocitiesScene, 3) : null;
 
-      // Custom Moffat/Airy PSF ShaderMaterial sharing live uniforms (zero per-frame CPU overhead!)
-      const material = new THREE.ShaderMaterial({
-        uniforms: {
-          uBrightness: this.brightnessUniform,
-          uOpacity: this.opacityUniform,
-          uSizeScale: this.sizeScaleUniform,
-          uSaturation: this.saturationUniform,
-          uFovScale: this.fovScaleUniform,
-          uPixelRatio: this.pixelRatioUniform,
-          uDeltaYears: this.deltaYearsUniform,
-          uSkyZenith: this.skyZenithUniform,
-          uSkyAtmoStrength: this.skyAtmoStrengthUniform,
-          uSkyBortle: this.skyBortleUniform,
-          uSkyTime: this.skyTimeUniform,
-          uTelescopeMagGain: this.telescopeMagGainUniform,
-          uExposureBoost: this.exposureBoostUniform,
+      const material = this.createLinkedStarMaterial({
+        attributes: {
+          position: posAttr,
+          color: colAttr,
+          starSize: sizeAttr,
+          starMag: magAttr,
+          velocity: velAttr,
         },
-        vertexShader: buildStarVertexShader(Boolean(velocitiesScene)),
-        fragmentShader: STAR_FRAGMENT_SHADER,
-        transparent: true,
-        depthWrite: false,
-        blending: THREE.AdditiveBlending,
       });
 
-      const points = new THREE.Points(geometry, material);
-      points.frustumCulled = false; // Stars displace on GPU with uDeltaYears
-
+      const points = createInstancedPointsSprite(material, starCount, `StarChunk_${chunkId}`);
       this.starsGroup.add(points);
 
       // Octree (only for pickable chunks 0..2 up to mag 9.5 to avoid main-thread stalls on 667k faint stars)
       const octree = buildStarObjects ? this.buildOctree(chunkData) : null;
 
-      this.chunks.set(chunkId, { points, octree, data: chunkData, mags, cis, starCount });
+      this.chunks.set(chunkId, { points, material, octree, data: chunkData, mags, cis, starCount });
       if (buildStarObjects) {
         this.updateAllStarData();
       }
@@ -780,36 +840,246 @@ class StarManager {
   }
 
   /**
-   * Creates a ShaderMaterial linked directly to StarManager's live brightness, saturation,
-   * FOV, and Stellarium atmospheric uniforms — used by Gaia DR4 Sky Tiles & 3D Octree streamers
-   * for 100% seamless optical parity.
+   * Creates a WebGPU + WebGL2 TSL `PointsNodeMaterial` linked directly to StarManager's live
+   * brightness, saturation, FOV, and Stellarium atmospheric uniform nodes — used by star chunks,
+   * Gaia DR4 Sky Tiles, and 3D Octree streamers for 100% seamless optical parity.
    */
   createLinkedStarMaterial(options?: {
-    exposureBoostUniform?: { value: number };
-    telescopeMagGainUniform?: { value: number };
-  }): THREE.ShaderMaterial {
-    return new THREE.ShaderMaterial({
-      uniforms: {
-        uBrightness: this.brightnessUniform,
-        uOpacity: this.opacityUniform,
-        uSizeScale: this.sizeScaleUniform,
-        uSaturation: this.saturationUniform,
-        uFovScale: this.fovScaleUniform,
-        uPixelRatio: this.pixelRatioUniform,
-        uDeltaYears: this.deltaYearsUniform,
-        uSkyZenith: this.skyZenithUniform,
-        uSkyAtmoStrength: this.skyAtmoStrengthUniform,
-        uSkyBortle: this.skyBortleUniform,
-        uSkyTime: this.skyTimeUniform,
-        uTelescopeMagGain: options?.telescopeMagGainUniform ?? this.telescopeMagGainUniform,
-        uExposureBoost: options?.exposureBoostUniform ?? this.exposureBoostUniform,
-      },
-      vertexShader: buildStarVertexShader(false),
-      fragmentShader: STAR_FRAGMENT_SHADER,
+    attributes?: LinkedStarAttributes;
+    exposureBoostUniform?: FloatUniformNode | { value: number };
+    telescopeMagGainUniform?: FloatUniformNode | { value: number };
+  }): PointsNodeMaterial {
+    const uBrightness = this.brightnessUniform;
+    const uOpacity = this.opacityUniform;
+    const uSizeScale = this.sizeScaleUniform;
+    const uSaturation = this.saturationUniform;
+    const uFovScale = this.fovScaleUniform;
+    const uDeltaYears = this.deltaYearsUniform;
+    const uSkyZenith = this.skyZenithUniform;
+    const uSkyAtmoStrength = this.skyAtmoStrengthUniform;
+    const uSkyBortle = this.skyBortleUniform;
+    const uSkyTime = this.skyTimeUniform;
+
+    const rawExposure = options?.exposureBoostUniform;
+    const uExposureBoost: FloatUniformNode = rawExposure
+      ? (rawExposure as { isNode?: boolean }).isNode
+        ? (rawExposure as FloatUniformNode)
+        : uniform(rawExposure.value)
+      : this.exposureBoostUniform;
+
+    const rawTeleGain = options?.telescopeMagGainUniform;
+    const uTelescopeMagGain: FloatUniformNode = rawTeleGain
+      ? (rawTeleGain as { isNode?: boolean }).isNode
+        ? (rawTeleGain as FloatUniformNode)
+        : uniform(rawTeleGain.value)
+      : this.telescopeMagGainUniform;
+
+    const attrs = options?.attributes;
+    const posNode: TslNode = attrs
+      ? instancedBufferAttribute(attrs.position)
+      : attribute('position', 'vec3');
+    const colAttrNode: TslNode = attrs
+      ? instancedBufferAttribute(attrs.color)
+      : attribute('color', 'vec3');
+    const sizeAttrNode: TslNode = attrs
+      ? instancedBufferAttribute(attrs.starSize)
+      : attribute('starSize', 'float');
+    const magAttrNode: TslNode = attrs
+      ? instancedBufferAttribute(attrs.starMag)
+      : attribute('starMag', 'float');
+    const velNode: TslNode | null = attrs?.velocity
+      ? instancedBufferAttribute(attrs.velocity)
+      : null;
+
+    const displaced = velNode ? posNode.add(velNode.mul(uDeltaYears)) : posNode;
+
+    // Ground-Observer atmospheric effects evaluated per-vertex (0 cost in space when uSkyAtmoStrength == 0)
+    const computeAtmo = Fn(() => {
+      const atten = float(1.0).toVar();
+      const redden = float(0.0).toVar();
+      If(uSkyAtmoStrength.greaterThan(0.005), () => {
+        const sDir = normalize(displaced);
+        const sinAlt = dot(sDir, normalize(uSkyZenith));
+        const airmass = clamp(
+          float(1.0).div(
+            max(sinAlt, 0.015).add(pow(max(sinAlt, 0.0).add(0.06), -0.35).mul(0.08))
+          ),
+          1.0,
+          10.0
+        );
+        const extMag = airmass.sub(1.0).mul(0.22).mul(uSkyAtmoStrength);
+        const extFactor = exp(extMag.mul(-0.65)).mul(smoothstep(-0.04, 0.03, sinAlt));
+
+        const bortleT = clamp(uSkyBortle.sub(1.0).div(8.0), 0.0, 1.0);
+        const limMag = mix(float(9.8), float(3.3), bortleT).add(uTelescopeMagGain);
+        // WGSL-safe falling smoothstep (low < high)
+        const bortleFade = float(1.0).sub(
+          smoothstep(limMag.sub(0.8), limMag.add(0.9), magAttrNode.add(extMag.mul(0.5)))
+        );
+        const bortleFactor = mix(
+          float(1.0),
+          bortleFade,
+          uSkyAtmoStrength.mul(smoothstep(0.0, 0.15, bortleT))
+        );
+
+        const hSeed = fract(sin(dot(sDir, vec3(12.9898, 78.233, 37.719))).mul(43758.5453));
+        const lowAltWeight = clamp(float(1.0).sub(smoothstep(0.02, 0.55, sinAlt)), 0.12, 1.0);
+        const brightTwinkle = float(1.0).sub(smoothstep(-1.0, 4.2, magAttrNode));
+        const twWave = sin(uSkyTime.mul(hSeed.mul(7.4).add(5.2)).add(hSeed.mul(62.83))).mul(
+          cos(uSkyTime.mul(hSeed.mul(4.3).add(3.1)).add(hSeed.mul(21.7)))
+        );
+        const twinkle = float(1.0).add(
+          twWave
+            .mul(lowAltWeight.mul(0.24).add(0.14))
+            .mul(brightTwinkle.mul(0.65).add(0.35))
+            .mul(uSkyAtmoStrength)
+        );
+
+        atten.assign(clamp(extFactor.mul(bortleFactor).mul(twinkle), 0.0, 1.35));
+        redden.assign(clamp(airmass.sub(1.0).mul(0.08).mul(uSkyAtmoStrength), 0.0, 0.55));
+      });
+      return vec2(atten, redden);
+    });
+
+    // Physical-pixel Nyquist-safe quad sizing; sizeNode is in CSS px (Three.js multiplies by screenDPR)
+    const dpr = max(screenDPR, 1.0);
+    const fovFactor = mix(float(1.0), uFovScale, smoothstep(2.0, 7.5, magAttrNode));
+    const desiredPtPhys = clamp(
+      sizeAttrNode.mul(uSizeScale).mul(fovFactor).mul(dpr),
+      0.48,
+      dpr.mul(26.0)
+    );
+    const renderPtPhys = max(desiredPtPhys, 5.2);
+
+    const vColor: TslNode = varying(colAttrNode, 'vStarColor');
+    const vMag: TslNode = varying(magAttrNode, 'vStarMag');
+    const vAtmo: TslNode = varying(computeAtmo(), 'vStarAtmo');
+    const vPtSizes: TslNode = varying(vec2(desiredPtPhys, renderPtPhys), 'vStarPtSizes');
+
+    const material = new PointsNodeMaterial({
       transparent: true,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
-    });
+      sizeAttenuation: false,
+      fog: false,
+    }) as StarPointsNodeMaterial;
+
+    material.positionNode = displaced;
+    material.sizeNode = renderPtPhys.div(dpr);
+
+    material.colorNode = Fn(() => {
+      const atmoAtten = vAtmo.x;
+      const atmoRedden = vAtmo.y;
+      If(atmoAtten.lessThan(0.004), () => {
+        Discard();
+      });
+
+      const p = uv().sub(vec2(0.5));
+      const r2Quad = dot(p, p);
+      If(r2Quad.greaterThan(0.25), () => {
+        Discard();
+      });
+
+      const edgeFade = float(1.0).sub(smoothstep(0.16, 0.25, r2Quad));
+      const desiredPt = vPtSizes.x;
+      const renderPt = vPtSizes.y;
+      const pPx = p.mul(renderPt);
+
+      const brightFactor = float(1.0).sub(smoothstep(-0.5, 3.0, vMag));
+      const superBright = float(1.0).sub(smoothstep(-1.5, 0.9, vMag));
+
+      const kCore = mix(float(28.0), float(52.0), brightFactor);
+      const sigmaCoreLin = desiredPt.mul(inverseSqrt(kCore.mul(2.0))).mul(0.67419986);
+      const sigmaCoreBox = max(sigmaCoreLin, 0.34);
+      const coreEnergy = float(6.2831853).mul(sigmaCoreLin).mul(sigmaCoreLin);
+      const linCore = tslWrErfBox2D(pPx, sigmaCoreBox).mul(coreEnergy);
+
+      const haloW = brightFactor.mul(0.55).add(0.28);
+      const sigmaHaloLin = desiredPt.mul(0.165).mul(0.67419986);
+      const sigmaHaloBox = max(sigmaHaloLin, 0.72);
+      const haloEnergy = float(6.2831853)
+        .mul(sigmaHaloLin)
+        .mul(sigmaHaloLin)
+        .mul(pow(haloW, 2.2));
+      const linHalo = tslWrErfBox2D(pPx, sigmaHaloBox).mul(haloEnergy);
+
+      const core = pow(max(linCore, 0.0), 0.454545);
+      const psfBase = pow(max(linCore.add(linHalo).mul(edgeFade), 0.0), 0.454545);
+
+      const spike = float(0.0).toVar();
+      If(superBright.greaterThan(0.01), () => {
+        const pOpt = pPx.div(max(desiredPt, 1.0));
+        const ax = exp(abs(pOpt.y).mul(-28.0)).mul(exp(abs(pOpt.x).mul(-7.5)));
+        const ay = exp(abs(pOpt.x).mul(-28.0)).mul(exp(abs(pOpt.y).mul(-7.5)));
+        spike.assign(ax.add(ay).mul(0.22).mul(superBright).mul(edgeFade));
+      });
+
+      const psf = clamp(psfBase.add(spike), 0.0, 1.5);
+
+      // Preserve bimodal saturation pop on bright stars while keeping faint K/M dwarfs naturally crisp & neutral
+      const col = vColor.mul(uBrightness).mul(uExposureBoost).toVar();
+      const satWeight = float(1.0).sub(smoothstep(5.5, 10.5, vMag).mul(0.85));
+      const effSat = uSaturation.mul(satWeight);
+      If(effSat.greaterThan(0.03), () => {
+        const bias = col.r.sub(col.b);
+        const biasWeight = smoothstep(0.015, 0.2, abs(bias));
+        const strength = effSat.mul(0.5).mul(biasWeight);
+        const orig = vec3(col).toVar();
+        If(bias.greaterThan(0.0), () => {
+          col.assign(
+            vec3(
+              col.r.mul(strength.mul(0.6).add(1.0)),
+              col.g.mul(strength.mul(0.1).add(1.0)),
+              col.b.mul(float(1.0).sub(strength.mul(0.8)))
+            )
+          );
+        }).Else(() => {
+          col.assign(
+            vec3(
+              col.r.mul(float(1.0).sub(strength.mul(0.8))),
+              col.g.mul(float(1.0).sub(strength.mul(0.2))),
+              col.b.mul(strength.mul(1.2).add(1.0))
+            )
+          );
+        });
+        const lum = dot(col, vec3(0.299, 0.587, 0.114));
+        col.assign(mix(vec3(lum), col, effSat.mul(0.3).add(1.0)));
+        const oldMax = max(orig.r, max(orig.g, orig.b));
+        const newMax = max(col.r, max(col.g, col.b));
+        If(newMax.greaterThan(0.001), () => {
+          col.mulAssign(oldMax.div(newMax));
+        });
+        col.mulAssign(satWeight.mul(0.08).add(1.0));
+      });
+
+      // White-hot saturation in the very center of bright stars (realistic sensor/eye blooming)
+      const whiteCore = vec3(1.0).mul(uBrightness).mul(0.75).mul(min(uExposureBoost, 1.0));
+      const finalRgb = mix(col, max(col, whiteCore), core.mul(0.55).mul(brightFactor)).toVar();
+      If(atmoRedden.greaterThan(0.005), () => {
+        finalRgb.mulAssign(mix(vec3(1.0), vec3(1.12, 0.86, 0.62), atmoRedden));
+      });
+
+      const attenPsf = psf.mul(atmoAtten);
+      return vec4(finalRgb.mul(attenPsf), uOpacity.mul(clamp(attenPsf, 0.0, 1.0)));
+    })();
+
+    material.uniforms = {
+      uBrightness,
+      uOpacity,
+      uSizeScale,
+      uSaturation,
+      uFovScale,
+      uPixelRatio: this.pixelRatioUniform,
+      uDeltaYears,
+      uSkyZenith,
+      uSkyAtmoStrength,
+      uSkyBortle,
+      uSkyTime,
+      uTelescopeMagGain,
+      uExposureBoost,
+    };
+
+    return material;
   }
 
   // New method to unload chunks for memory management if needed
@@ -819,14 +1089,8 @@ class StarManager {
     const chunk = this.chunks.get(chunkId);
     if (chunk) {
       this.starsGroup.remove(chunk.points);
-      chunk.points.geometry.dispose();
-      if (Array.isArray(chunk.points.material)) {
-        chunk.points.material.forEach((m) => {
-          m.dispose();
-        });
-      } else {
-        chunk.points.material.dispose();
-      }
+      // Do NOT dispose chunk.points.geometry: THREE.Sprite shares a global singleton quad geometry!
+      chunk.material.dispose();
     }
 
     this.chunks.delete(chunkId);
@@ -933,8 +1197,9 @@ class StarManager {
 
       totalVisible += count;
 
-      if (chunk.points?.geometry) {
-        chunk.points.geometry.setDrawRange(0, count);
+      if (chunk.points) {
+        chunk.points.count = count;
+        chunk.points.visible = count > 0;
       }
     });
 
@@ -1045,34 +1310,11 @@ export async function createAsterisms(
       });
     });
 
-    const deltaYearsUniform = starManager ? starManager.deltaYearsUniform : { value: 0.0 };
+    const deltaYearsUniform = starManager ? starManager.deltaYearsUniform : uniform(0.0);
 
-    // GPU-driven proper-motion line materials (zero CPU cost per frame!)
-    const zodiacMaterial = new THREE.ShaderMaterial({
-      uniforms: {
-        uColor: { value: new THREE.Color(0x77aaee) },
-        uOpacity: { value: 0.45 },
-        uDeltaYears: deltaYearsUniform,
-      },
-      vertexShader: ASTERISM_LINE_VERTEX_SHADER,
-      fragmentShader: ASTERISM_LINE_FRAGMENT_SHADER,
-      transparent: true,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    });
-
-    const starMaterial = new THREE.ShaderMaterial({
-      uniforms: {
-        uColor: { value: new THREE.Color(0xbbccee) },
-        uOpacity: { value: 0.35 },
-        uDeltaYears: deltaYearsUniform,
-      },
-      vertexShader: ASTERISM_LINE_VERTEX_SHADER,
-      fragmentShader: ASTERISM_LINE_FRAGMENT_SHADER,
-      transparent: true,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    });
+    // GPU-driven proper-motion line materials (TSL LineBasicNodeMaterial, zero CPU cost per frame!)
+    const zodiacMaterial = createAsterismLineMaterial(0x77aaee, 0.45, deltaYearsUniform);
+    const starMaterial = createAsterismLineMaterial(0xbbccee, 0.35, deltaYearsUniform);
 
     let zodiacCount = 0;
     let otherCount = 0;

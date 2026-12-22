@@ -7,9 +7,35 @@
  * rendered around whichever exoplanet host star you visit!
  */
 import * as THREE from 'three';
+import { MeshBasicNodeMaterial, PointsNodeMaterial } from 'three/webgpu';
+import {
+  abs,
+  dot,
+  float,
+  Fn,
+  If,
+  instancedBufferAttribute,
+  length,
+  max,
+  mix,
+  normalView,
+  normalize,
+  positionLocal,
+  positionViewDirection,
+  pow,
+  sin,
+  smoothstep,
+  uniform,
+  uv,
+  vec3,
+  vec4,
+  Discard,
+} from 'three/tsl';
+import { createInstancedPointsSprite, makeInstancedAttr } from '../materials/tsl/billboardPoints';
+import { tslFbm3D } from '../materials/tsl/commonNodes';
 import { Line2 } from 'three/examples/jsm/lines/Line2.js';
 import { LineGeometry } from 'three/examples/jsm/lines/LineGeometry.js';
-import type { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js';
+import type { CompatLine2Material as LineMaterial } from '../materials/tsl/line2Nodes';
 import { AU_TO_SCENE, config, PARSEC_TO_SCENE } from '../config';
 import { createOrbitLineMaterial } from '../materials/OrbitLineMaterial';
 import type { CelestialBodyData, FocusableObject, OriginAwareControls } from '../types';
@@ -83,12 +109,18 @@ function exoplanetColorFromTemp(eqTempK?: number | null, radiusEarth?: number | 
   return 0x7cb8ff; // Cold Ice / Cryogenic world
 }
 
+interface ExoplanetNodeMat extends MeshBasicNodeMaterial {
+  uniforms: {
+    uLightDirLocal: { value: THREE.Vector3 };
+  };
+}
+
 function createExoplanetMaterial(
   baseColorHex: number,
   eqTempK?: number | null,
   radiusEarth?: number | null,
   seed: number = 0
-): THREE.ShaderMaterial {
+): ExoplanetNodeMat {
   const baseColor = new THREE.Color(baseColorHex);
   const isGasGiant = (radiusEarth ?? 1.2) > 2.4;
   const isLava = (eqTempK ?? 300) > 1100;
@@ -101,121 +133,56 @@ function createExoplanetMaterial(
         ? baseColor.clone().lerp(new THREE.Color(0xffffff), 0.35)
         : baseColor.clone().lerp(new THREE.Color(0x88ccff), 0.45);
 
-  return new THREE.ShaderMaterial({
-    uniforms: {
-      uBaseColor: { value: baseColor },
-      uAtmoColor: { value: atmoColor },
-      uLightDirLocal: { value: new THREE.Vector3(-1, 0, 0) },
-      uSeed: { value: seed },
-      uIsGas: { value: isGasGiant ? 1.0 : 0.0 },
-      uIsLava: { value: isLava ? 1.0 : 0.0 },
-      uIsTemperate: { value: isTemperate ? 1.0 : 0.0 },
-    },
-    vertexShader: /* glsl */ `
-      #include <common>
-      #include <logdepthbuf_pars_vertex>
-      varying vec3 vObjNormal;
-      varying vec3 vViewNormal;
-      varying vec3 vViewPos;
-      void main() {
-        vObjNormal = normalize(position);
-        vViewNormal = normalize(normalMatrix * normal);
-        vec4 mv = modelViewMatrix * vec4(position, 1.0);
-        vViewPos = -mv.xyz;
-        gl_Position = projectionMatrix * mv;
-        #include <logdepthbuf_vertex>
-      }
-    `,
-    fragmentShader: /* glsl */ `
-      #include <common>
-      #include <logdepthbuf_pars_fragment>
-      uniform vec3 uBaseColor;
-      uniform vec3 uAtmoColor;
-      uniform vec3 uLightDirLocal;
-      uniform float uSeed;
-      uniform float uIsGas;
-      uniform float uIsLava;
-      uniform float uIsTemperate;
-      varying vec3 vObjNormal;
-      varying vec3 vViewNormal;
-      varying vec3 vViewPos;
+  const uBaseColor = uniform(baseColor);
+  const uAtmoColor = uniform(atmoColor);
+  const uLightDirLocal = uniform(new THREE.Vector3(-1, 0, 0));
 
-      float hash3(vec3 p) {
-        p = fract(p * 0.3183099 + vec3(0.1, 0.2, 0.3));
-        p *= 17.0;
-        return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
-      }
-      float vnoise(vec3 x) {
-        vec3 i = floor(x);
-        vec3 f = fract(x);
-        f = f * f * (3.0 - 2.0 * f);
-        return mix(
-          mix(mix(hash3(i + vec3(0,0,0)), hash3(i + vec3(1,0,0)), f.x),
-              mix(hash3(i + vec3(0,1,0)), hash3(i + vec3(1,1,0)), f.x), f.y),
-          mix(mix(hash3(i + vec3(0,0,1)), hash3(i + vec3(1,0,1)), f.x),
-              mix(hash3(i + vec3(0,1,1)), hash3(i + vec3(1,1,1)), f.x), f.y),
-          f.z
-        );
-      }
-      float fbm(vec3 p) {
-        float v = 0.0;
-        float a = 0.5;
-        for (int i = 0; i < 4; i++) {
-          v += a * vnoise(p);
-          p = p * 2.05 + vec3(7.1, 3.7, 5.3);
-          a *= 0.5;
-        }
-        return v;
-      }
-
-      void main() {
-        #include <logdepthbuf_fragment>
-        vec3 n = normalize(vObjNormal);
-        vec3 lDir = normalize(uLightDirLocal);
-        float ndotl = dot(n, lDir);
-        float diff = smoothstep(-0.12, 0.85, ndotl);
-
-        // Procedural planetary surface (gas bands, temperate continents/clouds, or rocky/lava terrain)
-        vec3 p = n * (uIsGas > 0.5 ? vec3(2.0, 9.5, 2.0) : vec3(3.4)) + vec3(uSeed * 13.7);
-        float f = fbm(p);
-        float f2 = fbm(p * 2.3 + vec3(4.2));
-        vec3 albedo = uBaseColor;
-        if (uIsGas > 0.5) {
-          float bands = sin(n.y * 18.0 + f * 3.8) * 0.5 + 0.5;
-          albedo = mix(uBaseColor * 0.62, uBaseColor * 1.25 + vec3(0.08), bands * 0.7 + f2 * 0.3);
-        } else if (uIsTemperate > 0.5) {
-          float land = smoothstep(0.46, 0.58, f);
-          vec3 ocean = vec3(0.06, 0.24, 0.48);
-          vec3 continent = mix(uBaseColor * 0.85, vec3(0.55, 0.52, 0.36), f2);
-          float clouds = smoothstep(0.56, 0.78, fbm(n * 4.8 + vec3(uSeed * 5.1, 1.4, 2.9)));
-          float ice = smoothstep(0.76, 0.92, abs(n.y) + (f - 0.5) * 0.14);
-          albedo = mix(ocean, continent, land);
-          albedo = mix(albedo, vec3(0.92, 0.95, 0.98), max(clouds * 0.65, ice));
-        } else {
-          albedo = mix(uBaseColor * 0.55, uBaseColor * 1.18, f * 0.75 + f2 * 0.25);
-        }
-
-        // Day/night host-star illumination + night-side lava cracks for molten worlds
-        vec3 col = albedo * (0.045 + diff * 1.12);
-        if (uIsLava > 0.5) {
-          float magma = smoothstep(0.62, 0.78, f2) * (1.0 - diff * 0.55);
-          col += vec3(1.0, 0.34, 0.06) * magma * 1.1;
-        }
-
-        // Subtle Rayleigh/atmospheric Fresnel limb glow on the sunlit crescent
-        vec3 vn = normalize(vViewNormal);
-        vec3 vd = normalize(vViewPos);
-        float fresnel = pow(1.0 - max(dot(vn, vd), 0.0), 3.2);
-        float sunRim = smoothstep(-0.25, 0.35, ndotl);
-        col += uAtmoColor * fresnel * (0.12 + 0.55 * sunRim);
-
-        gl_FragColor = vec4(col, 1.0);
-      }
-    `,
+  const mat = new MeshBasicNodeMaterial({
     transparent: false,
     depthWrite: true,
     depthTest: true,
-  });
+  }) as ExoplanetNodeMat;
+
+  mat.colorNode = Fn(() => {
+    const n = normalize(positionLocal);
+    const lDir = normalize(uLightDirLocal);
+    const ndotl = dot(n, lDir);
+    const diff = smoothstep(-0.12, 0.85, ndotl);
+
+    const pScale = isGasGiant ? vec3(2.0, 9.5, 2.0) : vec3(3.4);
+    const p = n.mul(pScale).add(vec3(seed * 13.7));
+    const f = tslFbm3D(p);
+    const f2 = tslFbm3D(p.mul(2.3).add(vec3(4.2)));
+
+    let albedo = mix(uBaseColor.mul(0.55), uBaseColor.mul(1.18), f.mul(0.75).add(f2.mul(0.25)));
+    if (isGasGiant) {
+      const bands = sin(n.y.mul(18.0).add(f.mul(3.8))).mul(0.5).add(0.5);
+      albedo = mix(uBaseColor.mul(0.62), uBaseColor.mul(1.25).add(vec3(0.08)), bands.mul(0.7).add(f2.mul(0.3)));
+    } else if (isTemperate) {
+      const land = smoothstep(0.46, 0.58, f);
+      const ocean = vec3(0.06, 0.24, 0.48);
+      const continent = mix(uBaseColor.mul(0.85), vec3(0.55, 0.52, 0.36), f2);
+      const clouds = smoothstep(0.56, 0.78, tslFbm3D(n.mul(4.8).add(vec3(seed * 5.1, 1.4, 2.9))));
+      const ice = smoothstep(0.76, 0.92, abs(n.y).add(f.sub(0.5).mul(0.14)));
+      albedo = mix(mix(ocean, continent, land), vec3(0.92, 0.95, 0.98), max(clouds.mul(0.65), ice));
+    }
+
+    const col = albedo.mul(float(0.045).add(diff.mul(1.12))).toVar();
+    if (isLava) {
+      const magma = smoothstep(0.62, 0.78, f2).mul(float(1.0).sub(diff.mul(0.55)));
+      col.addAssign(vec3(1.0, 0.34, 0.06).mul(magma).mul(1.1));
+    }
+
+    const fresnel = pow(float(1.0).sub(max(dot(normalize(normalView), normalize(positionViewDirection)), 0.0)), 3.2);
+    const sunRim = smoothstep(-0.25, 0.35, ndotl);
+    col.addAssign(uAtmoColor.mul(fresnel).mul(float(0.12).add(sunRim.mul(0.55))));
+    return vec4(col, 1.0);
+  })();
+
+  mat.uniforms = {
+    uLightDirLocal: uLightDirLocal as unknown as { value: THREE.Vector3 },
+  };
+  return mat;
 }
 
 let cachedSystems: ExoplanetSystem[] | null = null;
@@ -271,7 +238,7 @@ export function getActiveExoplanetPickerState(): ActiveExoplanetPickerState | nu
 export class ExoplanetsController {
   public readonly group: THREE.Group;
   private deepSpaceGroup: THREE.Group;
-  private markerPoints: THREE.Points | null = null;
+  private markerPoints: THREE.Sprite | null = null;
   private activeSystemGroup: THREE.Group;
   private activeAnchorMesh: THREE.Mesh;
   private activeSystem: ExoplanetSystem | null = null;
@@ -282,7 +249,7 @@ export class ExoplanetsController {
     orbitR: number;
     pRadius: number;
     planetColor: number;
-    planetMaterial: THREE.ShaderMaterial;
+    planetMaterial: ExoplanetNodeMat;
     orbitLine: Line2;
     orbitMaterial: LineMaterial;
     totalLength: number;
@@ -354,39 +321,29 @@ export class ExoplanetsController {
         colors[i * 3 + 2] = hasTemperate ? 0.75 : 1.0;
       }
 
-      const geo = new THREE.BufferGeometry();
-      geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-      geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+      const posAttr = makeInstancedAttr(positions, 3);
+      const colAttr = makeInstancedAttr(colors, 3);
+      const colNode = instancedBufferAttribute<'vec3'>(colAttr);
 
       // Crisp ring-sprite shader so exoplanet host stars stand out unmistakably on the sky!
-      const mat = new THREE.ShaderMaterial({
-        vertexShader: /* glsl */ `
-          attribute vec3 color;
-          varying vec3 vColor;
-          void main() {
-            vColor = color;
-            vec4 mv = modelViewMatrix * vec4(position, 1.0);
-            gl_Position = projectionMatrix * mv;
-            gl_PointSize = 11.0;
-          }
-        `,
-        fragmentShader: /* glsl */ `
-          varying vec3 vColor;
-          void main() {
-            vec2 p = gl_PointCoord - vec2(0.5);
-            float r = length(p);
-            float ring = smoothstep(0.46, 0.38, r) * smoothstep(0.24, 0.32, r);
-            if (ring < 0.02) discard;
-            gl_FragColor = vec4(vColor, ring * 0.88);
-          }
-        `,
+      const mat = new PointsNodeMaterial({
         transparent: true,
         depthWrite: false,
         blending: THREE.AdditiveBlending,
+        sizeAttenuation: false,
       });
+      mat.positionNode = instancedBufferAttribute<'vec3'>(posAttr);
+      mat.sizeNode = float(11.0);
+      mat.colorNode = Fn(() => {
+        const r = length(uv().sub(0.5));
+        const ring = smoothstep(0.46, 0.38, r).mul(smoothstep(0.24, 0.32, r));
+        If(ring.lessThan(0.02), () => {
+          Discard();
+        });
+        return vec4(colNode, ring.mul(0.88));
+      })();
 
-      this.markerPoints = new THREE.Points(geo, mat);
-      this.markerPoints.frustumCulled = false;
+      this.markerPoints = createInstancedPointsSprite(mat, n, 'ExoplanetHostMarkers');
       this.group.add(this.markerPoints);
       this.loaded = true;
     } finally {

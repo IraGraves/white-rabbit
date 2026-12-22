@@ -1,6 +1,11 @@
 import * as THREE from 'three';
 import { AU_TO_SCENE, config, PARSEC_TO_SCENE } from '../config';
 import { appEvents } from '../core/eventBus';
+import {
+  inspectRendererBackend,
+  readRenderPassInfo,
+  type AppRenderer,
+} from '../core/rendererTypes';
 import type { LazySubsystemHub } from '../core/lazySubsystems';
 import type { SubsystemRegistry } from '../core/subsystem';
 import { getActiveStarCloseup } from '../core/starCloseup';
@@ -79,7 +84,7 @@ import {
 import { windowManager } from '../ui/WindowManager';
 
 export interface SimDebugContext {
-  renderer: THREE.WebGLRenderer;
+  renderer: AppRenderer;
   camera: THREE.PerspectiveCamera;
   controls: OriginAwareControls;
   planets: PlanetWrapper[];
@@ -205,21 +210,28 @@ export function attachSimDebugHarness(ctx: SimDebugContext): SimDebugApi {
     const renderPasses = (perfSnapshot as { renderPasses?: Record<string, number> } | null)
       ?.renderPasses;
 
+    const rInfo = readRenderPassInfo(ctx.renderer);
+    const progCount = (ctx.renderer.info as unknown as { programs?: unknown[] })?.programs?.length ?? 0;
+    const backendInfo = inspectRendererBackend(ctx.renderer);
+
     return {
       frame: ctx.getFrameCount(),
       fps: ctx.getFps(),
+      backend: backendInfo.backendName,
+      gpu: backendInfo.gpuName,
+      reversedDepthBuffer: backendInfo.reversedDepthBuffer,
       memory: {
         geometries: ctx.renderer.info.memory.geometries,
         textures: ctx.renderer.info.memory.textures,
-        programs: ctx.renderer.info.programs?.length ?? 0,
+        programs: progCount,
         heapUsedMB: perfMem ? Number((perfMem.usedJSHeapSize / 1048576).toFixed(1)) : null,
         heapTotalMB: perfMem ? Number((perfMem.totalJSHeapSize / 1048576).toFixed(1)) : null,
       },
       render: {
-        calls: renderPasses?.totalCalls ?? ctx.renderer.info.render.calls,
-        triangles: renderPasses?.totalTriangles ?? ctx.renderer.info.render.triangles,
-        points: renderPasses?.totalPoints ?? ctx.renderer.info.render.points,
-        lines: renderPasses?.totalLines ?? ctx.renderer.info.render.lines,
+        calls: renderPasses?.totalCalls ?? rInfo.calls,
+        triangles: renderPasses?.totalTriangles ?? rInfo.triangles,
+        points: renderPasses?.totalPoints ?? rInfo.points,
+        lines: renderPasses?.totalLines ?? rInfo.lines,
         passes: renderPasses ?? null,
       },
       perf: perfSnapshot,
@@ -481,10 +493,19 @@ export function attachSimDebugHarness(ctx: SimDebugContext): SimDebugApi {
       return { nodes, visibleMeshes, visiblePoints, visibleLines };
     };
     const comp = ctx.composition;
-    const gl = ctx.renderer.getContext();
-    const glErr = gl.getError();
+    const backendInfo = inspectRendererBackend(ctx.renderer);
+    let glErrorLabel = 'NO_ERROR';
+    if (!backendInfo.isWebGPU) {
+      const gl = (ctx.renderer as unknown as { backend?: { gl?: WebGL2RenderingContext } }).backend?.gl;
+      if (gl) {
+        const glErr = gl.getError();
+        glErrorLabel = glErr === gl.NO_ERROR ? 'NO_ERROR' : `0x${glErr.toString(16)}`;
+      }
+    }
+    const progCount = (ctx.renderer.info as unknown as { programs?: unknown[] })?.programs?.length ?? 0;
     return {
-      glError: glErr === gl.NO_ERROR ? 'NO_ERROR' : `0x${glErr.toString(16)}`,
+      backend: backendInfo.backendName,
+      glError: glErrorLabel,
       scenes: {
         background: countScene(comp?.backgroundScene),
         world: countScene(comp?.worldScene ?? ctx.universeGroup),
@@ -493,7 +514,7 @@ export function attachSimDebugHarness(ctx: SimDebugContext): SimDebugApi {
       memory: {
         geometries: ctx.renderer.info.memory.geometries,
         textures: ctx.renderer.info.memory.textures,
-        programs: ctx.renderer.info.programs?.length ?? 0,
+        programs: progCount,
       },
       subsystems: {
         registered: ctx.subsystems?.listNames() ?? [],
@@ -655,14 +676,23 @@ export function attachSimDebugHarness(ctx: SimDebugContext): SimDebugApi {
         checks.push({ name: 'earthAtlasAndCutaway', ok: false, detail: String(e) });
       }
 
-      // 10. WebGL error status check
-      const gl = ctx.renderer.getContext();
-      const glErr = gl.getError();
-      checks.push({
-        name: 'webglNoError',
-        ok: glErr === gl.NO_ERROR,
-        detail: glErr === gl.NO_ERROR ? 'NO_ERROR' : `0x${glErr.toString(16)}`,
-      });
+      // 10. GPU backend error status check
+      const bInfo = inspectRendererBackend(ctx.renderer);
+      if (bInfo.isWebGPU) {
+        checks.push({
+          name: 'webglNoError',
+          ok: true,
+          detail: `WebGPU (${bInfo.gpuName})`,
+        });
+      } else {
+        const gl = (ctx.renderer as unknown as { backend?: { gl?: WebGL2RenderingContext } }).backend?.gl;
+        const glErr = gl ? gl.getError() : 0;
+        checks.push({
+          name: 'webglNoError',
+          ok: !gl || glErr === gl.NO_ERROR,
+          detail: !gl || glErr === gl.NO_ERROR ? 'NO_ERROR' : `0x${glErr.toString(16)}`,
+        });
+      }
     } finally {
       restoreSnapshot('__selftest__');
       await nextFrames(2);

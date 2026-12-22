@@ -7,7 +7,7 @@
  * Earth cloud shader cost so low-power & ultrawide integrated-GPU machines stay smooth (30-60 FPS)
  * while discrete GPUs run at full Ultra fidelity. Users can override live anytime in Settings.
  */
-import type * as THREE from 'three';
+import { inspectRendererBackend, type AppRenderer } from './rendererTypes';
 
 export type GraphicsQualityMode = 'auto' | 'performance' | 'balanced' | 'ultra';
 export type ResolvedQualityTier = 'performance' | 'balanced' | 'ultra';
@@ -155,15 +155,9 @@ export function classifyGpuRenderer(
   return 'ultra';
 }
 
-export function detectHardwareQuality(renderer: THREE.WebGLRenderer): ResolvedQualityTier {
-  const gl = renderer.getContext();
-  let gpu = 'WebGL2';
-  if (gl) {
-    const debugInfo = gl.getExtension('WEBGL_debug_renderer_info');
-    if (debugInfo) {
-      gpu = String(gl.getParameter(debugInfo.UNMASKED_RENDERER_WEBGL) || 'WebGL2');
-    }
-  }
+export function detectHardwareQuality(renderer: AppRenderer): ResolvedQualityTier {
+  const backendInfo = inspectRendererBackend(renderer);
+  const gpu = backendInfo.gpuName || backendInfo.backendName;
   detectedGpuName = gpu;
   const vpPx =
     typeof window !== 'undefined'

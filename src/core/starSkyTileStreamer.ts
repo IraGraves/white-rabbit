@@ -13,15 +13,19 @@
  */
 
 import * as THREE from 'three';
+import type { PointsNodeMaterial } from 'three/webgpu';
+import { uniform } from 'three/tsl';
 import { config } from '../config';
 import {
   getDr4SkyIndexUrl,
   getDr4SkyTileUrl,
   getGaiaConeTileUrl,
 } from '../config/tilesetUrls';
+import { createInstancedPointsSprite, makeInstancedAttr } from '../materials/tsl/billboardPoints';
+import type { TslNode } from '../materials/tsl/commonNodes';
 import { Logger } from '../utils/logger';
 import { DSO_SHELL_RADIUS, raDecToSceneDir } from './deepSky';
-import { STARS_CHANGED_EVENT } from './stars';
+import { type LinkedStarAttributes, STARS_CHANGED_EVENT } from './stars';
 import {
   computeStreamedStarVisual,
   countStarsUpToMag,
@@ -63,7 +67,8 @@ interface SkyIndexManifest {
 interface CachedSkyTile {
   key: string;
   isLive: boolean;
-  points: THREE.Points;
+  points: THREE.Sprite;
+  material: PointsNodeMaterial;
   mags: Float32Array;
   starCount: number;
   visibleCount: number;
@@ -95,9 +100,10 @@ const LIVE_PAN_DEBOUNCE_MS = 260;
 
 interface LinkedStarManager {
   createLinkedStarMaterial?: (opts?: {
-    exposureBoostUniform?: { value: number };
-    telescopeMagGainUniform?: { value: number };
-  }) => THREE.ShaderMaterial;
+    attributes?: LinkedStarAttributes;
+    exposureBoostUniform?: TslNode;
+    telescopeMagGainUniform?: TslNode;
+  }) => PointsNodeMaterial;
 }
 
 export class StarSkyTileStreamer implements ISimulationSubsystem {
@@ -105,9 +111,8 @@ export class StarSkyTileStreamer implements ISimulationSubsystem {
 
   private readonly group: THREE.Group;
   private readonly starsRef: { value: THREE.Group | null };
-  private sharedMaterial: THREE.ShaderMaterial | null = null;
-  private readonly exposureBoostUniform = { value: 1.0 };
-  private readonly telescopeMagGainUniform = { value: 0.0 };
+  private readonly exposureBoostUniform: TslNode & { value: number } = uniform(1.0);
+  private readonly telescopeMagGainUniform: TslNode & { value: number } = uniform(0.0);
 
   private indexManifest: SkyIndexManifest | null = null;
   private indexFetchPromise: Promise<void> | null = null;
@@ -141,15 +146,9 @@ export class StarSkyTileStreamer implements ISimulationSubsystem {
     skyBackdropGroup.add(this.group);
   }
 
-  private ensureMaterial(): THREE.ShaderMaterial | null {
-    if (this.sharedMaterial) return this.sharedMaterial;
+  private getStarManager(): LinkedStarManager | null {
     const mgr = this.starsRef.value?.userData?.manager as LinkedStarManager | undefined;
-    if (!mgr?.createLinkedStarMaterial) return null;
-    this.sharedMaterial = mgr.createLinkedStarMaterial({
-      exposureBoostUniform: this.exposureBoostUniform,
-      telescopeMagGainUniform: this.telescopeMagGainUniform,
-    });
-    return this.sharedMaterial;
+    return mgr?.createLinkedStarMaterial ? mgr : null;
   }
 
   private ensureIndexLoaded(): void {
@@ -203,8 +202,7 @@ export class StarSkyTileStreamer implements ISimulationSubsystem {
       return;
     }
 
-    const mat = this.ensureMaterial();
-    if (!mat) return;
+    if (!this.getStarManager()) return;
 
     this.group.visible = true;
 
@@ -300,10 +298,10 @@ export class StarSkyTileStreamer implements ISimulationSubsystem {
       const cached = this.prepackedCache.get(key);
       if (cached) {
         cached.lastUsedFrame = this.frameCounter;
-        cached.points.visible = true;
         const drawN = countStarsUpToMag(cached.mags, effectiveMag);
         cached.visibleCount = drawN;
-        cached.points.geometry.setDrawRange(0, drawN);
+        cached.points.count = drawN;
+        cached.points.visible = drawN > 0;
       } else if (
         this.inFlightPrepacked.size < MAX_CONCURRENT_PREPACKED &&
         !this.inFlightPrepacked.has(key) &&
@@ -344,10 +342,10 @@ export class StarSkyTileStreamer implements ISimulationSubsystem {
       const cached = this.liveCache.get(key);
       if (cached) {
         cached.lastUsedFrame = this.frameCounter;
-        cached.points.visible = true;
         const drawN = countStarsUpToMag(cached.mags, effectiveMag);
         cached.visibleCount = drawN;
-        cached.points.geometry.setDrawRange(0, drawN);
+        cached.points.count = drawN;
+        cached.points.visible = drawN > 0;
       } else if (
         panSettled &&
         this.inFlightLive.size < MAX_CONCURRENT_LIVE &&
@@ -381,8 +379,8 @@ export class StarSkyTileStreamer implements ISimulationSubsystem {
       })
       .then((buf) => {
         if (ac.signal.aborted) return;
-        const mat = this.ensureMaterial();
-        if (!mat) return;
+        const mgr = this.getStarManager();
+        if (!mgr?.createLinkedStarMaterial) return;
 
         const decoded = decodeStarSkyBinary(buf);
         const count = decoded.count;
@@ -404,18 +402,25 @@ export class StarSkyTileStreamer implements ISimulationSubsystem {
           colors[i3 + 2] = rgb[2];
         }
 
-        const geometry = new THREE.BufferGeometry();
-        geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-        geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
-        geometry.setAttribute('starSize', new THREE.Float32BufferAttribute(sizes, 1));
-        geometry.setAttribute('starMag', new THREE.Float32BufferAttribute(decoded.mags, 1));
+        const posAttr = makeInstancedAttr(positions, 3);
+        const colAttr = makeInstancedAttr(colors, 3);
+        const sizeAttr = makeInstancedAttr(sizes, 1);
+        const magAttr = makeInstancedAttr(decoded.mags, 1);
+
+        const mat = mgr.createLinkedStarMaterial({
+          attributes: {
+            position: posAttr,
+            color: colAttr,
+            starSize: sizeAttr,
+            starMag: magAttr,
+          },
+          exposureBoostUniform: this.exposureBoostUniform,
+          telescopeMagGainUniform: this.telescopeMagGainUniform,
+        });
 
         const drawN = countStarsUpToMag(decoded.mags, effectiveMag);
-        geometry.setDrawRange(0, drawN);
-
-        const points = new THREE.Points(geometry, mat);
-        points.name = `GaiaSkyTile_${key}`;
-        points.frustumCulled = false;
+        const points = createInstancedPointsSprite(mat, drawN, `GaiaSkyTile_${key}`);
+        points.visible = drawN > 0;
         this.group.add(points);
 
         const cache = isLive ? this.liveCache : this.prepackedCache;
@@ -423,6 +428,7 @@ export class StarSkyTileStreamer implements ISimulationSubsystem {
           key,
           isLive,
           points,
+          material: mat,
           mags: decoded.mags,
           starCount: count,
           visibleCount: drawN,
@@ -458,7 +464,7 @@ export class StarSkyTileStreamer implements ISimulationSubsystem {
       const victim = cache.get(oldestKey);
       if (victim) {
         this.group.remove(victim.points);
-        victim.points.geometry.dispose();
+        victim.material.dispose();
       }
       cache.delete(oldestKey);
     }
@@ -521,16 +527,14 @@ export class StarSkyTileStreamer implements ISimulationSubsystem {
     this.abortAllInFlight();
     for (const t of this.prepackedCache.values()) {
       this.group.remove(t.points);
-      t.points.geometry.dispose();
+      t.material.dispose();
     }
     for (const t of this.liveCache.values()) {
       this.group.remove(t.points);
-      t.points.geometry.dispose();
+      t.material.dispose();
     }
     this.prepackedCache.clear();
     this.liveCache.clear();
-    this.sharedMaterial?.dispose();
-    this.sharedMaterial = null;
     this.group.parent?.remove(this.group);
   }
 }

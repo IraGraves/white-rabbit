@@ -14,6 +14,7 @@
  */
 import * as THREE from 'three';
 import { config, REAL_PLANET_SCALE_FACTOR, REAL_SUN_SCALE_FACTOR } from '../config';
+import type { AppRenderer } from '../core/rendererTypes';
 import type { OriginAwareArcballControls } from '../controls/OriginAwareArcballControls';
 import { getActiveStarCloseup } from '../core/starCloseup';
 import {
@@ -76,7 +77,7 @@ export function setupGUI(
   zodiacGroup: THREE.Group,
   asterismsGroup: THREE.Group,
   starsRef: { value: THREE.Group | null },
-  renderer: THREE.WebGLRenderer,
+  renderer: AppRenderer,
   camera: THREE.Camera,
   controls: OriginAwareArcballControls,
   zodiacSignsGroup: THREE.Group,

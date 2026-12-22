@@ -12,8 +12,33 @@
  */
 
 import * as THREE from 'three';
+import { PointsNodeMaterial } from 'three/webgpu';
+import {
+  abs,
+  clamp,
+  Discard,
+  dot,
+  exp,
+  float,
+  Fn,
+  If,
+  instancedBufferAttribute,
+  inverseSqrt,
+  max,
+  positionView,
+  pow,
+  screenDPR,
+  sign,
+  smoothstep as tslSmoothstep,
+  uniform,
+  uv,
+  varying,
+  vec2,
+  vec4,
+} from 'three/tsl';
 import { config, PARSEC_TO_SCENE } from '../config';
-import { STAR_SUBPIXEL_ERF_CHUNK } from '../materials/shaderChunks';
+import { createInstancedPointsSprite, makeInstancedAttr } from '../materials/tsl/billboardPoints';
+import type { TslNode } from '../materials/tsl/commonNodes';
 
 export const LY_TO_SCENE = PARSEC_TO_SCENE / 3.261563777;
 export const GC_DIST_LY = 26670; // Sun -> Sagittarius A* distance (~8.18 kpc)
@@ -155,102 +180,34 @@ function equatorialLyToScene(
   out[idx3 + 2] = -eqY * LY_TO_SCENE;
 }
 
-const NEBULA_VERTEX_SHADER = /* glsl */ `
-  attribute float aSize;
-  attribute float aAlpha;
-  attribute vec3 aColor;
+// Analytical 2D pixel-box ERF PSF in TSL (Abramowitz & Stegun 7.1.26)
+const tslGalErf2 = Fn(([x_immutable]: [TslNode]) => {
+  const x = vec2(x_immutable);
+  const s = sign(x);
+  const a = abs(x);
+  const t = vec2(1.0).div(a.mul(0.3275911).add(1.0));
+  const poly = t
+    .mul(1.061405429)
+    .sub(1.453152027)
+    .mul(t)
+    .add(1.421413741)
+    .mul(t)
+    .sub(0.284496736)
+    .mul(t)
+    .add(0.254829592);
+  const y = vec2(1.0).sub(poly.mul(t).mul(exp(a.mul(a).negate())));
+  return s.mul(y);
+});
 
-  uniform float uFade;
-  uniform float uBrightness;
-  uniform float uPixelRatio;
-  uniform float uScalePx;
-
-  varying vec3 vColor;
-  varying float vAlpha;
-
-  void main() {
-    vColor = aColor;
-    vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
-    gl_Position = projectionMatrix * mvPos;
-    float dist = max(-mvPos.z, 1.0);
-    // Fade out nearby additive Milky Way nebula puffs (< ~8,500 ly from camera) so visiting
-    // Sgr A* or inner Galactic nebulae never blows out into a blinding white wall!
-    float nearFade = smoothstep(3.0e9, 2.8e10, dist);
-    vAlpha = aAlpha * uFade * (uBrightness * 1.85) * nearFade;
-    // Perspective-scaled soft volumetric nebula puffs, gently clamped so close fly-through stays silky
-    float pt = (aSize * uScalePx / dist) * uPixelRatio;
-    gl_PointSize = clamp(pt, 2.2 * uPixelRatio, 180.0 * uPixelRatio);
-  }
-`;
-
-const NEBULA_FRAGMENT_SHADER = /* glsl */ `
-  varying vec3 vColor;
-  varying float vAlpha;
-
-  void main() {
-    vec2 p = gl_PointCoord - vec2(0.5);
-    float r2 = dot(p, p);
-    if (r2 > 0.25) discard;
-    // Ultra-smooth Gaussian volumetric puff (zero hard circular edges, continuous arm ribbons)
-    float falloff = exp(-r2 * 10.5) * (1.0 - smoothstep(0.15, 0.25, r2));
-    gl_FragColor = vec4(vColor * falloff * vAlpha, 1.0);
-  }
-`;
-
-const GAL_STAR_VERTEX_SHADER = /* glsl */ `
-  attribute float aSize;
-  attribute float aAlpha;
-  attribute vec3 aColor;
-
-  uniform float uFade;
-  uniform float uBrightness;
-  uniform float uPixelRatio;
-
-  varying vec3 vColor;
-  varying float vAlpha;
-  varying float vDesiredPt;
-  varying float vRenderPt;
-
-  void main() {
-    vColor = aColor;
-    vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
-    gl_Position = projectionMatrix * mvPos;
-    float dist = max(-mvPos.z, 1.0);
-    // Smoothly attenuate macro galactic stars right on top of the camera (< ~2,000 ly)
-    // so closeups of Sgr A* & galactic nebulae stay crisp without additive white-out
-    float nearFade = smoothstep(6.0e8, 6.5e9, dist);
-    vAlpha = aAlpha * uFade * (uBrightness * 2.1) * nearFade;
-    // Gentle distance boost with Nyquist-safe minimum quad so galactic stars never flicker when orbiting
-    float distScale = clamp(3.5e11 / dist, 1.0, 2.5);
-    float desiredPt = clamp(aSize * distScale * uPixelRatio, 1.2, 7.5 * uPixelRatio);
-    float renderPt = max(desiredPt, 4.8);
-    vDesiredPt = desiredPt;
-    vRenderPt = renderPt;
-    gl_PointSize = renderPt;
-  }
-`;
-
-const GAL_STAR_FRAGMENT_SHADER = /* glsl */ `
-  varying vec3 vColor;
-  varying float vAlpha;
-  varying float vDesiredPt;
-  varying float vRenderPt;
-
-  ${STAR_SUBPIXEL_ERF_CHUNK}
-
-  void main() {
-    vec2 p = gl_PointCoord - vec2(0.5);
-    float r2Quad = dot(p, p);
-    if (r2Quad > 0.25) discard;
-    float edgeFade = 1.0 - smoothstep(0.16, 0.25, r2Quad);
-    vec2 pPx = p * vRenderPt;
-    float sigmaLin = (vDesiredPt * inversesqrt(36.0)) * 0.67419986;
-    float sigmaBox = max(sigmaLin, 0.34);
-    float linEnergy = 6.2831853 * sigmaLin * sigmaLin;
-    float psf = pow(max(wrErfBox2D(pPx, sigmaBox) * linEnergy * edgeFade, 0.0), 0.454545);
-    gl_FragColor = vec4(vColor * psf * vAlpha, 1.0);
-  }
-`;
+const tslGalErfBox2D = Fn(([pPx_immutable, sigmaPx_immutable]: [TslNode, TslNode]) => {
+  const pPx = vec2(pPx_immutable);
+  const sigmaPx = float(sigmaPx_immutable);
+  const inv = float(0.70710678).div(max(sigmaPx, 0.05));
+  const d = tslGalErf2(pPx.add(0.5).mul(inv))
+    .sub(tslGalErf2(pPx.sub(0.5).mul(inv)))
+    .mul(0.5);
+  return max(float(0.0), d.x.mul(d.y));
+});
 
 function smoothstep(edge0: number, edge1: number, x: number): number {
   const t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0)));
@@ -457,30 +414,62 @@ export function createMilkyWay3D(deepSpace3DGroup: THREE.Object3D): MilkyWay3DCo
     nebAlpha[idx] = 0.088;
   }
 
-  const nebGeo = new THREE.BufferGeometry();
-  nebGeo.setAttribute('position', new THREE.BufferAttribute(nebPos, 3));
-  nebGeo.setAttribute('aColor', new THREE.BufferAttribute(nebCol, 3));
-  nebGeo.setAttribute('aSize', new THREE.BufferAttribute(nebSize, 1));
-  nebGeo.setAttribute('aAlpha', new THREE.BufferAttribute(nebAlpha, 1));
+  const nebPosAttr = makeInstancedAttr(nebPos, 3);
+  const nebColAttr = makeInstancedAttr(nebCol, 3);
+  const nebSizeAttr = makeInstancedAttr(nebSize, 1);
+  const nebAlphaAttr = makeInstancedAttr(nebAlpha, 1);
 
   const nebUniforms = {
-    uFade: { value: 0.0 },
-    uBrightness: { value: config.milkyWayBrightness },
-    uPixelRatio: { value: Math.min(window.devicePixelRatio || 1, 2) },
-    uScalePx: { value: 780.0 },
+    uFade: uniform(0.0),
+    uBrightness: uniform(config.milkyWayBrightness),
+    uPixelRatio: uniform(Math.min(window.devicePixelRatio || 1, 2)),
+    uScalePx: uniform(780.0),
   };
-  const nebMat = new THREE.ShaderMaterial({
-    uniforms: nebUniforms,
-    vertexShader: NEBULA_VERTEX_SHADER,
-    fragmentShader: NEBULA_FRAGMENT_SHADER,
+
+  const nebMat = new PointsNodeMaterial({
     transparent: true,
     depthWrite: false,
     depthTest: false,
     blending: THREE.AdditiveBlending,
-  });
-  const nebPoints = new THREE.Points(nebGeo, nebMat);
-  nebPoints.name = 'MilkyWay3DNebulae';
-  nebPoints.frustumCulled = false;
+    sizeAttenuation: false,
+    fog: false,
+  }) as PointsNodeMaterial & { uniforms?: typeof nebUniforms };
+
+  const nebPosNode: TslNode = instancedBufferAttribute(nebPosAttr);
+  const nebColNode: TslNode = instancedBufferAttribute(nebColAttr);
+  const nebSizeNode: TslNode = instancedBufferAttribute(nebSizeAttr);
+  const nebAlphaNode: TslNode = instancedBufferAttribute(nebAlphaAttr);
+
+  nebMat.positionNode = nebPosNode;
+  const nebDist = max(positionView.z.negate(), 1.0);
+  // Fade out nearby additive Milky Way nebula puffs (< ~8,500 ly from camera) so visiting
+  // Sgr A* or inner Galactic nebulae never blows out into a blinding white wall!
+  const nebNearFade = tslSmoothstep(3.0e9, 2.8e10, nebDist);
+  const vNebAlpha: TslNode = varying(
+    nebAlphaNode
+      .mul(nebUniforms.uFade)
+      .mul(nebUniforms.uBrightness.mul(1.85))
+      .mul(nebNearFade),
+    'vMwNebAlpha'
+  );
+  const vNebColor: TslNode = varying(nebColNode, 'vMwNebColor');
+  // Size in CSS pixels (Three.js multiplies sizeNode by screenDPR automatically)
+  const nebPtCss = nebSizeNode.mul(nebUniforms.uScalePx).div(nebDist);
+  nebMat.sizeNode = clamp(nebPtCss, 2.2, 180.0);
+
+  nebMat.colorNode = Fn(() => {
+    const p = uv().sub(vec2(0.5));
+    const r2 = dot(p, p);
+    If(r2.greaterThan(0.25), () => {
+      Discard();
+    });
+    // Ultra-smooth Gaussian volumetric puff (zero hard circular edges, continuous arm ribbons)
+    const falloff = exp(r2.mul(-10.5)).mul(float(1.0).sub(tslSmoothstep(0.15, 0.25, r2)));
+    return vec4(vNebColor.mul(falloff).mul(vNebAlpha), 1.0);
+  })();
+  nebMat.uniforms = nebUniforms;
+
+  const nebPoints = createInstancedPointsSprite(nebMat, TOTAL_NEB, 'MilkyWay3DNebulae');
   nebPoints.renderOrder = -6;
   group.add(nebPoints);
 
@@ -542,29 +531,71 @@ export function createMilkyWay3D(deepSpace3DGroup: THREE.Object3D): MilkyWay3DCo
     stAlpha[idx] = 0.5 + rng() * 0.6;
   }
 
-  const stGeo = new THREE.BufferGeometry();
-  stGeo.setAttribute('position', new THREE.BufferAttribute(stPos, 3));
-  stGeo.setAttribute('aColor', new THREE.BufferAttribute(stCol, 3));
-  stGeo.setAttribute('aSize', new THREE.BufferAttribute(stSize, 1));
-  stGeo.setAttribute('aAlpha', new THREE.BufferAttribute(stAlpha, 1));
+  const stPosAttr = makeInstancedAttr(stPos, 3);
+  const stColAttr = makeInstancedAttr(stCol, 3);
+  const stSizeAttr = makeInstancedAttr(stSize, 1);
+  const stAlphaAttr = makeInstancedAttr(stAlpha, 1);
 
   const stUniforms = {
-    uFade: { value: 0.0 },
-    uBrightness: { value: config.milkyWayBrightness },
-    uPixelRatio: { value: Math.min(window.devicePixelRatio || 1, 2) },
+    uFade: uniform(0.0),
+    uBrightness: uniform(config.milkyWayBrightness),
+    uPixelRatio: uniform(Math.min(window.devicePixelRatio || 1, 2)),
   };
-  const stMat = new THREE.ShaderMaterial({
-    uniforms: stUniforms,
-    vertexShader: GAL_STAR_VERTEX_SHADER,
-    fragmentShader: GAL_STAR_FRAGMENT_SHADER,
+
+  const stMat = new PointsNodeMaterial({
     transparent: true,
     depthWrite: false,
     depthTest: false,
     blending: THREE.AdditiveBlending,
-  });
-  const stPoints = new THREE.Points(stGeo, stMat);
-  stPoints.name = 'MilkyWay3DStars';
-  stPoints.frustumCulled = false;
+    sizeAttenuation: false,
+    fog: false,
+  }) as PointsNodeMaterial & { uniforms?: typeof stUniforms };
+
+  const stPosNode: TslNode = instancedBufferAttribute(stPosAttr);
+  const stColNode: TslNode = instancedBufferAttribute(stColAttr);
+  const stSizeNode: TslNode = instancedBufferAttribute(stSizeAttr);
+  const stAlphaNode: TslNode = instancedBufferAttribute(stAlphaAttr);
+
+  stMat.positionNode = stPosNode;
+  const stDist = max(positionView.z.negate(), 1.0);
+  // Smoothly attenuate macro galactic stars right on top of the camera (< ~2,000 ly)
+  // so closeups of Sgr A* & galactic nebulae stay crisp without additive white-out
+  const stNearFade = tslSmoothstep(6.0e8, 6.5e9, stDist);
+  const vStAlpha: TslNode = varying(
+    stAlphaNode
+      .mul(stUniforms.uFade)
+      .mul(stUniforms.uBrightness.mul(2.1))
+      .mul(stNearFade),
+    'vMwStarAlpha'
+  );
+  const vStColor: TslNode = varying(stColNode, 'vMwStarColor');
+
+  const dpr = max(screenDPR, 1.0);
+  const distScale = clamp(float(3.5e11).div(stDist), 1.0, 2.5);
+  const desiredPtPhys = clamp(stSizeNode.mul(distScale).mul(dpr), 1.2, dpr.mul(7.5));
+  const renderPtPhys = max(desiredPtPhys, 4.8);
+  stMat.sizeNode = renderPtPhys.div(dpr);
+  const vStPtSizes = varying(vec2(desiredPtPhys, renderPtPhys), 'vMwStarPtSizes');
+
+  stMat.colorNode = Fn(() => {
+    const p = uv().sub(vec2(0.5));
+    const r2Quad = dot(p, p);
+    If(r2Quad.greaterThan(0.25), () => {
+      Discard();
+    });
+    const edgeFade = float(1.0).sub(tslSmoothstep(0.16, 0.25, r2Quad));
+    const desiredPt = vStPtSizes.x;
+    const renderPt = vStPtSizes.y;
+    const pPx = p.mul(renderPt);
+    const sigmaLin = desiredPt.mul(inverseSqrt(float(36.0))).mul(0.67419986);
+    const sigmaBox = max(sigmaLin, 0.34);
+    const linEnergy = float(6.2831853).mul(sigmaLin).mul(sigmaLin);
+    const psf = pow(max(tslGalErfBox2D(pPx, sigmaBox).mul(linEnergy).mul(edgeFade), 0.0), 0.454545);
+    return vec4(vStColor.mul(psf).mul(vStAlpha), 1.0);
+  })();
+  stMat.uniforms = stUniforms;
+
+  const stPoints = createInstancedPointsSprite(stMat, TOTAL_STARS, 'MilkyWay3DStars');
   stPoints.renderOrder = -5;
   group.add(stPoints);
 

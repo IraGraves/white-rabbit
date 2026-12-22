@@ -11,7 +11,51 @@
  * while inside the Solar System < 8,000 ly; zero Float32 jitter up to 1,000+ Mly).
  */
 import * as THREE from 'three';
+import { MeshBasicNodeMaterial } from 'three/webgpu';
+import {
+  abs,
+  atan,
+  cameraPosition,
+  clamp,
+  Continue,
+  cos,
+  Discard,
+  dot,
+  exp,
+  float,
+  Fn,
+  If,
+  length,
+  Loop,
+  max,
+  mix,
+  modelWorldMatrixInverse,
+  normalize,
+  normalView,
+  normalWorld,
+  positionLocal,
+  positionViewDirection,
+  positionWorld,
+  pow,
+  sin,
+  smoothstep,
+  sqrt,
+  texture,
+  uniform,
+  uv,
+  varying,
+  vec2,
+  vec3,
+  vec4,
+} from 'three/tsl';
 import { config, PARSEC_TO_SCENE } from '../config';
+import { createTslBillboardCloud } from '../materials/tsl/billboardPoints';
+import {
+  tslSoftDiscAlpha,
+  tslStarPsf,
+  tslValueNoise3D,
+  type TslNode,
+} from '../materials/tsl/commonNodes';
 import type { OriginAwareControls } from '../types';
 import {
   exitFocusMode,
@@ -595,6 +639,49 @@ function createStarPinpointTexture(): THREE.CanvasTexture | null {
   return tex;
 }
 
+let _fallbackBlackTex: THREE.DataTexture | null = null;
+function getFallbackBlackTex(): THREE.DataTexture {
+  if (!_fallbackBlackTex) {
+    _fallbackBlackTex = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1, THREE.RGBAFormat);
+    _fallbackBlackTex.needsUpdate = true;
+  }
+  return _fallbackBlackTex;
+}
+
+type GalaxyPhotoDiskMaterial = MeshBasicNodeMaterial & {
+  uniforms: {
+    uMap: { value: THREE.Texture | null };
+    uHasMap: { value: number };
+    uColor: { value: THREE.Color };
+    uSpiral: { value: number };
+    uOpacity: { value: number };
+  };
+};
+
+type CmbHorizonMaterial = MeshBasicNodeMaterial & {
+  uniforms: { uOpacity: { value: number } };
+};
+
+const tslCmbFbm3D = Fn(([p_immutable]: [TslNode]) => {
+  const p = vec3(p_immutable).toVar();
+  const v = float(0.0).toVar();
+  const a = float(0.5).toVar();
+  v.addAssign(tslValueNoise3D(p).mul(a));
+  p.assign(p.mul(2.15).add(vec3(3.1, -1.7, 2.3)));
+  a.mulAssign(0.52);
+  v.addAssign(tslValueNoise3D(p).mul(a));
+  p.assign(p.mul(2.15).add(vec3(3.1, -1.7, 2.3)));
+  a.mulAssign(0.52);
+  v.addAssign(tslValueNoise3D(p).mul(a));
+  p.assign(p.mul(2.15).add(vec3(3.1, -1.7, 2.3)));
+  a.mulAssign(0.52);
+  v.addAssign(tslValueNoise3D(p).mul(a));
+  p.assign(p.mul(2.15).add(vec3(3.1, -1.7, 2.3)));
+  a.mulAssign(0.52);
+  v.addAssign(tslValueNoise3D(p).mul(a));
+  return v;
+});
+
 /**
  * Layer 1: Real Hubble/ESA/ESO WebP galactic disk shader with grazing-angle fade
  * and graceful procedural spiral fallback while the texture streams in lazily.
@@ -603,80 +690,81 @@ function createGalaxyPhotoDiskMaterial(
   colorHex: number,
   isSpiral: boolean,
   opacityBoost = 1.0
-): THREE.ShaderMaterial {
-  return new THREE.ShaderMaterial({
-    uniforms: {
-      uMap: { value: null as THREE.Texture | null },
-      uHasMap: { value: 0.0 },
-      uColor: { value: new THREE.Color(colorHex) },
-      uSpiral: { value: isSpiral ? 1.0 : 0.0 },
-      uOpacity: { value: opacityBoost },
-    },
-    vertexShader: /* glsl */ `
-      #include <common>
-      #include <logdepthbuf_pars_vertex>
-      varying vec2 vUv;
-      varying float vFacing;
-      void main() {
-        vUv = uv;
-        vec3 worldNormal = normalize(mat3(modelMatrix) * normal);
-        vec4 worldPos = modelMatrix * vec4(position, 1.0);
-        vec3 viewDir = normalize(cameraPosition - worldPos.xyz);
-        vFacing = abs(dot(worldNormal, viewDir));
-        gl_Position = projectionMatrix * viewMatrix * worldPos;
-        #include <logdepthbuf_vertex>
-      }
-    `,
-    fragmentShader: /* glsl */ `
-      #include <common>
-      #include <logdepthbuf_pars_fragment>
-      uniform sampler2D uMap;
-      uniform float uHasMap;
-      uniform vec3 uColor;
-      uniform float uSpiral;
-      uniform float uOpacity;
-      varying vec2 vUv;
-      varying float vFacing;
-      void main() {
-        vec2 p = (vUv - 0.5) * 2.0;
-        float r = length(p);
-        if (r > 1.0) discard;
+): GalaxyPhotoDiskMaterial {
+  const fallback = getFallbackBlackTex();
+  let currentTex: THREE.Texture | null = null;
+  const texNode = texture(fallback, uv());
 
-        // Smoothly fade the 2D photographic plane at extreme grazing edge-on angles
-        // so the true 3D volumetric bulge + dust lane takes over seamlessly!
-        float edgeFade = smoothstep(0.06, 0.36, vFacing);
+  const uHasMap = uniform(0.0);
+  const uColor = uniform(new THREE.Color(colorHex));
+  const uSpiral = uniform(isSpiral ? 1.0 : 0.0);
+  const uOpacity = uniform(opacityBoost);
 
-        if (uHasMap > 0.5) {
-          vec4 tex = texture2D(uMap, vUv);
-          float a = tex.a * edgeFade * uOpacity;
-          if (a < 0.004) discard;
-          gl_FragColor = vec4(tex.rgb * (0.95 + 0.15 * uOpacity), a);
-          #include <logdepthbuf_fragment>
-          return;
-        }
+  const vFacing = varying(
+    abs(dot(normalize(normalWorld), normalize(cameraPosition.sub(positionWorld)))),
+    'vGalDiskFacing'
+  );
 
-        // Clean procedural spiral/halo fallback (clusters, superclusters, or while WebP loads)
-        // Always use (1.0 - smoothstep(lo, hi, r)) — inverted smoothstep(hi, lo, r) is GLSL UB!
-        float radialEdge = 1.0 - smoothstep(0.18, 0.98, r);
-        float core = exp(-r * r * 14.0) * radialEdge;
-        float halo = exp(-r * 3.8) * 0.48 * radialEdge * radialEdge;
-        float arms = 1.0;
-        if (uSpiral > 0.5) {
-          float ang = atan(p.y, p.x);
-          float swirl = 0.5 + 0.5 * cos(ang * 2.0 - r * 7.5);
-          arms = mix(0.55, 1.25, swirl);
-        }
-        float a = clamp(core + halo * arms, 0.0, 1.0) * edgeFade * uOpacity;
-        vec3 col = mix(uColor, vec3(1.0, 0.97, 0.92), core * 0.65);
-        gl_FragColor = vec4(col * a, a * 0.85);
-        #include <logdepthbuf_fragment>
-      }
-    `,
+  const colorNode = Fn(() => {
+    // Sample texture unconditionally before any non-uniform control flow / Discard for strict WGSL uniformity
+    const tex = texNode;
+    const vUv = uv();
+    const p = vUv.sub(0.5).mul(2.0);
+    const r = length(p);
+    If(r.greaterThan(1.0), () => {
+      Discard();
+    });
+
+    const edgeFade = smoothstep(0.06, 0.36, vFacing);
+    const outColor = vec4(0.0, 0.0, 0.0, 0.0).toVar();
+
+    If(uHasMap.greaterThan(0.5), () => {
+      const a = tex.a.mul(edgeFade).mul(uOpacity);
+      If(a.lessThan(0.004), () => {
+        Discard();
+      });
+      outColor.assign(vec4(tex.rgb.mul(float(0.95).add(uOpacity.mul(0.15))), a));
+    }).Else(() => {
+      const radialEdge = float(1.0).sub(smoothstep(0.18, 0.98, r));
+      const core = exp(r.mul(r).mul(-14.0)).mul(radialEdge);
+      const halo = exp(r.mul(-3.8)).mul(0.48).mul(radialEdge).mul(radialEdge);
+      const arms = float(1.0).toVar();
+      If(uSpiral.greaterThan(0.5), () => {
+        const ang = atan(p.y, p.x);
+        const swirl = float(0.5).add(cos(ang.mul(2.0).sub(r.mul(7.5))).mul(0.5));
+        arms.assign(mix(float(0.55), float(1.25), swirl));
+      });
+      const a = clamp(core.add(halo.mul(arms)), 0.0, 1.0).mul(edgeFade).mul(uOpacity);
+      const col = mix(uColor, vec3(1.0, 0.97, 0.92), core.mul(0.65));
+      outColor.assign(vec4(col.mul(a), a.mul(0.85)));
+    });
+
+    return outColor;
+  })();
+
+  const mat = new MeshBasicNodeMaterial({
     transparent: true,
     depthWrite: false,
     blending: THREE.AdditiveBlending,
     side: THREE.DoubleSide,
-  });
+  }) as GalaxyPhotoDiskMaterial;
+  mat.colorNode = colorNode;
+  mat.uniforms = {
+    uMap: {
+      get value(): THREE.Texture | null {
+        return currentTex;
+      },
+      set value(v: THREE.Texture | null) {
+        currentTex = v;
+        texNode.value = v ?? fallback;
+      },
+    },
+    uHasMap: uHasMap as unknown as { value: number },
+    uColor: uColor as unknown as { value: THREE.Color },
+    uSpiral: uSpiral as unknown as { value: number },
+    uOpacity: uOpacity as unknown as { value: number },
+  };
+  return mat;
 }
 
 /**
@@ -687,100 +775,93 @@ function createGalaxyBulgeVolumeMaterial(
   colorHex: number,
   isElliptical: boolean,
   hasDustLane: boolean
-): THREE.ShaderMaterial {
-  return new THREE.ShaderMaterial({
-    uniforms: {
-      uColor: { value: new THREE.Color(colorHex) },
-      uElliptical: { value: isElliptical ? 1.0 : 0.0 },
-      uDustLane: { value: hasDustLane ? 1.0 : 0.0 },
-    },
-    vertexShader: /* glsl */ `
-      #include <common>
-      #include <logdepthbuf_pars_vertex>
-      varying vec3 vLocalPos;
-      varying vec3 vLocalCam;
-      void main() {
-        vLocalPos = position;
-        vLocalCam = (inverse(modelMatrix) * vec4(cameraPosition, 1.0)).xyz;
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-        #include <logdepthbuf_vertex>
-      }
-    `,
-    fragmentShader: /* glsl */ `
-      #include <common>
-      #include <logdepthbuf_pars_fragment>
-      uniform vec3 uColor;
-      uniform float uElliptical;
-      uniform float uDustLane;
-      varying vec3 vLocalPos;
-      varying vec3 vLocalCam;
+): MeshBasicNodeMaterial {
+  const uColor = uniform(new THREE.Color(colorHex));
+  const uElliptical = uniform(isElliptical ? 1.0 : 0.0);
+  const uDustLane = uniform(hasDustLane ? 1.0 : 0.0);
 
-      void main() {
-        vec3 ro = vLocalCam;
-        vec3 rd = normalize(vLocalPos - vLocalCam);
+  const vLocalPos = varying(positionLocal, 'vGalBulgeLocalPos');
+  const vLocalCam = varying(
+    modelWorldMatrixInverse.mul(vec4(cameraPosition, 1.0)).xyz,
+    'vGalBulgeLocalCam'
+  );
 
-        float b = dot(ro, rd);
-        float c = dot(ro, ro) - 1.0;
-        float disc = b * b - c;
-        if (disc < 0.0) discard;
-        float sq = sqrt(disc);
-        float tNear = max(0.0, -b - sq);
-        float tFar = -b + sq;
-        if (tFar <= tNear) discard;
+  const colorNode = Fn(() => {
+    const ro = vLocalCam;
+    const rd = normalize(vLocalPos.sub(vLocalCam));
 
-        const int STEPS = 28;
-        float dt = (tFar - tNear) / float(STEPS);
-        vec3 accum = vec3(0.0);
-        float trans = 1.0;
+    const b = dot(ro, rd);
+    const c = dot(ro, ro).sub(1.0);
+    const disc = b.mul(b).sub(c);
+    If(disc.lessThan(0.0), () => {
+      Discard();
+    });
+    const sq = sqrt(max(disc, 0.0));
+    const tNear = max(float(0.0), b.negate().sub(sq));
+    const tFar = b.negate().add(sq);
+    If(tFar.lessThanEqual(tNear), () => {
+      Discard();
+    });
 
-        for (int i = 0; i < STEPS; i++) {
-          float t = tNear + (float(i) + 0.5) * dt;
-          vec3 p = ro + rd * t;
-          float r = length(p);
-          if (r > 0.98) continue;
+    const dt = tFar.sub(tNear).div(28.0);
+    const accum = vec3(0.0).toVar();
+    const trans = float(1.0).toVar();
 
-          // Oblate 3D galactic bulge + thick disk profile
-          float flatten = mix(2.35, 1.25, uElliptical);
-          float rBulge = length(vec3(p.x, p.y * 1.45, p.z));
-          float rDisk = length(vec3(p.x, p.y * flatten, p.z));
+    Loop(28, ({ i }) => {
+      const t = tNear.add(float(i).add(0.5).mul(dt));
+      const p = ro.add(rd.mul(t));
+      const r = length(p);
+      If(r.greaterThan(0.98), () => {
+        Continue();
+      });
 
-          float sphereFade = 1.0 - smoothstep(0.36, 0.95, r);
-          float bulge = exp(-rBulge * rBulge * 14.0) * 1.15 * sphereFade;
-          float halo = exp(-rDisk * 3.8) * 0.28 * sphereFade * sphereFade;
-          float lum = bulge + halo;
+      const flatten = mix(float(2.35), float(1.25), uElliptical);
+      const rBulge = length(vec3(p.x, p.y.mul(1.45), p.z));
+      const rDisk = length(vec3(p.x, p.y.mul(flatten), p.z));
 
-          // Realistic dark absorbing equatorial dust lane (M31, M104 Sombrero, Centaurus A, M82)
-          float dustAbsorb = 0.0;
-          if (uDustLane > 0.5) {
-            float rho = length(p.xz);
-            float dustBandY = exp(-pow(p.y / 0.055, 2.0));
-            float dustRingR = smoothstep(0.14, 0.34, rho) * (1.0 - smoothstep(0.58, 0.92, rho));
-            dustAbsorb = dustBandY * dustRingR * 2.6;
-          }
+      const sphereFade = float(1.0).sub(smoothstep(0.36, 0.95, r));
+      const bulge = exp(rBulge.mul(rBulge).mul(-14.0)).mul(1.15).mul(sphereFade);
+      const halo = exp(rDisk.mul(-3.8)).mul(0.28).mul(sphereFade).mul(sphereFade);
+      const lum = bulge.add(halo);
 
-          vec3 starCol = mix(uColor, vec3(1.0, 0.96, 0.86), clamp(bulge * 0.85, 0.0, 1.0));
-          accum += starCol * lum * dt * 1.45 * trans;
-          trans *= exp(-dustAbsorb * dt * 2.2);
-        }
+      const dustAbsorb = float(0.0).toVar();
+      If(uDustLane.greaterThan(0.5), () => {
+        const rho = length(vec2(p.x, p.z));
+        const dy = p.y.div(0.055);
+        const dustBandY = exp(dy.mul(dy).negate());
+        const dustRingR = smoothstep(0.14, 0.34, rho).mul(
+          float(1.0).sub(smoothstep(0.58, 0.92, rho))
+        );
+        dustAbsorb.assign(dustBandY.mul(dustRingR).mul(2.6));
+      });
 
-        float alpha = clamp(length(accum) * 0.85 + (1.0 - trans) * 0.72, 0.0, 0.92);
-        if (alpha < 0.005) discard;
-        vec3 outCol = 1.0 - exp(-accum * 1.15);
-        gl_FragColor = vec4(outCol, alpha);
-        #include <logdepthbuf_fragment>
-      }
-    `,
+      const starCol = mix(uColor, vec3(1.0, 0.96, 0.86), clamp(bulge.mul(0.85), 0.0, 1.0));
+      accum.addAssign(starCol.mul(lum).mul(dt).mul(1.45).mul(trans));
+      trans.mulAssign(exp(dustAbsorb.mul(dt).mul(-2.2)));
+    });
+
+    const alpha = clamp(length(accum).mul(0.85).add(float(1.0).sub(trans).mul(0.72)), 0.0, 0.92);
+    If(alpha.lessThan(0.005), () => {
+      Discard();
+    });
+    const outCol = vec3(1.0).sub(exp(accum.mul(-1.15)));
+    return vec4(outCol, alpha);
+  })();
+
+  const mat = new MeshBasicNodeMaterial({
     transparent: true,
     depthWrite: false,
     side: THREE.BackSide,
   });
+  mat.colorNode = colorNode;
+  return mat;
 }
 
 function buildGalaxyStarCloud(
   lm: ExtragalacticLandmark,
   seedInit: number,
   sparkTex: THREE.CanvasTexture | null
-): THREE.Points {
+): THREE.Sprite {
   let s = seedInit >>> 0;
   const rand = () => {
     s = (s * 1664525 + 1013904223) >>> 0;
@@ -844,22 +925,20 @@ function buildGalaxyStarCloud(
     col[i * 3 + 2] = tmpC.b * b;
   }
 
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-  geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
-  const mat = new THREE.PointsMaterial({
+  const maskNode = sparkTex ? texture(sparkTex, uv()).a.mul(0.78) : tslStarPsf(uv()).mul(0.78);
+  const { sprite, material } = createTslBillboardCloud({
+    count,
+    positions: pos,
+    colors: col,
     size: 2.6,
     sizeAttenuation: false,
-    vertexColors: true,
-    map: sparkTex ?? undefined,
+    opacityNode: maskNode,
     transparent: true,
-    opacity: 0.78,
     depthWrite: false,
     blending: THREE.AdditiveBlending,
   });
-  const pts = new THREE.Points(geo, mat);
-  pts.frustumCulled = false;
-  return pts;
+  material.alphaToCoverage = false;
+  return sprite;
 }
 
 function buildRelativisticJet(colorHex: number, bipolar: boolean): THREE.Group {
@@ -870,50 +949,27 @@ function buildRelativisticJet(colorHex: number, bipolar: boolean): THREE.Group {
     geo.translate(0, 0.36, 0);
     if (dirSign < 0) geo.rotateX(Math.PI);
 
-    const mat = new THREE.ShaderMaterial({
-      uniforms: {
-        uColor: { value: new THREE.Color(colorHex) },
-      },
-      vertexShader: /* glsl */ `
-        #include <common>
-        #include <logdepthbuf_pars_vertex>
-        varying vec2 vUv;
-        varying vec3 vNormalView;
-        varying vec3 vViewDir;
-        void main() {
-          vUv = uv;
-          vNormalView = normalize(normalMatrix * normal);
-          vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
-          vViewDir = normalize(-mvPos.xyz);
-          gl_Position = projectionMatrix * mvPos;
-          #include <logdepthbuf_vertex>
-        }
-      `,
-      fragmentShader: /* glsl */ `
-        #include <common>
-        #include <logdepthbuf_pars_fragment>
-        uniform vec3 uColor;
-        varying vec2 vUv;
-        varying vec3 vNormalView;
-        varying vec3 vViewDir;
-        void main() {
-          // vUv.y = 1 near apex (core), 0 at far outer tip (GLSL-safe ascending smoothstep edges)
-          float along = smoothstep(0.0, 0.52, vUv.y) * (1.0 - smoothstep(0.72, 1.0, vUv.y));
-          // Volumetric cylindrical Fresnel softening so jet edges never look like hard paper triangles!
-          float radialSoft = pow(abs(dot(normalize(vNormalView), normalize(vViewDir))), 2.2);
-          float knots = 0.68 + 0.32 * sin(vUv.y * 26.0);
-          float a = along * radialSoft * knots * 0.78;
-          if (a < 0.004) discard;
-          vec3 col = mix(uColor, vec3(1.0, 0.98, 1.0), smoothstep(0.58, 0.92, vUv.y) * radialSoft);
-          gl_FragColor = vec4(col * a, a);
-          #include <logdepthbuf_fragment>
-        }
-      `,
+    const uColor = uniform(new THREE.Color(colorHex));
+    const mat = new MeshBasicNodeMaterial({
       transparent: true,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
       side: THREE.DoubleSide,
     });
+    mat.colorNode = Fn(() => {
+      const vUv = uv();
+      const along = smoothstep(0.0, 0.52, vUv.y).mul(
+        float(1.0).sub(smoothstep(0.72, 1.0, vUv.y))
+      );
+      const radialSoft = pow(abs(dot(normalize(normalView), normalize(positionViewDirection))), 2.2);
+      const knots = float(0.68).add(sin(vUv.y.mul(26.0)).mul(0.32));
+      const a = along.mul(radialSoft).mul(knots).mul(0.78);
+      If(a.lessThan(0.004), () => {
+        Discard();
+      });
+      const col = mix(uColor, vec3(1.0, 0.98, 1.0), smoothstep(0.58, 0.92, vUv.y).mul(radialSoft));
+      return vec4(col.mul(a), a);
+    })();
     const m = new THREE.Mesh(geo, mat);
     m.frustumCulled = false;
     return m;
@@ -1126,7 +1182,7 @@ interface LandmarkRecord {
   lm: ExtragalacticLandmark;
   mpc: [number, number, number];
   assembly: THREE.Group;
-  photoMaterials: THREE.ShaderMaterial[];
+  photoMaterials: GalaxyPhotoDiskMaterial[];
   textureLoaded: boolean;
 }
 
@@ -1135,10 +1191,10 @@ export class ExtragalacticUniverseController {
   private labelOverlay: HTMLDivElement;
   private labelPool: HTMLDivElement[] = [];
   private landmarkRecords: LandmarkRecord[] = [];
-  private cosmicWebPoints: THREE.Points | null = null;
+  private cosmicWebPoints: THREE.Sprite | null = null;
   private cosmicWebLines: THREE.LineSegments | null = null;
   private cmbHorizonMesh: THREE.Mesh | null = null;
-  private cmbHorizonMat: THREE.ShaderMaterial | null = null;
+  private cmbHorizonMat: CmbHorizonMaterial | null = null;
   private galaxyDiscs: THREE.Group;
   private readonly texLoader = new THREE.TextureLoader();
   private readonly sparkTex: THREE.CanvasTexture | null;
@@ -1226,7 +1282,7 @@ export class ExtragalacticUniverseController {
       const paRad = ((lm.paDeg ?? ((i * 71) % 180)) * Math.PI) / 180;
       assembly.rotation.set(incRad, paRad, 0);
 
-      const photoMaterials: THREE.ShaderMaterial[] = [];
+      const photoMaterials: GalaxyPhotoDiskMaterial[] = [];
 
       if (lm.textureFile) {
         // Layer 1: High-resolution NASA/ESA/ESO WebP galactic disk
@@ -1297,40 +1353,38 @@ export class ExtragalacticUniverseController {
         // - EHT glowing Doppler-beamed golden photon-ring core on M87*
         if (lm.id === 'm87') {
           const ringGeo = new THREE.PlaneGeometry(0.16, 0.16);
-          const ringMat = new THREE.ShaderMaterial({
-            vertexShader: /* glsl */ `
-              #include <common>
-              #include <logdepthbuf_pars_vertex>
-              varying vec2 vUv;
-              void main() {
-                vUv = uv * 2.0 - 1.0;
-                gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-                #include <logdepthbuf_vertex>
-              }
-            `,
-            fragmentShader: /* glsl */ `
-              #include <common>
-              #include <logdepthbuf_pars_fragment>
-              varying vec2 vUv;
-              void main() {
-                #include <logdepthbuf_fragment>
-                float r = length(vUv);
-                if (r > 1.0) discard;
-                // Smooth Event Horizon Telescope photon ring (Gaussian ring + subtle southern Doppler beaming)
-                float ring = exp(-pow((r - 0.38) / 0.14, 2.0));
-                float halo = exp(-pow((r - 0.38) / 0.34, 2.0)) * 0.32 * (1.0 - smoothstep(0.55, 1.0, r));
-                float doppler = 0.72 + 0.42 * clamp(-vUv.y / max(r, 0.05), -1.0, 1.0);
-                float lum = (ring + halo) * doppler;
-                if (lum < 0.01) discard;
-                vec3 col = mix(vec3(0.95, 0.32, 0.04), vec3(1.0, 0.86, 0.48), clamp(ring * doppler, 0.0, 1.0));
-                gl_FragColor = vec4(col * lum, clamp(lum, 0.0, 0.95));
-              }
-            `,
+          const ringMat = new MeshBasicNodeMaterial({
             transparent: true,
             depthWrite: false,
             side: THREE.DoubleSide,
             blending: THREE.AdditiveBlending,
           });
+          ringMat.colorNode = Fn(() => {
+            const vUv = uv().mul(2.0).sub(1.0);
+            const r = length(vUv);
+            If(r.greaterThan(1.0), () => {
+              Discard();
+            });
+            const dRing = r.sub(0.38).div(0.14);
+            const ring = exp(dRing.mul(dRing).negate());
+            const dHalo = r.sub(0.38).div(0.34);
+            const halo = exp(dHalo.mul(dHalo).negate())
+              .mul(0.32)
+              .mul(float(1.0).sub(smoothstep(0.55, 1.0, r)));
+            const doppler = float(0.72).add(
+              clamp(vUv.y.negate().div(max(r, 0.05)), -1.0, 1.0).mul(0.42)
+            );
+            const lum = ring.add(halo).mul(doppler);
+            If(lum.lessThan(0.01), () => {
+              Discard();
+            });
+            const col = mix(
+              vec3(0.95, 0.32, 0.04),
+              vec3(1.0, 0.86, 0.48),
+              clamp(ring.mul(doppler), 0.0, 1.0)
+            );
+            return vec4(col.mul(lum), clamp(lum, 0.0, 0.95));
+          })();
           const ehtRing = new THREE.Mesh(ringGeo, ringMat);
           ehtRing.position.z = 0.01;
           assembly.add(ehtRing);
@@ -1473,20 +1527,20 @@ export class ExtragalacticUniverseController {
       col[i * 3 + 2] = c.b * dim;
     }
 
-    const webGeo = new THREE.BufferGeometry();
-    webGeo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-    webGeo.setAttribute('color', new THREE.BufferAttribute(col, 3));
-    const webMat = new THREE.PointsMaterial({
+    const webCloud = createTslBillboardCloud({
+      count: webCount,
+      positions: pos,
+      colors: col,
       size: 2.1,
       sizeAttenuation: false,
-      vertexColors: true,
+      opacityNode: tslSoftDiscAlpha(uv(), float(0.15), float(1.0)).mul(0.65),
       transparent: true,
-      opacity: 0.65,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
+      name: 'CosmicWebPoints',
     });
-    this.cosmicWebPoints = new THREE.Points(webGeo, webMat);
-    this.cosmicWebPoints.frustumCulled = false;
+    webCloud.material.alphaToCoverage = false;
+    this.cosmicWebPoints = webCloud.sprite;
     this.group.add(this.cosmicWebPoints);
 
     const filGeo = new THREE.BufferGeometry();
@@ -1507,71 +1561,45 @@ export class ExtragalacticUniverseController {
 
     // ESA Planck Cosmic Microwave Background (CMB) Last-Scattering Horizon Sphere (~46.5 Gly observable rim)
     const cmbGeo = new THREE.SphereGeometry(14200, 64, 48); // ~46.3 Gly in Mpc!
-    this.cmbHorizonMat = new THREE.ShaderMaterial({
-      uniforms: {
-        uOpacity: { value: 0.0 },
-      },
-      vertexShader: /* glsl */ `
-        #include <common>
-        #include <logdepthbuf_pars_vertex>
-        varying vec3 vDir;
-        void main() {
-          vDir = normalize(position);
-          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-          #include <logdepthbuf_vertex>
-        }
-      `,
-      fragmentShader: /* glsl */ `
-        #include <logdepthbuf_pars_fragment>
-        uniform float uOpacity;
-        varying vec3 vDir;
-        float h3(vec3 p) {
-          p = fract(p * 0.3183099 + 0.1);
-          p *= 17.0;
-          return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
-        }
-        float n3(vec3 x) {
-          vec3 i = floor(x);
-          vec3 f = fract(x);
-          f = f * f * (3.0 - 2.0 * f);
-          return mix(
-            mix(mix(h3(i+vec3(0,0,0)), h3(i+vec3(1,0,0)), f.x),
-                mix(h3(i+vec3(0,1,0)), h3(i+vec3(1,1,0)), f.x), f.y),
-            mix(mix(h3(i+vec3(0,0,1)), h3(i+vec3(1,0,1)), f.x),
-                mix(h3(i+vec3(0,1,1)), h3(i+vec3(1,1,1)), f.x), f.y),
-            f.z
-          );
-        }
-        float fbm(vec3 p) {
-          float v = 0.0;
-          float a = 0.5;
-          for (int i = 0; i < 5; i++) {
-            v += a * n3(p);
-            p = p * 2.15 + vec3(3.1, -1.7, 2.3);
-            a *= 0.52;
-          }
-          return v;
-        }
-        void main() {
-          #include <logdepthbuf_fragment>
-          if (uOpacity < 0.005) discard;
-          // Multi-scale Planck acoustic-peak temperature fluctuations (cold blue -> cyan -> yellow -> hot red)
-          float t = clamp((fbm(vDir * 6.5) * 0.65 + fbm(vDir * 16.0) * 0.35 - 0.18) * 1.65, 0.0, 1.0);
-          vec3 c0 = vec3(0.05, 0.16, 0.52);
-          vec3 c1 = vec3(0.16, 0.62, 0.88);
-          vec3 c2 = vec3(0.95, 0.84, 0.36);
-          vec3 c3 = vec3(0.86, 0.22, 0.10);
-          vec3 col = t < 0.35 ? mix(c0, c1, t / 0.35)
-                   : t < 0.68 ? mix(c1, c2, (t - 0.35) / 0.33)
-                              : mix(c2, c3, (t - 0.68) / 0.32);
-          gl_FragColor = vec4(col * 0.55, uOpacity);
-        }
-      `,
+    const uCmbOpacity = uniform(0.0);
+    const cmbMat = new MeshBasicNodeMaterial({
       transparent: true,
       depthWrite: false,
       side: THREE.BackSide,
       blending: THREE.AdditiveBlending,
-    });
+    }) as CmbHorizonMaterial;
+    cmbMat.colorNode = Fn(() => {
+      If(uCmbOpacity.lessThan(0.005), () => {
+        Discard();
+      });
+      const vDir = normalize(positionLocal);
+      const t = clamp(
+        tslCmbFbm3D(vDir.mul(6.5))
+          .mul(0.65)
+          .add(tslCmbFbm3D(vDir.mul(16.0)).mul(0.35))
+          .sub(0.18)
+          .mul(1.65),
+        0.0,
+        1.0
+      );
+      const c0 = vec3(0.05, 0.16, 0.52);
+      const c1 = vec3(0.16, 0.62, 0.88);
+      const c2 = vec3(0.95, 0.84, 0.36);
+      const c3 = vec3(0.86, 0.22, 0.1);
+      const col = vec3(c0).toVar();
+      If(t.lessThan(0.35), () => {
+        col.assign(mix(c0, c1, t.div(0.35)));
+      })
+        .ElseIf(t.lessThan(0.68), () => {
+          col.assign(mix(c1, c2, t.sub(0.35).div(0.33)));
+        })
+        .Else(() => {
+          col.assign(mix(c2, c3, t.sub(0.68).div(0.32)));
+        });
+      return vec4(col.mul(0.55), uCmbOpacity);
+    })();
+    cmbMat.uniforms = { uOpacity: uCmbOpacity as unknown as { value: number } };
+    this.cmbHorizonMat = cmbMat;
     this.cmbHorizonMesh = new THREE.Mesh(cmbGeo, this.cmbHorizonMat);
     this.cmbHorizonMesh.name = 'PlanckCmbHorizon';
     this.cmbHorizonMesh.frustumCulled = false;

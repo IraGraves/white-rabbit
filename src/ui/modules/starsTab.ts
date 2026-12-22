@@ -7,6 +7,7 @@
  * - Magnitude Limit
  */
 import type * as THREE from 'three';
+import type { AppRenderer } from '../../core/rendererTypes';
 import { config } from '../../config';
 import { STARS_CHANGED_EVENT } from '../../core/stars';
 import { DISPLAY_SYNC_EVENT, emitDisplaySyncEvent } from './visual';
@@ -14,7 +15,7 @@ import { DISPLAY_SYNC_EVENT, emitDisplaySyncEvent } from './visual';
 export function setupStarsTab(
   container: HTMLElement,
   starsRef: { value: THREE.Group | null },
-  _renderer: THREE.WebGLRenderer
+  _renderer: AppRenderer
 ): void {
   // Clear any existing content
   container.innerHTML = '';

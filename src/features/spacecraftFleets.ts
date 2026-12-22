@@ -11,6 +11,8 @@
  *   automatically engaging 1:1 Realistic Scale via `autoScale.ts`.
  */
 import * as THREE from 'three';
+import { LineBasicNodeMaterial } from 'three/webgpu';
+import { attribute, mix, pow, uniform, vec3, vec4 } from 'three/tsl';
 
 const _UP_AXIS = new THREE.Vector3(0, 1, 0);
 import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
@@ -282,39 +284,20 @@ function createFadingTrailLine(colorHex: number): THREE.Line {
   geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
   geo.setAttribute('aAlpha', new THREE.BufferAttribute(alphas, 1));
 
-  const mat = new THREE.ShaderMaterial({
-    uniforms: {
-      uColor: { value: new THREE.Color(colorHex) },
-      uOpacity: { value: 0.78 },
-    },
-    vertexShader: /* glsl */ `
-      #include <common>
-      #include <logdepthbuf_pars_vertex>
-      attribute float aAlpha;
-      varying float vAlpha;
-      void main() {
-        vAlpha = aAlpha;
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-        #include <logdepthbuf_vertex>
-      }
-    `,
-    fragmentShader: /* glsl */ `
-      #include <common>
-      #include <logdepthbuf_pars_fragment>
-      uniform vec3 uColor;
-      uniform float uOpacity;
-      varying float vAlpha;
-      void main() {
-        #include <logdepthbuf_fragment>
-        // Bright sunlit head boost matching Solar System OrbitLineMaterial
-        vec3 col = mix(uColor, vec3(1.0), pow(vAlpha, 4.0) * 0.65);
-        gl_FragColor = vec4(col, vAlpha * uOpacity);
-      }
-    `,
+  const uColor = uniform(new THREE.Color(colorHex));
+  const uOpacity = uniform(0.78);
+  const aAlpha = attribute('aAlpha', 'float');
+  const mat = new LineBasicNodeMaterial({
     transparent: true,
     depthWrite: false,
     blending: THREE.AdditiveBlending,
   });
+  const col = mix(uColor, vec3(1.0), pow(aAlpha, 4.0).mul(0.65));
+  mat.colorNode = vec4(col, aAlpha.mul(uOpacity));
+  (mat as unknown as { uniforms: Record<string, { value: unknown }> }).uniforms = {
+    uColor,
+    uOpacity,
+  };
 
   const line = new THREE.Line(geo, mat);
   line.frustumCulled = false;

@@ -23,9 +23,48 @@
  * planetary cutaways (`isCutawayActiveForBody`), S2 globes, and logarithmic depth buffer.
  */
 import * as THREE from 'three';
+import {
+  abs,
+  acos,
+  atan,
+  clamp,
+  cos,
+  cross,
+  Discard,
+  dot,
+  exp,
+  float,
+  Fn,
+  If,
+  instancedBufferAttribute,
+  length,
+  max,
+  min,
+  mix,
+  modelViewMatrix,
+  normalLocal,
+  normalView,
+  normalize,
+  positionLocal,
+  positionView,
+  pow,
+  sin,
+  smoothstep,
+  sqrt,
+  texture,
+  uniform,
+  uv,
+  varying,
+  vec2,
+  vec3,
+  vec4,
+} from 'three/tsl';
+import { MeshBasicNodeMaterial, PointsNodeMaterial } from 'three/webgpu';
 import { config } from '../config';
 import type { FrameUpdateContext, ISimulationSubsystem } from '../core/subsystem';
 import type { SunCustomUniforms } from '../materials/SunMaterial';
+import { makeInstancedAttr } from '../materials/tsl/billboardPoints';
+import { type TslNode, tslValueNoise2D } from '../materials/tsl/commonNodes';
 import type { S2BodyGlobe } from '../systems/lod/S2BodyGlobe';
 import type { PlanetaryRingUniforms } from '../systems/rings';
 import type { MoonWrapper, PlanetWrapper } from '../types';
@@ -328,12 +367,7 @@ interface AtmosphereEntry {
   radius: number;
   uniforms: {
     uSunDirLocal: { value: THREE.Vector3 };
-    uDayColor: { value: THREE.Color };
-    uTwilightColor: { value: THREE.Color };
-    uIntensity: { value: number };
-    uRimPower: { value: number };
     uCutawayEnabled: { value: number };
-    uBacklitBoost: { value: number };
   };
   skipWhenS2Revealed: boolean;
 }
@@ -346,8 +380,6 @@ interface AuroraEntry {
   uniforms: {
     uTime: { value: number };
     uOpacity: { value: number };
-    uColorPrimary: { value: THREE.Color };
-    uColorSecondary: { value: THREE.Color };
     uCutawayEnabled: { value: number };
   };
 }
@@ -360,12 +392,23 @@ interface RingEntry {
   uniforms: PlanetaryRingUniforms;
 }
 
+interface ProminenceUniforms {
+  uTime: { value: number };
+  uCloseup: { value: number };
+  uPhase: { value: number };
+  uFlareGain: { value: number };
+  uGrowth: { value: number };
+  uLifecycle: { value: number };
+  uHeatSurge: { value: number };
+}
+
 interface ProminenceEntry {
   slotIndex: number;
   tier: SolarPhenomenonTier;
   minActivityThreshold: number;
   mesh: THREE.Mesh;
-  mat: THREE.ShaderMaterial;
+  mat: MeshBasicNodeMaterial;
+  uniforms: ProminenceUniforms;
   lastEpoch: number;
   inCutawayOctant: boolean;
 }
@@ -459,11 +502,17 @@ export class SolarSystemRealismController implements ISimulationSubsystem {
 
   // --- Sun Corona & Solar Prominences/Flares ---
   private sunCoronaPlane: THREE.Mesh | null = null;
-  private sunCoronaMat: THREE.ShaderMaterial | null = null;
+  private sunCoronaMat: MeshBasicNodeMaterial | null = null;
+  private sunCoronaUniforms: {
+    uTime: { value: number };
+    uCloseup: { value: number };
+    uCutaway: { value: number };
+    uPlaneQuat: { value: THREE.Vector4 };
+    uCamPosLocal: { value: THREE.Vector3 };
+  } | null = null;
   private sunProminencesGroup: THREE.Group | null = null;
   private sunProminenceEntries: ProminenceEntry[] = [];
   private sunProminenceGeos: THREE.BufferGeometry[] = [];
-  private sunProminenceMat: THREE.ShaderMaterial | null = null;
   private sunCloseupFactor = 0;
   private activeSolarFlaresCount = 0;
   private lastSolarCycleActivity = 0.85;
@@ -472,9 +521,19 @@ export class SolarSystemRealismController implements ISimulationSubsystem {
   private ringEntries: RingEntry[] = [];
   private saturnRadius = 9.0;
   private saturnRingShadowMesh: THREE.Mesh | null = null;
-  private saturnRingShadowMat: THREE.ShaderMaterial | null = null;
-  private saturnBouldersPoints: THREE.Points | null = null;
-  private saturnBouldersMat: THREE.ShaderMaterial | null = null;
+  private saturnRingShadowMat: MeshBasicNodeMaterial | null = null;
+  private saturnRingShadowUniforms: {
+    uSunDirLocal: { value: THREE.Vector3 };
+    uCutawayEnabled: { value: number };
+  } | null = null;
+  private saturnBouldersPoints: THREE.Sprite | null = null;
+  private saturnBouldersMat: PointsNodeMaterial | null = null;
+  private saturnBouldersUniforms: {
+    uTime: { value: number };
+    uFade: { value: number };
+    uSunDirLocal: { value: THREE.Vector3 };
+    uCamPosLocal: { value: THREE.Vector3 };
+  } | null = null;
   private saturnCloseupFactor = 0;
 
   // --- Gas/Ice Giant & Pluto Atmospheres + Auroras ---
@@ -485,19 +544,30 @@ export class SolarSystemRealismController implements ISimulationSubsystem {
   private ioMesh: THREE.Mesh | null = null;
   private ioRadius = 0.28;
   private ioLavaMesh: THREE.Mesh | null = null;
-  private ioLavaMat: THREE.ShaderMaterial | null = null;
-  private ioPlumesPoints: THREE.Points | null = null;
-  private ioPlumesMat: THREE.ShaderMaterial | null = null;
+  private ioLavaMat: MeshBasicNodeMaterial | null = null;
+  private ioLavaUniforms: {
+    uSunDirLocal: { value: THREE.Vector3 };
+    uTime: { value: number };
+    uCutawayEnabled: { value: number };
+  } | null = null;
+  private ioPlumesPoints: THREE.Sprite | null = null;
+  private ioPlumesMat: PointsNodeMaterial | null = null;
+  private ioPlumesUniforms: { uFade: { value: number }; uTime: { value: number } } | null = null;
 
   private enceladusMesh: THREE.Mesh | null = null;
   private enceladusRadius = 0.04;
-  private enceladusPlumesPoints: THREE.Points | null = null;
-  private enceladusPlumesMat: THREE.ShaderMaterial | null = null;
+  private enceladusPlumesPoints: THREE.Sprite | null = null;
+  private enceladusPlumesMat: PointsNodeMaterial | null = null;
+  private enceladusPlumesUniforms: { uFade: { value: number }; uTime: { value: number } } | null = null;
 
   private tritonMesh: THREE.Mesh | null = null;
   private tritonRadius = 0.21;
   private tritonHazeMesh: THREE.Mesh | null = null;
-  private tritonHazeMat: THREE.ShaderMaterial | null = null;
+  private tritonHazeMat: MeshBasicNodeMaterial | null = null;
+  private tritonHazeUniforms: {
+    uSunDirLocal: { value: THREE.Vector3 };
+    uOpacity: { value: number };
+  } | null = null;
 
   private elapsedRealTime = 0;
   private activeMoonEffects: string[] = [];
@@ -533,172 +603,156 @@ export class SolarSystemRealismController implements ISimulationSubsystem {
     // Radius = 4.65 * 5.6 = ~26.0 local units (matches sun.scale automatically!)
     const coronaPlaneSize = this.sunBaseRadius * 11.2;
     const coronaGeo = new THREE.PlaneGeometry(coronaPlaneSize, coronaPlaneSize, 1, 1);
-    this.sunCoronaMat = new THREE.ShaderMaterial({
-      uniforms: {
-        uTime: { value: 0 },
-        uCloseup: { value: 0 },
-        uCutaway: { value: 0 },
-        uSunRadius: { value: this.sunBaseRadius },
-        uPlaneQuat: { value: new THREE.Vector4(0, 0, 0, 1) },
-        uCamPosLocal: { value: new THREE.Vector3(0, 0, 30) },
-      },
-      vertexShader: /* glsl */ `
-        #include <common>
-        #include <logdepthbuf_pars_vertex>
-        uniform vec4 uPlaneQuat;
-        varying vec2 vUv;
-        varying vec3 vSunLocalPos;
 
-        vec3 qrot(vec4 q, vec3 v) {
-          return v + 2.0 * cross(q.xyz, cross(q.xyz, v) + q.w * v);
-        }
+    const uCoronaTime = uniform(0);
+    const uCoronaCloseup = uniform(0);
+    const uCoronaCutaway = uniform(0);
+    const uCoronaSunRadius = uniform(this.sunBaseRadius);
+    const uCoronaPlaneQuat = uniform(new THREE.Vector4(0, 0, 0, 1));
+    const uCoronaCamPosLocal = uniform(new THREE.Vector3(0, 0, 30));
 
-        void main() {
-          vUv = uv;
-          vSunLocalPos = qrot(uPlaneQuat, position);
-          vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
-          gl_Position = projectionMatrix * mvPosition;
-          #include <logdepthbuf_vertex>
-        }
-      `,
-      fragmentShader: /* glsl */ `
-        precision highp float;
-        #include <common>
-        #include <logdepthbuf_pars_fragment>
+    this.sunCoronaUniforms = {
+      uTime: uCoronaTime,
+      uCloseup: uCoronaCloseup,
+      uCutaway: uCoronaCutaway,
+      uPlaneQuat: uCoronaPlaneQuat,
+      uCamPosLocal: uCoronaCamPosLocal,
+    };
 
-        uniform float uTime;
-        uniform float uCloseup;
-        uniform float uCutaway;
-        uniform float uSunRadius;
-        uniform vec3 uCamPosLocal;
-        varying vec2 vUv;
-        varying vec3 vSunLocalPos;
+    const qxyz = uCoronaPlaneQuat.xyz;
+    const sunLocalPosV = varying(
+      vec3(
+        positionLocal.add(
+          cross(qxyz, cross(qxyz, positionLocal).add(positionLocal.mul(uCoronaPlaneQuat.w))).mul(2.0)
+        )
+      ),
+      'vSunCoronaLocalPos'
+    );
 
-        float hash21(vec2 p) {
-          p = fract(p * vec2(127.1, 311.7));
-          p += dot(p, p + 34.5);
-          return fract(p.x * p.y);
-        }
+    const sunCoronaColorNode = Fn(() => {
+      const p = uv().sub(0.5).mul(2.0);
+      const rNorm = length(p);
+      If(rNorm.greaterThan(1.0), () => {
+        Discard();
+      });
 
-        float noise2(vec2 p) {
-          vec2 i = floor(p);
-          vec2 f = fract(p);
-          f = f * f * (3.0 - 2.0 * f);
-          return mix(
-            mix(hash21(i + vec2(0.0, 0.0)), hash21(i + vec2(1.0, 0.0)), f.x),
-            mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), f.x),
-            f.y
-          );
-        }
+      const rSun = rNorm.mul(5.6);
+      const outsideDisk = smoothstep(0.94, 1.03, rSun);
+      If(outsideDisk.lessThan(0.002), () => {
+        Discard();
+      });
 
-        void main() {
-          #include <logdepthbuf_fragment>
-          // Map plane [-1, 1] -> radial units in Sun radii (plane half-width = 5.6 R_sun)
-          vec2 p = (vUv - 0.5) * 2.0;
-          float rNorm = length(p);
-          if (rNorm > 1.0) discard;
+      const octantKeep = float(1.0).toVar();
+      If(uCoronaCutaway.greaterThan(0.5), () => {
+        const R = max(1e-4, uCoronaSunRadius);
+        const invR = float(1.0).div(R);
+        const C = uCoronaCamPosLocal.mul(invR);
+        const d = length(C);
+        const camDir = C.div(max(1e-4, d));
+        const perpDir = normalize(sunLocalPosV);
+        const cosTerm = min(0.96, float(1.0).div(max(1.01, d)));
+        const sinTerm = sqrt(max(0.0, float(1.0).sub(cosTerm.mul(cosTerm))));
+        const rimTarget = camDir.mul(cosTerm).add(perpDir.mul(sinTerm)).mul(0.985);
+        const D = normalize(rimTarget.sub(C));
 
-          float rSun = rNorm * 5.6;
-          // Gently suppress interior disk so the photosphere (and cutaway interior!) stays 100% crisp
-          float outsideDisk = smoothstep(0.94, 1.03, rSun);
-          if (outsideDisk < 0.002) discard;
+        const solidMargin = float(-1.0).toVar();
 
-          // Exact analytical 7/8-Sun + 3-cutaway-wall silhouette test when Sun Cutaway is active:
-          // Casts the rim probe ray in Sun-local space right along the apparent solar limb (0.992 R).
-          // Wherever the 7/8 sphere OR any of the 3 cutaway walls (x=0, y=0, z=0) is solid, the corona
-          // stays 100% pixel-identical to the intact Sun; wherever the missing 1/8 octant opens a
-          // silhouette bite into black space, the corona is sliced cleanly at the exact same edge!
-          float octantKeep = 1.0;
-          if (uCutaway > 0.5) {
-            float R = max(1e-4, uSunRadius);
-            float invR = 1.0 / R;
-            vec3 C = uCamPosLocal * invR;
-            float d = length(C);
-            vec3 camDir = C / max(1e-4, d);
-            vec3 perpDir = normalize(vSunLocalPos);
-            float cosTerm = min(0.96, 1.0 / max(1.01, d));
-            float sinTerm = sqrt(max(0.0, 1.0 - cosTerm * cosTerm));
-            vec3 rimTarget = (camDir * cosTerm + perpDir * sinTerm) * 0.985;
-            vec3 D = normalize(rimTarget - C);
+        const b = dot(C, D);
+        const disc = b.mul(b).sub(dot(C, C).sub(1.0));
+        If(disc.greaterThanEqual(0.0), () => {
+          const sd = sqrt(disc);
+          const t1 = b.negate().sub(sd);
+          const t2 = b.negate().add(sd);
+          If(t1.greaterThan(0.0), () => {
+            const p1 = C.add(D.mul(t1));
+            solidMargin.assign(max(solidMargin, min(min(p1.x, p1.y), p1.z).negate()));
+          });
+          If(t2.greaterThan(0.0), () => {
+            const p2 = C.add(D.mul(t2));
+            solidMargin.assign(max(solidMargin, min(min(p2.x, p2.y), p2.z).negate()));
+          });
+        });
 
-            float solidMargin = -1.0;
+        If(abs(D.x).greaterThan(1e-5), () => {
+          const tx = C.x.negate().div(D.x);
+          If(tx.greaterThan(0.0), () => {
+            const hx = C.add(D.mul(tx));
+            solidMargin.assign(max(solidMargin, min(min(hx.y, hx.z), float(1.005).sub(length(hx)))));
+          });
+        });
+        If(abs(D.y).greaterThan(1e-5), () => {
+          const ty = C.y.negate().div(D.y);
+          If(ty.greaterThan(0.0), () => {
+            const hy = C.add(D.mul(ty));
+            solidMargin.assign(max(solidMargin, min(min(hy.x, hy.z), float(1.005).sub(length(hy)))));
+          });
+        });
+        If(abs(D.z).greaterThan(1e-5), () => {
+          const tz = C.z.negate().div(D.z);
+          If(tz.greaterThan(0.0), () => {
+            const hz = C.add(D.mul(tz));
+            solidMargin.assign(max(solidMargin, min(min(hz.x, hz.y), float(1.005).sub(length(hz)))));
+          });
+        });
 
-            // 1. Intersect unit sphere (|C + t*D| = 1); solid if either hit is outside (+,+,+)
-            float b = dot(C, D);
-            float disc = b * b - (dot(C, C) - 1.0);
-            if (disc >= 0.0) {
-              float sd = sqrt(disc);
-              float t1 = -b - sd;
-              float t2 = -b + sd;
-              if (t1 > 0.0) {
-                vec3 p1 = C + D * t1;
-                solidMargin = max(solidMargin, -min(min(p1.x, p1.y), p1.z));
-              }
-              if (t2 > 0.0) {
-                vec3 p2 = C + D * t2;
-                solidMargin = max(solidMargin, -min(min(p2.x, p2.y), p2.z));
-              }
-            }
+        octantKeep.assign(smoothstep(-0.01, 0.022, solidMargin));
+        If(octantKeep.lessThan(0.004), () => {
+          Discard();
+        });
+      });
 
-            // 2. Intersect the 3 flat quarter-disk cutaway walls (x=0, y=0, z=0)
-            if (abs(D.x) > 1e-5) {
-              float tx = -C.x / D.x;
-              if (tx > 0.0) {
-                vec3 hx = C + D * tx;
-                solidMargin = max(solidMargin, min(min(hx.y, hx.z), 1.005 - length(hx)));
-              }
-            }
-            if (abs(D.y) > 1e-5) {
-              float ty = -C.y / D.y;
-              if (ty > 0.0) {
-                vec3 hy = C + D * ty;
-                solidMargin = max(solidMargin, min(min(hy.x, hy.z), 1.005 - length(hy)));
-              }
-            }
-            if (abs(D.z) > 1e-5) {
-              float tz = -C.z / D.z;
-              if (tz > 0.0) {
-                vec3 hz = C + D * tz;
-                solidMargin = max(solidMargin, min(min(hz.x, hz.y), 1.005 - length(hz)));
-              }
-            }
+      const dir = normalize(p.add(vec2(1e-5, 1e-5)));
+      const eqBias = float(0.58).add(pow(abs(dir.x), 1.25).mul(0.42));
+      const s1 = tslValueNoise2D(dir.mul(3.4).add(vec2(uCoronaTime.mul(0.045), uCoronaTime.mul(-0.03))));
+      const s2 = tslValueNoise2D(
+        dir.mul(8.5).add(vec2(uCoronaTime.mul(-0.075), uCoronaTime.mul(0.05))).add(rSun.mul(0.25))
+      );
+      const fineRays = tslValueNoise2D(
+        dir.mul(19.0).sub(dir.mul(rSun.mul(0.55).sub(uCoronaTime.mul(0.12))))
+      );
+      const streamers = float(0.42)
+        .add(s1.mul(0.58))
+        .mul(float(0.58).add(s2.mul(0.42)))
+        .mul(float(0.68).add(fineRays.mul(0.32)))
+        .mul(eqBias);
 
-            octantKeep = smoothstep(-0.010, 0.022, solidMargin);
-            if (octantKeep < 0.004) discard;
-          }
+      const innerGlow = exp(rSun.sub(1.0).negate().mul(4.6));
+      const midCorona = exp(rSun.sub(1.0).negate().mul(mix(2.2, 1.08, uCoronaCloseup))).mul(streamers);
+      const outerFade = float(1.0).sub(smoothstep(3.4, 5.5, rSun));
+      const distStrength = mix(0.32, 1.15, uCoronaCloseup);
 
-          // Periodic angular coordinates so streamers wrap seamlessly around 2*PI with ZERO seam
-          vec2 dir = normalize(p + vec2(1e-5));
+      const colChromo = vec3(1.0, 0.32, 0.05);
+      const colInner = vec3(1.0, 0.68, 0.24);
+      const colOuter = vec3(1.0, 0.88, 0.66);
 
-          // Equatorial K-corona helmet streamers (stronger near solar equator, delicate polar plumes at poles)
-          float eqBias = 0.58 + 0.42 * pow(abs(dir.x), 1.25);
-          float s1 = noise2(dir * 3.4 + vec2(uTime * 0.045, -uTime * 0.03));
-          float s2 = noise2(dir * 8.5 + vec2(-uTime * 0.075, uTime * 0.05) + rSun * 0.25);
-          float fineRays = noise2(dir * 19.0 - dir * (rSun * 0.55 - uTime * 0.12));
-          float streamers = (0.42 + 0.58 * s1) * (0.58 + 0.42 * s2) * (0.68 + 0.32 * fineRays) * eqBias;
+      const col = colChromo
+        .mul(innerGlow)
+        .mul(float(0.75).add(uCoronaCloseup.mul(0.5)))
+        .add(
+          mix(colInner, colOuter, smoothstep(1.08, 3.1, rSun))
+            .mul(midCorona)
+            .mul(float(0.72).add(uCoronaCloseup.mul(0.78)))
+        );
 
-          // Inner chromosphere / transition region fire right at r = 1.00..1.25 R_sun
-          float innerGlow = exp(-(rSun - 1.0) * 4.6);
-          // Mid K-corona radial falloff + elongated pearlescent-golden streamers when close up
-          float midCorona = exp(-(rSun - 1.0) * mix(2.2, 1.08, uCloseup)) * streamers;
-          // Outer soft corona veil fading smoothly to zero before plane edge
-          float outerFade = (1.0 - smoothstep(3.4, 5.5, rSun));
+      const alpha = clamp(
+        innerGlow
+          .mul(0.78)
+          .add(midCorona.mul(0.78))
+          .mul(outsideDisk)
+          .mul(outerFade)
+          .mul(distStrength)
+          .mul(octantKeep),
+        0.0,
+        0.94
+      );
+      If(alpha.lessThan(0.002), () => {
+        Discard();
+      });
+      return vec4(col.mul(alpha), alpha);
+    })();
 
-          // Subtle from Solar System overview (never washes out inner planets!), majestic & radiant up close
-          float distStrength = mix(0.32, 1.15, uCloseup);
-
-          vec3 colChromo = vec3(1.00, 0.32, 0.05);
-          vec3 colInner  = vec3(1.00, 0.68, 0.24);
-          vec3 colOuter  = vec3(1.00, 0.88, 0.66);
-
-          vec3 col = colChromo * innerGlow * (0.75 + 0.50 * uCloseup)
-                   + mix(colInner, colOuter, smoothstep(1.08, 3.1, rSun)) * midCorona * (0.72 + 0.78 * uCloseup);
-
-          float alpha = clamp((innerGlow * 0.78 + midCorona * 0.78) * outsideDisk * outerFade * distStrength * octantKeep, 0.0, 0.94);
-          if (alpha < 0.002) discard;
-          gl_FragColor = vec4(col * alpha, alpha);
-        }
-      `,
+    this.sunCoronaMat = new MeshBasicNodeMaterial({
+      colorNode: sunCoronaColorNode,
       transparent: true,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
@@ -718,132 +772,111 @@ export class SolarSystemRealismController implements ISimulationSubsystem {
     this.sunProminencesGroup.visible = false;
     this.sun.add(this.sunProminencesGroup);
 
-    this.sunProminenceMat = new THREE.ShaderMaterial({
-      uniforms: {
-        uTime: { value: 0 },
-        uCloseup: { value: 0 },
-        uSunRadius: { value: this.sunBaseRadius },
-        uPhase: { value: 0 },
-        uFlareGain: { value: 0.5 },
-        uGrowth: { value: 1.0 },
-        uLifecycle: { value: 1.0 },
-        uHeatSurge: { value: 0.0 },
-      },
-      vertexShader: /* glsl */ `
-        #include <common>
-        #include <logdepthbuf_pars_vertex>
-        uniform float uTime;
-        uniform float uSunRadius;
-        uniform float uPhase;
-        uniform float uGrowth;
-        uniform float uHeatSurge;
-        varying vec2 vUv;
-        varying vec3 vNormalView;
-        varying vec3 vViewDir;
-        varying vec3 vRadialView;
+    const createProminenceMaterial = (
+      initialPhase: number,
+      initialFlareGain: number
+    ): { mat: MeshBasicNodeMaterial; uniforms: ProminenceUniforms } => {
+      const uTime = uniform(0);
+      const uCloseup = uniform(0);
+      const uPhase = uniform(initialPhase);
+      const uFlareGain = uniform(initialFlareGain);
+      const uGrowth = uniform(1.0);
+      const uLifecycle = uniform(1.0);
+      const uHeatSurge = uniform(0.0);
 
-        void main() {
-          vUv = uv;
-          // Radial physical eruption growth: arches emerge out of the photosphere, expand at peak
-          // flare reconnection, and settle smoothly back as the plasma cools and drains.
-          float rBase = uSunRadius * 0.982;
-          float rOrig = length(position);
-          float lift = max(0.0, rOrig - rBase);
-          float growScale = mix(0.12, 1.0 + 0.24 * uHeatSurge, clamp(uGrowth, 0.0, 1.0));
-          vec3 dirPos = normalize(position);
-          vec3 grownPos = dirPos * (rBase + lift * growScale);
+      const rBase = float(this.sunBaseRadius * 0.982);
+      const rOrig = length(positionLocal);
+      const lift = max(0.0, rOrig.sub(rBase));
+      const growScale = mix(0.12, float(1.0).add(uHeatSurge.mul(0.24)), clamp(uGrowth, 0.0, 1.0));
+      const dirPos = normalize(positionLocal);
+      const grownPos = dirPos.mul(rBase.add(lift.mul(growScale)));
+      const apexMask = sin(uv().x.mul(Math.PI));
+      const displaced = grownPos.add(
+        normalLocal.mul(
+          sin(uv().x.mul(10.0).sub(uTime.mul(1.4)).add(uPhase.mul(Math.PI * 2)))
+            .mul(0.024)
+            .mul(apexMask)
+            .mul(clamp(uGrowth, 0.15, 1.0))
+        )
+      );
 
-          // Subtle living MHD magnetic plasma oscillation along the arch apex (scaled for slender SDO filaments)
-          float apexMask = sin(uv.x * 3.14159265);
-          vec3 displaced = grownPos + normal * (sin(uv.x * 10.0 - uTime * 1.4 + uPhase * 6.2831) * 0.024 * apexMask * clamp(uGrowth, 0.15, 1.0));
-          vec4 mvPosition = modelViewMatrix * vec4(displaced, 1.0);
-          vNormalView = normalize(normalMatrix * normal);
-          vRadialView = normalize(normalMatrix * dirPos);
-          vViewDir = normalize(-mvPosition.xyz);
-          gl_Position = projectionMatrix * mvPosition;
-          #include <logdepthbuf_vertex>
-        }
-      `,
-      fragmentShader: /* glsl */ `
-        precision highp float;
-        #include <common>
-        #include <logdepthbuf_pars_fragment>
+      const vRadialView = varying(
+        vec3(normalize(modelViewMatrix.mul(vec4(dirPos, 0.0)).xyz)),
+        'vPromRadialView'
+      );
 
-        uniform float uTime;
-        uniform float uCloseup;
-        uniform float uPhase;
-        uniform float uFlareGain;
-        uniform float uLifecycle;
-        uniform float uHeatSurge;
-        varying vec2 vUv;
-        varying vec3 vNormalView;
-        varying vec3 vViewDir;
-        varying vec3 vRadialView;
+      const colorNode = Fn(() => {
+        If(uLifecycle.lessThan(0.005), () => {
+          Discard();
+        });
 
-        float pHash(vec2 p) {
-          p = fract(p * vec2(127.1, 311.7));
-          p += dot(p, p + 34.5);
-          return fract(p.x * p.y);
-        }
+        const along = uv().x;
+        const footFade = smoothstep(0.0, 0.18, along).mul(smoothstep(1.0, 0.82, along));
+        const viewDir = normalize(positionView.negate());
+        const limbWeight = smoothstep(0.14, 0.68, float(1.0).sub(abs(dot(normalize(vRadialView), viewDir))));
+        const ndotv = abs(dot(normalize(normalView), viewDir));
 
-        float pNoise(vec2 p) {
-          vec2 i = floor(p);
-          vec2 f = fract(p);
-          f = f * f * (3.0 - 2.0 * f);
-          return mix(
-            mix(pHash(i), pHash(i + vec2(1.0, 0.0)), f.x),
-            mix(pHash(i + vec2(0.0, 1.0)), pHash(i + vec2(1.0, 1.0)), f.x),
-            f.y
+        const wispy = tslValueNoise2D(
+          vec2(along.mul(16.0).sub(uTime.mul(0.55)).add(uPhase.mul(19.0)), uv().y.mul(7.0).add(uPhase.mul(5.0)))
+        )
+          .mul(0.65)
+          .add(
+            tslValueNoise2D(vec2(along.mul(34.0).add(uTime.mul(0.9)), uv().y.mul(14.0).sub(uTime.mul(0.3)))).mul(0.35)
           );
-        }
+        const coreProfile = pow(clamp(ndotv, 0.0, 1.0), 1.65).mul(float(0.48).add(wispy.mul(0.95)));
 
-        void main() {
-          #include <logdepthbuf_fragment>
-          if (uLifecycle < 0.005) discard;
+        const flow1 = sin(
+          along.mul(14.0).sub(uTime.mul(float(1.1).add(uFlareGain.mul(0.7)))).add(uPhase.mul(25.0))
+        )
+          .mul(0.5)
+          .add(0.5);
+        const flow2 = sin(along.mul(29.0).add(uTime.mul(1.6)).sub(uPhase.mul(17.0)))
+          .mul(0.5)
+          .add(0.5);
+        const filament = float(0.35).add(pow(flow1.mul(0.62).add(flow2.mul(0.38)), 1.35).mul(0.65));
 
-          // Smooth fade at both photosphere footpoints so loops root organically into boiling plasma
-          float along = vUv.x;
-          float footFade = smoothstep(0.0, 0.18, along) * smoothstep(1.0, 0.82, along);
+        const shimmer = sin(uTime.mul(0.85).add(uPhase.mul(Math.PI * 2)))
+          .mul(0.5)
+          .add(0.5)
+          .mul(0.18)
+          .mul(uFlareGain);
+        const flareWave = uHeatSurge.mul(float(0.85).add(uFlareGain.mul(0.45))).add(shimmer);
 
-          // Real SDO / eclipse physics: prominences blaze dramatically off the solar limb and stay
-          // ultra-subtle when crossing dead-on against the bright solar disk (no hard bright wires!)
-          float limbWeight = smoothstep(0.14, 0.68, 1.0 - abs(dot(normalize(vRadialView), normalize(vViewDir))));
+        const colCrimson = vec3(0.98, 0.16, 0.03);
+        const colFlame = vec3(1.0, 0.46, 0.08);
+        const colHot = vec3(1.0, 0.93, 0.68);
 
-          // Feathered multi-strand plasma sheet profile (crisp luminous SDO AIA 304 Å filaments)
-          float ndotv = abs(dot(normalize(vNormalView), normalize(vViewDir)));
-          float wispy = pNoise(vec2(along * 16.0 - uTime * 0.55 + uPhase * 19.0, vUv.y * 7.0 + uPhase * 5.0)) * 0.65
-                      + pNoise(vec2(along * 34.0 + uTime * 0.9, vUv.y * 14.0 - uTime * 0.3)) * 0.35;
-          float coreProfile = pow(clamp(ndotv, 0.0, 1.0), 1.65) * (0.48 + 0.95 * wispy);
+        const heat = clamp(wispy.mul(0.52).add(filament.mul(0.42)).add(flareWave.mul(0.62)), 0.0, 1.35);
+        const lowCol = mix(colCrimson, colFlame, clamp(heat.div(0.65), 0.0, 1.0));
+        const highCol = mix(colFlame, colHot, clamp(heat.sub(0.65).div(0.55), 0.0, 1.0));
+        const col = mix(lowCol, highCol, smoothstep(0.64, 0.66, heat));
 
-          // Flowing magnetic plasma strands streaming along the flux tube
-          float flow1 = sin(along * 14.0 - uTime * (1.1 + uFlareGain * 0.7) + uPhase * 25.0) * 0.5 + 0.5;
-          float flow2 = sin(along * 29.0 + uTime * 1.6 - uPhase * 17.0) * 0.5 + 0.5;
-          float filament = 0.35 + 0.65 * pow(flow1 * 0.62 + flow2 * 0.38, 1.35);
+        const alpha = footFade
+          .mul(coreProfile)
+          .mul(float(0.14).add(limbWeight.mul(0.86)))
+          .mul(float(0.48).add(filament.mul(0.42)).add(flareWave.mul(0.42)))
+          .mul(uLifecycle)
+          .mul(uCloseup);
+        If(alpha.lessThan(0.004), () => {
+          Discard();
+        });
+        return vec4(col.mul(float(0.88).add(flareWave.mul(0.68))), clamp(alpha, 0.0, 0.92));
+      })();
 
-          // Impulsive solar flare heat surge + subtle real-time MHD shimmer
-          float shimmer = (0.5 + 0.5 * sin(uTime * 0.85 + uPhase * 6.2831)) * 0.18 * uFlareGain;
-          float flareWave = uHeatSurge * (0.85 + 0.45 * uFlareGain) + shimmer;
+      const mat = new MeshBasicNodeMaterial({
+        positionNode: displaced,
+        colorNode,
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        side: THREE.DoubleSide,
+      });
 
-          vec3 colCrimson = vec3(0.98, 0.16, 0.03);
-          vec3 colFlame   = vec3(1.00, 0.46, 0.08);
-          vec3 colHot     = vec3(1.00, 0.93, 0.68);
-
-          float heat = clamp(wispy * 0.52 + filament * 0.42 + flareWave * 0.62, 0.0, 1.35);
-          vec3 col = heat < 0.65
-            ? mix(colCrimson, colFlame, heat / 0.65)
-            : mix(colFlame, colHot, clamp((heat - 0.65) / 0.55, 0.0, 1.0));
-
-          float alpha = footFade * coreProfile * (0.14 + 0.86 * limbWeight)
-                      * (0.48 + 0.42 * filament + 0.42 * flareWave) * uLifecycle * uCloseup;
-          if (alpha < 0.004) discard;
-          gl_FragColor = vec4(col * (0.88 + 0.68 * flareWave), clamp(alpha, 0.0, 0.92));
-        }
-      `,
-      transparent: true,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-      side: THREE.DoubleSide,
-    });
+      return {
+        mat,
+        uniforms: { uTime, uCloseup, uPhase, uFlareGain, uGrowth, uLifecycle, uHeatSurge },
+      };
+    };
 
     // Build 6 varied canonical arch geometries anchored around local North Pole (0, R, 0).
     // Each of the 20 dynamic slots shares one canonical shape and rotates cleanly onto any
@@ -930,10 +963,9 @@ export class SolarSystemRealismController implements ISimulationSubsystem {
 
     for (let i = 0; i < slotConfigs.length; i++) {
       const cfg = slotConfigs[i];
-      const mat = this.sunProminenceMat.clone();
-      mat.uniforms.uPhase.value = rng();
-      mat.uniforms.uFlareGain.value =
+      const flareGain =
         cfg.tier === 'eruptive_flare' ? 1.1 : cfg.tier === 'active_loop' ? 0.55 : 0.28;
+      const { mat, uniforms } = createProminenceMaterial(rng(), flareGain);
 
       const loopMesh = new THREE.Mesh(this.sunProminenceGeos[cfg.geoIdx], mat);
       loopMesh.raycast = () => {};
@@ -945,6 +977,7 @@ export class SolarSystemRealismController implements ISimulationSubsystem {
         minActivityThreshold: cfg.minActivity,
         mesh: loopMesh,
         mat,
+        uniforms,
         lastEpoch: Number.NaN,
         inCutawayOctant: false,
       });
@@ -1015,68 +1048,58 @@ export class SolarSystemRealismController implements ISimulationSubsystem {
     ringTex: THREE.Texture
   ): void {
     const geo = new THREE.SphereGeometry(radius * 1.0035, 64, 48);
-    this.saturnRingShadowMat = new THREE.ShaderMaterial({
-      uniforms: {
-        uRingMap: { value: ringTex },
-        uSunDirLocal: { value: new THREE.Vector3(1, 0.25, 0).normalize() },
-        uInnerRadius: { value: innerR },
-        uOuterRadius: { value: outerR },
-        uCutawayEnabled: { value: 0.0 },
-      },
-      vertexShader: /* glsl */ `
-        #include <common>
-        #include <logdepthbuf_pars_vertex>
-        varying vec3 vLocalPos;
-        varying vec3 vLocalNormal;
-        void main() {
-          vLocalPos = position;
-          vLocalNormal = normalize(normal);
-          vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
-          gl_Position = projectionMatrix * mvPosition;
-          #include <logdepthbuf_vertex>
+    const uSunDirLocal = uniform(new THREE.Vector3(1, 0.25, 0).normalize());
+    const uCutawayEnabled = uniform(0.0);
+    this.saturnRingShadowUniforms = { uSunDirLocal, uCutawayEnabled };
+
+    const vLocalPos = varying(vec3(positionLocal), 'vSatShLocalPos');
+    const vLocalNormal = varying(vec3(normalize(normalLocal)), 'vSatShLocalNorm');
+    const innerF = float(innerR);
+    const outerF = float(outerR);
+    const spanF = float(Math.max(outerR - innerR, 0.0001));
+
+    const saturnShadowColor = Fn(() => {
+      const sp = normalize(vLocalPos);
+      If(
+        uCutawayEnabled
+          .greaterThan(0.5)
+          .and(sp.x.greaterThan(0.0))
+          .and(sp.y.greaterThan(0.0))
+          .and(sp.z.greaterThan(0.0)),
+        () => {
+          Discard();
         }
-      `,
-      fragmentShader: /* glsl */ `
-        precision highp float;
-        #include <common>
-        #include <logdepthbuf_pars_fragment>
+      );
 
-        uniform sampler2D uRingMap;
-        uniform vec3 uSunDirLocal;
-        uniform float uInnerRadius;
-        uniform float uOuterRadius;
-        uniform float uCutawayEnabled;
+      const sunDir = normalize(uSunDirLocal);
+      const ndotl = dot(normalize(vLocalNormal), sunDir);
+      const dayMask = smoothstep(-0.04, 0.16, ndotl);
+      If(dayMask.lessThan(0.005).or(abs(sunDir.y).lessThan(0.004)), () => {
+        Discard();
+      });
 
-        varying vec3 vLocalPos;
-        varying vec3 vLocalNormal;
+      const t = vLocalPos.y.negate().div(sunDir.y);
+      If(t.lessThanEqual(0.0), () => {
+        Discard();
+      });
 
-        void main() {
-          #include <logdepthbuf_fragment>
-          vec3 sp = normalize(vLocalPos);
-          if (uCutawayEnabled > 0.5 && sp.x > 0.0 && sp.y > 0.0 && sp.z > 0.0) discard;
+      const hit = vLocalPos.add(sunDir.mul(t));
+      const hitR = length(hit.xz);
+      If(hitR.lessThan(innerF).or(hitR.greaterThan(outerF)), () => {
+        Discard();
+      });
 
-          vec3 sunDir = normalize(uSunDirLocal);
-          float ndotl = dot(normalize(vLocalNormal), sunDir);
-          // Only darken the sunlit hemisphere (nightside is already dark!)
-          float dayMask = smoothstep(-0.04, 0.16, ndotl);
-          if (dayMask < 0.005 || abs(sunDir.y) < 0.004) discard;
+      const uCoord = hitR.sub(innerF).div(spanF);
+      const ringOpticalDepth = texture(ringTex, vec2(uCoord, 0.5)).level(float(0)).a;
+      const shadowAlpha = clamp(ringOpticalDepth.mul(0.72).mul(dayMask), 0.0, 0.74);
+      If(shadowAlpha.lessThan(0.01), () => {
+        Discard();
+      });
+      return vec4(0.015, 0.015, 0.022, shadowAlpha);
+    })();
 
-          // Trace ray from surface point toward Sun to the equatorial ring plane (y = 0)
-          float t = -vLocalPos.y / sunDir.y;
-          if (t <= 0.0) discard;
-
-          vec3 hit = vLocalPos + sunDir * t;
-          float hitR = length(hit.xz);
-          if (hitR < uInnerRadius || hitR > uOuterRadius) discard;
-
-          float u = (hitR - uInnerRadius) / max(uOuterRadius - uInnerRadius, 0.0001);
-          float ringOpticalDepth = texture2D(uRingMap, vec2(u, 0.5)).a;
-          // Soft Cassini penumbra shadow band across Saturn's clouds
-          float shadowAlpha = clamp(ringOpticalDepth * 0.72 * dayMask, 0.0, 0.74);
-          if (shadowAlpha < 0.01) discard;
-          gl_FragColor = vec4(0.015, 0.015, 0.022, shadowAlpha);
-        }
-      `,
+    this.saturnRingShadowMat = new MeshBasicNodeMaterial({
+      colorNode: saturnShadowColor,
       transparent: true,
       depthWrite: false,
       polygonOffset: true,
@@ -1098,13 +1121,12 @@ export class SolarSystemRealismController implements ISimulationSubsystem {
     const rng = createSeededRng(16100725); // Galileo's 1610 Saturn observation
     const aOrbit = new Float32Array(count * 3); // (radius, baseAngle, yOffset)
     const aMeta = new Float32Array(count * 3); // (size, brightness, angularSpeed)
-    const pos = new Float32Array(count * 3);
 
     for (let i = 0; i < count; i++) {
       // Sample mostly in dense B Ring (u=0.22..0.56) and A Ring (u=0.63..0.90), skipping Cassini & Encke gaps
       let u = 0.22 + rng() * 0.68;
       if (u > 0.56 && u < 0.625) {
-        u = rng() < 0.5 ? 0.25 + rng() * 0.30 : 0.635 + rng() * 0.25;
+        u = rng() < 0.5 ? 0.25 + rng() * 0.3 : 0.635 + rng() * 0.25;
       }
       if (Math.abs(u - 0.824) < 0.008) {
         u += 0.015;
@@ -1125,100 +1147,76 @@ export class SolarSystemRealismController implements ISimulationSubsystem {
       aMeta[i3] = size;
       aMeta[i3 + 1] = bright;
       aMeta[i3 + 2] = omega;
-      pos[i3] = Math.cos(angle) * r;
-      pos[i3 + 1] = yOff;
-      pos[i3 + 2] = Math.sin(angle) * r;
     }
 
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-    geo.setAttribute('aOrbit', new THREE.BufferAttribute(aOrbit, 3));
-    geo.setAttribute('aMeta', new THREE.BufferAttribute(aMeta, 3));
+    const uTime = uniform(0);
+    const uFade = uniform(0);
+    const uSunDirLocal = uniform(new THREE.Vector3(1, 0.2, 0).normalize());
+    const uCamPosLocal = uniform(new THREE.Vector3(0, 10, 20));
+    const uPlanetRadius = float(this.saturnRadius);
+    this.saturnBouldersUniforms = { uTime, uFade, uSunDirLocal, uCamPosLocal };
 
-    this.saturnBouldersMat = new THREE.ShaderMaterial({
-      uniforms: {
-        uTime: { value: 0 },
-        uFade: { value: 0 },
-        uSunDirLocal: { value: new THREE.Vector3(1, 0.2, 0).normalize() },
-        uCamPosLocal: { value: new THREE.Vector3(0, 10, 20) },
-        uPlanetRadius: { value: this.saturnRadius },
-        uPixelRatio: {
-          value: Math.min(typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1, 2),
-        },
-      },
-      vertexShader: /* glsl */ `
-        #include <common>
-        #include <logdepthbuf_pars_vertex>
-        attribute vec3 aOrbit;
-        attribute vec3 aMeta;
-        uniform float uTime;
-        uniform float uFade;
-        uniform vec3 uSunDirLocal;
-        uniform vec3 uCamPosLocal;
-        uniform float uPlanetRadius;
-        uniform float uPixelRatio;
+    const orbitAttr = instancedBufferAttribute<'vec3'>(makeInstancedAttr(aOrbit, 3));
+    const metaAttr = instancedBufferAttribute<'vec3'>(makeInstancedAttr(aMeta, 3));
 
-        varying float vAlpha;
-        varying float vBright;
-        varying float vShadow;
+    const ang = orbitAttr.y.add(uTime.mul(metaAttr.z));
+    const pLocal = vec3(cos(ang).mul(orbitAttr.x), orbitAttr.z, sin(ang).mul(orbitAttr.x));
 
-        void main() {
-          float r = aOrbit.x;
-          float ang = aOrbit.y + uTime * aMeta.z;
-          vec3 pLocal = vec3(cos(ang) * r, aOrbit.z, sin(ang) * r);
+    const mvPos = modelViewMatrix.mul(vec4(pLocal, 1.0));
+    const distEye = max(mvPos.z.negate(), 0.001);
+    const sizeNode = clamp(metaAttr.x.mul(float(14.0).div(distEye.add(2.5))), 1.0, 9.0);
 
-          // Analytic Saturn shadow on every 3D ice boulder
-          vec3 sunDir = normalize(uSunDirLocal);
-          vec3 pEllip = vec3(pLocal.x, pLocal.y / 0.902, pLocal.z);
-          vec3 sEllip = normalize(vec3(sunDir.x, sunDir.y / 0.902, sunDir.z));
-          float proj = dot(pEllip, sEllip);
-          float sh = 1.0;
-          if (proj < 0.0) {
-            float perp = length(pEllip - sEllip * proj);
-            sh = smoothstep(uPlanetRadius * 0.97, uPlanetRadius * 1.03, perp);
-          }
+    const boulderShadowV = varying(
+      Fn(() => {
+        const sunDir = normalize(uSunDirLocal);
+        const pEllip = vec3(pLocal.x, pLocal.y.div(0.902), pLocal.z);
+        const sEllip = normalize(vec3(sunDir.x, sunDir.y.div(0.902), sunDir.z));
+        const proj = dot(pEllip, sEllip);
+        const sh = float(1.0).toVar();
+        If(proj.lessThan(0.0), () => {
+          const perp = length(pEllip.sub(sEllip.mul(proj)));
+          sh.assign(smoothstep(uPlanetRadius.mul(0.97), uPlanetRadius.mul(1.03), perp));
+        });
+        return sh;
+      })(),
+      'vSatBoulderShadow'
+    );
 
-          float camDist = length(pLocal - uCamPosLocal);
-          float proximity = 1.0 - smoothstep(1.2, 16.0, camDist);
+    const boulderAlphaV = varying(
+      float(uFade.mul(float(0.28).add(float(1.0).sub(smoothstep(1.2, 16.0, length(pLocal.sub(uCamPosLocal)))).mul(0.72)))),
+      'vSatBoulderAlpha'
+    );
+    const boulderBrightV = varying(float(metaAttr.y), 'vSatBoulderBright');
 
-          vec4 mvPosition = modelViewMatrix * vec4(pLocal, 1.0);
-          float distEye = max(-mvPosition.z, 0.001);
-          gl_PointSize = clamp(aMeta.x * uPixelRatio * (14.0 / (distEye + 2.5)), 1.0, 9.0);
-          gl_Position = projectionMatrix * mvPosition;
+    const boulderColorNode = Fn(() => {
+      const pUv = uv().sub(0.5);
+      const d = length(pUv);
+      If(d.greaterThan(0.5), () => {
+        Discard();
+      });
+      const shape = smoothstep(0.5, 0.16, d);
+      const glint = smoothstep(0.28, 0.0, length(pUv.add(vec2(0.1, -0.1))));
+      const col = mix(vec3(0.86, 0.8, 0.7), vec3(1.0, 0.97, 0.91), glint.mul(0.7))
+        .mul(boulderBrightV)
+        .mul(float(0.08).add(boulderShadowV.mul(0.92)));
+      const alpha = shape.mul(boulderAlphaV).mul(0.85);
+      If(alpha.lessThan(0.01), () => {
+        Discard();
+      });
+      return vec4(col, alpha);
+    })();
 
-          vShadow = sh;
-          vBright = aMeta.y;
-          vAlpha = uFade * (0.28 + 0.72 * proximity);
-          #include <logdepthbuf_vertex>
-        }
-      `,
-      fragmentShader: /* glsl */ `
-        precision highp float;
-        #include <common>
-        #include <logdepthbuf_pars_fragment>
-        varying float vAlpha;
-        varying float vBright;
-        varying float vShadow;
-
-        void main() {
-          #include <logdepthbuf_fragment>
-          vec2 uv = gl_PointCoord - 0.5;
-          float d = length(uv);
-          if (d > 0.5) discard;
-          // Crisp faceted icy boulder silhouette with subtle sunlit specular gleam
-          float shape = smoothstep(0.5, 0.16, d);
-          float glint = smoothstep(0.28, 0.0, length(uv + vec2(0.1, -0.1)));
-          vec3 col = mix(vec3(0.86, 0.80, 0.70), vec3(1.0, 0.97, 0.91), glint * 0.7) * vBright * (0.08 + 0.92 * vShadow);
-          float alpha = shape * vAlpha * 0.85;
-          if (alpha < 0.01) discard;
-          gl_FragColor = vec4(col, alpha);
-        }
-      `,
+    this.saturnBouldersMat = new PointsNodeMaterial({
+      positionNode: pLocal,
+      sizeNode,
+      colorNode: boulderColorNode,
+      sizeAttenuation: false,
       transparent: true,
       depthWrite: false,
     });
 
-    this.saturnBouldersPoints = new THREE.Points(geo, this.saturnBouldersMat);
+    this.saturnBouldersPoints = new THREE.Sprite(this.saturnBouldersMat);
+    this.saturnBouldersPoints.count = count;
     this.saturnBouldersPoints.name = 'SaturnRingIceBoulders';
     this.saturnBouldersPoints.frustumCulled = false;
     this.saturnBouldersPoints.visible = false;
@@ -1235,81 +1233,57 @@ export class SolarSystemRealismController implements ISimulationSubsystem {
     sharedGeo: THREE.SphereGeometry,
     spec: (typeof ATMOSPHERE_SPECS)[number]
   ): void {
-    const uniforms = {
-      uSunDirLocal: { value: new THREE.Vector3(1, 0, 0) },
-      uDayColor: { value: new THREE.Color(spec.dayColor) },
-      uTwilightColor: { value: new THREE.Color(spec.twilightColor) },
-      uIntensity: { value: spec.intensity },
-      uRimPower: { value: spec.rimPower },
-      uCutawayEnabled: { value: 0.0 },
-      uBacklitBoost: { value: spec.backlitBoost },
-    };
+    const uSunDirLocal = uniform(new THREE.Vector3(1, 0, 0));
+    const uCutawayEnabled = uniform(0.0);
+    const dayCol = uniform(new THREE.Color(spec.dayColor));
+    const twiCol = uniform(new THREE.Color(spec.twilightColor));
+    const intensityF = float(spec.intensity);
+    const rimPowF = float(spec.rimPower);
+    const backlitF = float(spec.backlitBoost);
 
-    const mat = new THREE.ShaderMaterial({
-      uniforms,
-      vertexShader: /* glsl */ `
-        #include <common>
-        #include <logdepthbuf_pars_vertex>
-        varying vec3 vLocalPos;
-        varying vec3 vNormalLocal;
-        varying vec3 vNormalView;
-        varying vec3 vViewDir;
+    const vLocalPos = varying(vec3(positionLocal), 'vAtmoLocalPos');
+    const vNormalLocal = varying(vec3(normalize(normalLocal)), 'vAtmoNormalLocal');
 
-        void main() {
-          vLocalPos = position;
-          vNormalLocal = normalize(normal);
-          vNormalView = normalize(normalMatrix * normal);
-          vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
-          vViewDir = normalize(-mvPosition.xyz);
-          gl_Position = projectionMatrix * mvPosition;
-          #include <logdepthbuf_vertex>
+    const atmoColorNode = Fn(() => {
+      const sp = normalize(vLocalPos);
+      If(
+        uCutawayEnabled
+          .greaterThan(0.5)
+          .and(sp.x.greaterThan(0.0))
+          .and(sp.y.greaterThan(0.0))
+          .and(sp.z.greaterThan(0.0)),
+        () => {
+          Discard();
         }
-      `,
-      fragmentShader: /* glsl */ `
-        precision highp float;
-        #include <common>
-        #include <logdepthbuf_pars_fragment>
+      );
 
-        uniform vec3 uSunDirLocal;
-        uniform vec3 uDayColor;
-        uniform vec3 uTwilightColor;
-        uniform float uIntensity;
-        uniform float uRimPower;
-        uniform float uCutawayEnabled;
-        uniform float uBacklitBoost;
+      const n = normalize(vNormalLocal);
+      const sunDir = normalize(uSunDirLocal);
+      const ndotl = dot(n, sunDir);
 
-        varying vec3 vLocalPos;
-        varying vec3 vNormalLocal;
-        varying vec3 vNormalView;
-        varying vec3 vViewDir;
+      const viewDir = normalize(positionView.negate());
+      const ndotv = clamp(dot(normalize(normalView), viewDir), 0.0, 1.0);
+      const fresnel = pow(float(1.0).sub(ndotv), rimPowF);
 
-        void main() {
-          #include <logdepthbuf_fragment>
-          vec3 sp = normalize(vLocalPos);
-          if (uCutawayEnabled > 0.5 && sp.x > 0.0 && sp.y > 0.0 && sp.z > 0.0) discard;
+      const dayWeight = smoothstep(-0.26, 0.36, ndotl);
+      const twiArg = ndotl.add(0.04).div(0.24);
+      const twilightBand = exp(twiArg.mul(twiArg).negate());
+      const backlitRing = smoothstep(-0.42, 0.08, ndotl)
+        .mul(float(1.0).sub(smoothstep(0.08, 0.52, ndotl)))
+        .mul(backlitF);
 
-          vec3 n = normalize(vNormalLocal);
-          vec3 sunDir = normalize(uSunDirLocal);
-          float ndotl = dot(n, sunDir);
+      const baseCol = mix(twiCol, dayCol, smoothstep(-0.14, 0.38, ndotl));
+      const col = mix(baseCol, twiCol.mul(1.25), twilightBand.mul(0.45));
 
-          // Grazing limb Fresnel scatter
-          float ndotv = clamp(dot(normalize(vNormalView), normalize(vViewDir)), 0.0, 1.0);
-          float fresnel = pow(1.0 - ndotv, uRimPower);
+      const alpha = fresnel.mul(dayWeight.mul(intensityF).add(backlitRing.mul(0.48)));
+      If(alpha.lessThan(0.004), () => {
+        Discard();
+      });
+      return vec4(col.mul(float(0.95).add(backlitRing.mul(0.35))), clamp(alpha, 0.0, 0.85));
+    })();
 
-          // Smooth sunlit day/terminator illumination (zero glowing nightside halo!)
-          float dayWeight = smoothstep(-0.26, 0.36, ndotl);
-          float twilightBand = exp(-((ndotl + 0.04) / 0.24) * ((ndotl + 0.04) / 0.24));
-          // Backlit forward-scatter ring (dramatic on Pluto, Venus & Titan!)
-          float backlitRing = smoothstep(-0.42, 0.08, ndotl) * (1.0 - smoothstep(0.08, 0.52, ndotl)) * uBacklitBoost;
-
-          vec3 col = mix(uTwilightColor, uDayColor, smoothstep(-0.14, 0.38, ndotl));
-          col = mix(col, uTwilightColor * 1.25, twilightBand * 0.45);
-
-          float alpha = fresnel * (dayWeight * uIntensity + backlitRing * 0.48);
-          if (alpha < 0.004) discard;
-          gl_FragColor = vec4(col * (0.95 + 0.35 * backlitRing), clamp(alpha, 0.0, 0.85));
-        }
-      `,
+    const mat = new MeshBasicNodeMaterial({
+      colorNode: atmoColorNode,
       transparent: true,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
@@ -1327,7 +1301,7 @@ export class SolarSystemRealismController implements ISimulationSubsystem {
       mesh,
       parentMesh,
       radius,
-      uniforms,
+      uniforms: { uSunDirLocal, uCutawayEnabled },
       skipWhenS2Revealed: spec.skipWhenS2Revealed,
     });
   }
@@ -1343,64 +1317,59 @@ export class SolarSystemRealismController implements ISimulationSubsystem {
     strength: number
   ): void {
     const geo = new THREE.SphereGeometry(radius * 1.016, 48, 36);
-    const uniforms = {
-      uTime: { value: 0 },
-      uOpacity: { value: 0 },
-      uColorPrimary: { value: new THREE.Color(primaryHex) },
-      uColorSecondary: { value: new THREE.Color(secondaryHex) },
-      uCutawayEnabled: { value: 0.0 },
-    };
+    const uTime = uniform(0);
+    const uOpacity = uniform(0);
+    const uCutawayEnabled = uniform(0.0);
+    const colPrimary = uniform(new THREE.Color(primaryHex));
+    const colSecondary = uniform(new THREE.Color(secondaryHex));
+    const strengthF = float(strength);
 
-    const mat = new THREE.ShaderMaterial({
-      uniforms,
-      vertexShader: /* glsl */ `
-        #include <common>
-        #include <logdepthbuf_pars_vertex>
-        varying vec3 vUnitPos;
-        void main() {
-          vUnitPos = normalize(position);
-          vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
-          gl_Position = projectionMatrix * mvPosition;
-          #include <logdepthbuf_vertex>
+    const vUnitPos = varying(vec3(normalize(positionLocal)), 'vAuroraUnitPos');
+
+    const auroraColorNode = Fn(() => {
+      const sp = normalize(vUnitPos);
+      If(
+        uCutawayEnabled
+          .greaterThan(0.5)
+          .and(sp.x.greaterThan(0.0))
+          .and(sp.y.greaterThan(0.0))
+          .and(sp.z.greaterThan(0.0)),
+        () => {
+          Discard();
         }
-      `,
-      fragmentShader: /* glsl */ `
-        precision highp float;
-        #include <common>
-        #include <logdepthbuf_pars_fragment>
+      );
 
-        uniform float uTime;
-        uniform float uOpacity;
-        uniform vec3 uColorPrimary;
-        uniform vec3 uColorSecondary;
-        uniform float uCutawayEnabled;
-        varying vec3 vUnitPos;
+      const absY = abs(sp.y);
+      If(absY.lessThan(0.86), () => {
+        Discard();
+      });
+      const poleCapFade = smoothstep(0.996, 0.968, absY);
+      const lon = atan(sp.z, sp.x);
+      const ovalCenter = float(0.938)
+        .add(sin(lon.mul(2.0).add(0.8)).mul(0.015))
+        .add(cos(lon.mul(3.0).sub(uTime.mul(0.38))).mul(0.007));
+      const bandDist = abs(absY.sub(ovalCenter));
+      const bandNorm = bandDist.div(0.022);
+      const oval = exp(bandNorm.mul(bandNorm).negate()).mul(poleCapFade);
 
-        void main() {
-          #include <logdepthbuf_fragment>
-          vec3 sp = normalize(vUnitPos);
-          if (uCutawayEnabled > 0.5 && sp.x > 0.0 && sp.y > 0.0 && sp.z > 0.0) discard;
+      const curtain = float(0.56).add(
+        sin(lon.mul(5.0).add(uTime.mul(0.85)))
+          .mul(cos(lon.mul(3.0).sub(uTime.mul(0.52))))
+          .mul(0.44)
+      );
+      const shimmer = float(0.8).add(sin(lon.mul(8.0).sub(uTime.mul(1.4))).mul(0.2));
+      const intensity = oval.mul(clamp(curtain.mul(shimmer), 0.0, 1.15));
 
-          float absY = abs(sp.y);
-          // Auroral oval rings around ~68-78 deg magnetic latitude (both poles), fading smoothly before pole to avoid radial pinching
-          if (absY < 0.86) discard;
-          float poleCapFade = smoothstep(0.996, 0.968, absY);
-          float lon = atan(sp.z, sp.x);
-          // Smooth organic magnetic offset + broad flowing auroral curtains (no high-frequency spoke pinching!)
-          float ovalCenter = 0.938 + 0.015 * sin(lon * 2.0 + 0.8) + 0.007 * cos(lon * 3.0 - uTime * 0.38);
-          float bandDist = abs(absY - ovalCenter);
-          float oval = exp(-(bandDist / 0.022) * (bandDist / 0.022)) * poleCapFade;
+      const col = mix(colSecondary, colPrimary, clamp(curtain, 0.0, 1.0));
+      const alpha = intensity.mul(uOpacity).mul(strengthF);
+      If(alpha.lessThan(0.005), () => {
+        Discard();
+      });
+      return vec4(col.mul(1.2), clamp(alpha, 0.0, 0.78));
+    })();
 
-          float curtain = 0.56 + 0.44 * sin(lon * 5.0 + uTime * 0.85) * cos(lon * 3.0 - uTime * 0.52);
-          float shimmer = 0.80 + 0.20 * sin(lon * 8.0 - uTime * 1.4);
-          float intensity = oval * clamp(curtain * shimmer, 0.0, 1.15);
-
-          vec3 col = mix(uColorSecondary, uColorPrimary, clamp(curtain, 0.0, 1.0));
-          float alpha = intensity * uOpacity * ${strength.toFixed(2)};
-          if (alpha < 0.005) discard;
-          gl_FragColor = vec4(col * 1.2, clamp(alpha, 0.0, 0.78));
-        }
-      `,
+    const mat = new MeshBasicNodeMaterial({
+      colorNode: auroraColorNode,
       transparent: true,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
@@ -1418,7 +1387,7 @@ export class SolarSystemRealismController implements ISimulationSubsystem {
       mesh,
       parentMesh,
       radius,
-      uniforms,
+      uniforms: { uTime, uOpacity, uCutawayEnabled },
     });
   }
 
@@ -1438,65 +1407,59 @@ export class SolarSystemRealismController implements ISimulationSubsystem {
 
       // Nightside incandescent volcanic lava calderas (Loki Patera, Pele, Tvashtar, Prometheus, Amirani)
       const lavaGeo = new THREE.SphereGeometry(r * 1.005, 48, 36);
-      this.ioLavaMat = new THREE.ShaderMaterial({
-        uniforms: {
-          uSunDirLocal: { value: new THREE.Vector3(1, 0, 0) },
-          uTime: { value: 0 },
-          uCutawayEnabled: { value: 0 },
-        },
-        vertexShader: /* glsl */ `
-          #include <common>
-          #include <logdepthbuf_pars_vertex>
-          varying vec3 vUnitPos;
-          void main() {
-            vUnitPos = normalize(position);
-            vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
-            gl_Position = projectionMatrix * mvPosition;
-            #include <logdepthbuf_vertex>
+      const uSunDirLocal = uniform(new THREE.Vector3(1, 0, 0));
+      const uTime = uniform(0);
+      const uCutawayEnabled = uniform(0);
+      this.ioLavaUniforms = { uSunDirLocal, uTime, uCutawayEnabled };
+
+      const vUnitPos = varying(vec3(normalize(positionLocal)), 'vIoLavaUnitPos');
+
+      const hotspotNode = (sp: TslNode, cx: number, cy: number, cz: number, rad: number) => {
+        const len = Math.hypot(cx, cy, cz);
+        const d = acos(clamp(dot(sp, vec3(cx / len, cy / len, cz / len)), -1.0, 1.0));
+        const ratio = d.div(rad);
+        return exp(ratio.mul(ratio).negate());
+      };
+
+      const ioLavaColorNode = Fn(() => {
+        const sp = normalize(vUnitPos);
+        If(
+          uCutawayEnabled
+            .greaterThan(0.5)
+            .and(sp.x.greaterThan(0.0))
+            .and(sp.y.greaterThan(0.0))
+            .and(sp.z.greaterThan(0.0)),
+          () => {
+            Discard();
           }
-        `,
-        fragmentShader: /* glsl */ `
-          precision highp float;
-          #include <common>
-          #include <logdepthbuf_pars_fragment>
+        );
 
-          uniform vec3 uSunDirLocal;
-          uniform float uTime;
-          uniform float uCutawayEnabled;
-          varying vec3 vUnitPos;
+        const ndotl = dot(sp, normalize(uSunDirLocal));
+        const nightMask = smoothstep(0.28, -0.18, ndotl);
+        If(nightMask.lessThan(0.01), () => {
+          Discard();
+        });
 
-          float hotspot(vec3 p, vec3 center, float rad) {
-            float d = acos(clamp(dot(p, normalize(center)), -1.0, 1.0));
-            return exp(-((d / rad) * (d / rad)));
-          }
+        const pulse = float(0.85).add(sin(uTime.mul(1.6)).mul(0.15));
+        const glowSum = hotspotNode(sp, 0.62, 0.22, -0.75, 0.085)
+          .mul(1.15)
+          .add(hotspotNode(sp, -0.32, -0.32, -0.89, 0.06).mul(0.95))
+          .add(hotspotNode(sp, 0.44, 0.88, -0.18, 0.055).mul(1.0))
+          .add(hotspotNode(sp, -0.88, -0.04, 0.47, 0.05).mul(0.85))
+          .add(hotspotNode(sp, -0.66, 0.38, -0.65, 0.045).mul(0.78))
+          .add(hotspotNode(sp, 0.18, -0.46, 0.87, 0.048).mul(0.82));
 
-          void main() {
-            #include <logdepthbuf_fragment>
-            vec3 sp = normalize(vUnitPos);
-            if (uCutawayEnabled > 0.5 && sp.x > 0.0 && sp.y > 0.0 && sp.z > 0.0) discard;
+        const glow = glowSum.mul(nightMask).mul(pulse);
+        If(glow.lessThan(0.015), () => {
+          Discard();
+        });
 
-            // Volcanic lava glow shines dramatically on Io's nightside & terminator!
-            float ndotl = dot(sp, normalize(uSunDirLocal));
-            float nightMask = smoothstep(0.28, -0.18, ndotl);
-            if (nightMask < 0.01) discard;
+        const col = mix(vec3(1.0, 0.22, 0.02), vec3(1.0, 0.88, 0.45), clamp(glow.mul(0.85), 0.0, 1.0));
+        return vec4(col, clamp(glow.mul(0.92), 0.0, 0.95));
+      })();
 
-            float pulse = 0.85 + 0.15 * sin(uTime * 1.6);
-            // Major known Ionian volcanic centers (approximate real lat/lon directions)
-            float glow = 0.0;
-            glow += hotspot(sp, vec3( 0.62,  0.22, -0.75), 0.085) * 1.15; // Loki Patera (largest lava lake!)
-            glow += hotspot(sp, vec3(-0.32, -0.32, -0.89), 0.060) * 0.95; // Pele
-            glow += hotspot(sp, vec3( 0.44,  0.88, -0.18), 0.055) * 1.00; // Tvashtar Paterae
-            glow += hotspot(sp, vec3(-0.88, -0.04,  0.47), 0.050) * 0.85; // Prometheus
-            glow += hotspot(sp, vec3(-0.66,  0.38, -0.65), 0.045) * 0.78; // Amirani
-            glow += hotspot(sp, vec3( 0.18, -0.46,  0.87), 0.048) * 0.82; // Pillan / Babbar
-
-            glow *= nightMask * pulse;
-            if (glow < 0.015) discard;
-
-            vec3 col = mix(vec3(1.0, 0.22, 0.02), vec3(1.0, 0.88, 0.45), clamp(glow * 0.85, 0.0, 1.0));
-            gl_FragColor = vec4(col, clamp(glow * 0.92, 0.0, 0.95));
-          }
-        `,
+      this.ioLavaMat = new MeshBasicNodeMaterial({
+        colorNode: ioLavaColorNode,
         transparent: true,
         depthWrite: false,
         blending: THREE.AdditiveBlending,
@@ -1527,7 +1490,7 @@ export class SolarSystemRealismController implements ISimulationSubsystem {
         const t2 = new THREE.Vector3().crossVectors(base, t1).normalize();
         const h = rng(); // 0..1 ballistic arc progress
         const ang = rng() * Math.PI * 2;
-        const spread = (0.04 + 0.20 * h ** 0.75) * r;
+        const spread = (0.04 + 0.2 * h ** 0.75) * r;
         const alt = (0.01 + Math.sin(h * Math.PI * 0.82) * 0.17) * r;
         const p3 = base
           .clone()
@@ -1543,11 +1506,10 @@ export class SolarSystemRealismController implements ISimulationSubsystem {
         col[i * 3 + 2] = tmpC.b;
       }
 
-      const pGeo = new THREE.BufferGeometry();
-      pGeo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-      pGeo.setAttribute('aColor', new THREE.BufferAttribute(col, 3));
-      this.ioPlumesMat = this.createPlumePointsMaterial(0.085);
-      this.ioPlumesPoints = new THREE.Points(pGeo, this.ioPlumesMat);
+      const ioPlume = this.createPlumePointsCloud(pos, col, 0.085);
+      this.ioPlumesMat = ioPlume.mat;
+      this.ioPlumesUniforms = ioPlume.uniforms;
+      this.ioPlumesPoints = ioPlume.sprite;
       this.ioPlumesPoints.name = 'IoVolcanicPlumes';
       this.ioPlumesPoints.visible = false;
       this.ioPlumesPoints.raycast = () => {};
@@ -1590,11 +1552,10 @@ export class SolarSystemRealismController implements ISimulationSubsystem {
         col[i * 3 + 2] = tmpC.b;
       }
 
-      const geo = new THREE.BufferGeometry();
-      geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-      geo.setAttribute('aColor', new THREE.BufferAttribute(col, 3));
-      this.enceladusPlumesMat = this.createPlumePointsMaterial(0.55);
-      this.enceladusPlumesPoints = new THREE.Points(geo, this.enceladusPlumesMat);
+      const encPlume = this.createPlumePointsCloud(pos, col, 0.55);
+      this.enceladusPlumesMat = encPlume.mat;
+      this.enceladusPlumesUniforms = encPlume.uniforms;
+      this.enceladusPlumesPoints = encPlume.sprite;
       this.enceladusPlumesPoints.name = 'EnceladusCryoPlumes';
       this.enceladusPlumesPoints.visible = false;
       this.enceladusPlumesPoints.raycast = () => {};
@@ -1603,45 +1564,25 @@ export class SolarSystemRealismController implements ISimulationSubsystem {
       this.tritonMesh = m.mesh;
       this.tritonRadius = r;
       const geo = new THREE.SphereGeometry(r * 1.038, 40, 32);
-      this.tritonHazeMat = new THREE.ShaderMaterial({
-        uniforms: {
-          uSunDirLocal: { value: new THREE.Vector3(1, 0, 0) },
-          uOpacity: { value: 0 },
-        },
-        vertexShader: /* glsl */ `
-          #include <common>
-          #include <logdepthbuf_pars_vertex>
-          varying vec3 vNormalLocal;
-          varying vec3 vNormalView;
-          varying vec3 vViewDir;
-          void main() {
-            vNormalLocal = normalize(normal);
-            vNormalView = normalize(normalMatrix * normal);
-            vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
-            vViewDir = normalize(-mvPosition.xyz);
-            gl_Position = projectionMatrix * mvPosition;
-            #include <logdepthbuf_vertex>
-          }
-        `,
-        fragmentShader: /* glsl */ `
-          precision highp float;
-          #include <common>
-          #include <logdepthbuf_pars_fragment>
-          uniform vec3 uSunDirLocal;
-          uniform float uOpacity;
-          varying vec3 vNormalLocal;
-          varying vec3 vNormalView;
-          varying vec3 vViewDir;
-          void main() {
-            #include <logdepthbuf_fragment>
-            float ndotv = clamp(dot(normalize(vNormalView), normalize(vViewDir)), 0.0, 1.0);
-            float rim = pow(1.0 - ndotv, 3.8);
-            float day = smoothstep(-0.25, 0.35, dot(normalize(vNormalLocal), normalize(uSunDirLocal)));
-            float alpha = rim * day * uOpacity * 0.52;
-            if (alpha < 0.004) discard;
-            gl_FragColor = vec4(0.68, 0.88, 1.0, alpha);
-          }
-        `,
+      const uSunDirLocal = uniform(new THREE.Vector3(1, 0, 0));
+      const uOpacity = uniform(0);
+      this.tritonHazeUniforms = { uSunDirLocal, uOpacity };
+
+      const vNormalLocal = varying(vec3(normalize(normalLocal)), 'vTritonNormalLocal');
+      const tritonColorNode = Fn(() => {
+        const viewDir = normalize(positionView.negate());
+        const ndotv = clamp(dot(normalize(normalView), viewDir), 0.0, 1.0);
+        const rim = pow(float(1.0).sub(ndotv), 3.8);
+        const day = smoothstep(-0.25, 0.35, dot(normalize(vNormalLocal), normalize(uSunDirLocal)));
+        const alpha = rim.mul(day).mul(uOpacity).mul(0.52);
+        If(alpha.lessThan(0.004), () => {
+          Discard();
+        });
+        return vec4(0.68, 0.88, 1.0, alpha);
+      })();
+
+      this.tritonHazeMat = new MeshBasicNodeMaterial({
+        colorNode: tritonColorNode,
         transparent: true,
         depthWrite: false,
         blending: THREE.AdditiveBlending,
@@ -1654,56 +1595,62 @@ export class SolarSystemRealismController implements ISimulationSubsystem {
     }
   }
 
-  private createPlumePointsMaterial(baseOpacity: number): THREE.ShaderMaterial {
-    return new THREE.ShaderMaterial({
-      uniforms: {
-        uFade: { value: 0 },
-        uTime: { value: 0 },
-        uPixelRatio: {
-          value: Math.min(typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1, 2),
-        },
-      },
-      vertexShader: /* glsl */ `
-        #include <common>
-        #include <logdepthbuf_pars_vertex>
-        attribute vec3 aColor;
-        uniform float uTime;
-        uniform float uPixelRatio;
-        varying vec3 vColor;
-        varying float vTwinkle;
-        void main() {
-          vColor = aColor;
-          // Gentle continuous upward cryovolcanic/volcanic drift shimmer
-          vec3 p = position * (1.0 + 0.025 * sin(uTime * 1.8 + position.x * 40.0 + position.z * 40.0));
-          vec4 mvPosition = modelViewMatrix * vec4(p, 1.0);
-          float distEye = max(-mvPosition.z, 0.001);
-          gl_PointSize = clamp(uPixelRatio * (3.8 / (distEye + 0.08)), 1.5, 14.0);
-          vTwinkle = 0.72 + 0.28 * sin(uTime * 2.4 + position.y * 55.0);
-          gl_Position = projectionMatrix * mvPosition;
-          #include <logdepthbuf_vertex>
-        }
-      `,
-      fragmentShader: /* glsl */ `
-        precision highp float;
-        #include <common>
-        #include <logdepthbuf_pars_fragment>
-        uniform float uFade;
-        varying vec3 vColor;
-        varying float vTwinkle;
-        void main() {
-          #include <logdepthbuf_fragment>
-          float d = length(gl_PointCoord - 0.5);
-          if (d > 0.5) discard;
-          float soft = pow(1.0 - d * 2.0, 2.4);
-          float alpha = soft * uFade * vTwinkle * ${baseOpacity.toFixed(2)};
-          if (alpha < 0.004) discard;
-          gl_FragColor = vec4(vColor, alpha);
-        }
-      `,
+  private createPlumePointsCloud(
+    positions: Float32Array,
+    colors: Float32Array,
+    baseOpacity: number
+  ): {
+    sprite: THREE.Sprite;
+    mat: PointsNodeMaterial;
+    uniforms: { uFade: { value: number }; uTime: { value: number } };
+  } {
+    const count = Math.floor(positions.length / 3);
+    const uFade = uniform(0);
+    const uTime = uniform(0);
+
+    const aPos = instancedBufferAttribute<'vec3'>(makeInstancedAttr(positions, 3));
+    const aCol = instancedBufferAttribute<'vec3'>(makeInstancedAttr(colors, 3));
+
+    const p = aPos.mul(
+      float(1.0).add(sin(uTime.mul(1.8).add(aPos.x.mul(40.0)).add(aPos.z.mul(40.0))).mul(0.025))
+    );
+    const mvPos = modelViewMatrix.mul(vec4(p, 1.0));
+    const distEye = max(mvPos.z.negate(), 0.001);
+    const sizeNode = clamp(float(3.8).div(distEye.add(0.08)), 1.5, 14.0);
+
+    const vCol = varying(vec3(aCol), 'vPlumeCol');
+    const vTwinkle = varying(
+      float(float(0.72).add(sin(uTime.mul(2.4).add(aPos.y.mul(55.0))).mul(0.28))),
+      'vPlumeTwinkle'
+    );
+
+    const colorNode = Fn(() => {
+      const d = length(uv().sub(0.5));
+      If(d.greaterThan(0.5), () => {
+        Discard();
+      });
+      const soft = pow(max(0.0, float(1.0).sub(d.mul(2.0))), 2.4);
+      const alpha = soft.mul(uFade).mul(vTwinkle).mul(baseOpacity);
+      If(alpha.lessThan(0.004), () => {
+        Discard();
+      });
+      return vec4(vCol, alpha);
+    })();
+
+    const mat = new PointsNodeMaterial({
+      positionNode: p,
+      sizeNode,
+      colorNode,
+      sizeAttenuation: false,
       transparent: true,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
     });
+
+    const sprite = new THREE.Sprite(mat);
+    sprite.count = count;
+    sprite.frustumCulled = false;
+    return { sprite, mat, uniforms: { uFade, uTime } };
   }
 
   // =========================================================================
@@ -1756,29 +1703,29 @@ export class SolarSystemRealismController implements ISimulationSubsystem {
     const sunCutaway = isCutawayActiveForBody('sun');
 
     // Keep volumetric corona billboard facing the camera in Sun's local rotated frame
-    if (this.sunCoronaPlane && this.sunCoronaMat) {
+    if (this.sunCoronaPlane && this.sunCoronaUniforms) {
       const showCorona = distInRadii < 1800 && config.showPlanets;
       this.sunCoronaPlane.visible = showCorona;
       if (showCorona) {
         this.sun.getWorldQuaternion(this.tmpWorldQuat);
         this.tmpInvQuat.copy(this.tmpWorldQuat).invert();
         this.sunCoronaPlane.quaternion.copy(this.tmpInvQuat).multiply(camera.quaternion);
-        this.sunCoronaMat.uniforms.uTime.value = this.elapsedRealTime;
-        this.sunCoronaMat.uniforms.uCloseup.value = closeup;
-        this.sunCoronaMat.uniforms.uCutaway.value = sunCutaway ? 1.0 : 0.0;
+        this.sunCoronaUniforms.uTime.value = this.elapsedRealTime;
+        this.sunCoronaUniforms.uCloseup.value = closeup;
+        this.sunCoronaUniforms.uCutaway.value = sunCutaway ? 1.0 : 0.0;
         const pq = this.sunCoronaPlane.quaternion;
-        (this.sunCoronaMat.uniforms.uPlaneQuat.value as THREE.Vector4).set(pq.x, pq.y, pq.z, pq.w);
+        this.sunCoronaUniforms.uPlaneQuat.value.set(pq.x, pq.y, pq.z, pq.w);
         this.tmpVec2
           .copy(this.tmpCamWorld)
           .sub(this.tmpSunWorld)
           .divideScalar(Math.max(1e-6, this.tmpWorldScale.x))
           .applyQuaternion(this.tmpInvQuat);
-        (this.sunCoronaMat.uniforms.uCamPosLocal.value as THREE.Vector3).copy(this.tmpVec2);
+        this.sunCoronaUniforms.uCamPosLocal.value.copy(this.tmpVec2);
       }
     }
 
     // 3D Dynamic Time-Evolving Solar Prominences & Eruptive Flares: strictly close-up (< 24 R_sun)
-    if (this.sunProminencesGroup && this.sunProminenceMat) {
+    if (this.sunProminencesGroup && this.sunProminenceEntries.length > 0) {
       const flareFade = THREE.MathUtils.clamp(1 - (distInRadii - 4.0) / 18.0, 0, 1);
       const showFlares = flareFade > 0.01 && config.showPlanets;
       this.sunProminencesGroup.visible = showFlares;
@@ -1823,19 +1770,19 @@ export class SolarSystemRealismController implements ISimulationSubsystem {
             entry.mesh.quaternion.setFromRotationMatrix(this.tmpBasis);
 
             entry.inCutawayOctant = this.tmpVec.x > 0 && this.tmpVec.y > 0 && this.tmpVec.z > 0;
-            entry.mat.uniforms.uPhase.value = state.phaseSeed;
-            entry.mat.uniforms.uFlareGain.value = state.flareGain;
+            entry.uniforms.uPhase.value = state.phaseSeed;
+            entry.uniforms.uFlareGain.value = state.flareGain;
           }
 
           const visible = state.active && !(sunCutaway && entry.inCutawayOctant);
           entry.mesh.visible = visible;
           if (visible) {
             activeCount++;
-            entry.mat.uniforms.uTime.value = this.elapsedRealTime;
-            entry.mat.uniforms.uCloseup.value = flareFade;
-            entry.mat.uniforms.uGrowth.value = state.growth;
-            entry.mat.uniforms.uLifecycle.value = state.opacity;
-            entry.mat.uniforms.uHeatSurge.value = state.heatSurge;
+            entry.uniforms.uTime.value = this.elapsedRealTime;
+            entry.uniforms.uCloseup.value = flareFade;
+            entry.uniforms.uGrowth.value = state.growth;
+            entry.uniforms.uLifecycle.value = state.opacity;
+            entry.uniforms.uHeatSurge.value = state.heatSurge;
           }
         }
         this.activeSolarFlaresCount = activeCount;
@@ -1877,27 +1824,27 @@ export class SolarSystemRealismController implements ISimulationSubsystem {
         this.saturnCloseupFactor = closeup;
 
         // Sync Saturn ring shadow onto Saturn's cloud deck
-        if (this.saturnRingShadowMesh && this.saturnRingShadowMat) {
+        if (this.saturnRingShadowMesh && this.saturnRingShadowUniforms) {
           const showRingShadow = camDistRadii < 160 && config.showPlanets;
           this.saturnRingShadowMesh.visible = showRingShadow;
           if (showRingShadow) {
-            this.saturnRingShadowMat.uniforms.uSunDirLocal.value.copy(this.tmpVec);
-            this.saturnRingShadowMat.uniforms.uCutawayEnabled.value = isCutawayActiveForBody('saturn')
+            this.saturnRingShadowUniforms.uSunDirLocal.value.copy(this.tmpVec);
+            this.saturnRingShadowUniforms.uCutawayEnabled.value = isCutawayActiveForBody('saturn')
               ? 1.0
               : 0.0;
           }
         }
 
         // Sync Saturn 3D orbiting ring-ice boulders (only when diving close to Saturn's rings!)
-        if (this.saturnBouldersPoints && this.saturnBouldersMat) {
+        if (this.saturnBouldersPoints && this.saturnBouldersUniforms) {
           const boulderFade = THREE.MathUtils.clamp(1 - (camDistRadii - 2.6) / 5.2, 0, 1);
           const showBoulders = boulderFade > 0.01 && config.showPlanets;
           this.saturnBouldersPoints.visible = showBoulders;
           if (showBoulders) {
-            this.saturnBouldersMat.uniforms.uTime.value = this.elapsedRealTime;
-            this.saturnBouldersMat.uniforms.uFade.value = boulderFade;
-            this.saturnBouldersMat.uniforms.uSunDirLocal.value.copy(this.tmpVec);
-            this.saturnBouldersMat.uniforms.uCamPosLocal.value.copy(this.tmpVec2);
+            this.saturnBouldersUniforms.uTime.value = this.elapsedRealTime;
+            this.saturnBouldersUniforms.uFade.value = boulderFade;
+            this.saturnBouldersUniforms.uSunDirLocal.value.copy(this.tmpVec);
+            this.saturnBouldersUniforms.uCamPosLocal.value.copy(this.tmpVec2);
           }
         }
       }
@@ -1962,22 +1909,22 @@ export class SolarSystemRealismController implements ISimulationSubsystem {
       const distRadii = this.tmpCamWorld.distanceTo(this.tmpBodyWorld) / worldR;
       const fade = THREE.MathUtils.clamp(1 - (distRadii - 3.5) / 16.0, 0, 1);
       const show = fade > 0.01;
-      if (this.ioLavaMesh && this.ioLavaMat) {
+      if (this.ioLavaMesh && this.ioLavaUniforms) {
         this.ioLavaMesh.visible = show;
         if (show) {
           this.ioMesh.getWorldQuaternion(this.tmpWorldQuat);
           this.tmpInvQuat.copy(this.tmpWorldQuat).invert();
           this.tmpVec.copy(this.tmpSunWorld).sub(this.tmpBodyWorld).normalize().applyQuaternion(this.tmpInvQuat);
-          this.ioLavaMat.uniforms.uSunDirLocal.value.copy(this.tmpVec);
-          this.ioLavaMat.uniforms.uTime.value = this.elapsedRealTime;
-          this.ioLavaMat.uniforms.uCutawayEnabled.value = isCutawayActiveForBody('io') ? 1.0 : 0.0;
+          this.ioLavaUniforms.uSunDirLocal.value.copy(this.tmpVec);
+          this.ioLavaUniforms.uTime.value = this.elapsedRealTime;
+          this.ioLavaUniforms.uCutawayEnabled.value = isCutawayActiveForBody('io') ? 1.0 : 0.0;
         }
       }
-      if (this.ioPlumesPoints && this.ioPlumesMat) {
+      if (this.ioPlumesPoints && this.ioPlumesUniforms) {
         this.ioPlumesPoints.visible = show;
         if (show) {
-          this.ioPlumesMat.uniforms.uFade.value = fade;
-          this.ioPlumesMat.uniforms.uTime.value = this.elapsedRealTime;
+          this.ioPlumesUniforms.uFade.value = fade;
+          this.ioPlumesUniforms.uTime.value = this.elapsedRealTime;
         }
       }
       if (show) this.activeMoonEffects.push('Io');
@@ -1994,11 +1941,11 @@ export class SolarSystemRealismController implements ISimulationSubsystem {
       const distRadii = this.tmpCamWorld.distanceTo(this.tmpBodyWorld) / worldR;
       const fade = THREE.MathUtils.clamp(1 - (distRadii - 4.0) / 34.0, 0, 1);
       const show = fade > 0.01;
-      if (this.enceladusPlumesPoints && this.enceladusPlumesMat) {
+      if (this.enceladusPlumesPoints && this.enceladusPlumesUniforms) {
         this.enceladusPlumesPoints.visible = show;
         if (show) {
-          this.enceladusPlumesMat.uniforms.uFade.value = fade;
-          this.enceladusPlumesMat.uniforms.uTime.value = this.elapsedRealTime;
+          this.enceladusPlumesUniforms.uFade.value = fade;
+          this.enceladusPlumesUniforms.uTime.value = this.elapsedRealTime;
           this.activeMoonEffects.push('Enceladus');
         }
       }
@@ -2014,14 +1961,14 @@ export class SolarSystemRealismController implements ISimulationSubsystem {
       const distRadii = this.tmpCamWorld.distanceTo(this.tmpBodyWorld) / worldR;
       const fade = THREE.MathUtils.clamp(1 - (distRadii - 4.0) / 18.0, 0, 1);
       const show = fade > 0.01;
-      if (this.tritonHazeMesh && this.tritonHazeMat) {
+      if (this.tritonHazeMesh && this.tritonHazeUniforms) {
         this.tritonHazeMesh.visible = show;
         if (show) {
           this.tritonMesh.getWorldQuaternion(this.tmpWorldQuat);
           this.tmpInvQuat.copy(this.tmpWorldQuat).invert();
           this.tmpVec.copy(this.tmpSunWorld).sub(this.tmpBodyWorld).normalize().applyQuaternion(this.tmpInvQuat);
-          this.tritonHazeMat.uniforms.uSunDirLocal.value.copy(this.tmpVec);
-          this.tritonHazeMat.uniforms.uOpacity.value = fade;
+          this.tritonHazeUniforms.uSunDirLocal.value.copy(this.tmpVec);
+          this.tritonHazeUniforms.uOpacity.value = fade;
           this.activeMoonEffects.push('Triton');
         }
       }
@@ -2057,14 +2004,12 @@ export class SolarSystemRealismController implements ISimulationSubsystem {
     for (const g of this.sunProminenceGeos) {
       g.dispose();
     }
-    this.sunProminenceMat?.dispose();
     this.sunProminencesGroup?.parent?.remove(this.sunProminencesGroup);
 
     this.saturnRingShadowMesh?.geometry.dispose();
     this.saturnRingShadowMat?.dispose();
     this.saturnRingShadowMesh?.parent?.remove(this.saturnRingShadowMesh);
 
-    this.saturnBouldersPoints?.geometry.dispose();
     this.saturnBouldersMat?.dispose();
     this.saturnBouldersPoints?.parent?.remove(this.saturnBouldersPoints);
 
@@ -2081,11 +2026,9 @@ export class SolarSystemRealismController implements ISimulationSubsystem {
     this.ioLavaMesh?.geometry.dispose();
     this.ioLavaMat?.dispose();
     this.ioLavaMesh?.parent?.remove(this.ioLavaMesh);
-    this.ioPlumesPoints?.geometry.dispose();
     this.ioPlumesMat?.dispose();
     this.ioPlumesPoints?.parent?.remove(this.ioPlumesPoints);
 
-    this.enceladusPlumesPoints?.geometry.dispose();
     this.enceladusPlumesMat?.dispose();
     this.enceladusPlumesPoints?.parent?.remove(this.enceladusPlumesPoints);
 

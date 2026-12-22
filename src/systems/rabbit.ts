@@ -1,4 +1,22 @@
 import * as THREE from 'three';
+import { MeshBasicNodeMaterial } from 'three/webgpu';
+import {
+  abs,
+  clamp,
+  dot,
+  float,
+  mix,
+  normalView,
+  normalize,
+  positionViewDirection,
+  pow,
+  sin,
+  smoothstep,
+  uniform,
+  uv,
+  vec4,
+} from 'three/tsl';
+import type { AppRenderer } from '../core/rendererTypes';
 import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import type { RabbitSystem } from '../types';
@@ -10,74 +28,37 @@ import { Logger } from '../utils/logger';
  */
 function createIonPlume(): { group: THREE.Group; uniformTime: { value: number } } {
   const group = new THREE.Group();
-  const uniformTime = { value: 0 };
-
-  const vertexShader = /* glsl */ `
-    varying vec2 vUv;
-    varying vec3 vNormalView;
-    varying vec3 vViewDir;
-
-    void main() {
-      vUv = uv;
-      vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
-      vNormalView = normalize(normalMatrix * normal);
-      vViewDir = normalize(-mvPos.xyz);
-      gl_Position = projectionMatrix * mvPos;
-    }
-  `;
+  const uTime = uniform(0.0);
+  const uniformTime = uTime as unknown as { value: number };
 
   const makePlumeMat = (
     innerColor: THREE.Color,
     outerColor: THREE.Color,
     intensity: number,
     speed: number
-  ) =>
-    new THREE.ShaderMaterial({
-      uniforms: {
-        uTime: uniformTime,
-        uInnerColor: { value: innerColor },
-        uOuterColor: { value: outerColor },
-        uIntensity: { value: intensity },
-        uSpeed: { value: speed },
-      },
-      vertexShader,
-      fragmentShader: /* glsl */ `
-        uniform float uTime;
-        uniform vec3 uInnerColor;
-        uniform vec3 uOuterColor;
-        uniform float uIntensity;
-        uniform float uSpeed;
-        varying vec2 vUv;
-        varying vec3 vNormalView;
-        varying vec3 vViewDir;
-
-        void main() {
-          // vUv.y = 1.0 at nozzle exit -> 0.0 at plume tip
-          float axial = clamp(vUv.y, 0.0, 1.0);
-          // Soft Fresnel core (brightest along centerline, smoothly vanishes at silhouette edge)
-          float ndotv = abs(dot(normalize(vNormalView), normalize(vViewDir)));
-          float radial = pow(ndotv, 1.35);
-
-          // Flowing plasma shock diamonds + subtle high-frequency flicker
-          float wave1 = 0.5 + 0.5 * sin(axial * 20.0 + uTime * uSpeed);
-          float wave2 = 0.5 + 0.5 * sin(axial * 36.0 + uTime * (uSpeed * 1.45) + vUv.x * 6.2831);
-          float shimmer = 0.84 + 0.16 * (wave1 * 0.65 + wave2 * 0.35);
-
-          // Smooth fade at nozzle mouth and long soft tail fade
-          float headFade = smoothstep(1.0, 0.90, axial);
-          float tailFade = pow(axial, 1.65);
-
-          float alpha = radial * tailFade * headFade * shimmer * uIntensity;
-          vec3 col = mix(uOuterColor, uInnerColor, pow(axial, 1.4) * radial);
-
-          gl_FragColor = vec4(col * alpha, alpha);
-        }
-      `,
+  ) => {
+    const uInnerColor = uniform(innerColor);
+    const uOuterColor = uniform(outerColor);
+    const mat = new MeshBasicNodeMaterial({
       transparent: true,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
       side: THREE.DoubleSide,
     });
+    const vUv = uv();
+    const axial = clamp(vUv.y, 0.0, 1.0);
+    const ndotv = abs(dot(normalize(normalView), normalize(positionViewDirection)));
+    const radial = pow(ndotv, 1.35);
+    const wave1 = sin(axial.mul(20.0).add(uTime.mul(speed))).mul(0.5).add(0.5);
+    const wave2 = sin(axial.mul(36.0).add(uTime.mul(speed * 1.45)).add(vUv.x.mul(6.2831))).mul(0.5).add(0.5);
+    const shimmer = float(0.84).add(wave1.mul(0.65).add(wave2.mul(0.35)).mul(0.16));
+    const headFade = smoothstep(1.0, 0.9, axial);
+    const tailFade = pow(axial, 1.65);
+    const alpha = radial.mul(tailFade).mul(headFade).mul(shimmer).mul(intensity);
+    const col = mix(uOuterColor, uInnerColor, pow(axial, 1.4).mul(radial));
+    mat.colorNode = vec4(col.mul(alpha), alpha);
+    return mat;
+  };
 
   // Outer electric-blue ion envelope (extends along -Z behind nozzle exit at z = -1.92)
   const outerGeo = new THREE.ConeGeometry(0.46, 2.75, 28, 12, true);
@@ -108,7 +89,7 @@ function createIonPlume(): { group: THREE.Group; uniformTime: { value: number } 
   return { group, uniformTime };
 }
 
-export function createRabbit(renderer: THREE.WebGLRenderer): RabbitSystem {
+export function createRabbit(renderer: AppRenderer): RabbitSystem {
   const scene = new THREE.Scene();
 
   // Real 3D PerspectiveCamera for cinematic space flyby with banking & specular glass reflections

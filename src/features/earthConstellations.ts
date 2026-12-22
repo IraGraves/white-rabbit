@@ -8,6 +8,30 @@
  * orbits stay physically accurate at 1:1 scale and remain clear of the globe at artistic scales).
  */
 import * as THREE from 'three';
+import { LineBasicNodeMaterial, PointsNodeMaterial } from 'three/webgpu';
+import {
+  attribute,
+  clamp,
+  cos,
+  Discard,
+  exp,
+  float,
+  Fn,
+  If,
+  instancedBufferAttribute,
+  length,
+  max,
+  mix,
+  mod,
+  pow,
+  sin,
+  uniform,
+  uv,
+  varying,
+  vec3,
+  vec4,
+} from 'three/tsl';
+import { createInstancedPointsSprite, makeInstancedAttr } from '../materials/tsl/billboardPoints';
 import { config } from '../config';
 
 const EARTH_RADIUS_KM = 6371.0;
@@ -126,10 +150,11 @@ export class EarthConstellationsController {
   private loaded = false;
   private loading = false;
   private sats: ParsedTle[] = [];
-  private points: THREE.Points | null = null;
+  private points: THREE.Sprite | null = null;
+  private satPosAttr: THREE.InstancedBufferAttribute | null = null;
   private trailSegments: THREE.LineSegments | null = null;
-  private geoRing: THREE.LineLoop | null = null;
-  private debrisPoints: THREE.Points | null = null;
+  private geoRing: THREE.Line | null = null;
+  private debrisPoints: THREE.Sprite | null = null;
   private debrisTimeUniform: { value: number } | null = null;
   private lastSatsDateMs = Number.NaN;
   private lastSatsShowTrails = false;
@@ -174,7 +199,6 @@ export class EarthConstellationsController {
 
   private buildDebrisBelt(): void {
     const count = 2400;
-    const positions = new Float32Array(count * 3); // placeholder for Three.js draw count
     const orb1 = new Float32Array(count * 4); // [rEarth, inc, raan, u0]
     const omegaArr = new Float32Array(count); // [rad/sec]
     const colors = new Float32Array(count * 3);
@@ -231,76 +255,63 @@ export class EarthConstellationsController {
       sizes[i] = altKm < 1200 ? 2.6 + rand() * 1.4 : 2.1 + rand() * 1.0;
     }
 
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-    geo.setAttribute('aOrb1', new THREE.BufferAttribute(orb1, 4));
-    geo.setAttribute('aOmega', new THREE.BufferAttribute(omegaArr, 1));
-    geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-    geo.setAttribute('aSize', new THREE.BufferAttribute(sizes, 1));
+    // GPU TSL Orbital Propagator for all 2,400 debris fragments (0 ms CPU/frame, 0 buffer uploads)
+    const orb1Attr = makeInstancedAttr(orb1, 4);
+    const omegaAttr = makeInstancedAttr(omegaArr, 1);
+    const colorAttr = makeInstancedAttr(colors, 3);
+    const sizeAttr = makeInstancedAttr(sizes, 1);
 
-    // GPU Vertex-Shader Orbital Propagator for all 2,400 debris fragments (0 ms CPU/frame, 0 buffer uploads)
-    const timeUniform = { value: 0 };
     const obliq = -23.439 * DEG2RAD;
-    const mat = new THREE.ShaderMaterial({
-      uniforms: {
-        uTimeSec: timeUniform,
-        uCosO: { value: Math.cos(obliq) },
-        uSinO: { value: Math.sin(obliq) },
-      },
-      vertexShader: /* glsl */ `
-        #include <common>
-        #include <logdepthbuf_pars_vertex>
-        attribute vec4 aOrb1;   // (rEarth, inc, raan, u0)
-        attribute float aOmega; // rad/s
-        attribute vec3 color;
-        attribute float aSize;
-        uniform float uTimeSec;
-        uniform float uCosO;
-        uniform float uSinO;
-        varying vec3 vColor;
-        void main() {
-          vColor = color;
-          float r = aOrb1.x;
-          float inc = aOrb1.y;
-          float raan = aOrb1.z;
-          float u = mod(aOrb1.w + aOmega * uTimeSec, 6.28318530718);
-          float cosU = cos(u);
-          float sinU = sin(u);
-          float cosR = cos(raan);
-          float sinR = sin(raan);
-          float cosI = cos(inc);
-          float sinI = sin(inc);
-          float xe = r * (cosR * cosU - sinR * sinU * cosI);
-          float ye = r * (sinR * cosU + cosR * sinU * cosI);
-          float ze = r * (sinU * sinI);
-          // Equatorial -> Ecliptic Y-up + Earth 23.44 deg axial obliquity
-          vec3 pos = vec3(xe * uCosO - ze * uSinO, xe * uSinO + ze * uCosO, -ye);
-          gl_Position = projectionMatrix * modelViewMatrix * vec4(pos, 1.0);
-          gl_PointSize = aSize;
-          #include <logdepthbuf_vertex>
-        }
-      `,
-      fragmentShader: /* glsl */ `
-        #include <common>
-        #include <logdepthbuf_pars_fragment>
-        varying vec3 vColor;
-        void main() {
-          #include <logdepthbuf_fragment>
-          vec2 p = gl_PointCoord - vec2(0.5);
-          float r = length(p) * 2.0;
-          if (r > 1.0) discard;
-          float a = exp(-r * r * 5.0) * 0.72;
-          gl_FragColor = vec4(vColor, a);
-        }
-      `,
+    const uTimeSec = uniform(0.0);
+    const uCosO = uniform(Math.cos(obliq));
+    const uSinO = uniform(Math.sin(obliq));
+
+    const aOrb1 = instancedBufferAttribute<'vec4'>(orb1Attr, 'vec4');
+    const aOmega = instancedBufferAttribute<'float'>(omegaAttr, 'float');
+    const aColor = instancedBufferAttribute<'vec3'>(colorAttr, 'vec3');
+    const aSize = instancedBufferAttribute<'float'>(sizeAttr, 'float');
+    const vColor = varying(aColor);
+
+    const mat = new PointsNodeMaterial({
       transparent: true,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
+      sizeAttenuation: false,
+      toneMapped: false,
     });
 
-    this.debrisTimeUniform = timeUniform;
-    this.debrisPoints = new THREE.Points(geo, mat);
-    this.debrisPoints.frustumCulled = false;
+    mat.positionNode = Fn(() => {
+      const r = aOrb1.x;
+      const inc = aOrb1.y;
+      const raan = aOrb1.z;
+      const u = mod(aOrb1.w.add(aOmega.mul(uTimeSec)), 6.28318530718);
+      const cosU = cos(u);
+      const sinU = sin(u);
+      const cosR = cos(raan);
+      const sinR = sin(raan);
+      const cosI = cos(inc);
+      const sinI = sin(inc);
+      const xe = r.mul(cosR.mul(cosU).sub(sinR.mul(sinU).mul(cosI)));
+      const ye = r.mul(sinR.mul(cosU).add(cosR.mul(sinU).mul(cosI)));
+      const ze = r.mul(sinU.mul(sinI));
+      // Equatorial -> Ecliptic Y-up + Earth 23.44 deg axial obliquity
+      return vec3(xe.mul(uCosO).sub(ze.mul(uSinO)), xe.mul(uSinO).add(ze.mul(uCosO)), ye.negate());
+    })();
+
+    mat.sizeNode = aSize;
+
+    mat.colorNode = Fn(() => {
+      const p = uv().sub(0.5);
+      const r = length(p).mul(2.0);
+      If(r.greaterThan(1.0), () => {
+        Discard();
+      });
+      const a = exp(r.mul(r).mul(-5.0)).mul(0.72);
+      return vec4(vColor, a);
+    })();
+
+    this.debrisTimeUniform = uTimeSec;
+    this.debrisPoints = createInstancedPointsSprite(mat, count, 'EarthSpaceDebris');
     this.debrisPoints.visible = config.showEarthDebris;
     this.group.add(this.debrisPoints);
   }
@@ -346,50 +357,37 @@ export class EarthConstellationsController {
       sizes[i] = grp === 'stations' ? 7.5 : grp === 'geo' ? 5.2 : 6.0;
     }
 
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-    geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-    geo.setAttribute('aSize', new THREE.BufferAttribute(sizes, 1));
+    // Crisp anti-aliased circular sunlit pinpoint TSL shader on WebGPU-native instanced Sprite
+    const posAttr = makeInstancedAttr(positions, 3, THREE.DynamicDrawUsage);
+    const colorAttr = makeInstancedAttr(colors, 3);
+    const sizeAttr = makeInstancedAttr(sizes, 1);
+    this.satPosAttr = posAttr;
 
-    // Crisp anti-aliased circular sunlit pinpoint shader (eliminates harsh WebGL square points!)
-    const mat = new THREE.ShaderMaterial({
-      vertexShader: /* glsl */ `
-        #include <common>
-        #include <logdepthbuf_pars_vertex>
-        attribute vec3 color;
-        attribute float aSize;
-        varying vec3 vColor;
-        void main() {
-          vColor = color;
-          vec4 mv = modelViewMatrix * vec4(position, 1.0);
-          gl_Position = projectionMatrix * mv;
-          gl_PointSize = aSize;
-          #include <logdepthbuf_vertex>
-        }
-      `,
-      fragmentShader: /* glsl */ `
-        #include <common>
-        #include <logdepthbuf_pars_fragment>
-        varying vec3 vColor;
-        void main() {
-          #include <logdepthbuf_fragment>
-          vec2 p = gl_PointCoord - vec2(0.5);
-          float r = length(p) * 2.0;
-          if (r > 1.0) discard;
-          float core = exp(-r * r * 10.0);
-          float halo = exp(-r * 3.0) * 0.45;
-          vec3 col = mix(vColor, vec3(1.0), core * 0.75);
-          float alpha = clamp(core + halo, 0.0, 1.0);
-          gl_FragColor = vec4(col, alpha * 0.92);
-        }
-      `,
+    const vColor = varying(instancedBufferAttribute<'vec3'>(colorAttr, 'vec3'));
+    const mat = new PointsNodeMaterial({
       transparent: true,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
+      sizeAttenuation: false,
+      toneMapped: false,
     });
 
-    this.points = new THREE.Points(geo, mat);
-    this.points.frustumCulled = false;
+    mat.positionNode = instancedBufferAttribute<'vec3'>(posAttr, 'vec3');
+    mat.sizeNode = instancedBufferAttribute<'float'>(sizeAttr, 'float');
+    mat.colorNode = Fn(() => {
+      const p = uv().sub(0.5);
+      const r = length(p).mul(2.0);
+      If(r.greaterThan(1.0), () => {
+        Discard();
+      });
+      const core = exp(r.mul(r).mul(-10.0));
+      const halo = exp(r.mul(-3.0)).mul(0.45);
+      const col = mix(vColor, vec3(1.0), core.mul(0.75));
+      const alpha = clamp(core.add(halo), 0.0, 1.0);
+      return vec4(col, alpha.mul(0.92));
+    })();
+
+    this.points = createInstancedPointsSprite(mat, n, 'EarthConstellationsPoints');
     this.group.add(this.points);
 
     // Single-draw-call short fading comet trails behind all 260 satellites (toggled by config.showSpacecraftTrails)
@@ -422,36 +420,18 @@ export class EarthConstellationsController {
     trailGeo.setAttribute('color', new THREE.BufferAttribute(trailCol, 3));
     trailGeo.setAttribute('aAlpha', new THREE.BufferAttribute(trailAlpha, 1));
 
-    const trailMat = new THREE.ShaderMaterial({
-      vertexShader: /* glsl */ `
-        #include <common>
-        #include <logdepthbuf_pars_vertex>
-        attribute vec3 color;
-        attribute float aAlpha;
-        varying vec3 vColor;
-        varying float vAlpha;
-        void main() {
-          vColor = color;
-          vAlpha = aAlpha;
-          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-          #include <logdepthbuf_vertex>
-        }
-      `,
-      fragmentShader: /* glsl */ `
-        #include <common>
-        #include <logdepthbuf_pars_fragment>
-        varying vec3 vColor;
-        varying float vAlpha;
-        void main() {
-          #include <logdepthbuf_fragment>
-          vec3 col = mix(vColor, vec3(1.0), pow(vAlpha, 3.5) * 0.55);
-          gl_FragColor = vec4(col, vAlpha * 0.56);
-        }
-      `,
+    const trailColor = varying(attribute('color', 'vec3'));
+    const trailAlphaNode = varying(attribute('aAlpha', 'float'));
+    const trailMat = new LineBasicNodeMaterial({
       transparent: true,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
+      toneMapped: false,
     });
+    trailMat.colorNode = Fn(() => {
+      const col = mix(trailColor, vec3(1.0), pow(max(trailAlphaNode, float(0.0)), 3.5).mul(0.55));
+      return vec4(col, trailAlphaNode.mul(0.56));
+    })();
 
     this.trailSegments = new THREE.LineSegments(trailGeo, trailMat);
     this.trailSegments.frustumCulled = false;
@@ -461,7 +441,7 @@ export class EarthConstellationsController {
     // Subtle Clarke Geostationary Belt ring (6.61 Earth radii)
     const ringPts: THREE.Vector3[] = [];
     const geoR = 42164 / EARTH_RADIUS_KM;
-    for (let s = 0; s < 128; s++) {
+    for (let s = 0; s <= 128; s++) {
       const a = (s / 128) * Math.PI * 2;
       ringPts.push(new THREE.Vector3(Math.cos(a) * geoR, 0, Math.sin(a) * geoR));
     }
@@ -472,7 +452,7 @@ export class EarthConstellationsController {
       opacity: 0.16,
       depthWrite: false,
     });
-    this.geoRing = new THREE.LineLoop(ringGeo, ringMat);
+    this.geoRing = new THREE.Line(ringGeo, ringMat);
     // Align with Earth's 23.44° axial obliquity
     this.geoRing.rotation.z = -23.439 * DEG2RAD;
     this.group.add(this.geoRing);
@@ -515,7 +495,7 @@ export class EarthConstellationsController {
       if (!this.loading) void this.load();
       return;
     }
-    if (!this.points) return;
+    if (!this.points || !this.satPosAttr) return;
     this.points.visible = true;
     if (this.geoRing) this.geoRing.visible = true;
 
@@ -531,7 +511,7 @@ export class EarthConstellationsController {
     this.lastSatsDateMs = dateMs;
     this.lastSatsShowTrails = showTrails;
 
-    const posAttr = this.points.geometry.getAttribute('position') as THREE.BufferAttribute;
+    const posAttr = this.satPosAttr;
     const arr = posAttr.array as Float32Array;
     const trailArr = showTrails && this.trailSegments
       ? ((this.trailSegments.geometry.getAttribute('position') as THREE.BufferAttribute)

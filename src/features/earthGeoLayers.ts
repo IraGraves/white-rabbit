@@ -10,6 +10,17 @@
  * Zero startup cost: datasets & flag atlas load lazily only when enabled by the user.
  */
 import * as THREE from 'three';
+import { LineBasicNodeMaterial } from 'three/webgpu';
+import {
+  Discard,
+  Fn,
+  If,
+  normalize,
+  positionLocal,
+  uniform,
+  varying,
+  vec4,
+} from 'three/tsl';
 import { EARTH_SHELL_RADIUS, RENDER_ORDER } from '../core/renderLayers';
 import { config } from '../config';
 import { escapeHtml } from '../utils/safeHtml';
@@ -82,43 +93,50 @@ interface PrecomputedGeoItem {
 
 const MAX_GEO_LABELS = 42;
 
-function createBorderLineMaterial(colorHex: number, opacity: number): THREE.ShaderMaterial {
-  return new THREE.ShaderMaterial({
-    uniforms: {
-      uColor: { value: new THREE.Color(colorHex) },
-      uOpacity: { value: opacity },
-      uCutawayEnabled: { value: 0.0 },
-    },
-    vertexShader: /* glsl */ `
-      #include <common>
-      #include <logdepthbuf_pars_vertex>
-      varying vec3 vUnitPos;
-      void main() {
-        vUnitPos = normalize(position);
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-        #include <logdepthbuf_vertex>
-      }
-    `,
-    fragmentShader: /* glsl */ `
-      #include <common>
-      #include <logdepthbuf_pars_fragment>
-      uniform vec3 uColor;
-      uniform float uOpacity;
-      uniform float uCutawayEnabled;
-      varying vec3 vUnitPos;
-      void main() {
-        if (uCutawayEnabled > 0.5 && vUnitPos.x > 0.0 && vUnitPos.y > 0.0 && vUnitPos.z > 0.0) {
-          discard;
-        }
-        if (uOpacity < 0.01) discard;
-        gl_FragColor = vec4(uColor, uOpacity);
-        #include <logdepthbuf_fragment>
-      }
-    `,
+interface BorderLineNodeMat extends LineBasicNodeMaterial {
+  uniforms: {
+    uColor: { value: THREE.Color };
+    uOpacity: { value: number };
+    uCutawayEnabled: { value: number };
+  };
+}
+
+function createBorderLineMaterial(colorHex: number, opacity: number): BorderLineNodeMat {
+  const uColor = uniform(new THREE.Color(colorHex));
+  const uOpacity = uniform(opacity);
+  const uCutawayEnabled = uniform(0.0);
+  const vUnitPos = varying(normalize(positionLocal));
+
+  const mat = new LineBasicNodeMaterial({
     transparent: true,
     depthWrite: false,
     depthTest: true,
-  });
+    toneMapped: false,
+  }) as BorderLineNodeMat;
+
+  mat.colorNode = Fn(() => {
+    If(
+      uCutawayEnabled
+        .greaterThan(0.5)
+        .and(vUnitPos.x.greaterThan(0.0))
+        .and(vUnitPos.y.greaterThan(0.0))
+        .and(vUnitPos.z.greaterThan(0.0)),
+      () => {
+        Discard();
+      }
+    );
+    If(uOpacity.lessThan(0.01), () => {
+      Discard();
+    });
+    return vec4(uColor, uOpacity);
+  })();
+
+  mat.uniforms = {
+    uColor,
+    uOpacity,
+    uCutawayEnabled,
+  };
+  return mat;
 }
 
 function buildLineSegmentsFromInt16(
@@ -157,10 +175,10 @@ export class EarthGeoLayersController {
   private readonly earthRadius: number;
   private readonly controls: OriginAwareControls | null;
   private readonly bordersGroup: THREE.Group;
-  private landLinesMat: THREE.ShaderMaterial | null = null;
-  private coastLinesMat: THREE.ShaderMaterial | null = null;
-  private stateLinesMat: THREE.ShaderMaterial | null = null;
-  private districtLinesMat: THREE.ShaderMaterial | null = null;
+  private landLinesMat: BorderLineNodeMat | null = null;
+  private coastLinesMat: BorderLineNodeMat | null = null;
+  private stateLinesMat: BorderLineNodeMat | null = null;
+  private districtLinesMat: BorderLineNodeMat | null = null;
   private overlay: HTMLDivElement;
   private pool: HTMLDivElement[] = [];
 
