@@ -238,7 +238,8 @@ function createRealGalaxyMaterial(initialOpacity: number): RealGalaxyMaterial {
     If(a.lessThan(0.004), () => {
       Discard();
     });
-    return vec4(col.mul(psf).mul(vAlpha), a);
+    // AdditiveBlending multiplies RGB by alpha; keep alpha=1.0 to prevent quadratic dimming of real survey galaxies
+    return vec4(col.mul(psf).mul(vAlpha).mul(0.62), 1.0);
   })();
 
   const mat = new PointsNodeMaterial({

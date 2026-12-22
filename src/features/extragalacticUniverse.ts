@@ -1589,10 +1589,10 @@ export class ExtragalacticUniverseController {
         0.0,
         1.0
       );
-      const c0 = vec3(0.05, 0.16, 0.52);
-      const c1 = vec3(0.16, 0.62, 0.88);
-      const c2 = vec3(0.95, 0.84, 0.36);
-      const c3 = vec3(0.86, 0.22, 0.1);
+      const c0 = vec3(0.02, 0.06, 0.22);
+      const c1 = vec3(0.08, 0.28, 0.56);
+      const c2 = vec3(0.76, 0.56, 0.22);
+      const c3 = vec3(0.68, 0.2, 0.09);
       const col = vec3(c0).toVar();
       If(t.lessThan(0.35), () => {
         col.assign(mix(c0, c1, t.div(0.35)));
@@ -1603,7 +1603,7 @@ export class ExtragalacticUniverseController {
         .Else(() => {
           col.assign(mix(c2, c3, t.sub(0.68).div(0.32)));
         });
-      return vec4(col.mul(0.55), uCmbOpacity);
+      return vec4(col.mul(0.42), uCmbOpacity);
     })();
     cmbMat.uniforms = { uOpacity: uCmbOpacity as unknown as { value: number } };
     this.cmbHorizonMat = cmbMat;
@@ -1824,12 +1824,32 @@ export class ExtragalacticUniverseController {
 
     // Sync Cosmic Web & ESA Planck CMB Horizon visibility/fade at deep cosmological scales
     const showWeb = config.showCosmicWeb;
-    if (this.cosmicWebPoints) this.cosmicWebPoints.visible = showWeb;
-    if (this.cosmicWebLines) this.cosmicWebLines.visible = showWeb && camDistLy > 15_000_000;
+    if (this.cosmicWebPoints) this.cosmicWebPoints.visible = showWeb && camDistLy > 4_000_000;
+    if (this.cosmicWebLines) this.cosmicWebLines.visible = showWeb && camDistLy > 35_000_000;
+    const camMly = camDistLy / 1_000_000;
+
+    // Keep hero landmark assemblies cleanly visible only in their physically appropriate scale window
+    // so Andromeda doesn't float starkly beside the Milky Way at 75 kly, and tiny distant spirals don't
+    // collapse into hard white pixel specks at 45–280 Mly where the 3D Cosmic Web shines!
+    const activeTargetId = getActiveDeepSpaceTarget()?.id ?? '';
+    for (let i = 0; i < this.landmarkRecords.length; i++) {
+      const rec = this.landmarkRecords[i];
+      const isSelected = activeTargetId === `extragal:${rec.lm.id}`;
+      if (isSelected) {
+        rec.assembly.visible = true;
+      } else if (rec.lm.tier === 'halo') {
+        rec.assembly.visible = camDistLy >= 10_000 && camMly <= 2.4;
+      } else if (rec.lm.tier === 'local') {
+        rec.assembly.visible = camDistLy >= 190_000 && camMly <= 28.0;
+      } else {
+        rec.assembly.visible = camMly >= 5.0;
+      }
+    }
+
     if (this.cmbHorizonMesh && this.cmbHorizonMat) {
-      const camMly = camDistLy / 1_000_000;
+      // Fade in the 46 Gly Planck CMB rim gently only at true Gigaparsec scales (1.2 Gly -> 14 Gly)
       const cmbFade = config.showCmbHorizon
-        ? Math.max(0, Math.min(0.42, ((camMly - 180) / 800) * 0.42))
+        ? Math.max(0, Math.min(0.24, ((camMly - 1200) / 12800) * 0.24))
         : 0;
       this.cmbHorizonMesh.visible = cmbFade > 0.005;
       this.cmbHorizonMat.uniforms.uOpacity.value = cmbFade;

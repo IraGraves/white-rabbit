@@ -216,13 +216,14 @@ function createProceduralGalaxyMaterial(cfg: UniverseTierConfig): ProcGalMateria
     const outRenderPt = float(5.2).toVar();
 
     If(horizonFade.greaterThanEqual(0.005), () => {
-      const angularPx = aSizeKpc.mul(500.0).div(max(distRender, 0.4));
-      const baseMin = select(aMorph.greaterThan(4.5), float(2.0), float(1.45).add(aLum.mul(0.9)));
-      const desiredPt = clamp(max(baseMin, angularPx), 1.25, 17.5).mul(screenDPR);
-      const renderPt = max(desiredPt, 5.2);
+      const angularPx = aSizeKpc.mul(580.0).div(max(distRender, 0.4));
+      const baseMin = select(aMorph.greaterThan(4.5), float(2.4), float(1.15).add(aLum.mul(2.1)));
+      const desiredPt = clamp(max(baseMin, angularPx), 1.15, 22.0).mul(screenDPR);
+      const renderPt = max(desiredPt, 5.4);
       outDesiredPt.assign(desiredPt);
       outRenderPt.assign(renderPt);
-      outAlpha.assign(uOpacity.mul(horizonFade).mul(float(0.42).add(aLum.mul(0.58))));
+      // High dynamic contrast: supercluster nodes & dense filaments gleam, sparse void galaxies stay delicate
+      outAlpha.assign(uOpacity.mul(horizonFade).mul(float(0.14).add(pow(aLum, 1.35).mul(0.88))));
     });
 
     return vec4(outAlpha, outDesiredPt, outRenderPt, horizonFade);
@@ -302,7 +303,8 @@ function createProceduralGalaxyMaterial(cfg: UniverseTierConfig): ProcGalMateria
     If(a.lessThan(0.004), () => {
       Discard();
     });
-    return vec4(col.mul(psf).mul(vAlpha), a);
+    // AdditiveBlending multiplies RGB by alpha; keep alpha=1.0 to avoid double-premultiplication dimming the Cosmic Web!
+    return vec4(col.mul(psf).mul(vAlpha).mul(0.62), 1.0);
   })();
 
   const mat = new PointsNodeMaterial({
@@ -561,7 +563,7 @@ export class ProceduralUniverseGalaxiesController implements ISimulationSubsyste
 
     // Rejection-sample galaxy positions against the true 3D Voronoi Cosmic Web!
     let actual = 0;
-    const maxAttempts = targetCount * 4;
+    const maxAttempts = targetCount * 6;
     for (let attempt = 0; attempt < maxAttempts && actual < targetCount; attempt++) {
       const rx = (rng() * 2 - 1) * half;
       const ry = (rng() * 2 - 1) * half;
@@ -571,9 +573,10 @@ export class ProceduralUniverseGalaxiesController implements ISimulationSubsyste
       const gz = centerMpcZ + rz;
 
       const web = evaluateCosmicWebDensity(gx, gy, gz);
-      if (web.density <= 0.01) continue;
-      // Probability proportional to local Voronoi wall/filament/node density (creates crisp organic voids & filaments!)
-      if (rng() > Math.min(1, web.density * 0.55)) continue;
+      if (web.density <= 0.015) continue;
+      // Super-linear density concentration carves deep, realistic cosmic voids and crisp glowing filaments!
+      const keepProb = Math.min(1, Math.pow(web.density * 0.44, 1.9));
+      if (rng() > keepProb) continue;
 
       const distMpc = Math.hypot(gx, gy, gz);
       const spec = sampleProceduralGalaxy(rng, web, distMpc, cfg.brightOnly);
@@ -586,9 +589,10 @@ export class ProceduralUniverseGalaxiesController implements ISimulationSubsyste
       colors[i3] = r;
       colors[i3 + 1] = g;
       colors[i3 + 2] = b;
-      sizes[actual] = spec.sizeKpc;
+      sizes[actual] = spec.sizeKpc * (0.85 + 0.55 * web.clusterNode + 0.25 * web.filament);
       morphs[actual] = spec.morphCode;
-      lums[actual] = Math.max(0.16, Math.min(1.0, (-spec.absMag - 15.0) / 8.0));
+      const webLumBoost = 0.28 + 0.52 * web.filament + 0.65 * web.clusterNode;
+      lums[actual] = Math.max(0.1, Math.min(1.3, ((-spec.absMag - 15.0) / 8.0) * webLumBoost));
 
       if (keepCloseMeta && relMpcXYZ && morphBytes && incArr && paArr && absArr && hubbles) {
         relMpcXYZ[i3] = rx;
