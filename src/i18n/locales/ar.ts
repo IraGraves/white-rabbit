@@ -589,6 +589,7 @@ const ar: Record<string, string> = {
   'Graphics Quality': 'جودة الرسوميات',
   'Render Resolution': 'دقة العرض',
   'Idle Super-Resolution': 'حدة تلقائية عند الثبات (Auto-HD)',
+  'Edge Smoothing (FXAA)': 'تنعيم الحواف (FXAA)',
   'Dynamic Scaling (DRS)': 'التحجيم الديناميكي (DRS)',
   Manual: 'يدوي',
   'HDR Mode': 'وضع HDR',

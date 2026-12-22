@@ -17,16 +17,18 @@ import { MeshBasicNodeMaterial, QuadMesh, RenderTarget } from 'three/webgpu';
 import { clamp, dot, float, max, texture, uniform, uv, vec3, vec4 } from 'three/tsl';
 import { bloom } from 'three/addons/tsl/display/BloomNode.js';
 import type { AppRenderer } from './rendererTypes';
-import { isWebGPUBackendActive } from './rendererTypes';
+import { inspectRendererBackend, isWebGPUBackendActive } from './rendererTypes';
 import {
   getDetectedQualityTier,
   getResolvedQualityTier,
   QUALITY_CHANGE_EVENT,
 } from './qualityProfile';
 import { tslAgxHdrOdt, tslAgxToneMapping } from '../materials/tsl/commonNodes';
+import { createStarSafeFxaaNode } from '../materials/tsl/fxaaNode';
 
 export const HDR_CHANGE_EVENT = 'whiterabbit:hdr-changed';
 const HDR_STORAGE_KEY = 'whiterabbit_hdr_v1';
+const FXAA_STORAGE_KEY = 'whiterabbit_fxaa_v1';
 
 export interface HdrSettings {
   enabled: boolean;
@@ -85,9 +87,44 @@ function saveHdrSettings(s: HdrSettings): void {
   }
 }
 
+function loadSavedFxaaEnabled(): boolean {
+  if (typeof window === 'undefined') return true;
+  try {
+    const raw = window.localStorage.getItem(FXAA_STORAGE_KEY);
+    if (raw === '0' || raw === 'false') return false;
+  } catch {
+    // ignore storage errors
+  }
+  return true;
+}
+
 let hdrSettings: HdrSettings = loadSavedHdrSettings();
+let fxaaEnabled: boolean = loadSavedFxaaEnabled();
 let activePipeline: HdrRenderPipeline | null = null;
 let displayHdrMediaListenerInstalled = false;
+
+export function isFxaaEnabled(): boolean {
+  return fxaaEnabled;
+}
+
+export function setFxaaEnabled(enabled: boolean): void {
+  const next = Boolean(enabled);
+  if (fxaaEnabled === next) return;
+  fxaaEnabled = next;
+  if (typeof window !== 'undefined') {
+    try {
+      window.localStorage.setItem(FXAA_STORAGE_KEY, next ? '1' : '0');
+    } catch {
+      // ignore storage errors
+    }
+  }
+  activePipeline?.syncConfiguration();
+  emitHdrChanged();
+}
+
+export function isFxaaRuntimeActive(): boolean {
+  return activePipeline?.isFxaaPassActive() ?? false;
+}
 
 /** Shared TSL uniform read by SunMaterial so solar photosphere radiates true HDR (> 1.0). */
 export const hdrSunBoostNode = uniform(1.0);
@@ -227,10 +264,13 @@ export class HdrRenderPipeline {
   private readonly uPeakLum = uniform(hdrSettings.peakLuminance);
   private readonly uExtendedHdr = uniform(0.0);
   private readonly uExposure = uniform(1.0);
+  private readonly uInvTexSize = uniform(new THREE.Vector2(1 / 1280, 1 / 720));
 
   private targetWidth = 0;
   private targetHeight = 0;
   private targetSamples = 0;
+  private targetBloomEnabled = false;
+  private targetFxaaEnabled = false;
 
   public browserSupportsFloatBackbuffer = false;
   public extendedHdrActive = false;
@@ -246,7 +286,11 @@ export class HdrRenderPipeline {
     installDisplayHdrListener();
 
     this.onQualityChange = () => {
-      this.ensureTargets();
+      if (hdrSettings.enabled || this.isFxaaPassActive()) {
+        this.ensureTargets();
+      } else {
+        this.disposeTargets();
+      }
     };
     if (typeof window !== 'undefined') {
       window.addEventListener(QUALITY_CHANGE_EVENT, this.onQualityChange);
@@ -281,16 +325,34 @@ export class HdrRenderPipeline {
     // WebGPUBackend natively supports HalfFloatType extended canvas tone mapping when display is HDR
     this.browserSupportsFloatBackbuffer = isWebGPU;
     this.extendedHdrActive = hdrSettings.enabled && displayHdr && isWebGPU && this.hasHalfFloatSwapchain();
+    if (!hdrSettings.enabled && !this.isFxaaPassActive()) {
+      this.disposeTargets();
+    }
     syncSunBoostUniform();
   }
 
   public onResize(): void {
-    if (hdrSettings.enabled) {
+    if (hdrSettings.enabled || this.isFxaaPassActive()) {
       this.ensureTargets();
     }
   }
 
+  /**
+   * True when our ultra-lightweight star-preserving single-pass TSL FXAA should smooth
+   * planetary silhouettes & orbits — automatically active whenever hardware MSAA is off
+   * (e.g., integrated GPUs, Performance tier, or ultrawide DRS).
+   */
+  public isFxaaPassActive(): boolean {
+    if (!fxaaEnabled) return false;
+    if (typeof this.renderer.getDrawingBufferSize !== 'function') return false;
+    if (hdrSettings.enabled) {
+      return this.getDesiredSamples() === 0;
+    }
+    return inspectRendererBackend(this.renderer).msaaSamples === 0;
+  }
+
   private getDesiredSamples(): number {
+    if (!hdrSettings.enabled) return 0;
     const resolved = getResolvedQualityTier();
     if (resolved === 'performance') return 0;
     if (getDetectedQualityTier() === 'performance' && resolved !== 'ultra') return 0;
@@ -301,13 +363,17 @@ export class HdrRenderPipeline {
     this.renderer.getDrawingBufferSize(this.drawSize);
     const w = Math.max(2, Math.floor(this.drawSize.x));
     const h = Math.max(2, Math.floor(this.drawSize.y));
+    const useBloom = hdrSettings.enabled;
     const samples = this.getDesiredSamples();
+    const useFxaa = fxaaEnabled && samples === 0;
 
     if (
       this.sceneTarget &&
       this.targetWidth === w &&
       this.targetHeight === h &&
-      this.targetSamples === samples
+      this.targetSamples === samples &&
+      this.targetBloomEnabled === useBloom &&
+      this.targetFxaaEnabled === useFxaa
     ) {
       return;
     }
@@ -316,6 +382,9 @@ export class HdrRenderPipeline {
     this.targetWidth = w;
     this.targetHeight = h;
     this.targetSamples = samples;
+    this.targetBloomEnabled = useBloom;
+    this.targetFxaaEnabled = useFxaa;
+    this.uInvTexSize.value.set(1 / w, 1 / h);
 
     this.sceneTarget = new RenderTarget(w, h, {
       type: THREE.HalfFloatType,
@@ -329,27 +398,35 @@ export class HdrRenderPipeline {
     this.sceneTarget.texture.generateMipmaps = false;
 
     const sceneTexNode = texture(this.sceneTarget.texture, uv());
-    // Selective HDR bloom: only solar photosphere, bright star cores & nebulae (> 1.05) bloom!
-    this.bloomNodeInstance = bloom(sceneTexNode, hdrSettings.bloomStrength, 0.55, 1.05);
+    const baseRgb = useFxaa
+      ? createStarSafeFxaaNode(sceneTexNode, uv(), this.uInvTexSize)
+      : sceneTexNode.rgb;
 
-    const exposed = max(sceneTexNode.rgb.mul(this.uExposure), vec3(0.0));
-    // BloomNode already scales its output by bloomNodeInstance.strength
-    const bloomAdded = exposed.add(this.bloomNodeInstance.rgb);
-
-    // Gentle HDR highlight protection vs SDR AgX
-    const sdrMapped = tslAgxToneMapping(bloomAdded);
-    const hdrMapped = tslAgxHdrOdt(bloomAdded, this.uPeakLum);
-    const lumaProtect = clamp(dot(bloomAdded, vec3(0.2126, 0.7152, 0.0722)), 0.0, 100.0);
-    const finalRgb = this.uExtendedHdr
-      .greaterThan(0.5)
-      .select(hdrMapped, sdrMapped)
-      .mul(lumaProtect.greaterThan(-1.0).select(float(1.0), float(1.0)));
+    const exposed = max(baseRgb.mul(this.uExposure), vec3(0.0));
+    let finalRgb;
+    if (useBloom) {
+      // Selective HDR bloom: only solar photosphere, bright star cores & nebulae (> 1.05) bloom!
+      this.bloomNodeInstance = bloom(sceneTexNode, hdrSettings.bloomStrength, 0.55, 1.05);
+      const bloomAdded = exposed.add(this.bloomNodeInstance.rgb);
+      const sdrMapped = tslAgxToneMapping(bloomAdded);
+      const hdrMapped = tslAgxHdrOdt(bloomAdded, this.uPeakLum);
+      const lumaProtect = clamp(dot(bloomAdded, vec3(0.2126, 0.7152, 0.0722)), 0.0, 100.0);
+      finalRgb = this.uExtendedHdr
+        .greaterThan(0.5)
+        .select(hdrMapped, sdrMapped)
+        .mul(lumaProtect.greaterThan(-1.0).select(float(1.0), float(1.0)));
+    } else {
+      // Lightweight SDR FXAA-only pass: let WebGPURenderer apply its exact native AgX tone mapping
+      // & exposure so SDR colors/contrast match direct-to-canvas rendering bit-for-bit!
+      this.bloomNodeInstance = null;
+      finalRgb = max(baseRgb, vec3(0.0));
+    }
 
     this.outputMat = new MeshBasicNodeMaterial({
       depthTest: false,
       depthWrite: false,
     });
-    this.outputMat.toneMapped = false;
+    this.outputMat.toneMapped = !useBloom;
     this.outputMat.colorNode = vec4(finalRgb, 1.0);
 
     this.outputQuad = new QuadMesh(this.outputMat);
@@ -382,8 +459,9 @@ export class HdrRenderPipeline {
     cb.renderWorld();
     cb.renderForeground();
 
-    // 2. Output composite (selective TSL Bloom + AgX / Filmic AgX-HDR ODT) to canvas
+    // 2. Output composite to canvas (native AgX for SDR FXAA-only pass; custom ODT for HDR Bloom pass)
     this.renderer.setRenderTarget(null);
+    this.renderer.toneMapping = this.targetBloomEnabled ? THREE.NoToneMapping : prevToneMapping;
     this.renderer.clear();
     this.outputQuad.render(this.renderer);
 

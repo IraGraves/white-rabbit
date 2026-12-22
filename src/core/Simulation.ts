@@ -407,7 +407,8 @@ export class Simulation {
       const posRelDelta = this.tempCamOffset.distanceTo(this.lastCamOffset) / refMag;
       const quatDot = Math.abs(this.camera.quaternion.dot(this.lastCamQuat));
       const fovDelta = Math.abs(this.camera.fov - this.lastCamFov);
-      if (posRelDelta > 1e-5 || quatDot < 0.9999995 || fovDelta > 1e-3) {
+      // Tolerate residual exponential Arcball damping tails so Idle Super-Resolution kicks in promptly at rest
+      if (posRelDelta > 1.5e-4 || quatDot < 0.999995 || fovDelta > 1e-3) {
         moving = true;
       }
     }

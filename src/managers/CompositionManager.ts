@@ -154,8 +154,12 @@ export class CompositionManager {
 
     const stats = this.lastFrameStats;
 
-    // Opt-in linear RGBA16F HDR + selective TSL Bloom pipeline
-    if (isHdrEnabled() || this.hdrPipeline.usesReversedDepthFloatTarget) {
+    // Opt-in linear RGBA16F HDR + selective TSL Bloom pipeline, or lightweight star-safe FXAA when MSAA is off
+    if (
+      isHdrEnabled() ||
+      this.hdrPipeline.usesReversedDepthFloatTarget ||
+      this.hdrPipeline.isFxaaPassActive()
+    ) {
       let totalCalls = 0;
       let totalTriangles = 0;
       let totalPoints = 0;

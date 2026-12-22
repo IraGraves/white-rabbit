@@ -589,6 +589,7 @@ const es: Record<string, string> = {
   'Graphics Quality': 'Calidad gráfica',
   'Render Resolution': 'Resolución de renderizado',
   'Idle Super-Resolution': 'Nitidez en reposo (Auto-HD)',
+  'Edge Smoothing (FXAA)': 'Suavizado de bordes (FXAA)',
   'Dynamic Scaling (DRS)': 'Escalado dinámico (DRS)',
   Manual: 'Manual',
   'HDR Mode': 'Modo HDR',

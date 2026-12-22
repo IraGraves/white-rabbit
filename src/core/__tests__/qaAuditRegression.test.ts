@@ -5,6 +5,8 @@ import { EARTH_SHELL_RADIUS, RENDER_ORDER } from '../renderLayers';
 import { missionData } from '../../data/missions';
 import { buildSmoothNonBinaryTrajectory } from '../../features/missions/trajectory';
 import { createMissionLineMaterial } from '../../materials/MissionLineMaterial';
+import { AlphaLine2NodeMaterial } from '../../materials/tsl/line2Nodes';
+import { isFxaaEnabled, setFxaaEnabled } from '../hdrPipeline';
 import {
   buildProceduralSpacecraft,
   isProceduralSpacecraftPath,
@@ -175,5 +177,18 @@ describe('QA Audit Regression Suite (S2, Small Bodies, Missions, Earth Atlas & i
     expect(mat.uniforms.uProbeSegmentIndex).toBeDefined();
     expect(mat.uniforms.uProbeScreenPx).toBeDefined();
     mat.dispose();
+  });
+
+  it('adds analytical subpixel AA feather width on AlphaLine2NodeMaterial and exposes FXAA toggle state', () => {
+    const lineMat = new AlphaLine2NodeMaterial({ linewidth: 2.5 });
+    expect(lineMat.linewidth).toBeGreaterThan(3.0);
+    lineMat.dispose();
+
+    const prev = isFxaaEnabled();
+    expect(prev).toBe(true);
+    setFxaaEnabled(false);
+    expect(isFxaaEnabled()).toBe(false);
+    setFxaaEnabled(true);
+    expect(isFxaaEnabled()).toBe(true);
   });
 });

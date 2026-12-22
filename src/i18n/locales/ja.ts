@@ -589,6 +589,7 @@ const ja: Record<string, string> = {
   'Graphics Quality': 'グラフィック品質',
   'Render Resolution': 'レンダリング解像度',
   'Idle Super-Resolution': '静止時高解像度 (Auto-HD)',
+  'Edge Smoothing (FXAA)': '輪郭アンチエイリアス (FXAA)',
   'Dynamic Scaling (DRS)': '動的スケーリング (DRS)',
   Manual: '手動',
   'HDR Mode': 'HDR モード',

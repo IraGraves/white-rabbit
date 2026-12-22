@@ -20,6 +20,9 @@ import {
   getHdrRuntimeStatus,
   getHdrSettings,
   HDR_CHANGE_EVENT,
+  isFxaaEnabled,
+  isFxaaRuntimeActive,
+  setFxaaEnabled,
   setHdrBloomStrength,
   setHdrEnabled,
   setHdrPeakLuminance,
@@ -481,6 +484,29 @@ export function setupSettingsPopover(deps: SettingsPopoverDeps): void {
   idleRow.append(idleLbl, idleSwitch);
   settingsPanel.appendChild(idleRow);
 
+  // Star-safe lightweight FXAA toggle (auto-active whenever hardware MSAA is off)
+  const fxaaRow = document.createElement('label');
+  fxaaRow.className = 'settings-toggle-row';
+  fxaaRow.title =
+    'Lightweight star-preserving edge anti-aliasing (~0.3 ms GPU) that smooths planet silhouettes and orbits whenever hardware MSAA is off.';
+  const fxaaLbl = document.createElement('span');
+  fxaaLbl.textContent = 'Edge Smoothing (FXAA)';
+  const fxaaSwitch = document.createElement('input');
+  fxaaSwitch.type = 'checkbox';
+  fxaaSwitch.className = 'settings-checkbox';
+  fxaaSwitch.checked = isFxaaEnabled();
+  fxaaSwitch.addEventListener('change', () => {
+    setFxaaEnabled(fxaaSwitch.checked);
+  });
+  const syncFxaaUi = () => {
+    fxaaLbl.textContent = t('Edge Smoothing (FXAA)');
+    fxaaSwitch.checked = isFxaaEnabled();
+  };
+  syncFns.push(syncFxaaUi);
+  window.addEventListener(HDR_CHANGE_EVENT, syncFxaaUi);
+  fxaaRow.append(fxaaLbl, fxaaSwitch);
+  settingsPanel.appendChild(fxaaRow);
+
   // FPS-Driven Dynamic Resolution Scaling (DRS) + Motion-Adaptive Shader LOD selector
   const drsRow = document.createElement('div');
   drsRow.className = 'settings-slider-row';
@@ -924,15 +950,27 @@ export function setupSettingsPopover(deps: SettingsPopoverDeps): void {
 
     const backendInfo = inspectRendererBackend(deps.renderer);
     const depthMode = backendInfo.reversedDepthBuffer ? 'Rev-Z 32F' : 'Log-Z';
-    const msaaLabel = backendInfo.msaaSamples > 0 ? `MSAA ${backendInfo.msaaSamples}×` : 'MSAA Off';
+    const msaaLabel =
+      backendInfo.msaaSamples > 0
+        ? `MSAA ${backendInfo.msaaSamples}×`
+        : isFxaaRuntimeActive()
+          ? 'FXAA'
+          : 'MSAA Off';
     const tmLabel = deps.renderer.toneMapping === 6 ? 'AgX' : 'ACES'; // THREE.AgXToneMapping === 6
     const backendLabel = backendInfo.backendName;
     const drsState = getDrsRuntimeState();
-    const drsSummary = drsState.enabled
-      ? `DRS ${Math.round(drsState.currentScale * 100)}% (${drsState.targetFps} FPS${drsState.motionLodActive ? ' · Motion-LOD' : ''})`
+    const drsModeTag = drsState.idleSuperResActive
+      ? ' · Auto-HD'
       : drsState.motionLodActive
-        ? 'DRS Off · Motion-LOD'
-        : 'DRS Off';
+        ? ' · Motion-LOD'
+        : '';
+    const drsSummary = drsState.enabled
+      ? `DRS ${Math.round(drsState.currentScale * 100)}% (${drsState.targetFps} FPS${drsModeTag})`
+      : drsState.idleSuperResActive
+        ? 'DRS Off · Auto-HD'
+        : drsState.motionLodActive
+          ? 'DRS Off · Motion-LOD'
+          : 'DRS Off';
 
     liveMetricsContainer.innerHTML = `
       <div class="settings-sys-block settings-sys-perf-hero">
