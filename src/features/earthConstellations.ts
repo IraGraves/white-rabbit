@@ -303,7 +303,6 @@ export class EarthConstellationsController {
   private lastSatsDateMs = Number.NaN;
   private lastSatsShowTrails = false;
   private selectedSatIndex = -1;
-  private selectedOrbitLine: THREE.Line | null = null;
   private selectedMarker: THREE.Sprite | null = null;
   private selectedFootprint: OrbitalFootprintVisual | null = null;
   private readonly tmpFootprintPos = new THREE.Vector3();
@@ -498,49 +497,35 @@ export class EarthConstellationsController {
 
   public clearSelection(): void {
     this.selectedSatIndex = -1;
-    if (this.selectedOrbitLine) this.selectedOrbitLine.visible = false;
     if (this.selectedMarker) this.selectedMarker.visible = false;
     if (this.selectedFootprint) this.selectedFootprint.group.visible = false;
   }
 
   private ensureSelectionVisuals(): void {
-    if (!this.selectedOrbitLine) {
-      const pts = new Float32Array(129 * 3);
-      const geo = new THREE.BufferGeometry();
-      geo.setAttribute('position', new THREE.BufferAttribute(pts, 3));
-      const mat = new THREE.LineBasicMaterial({
-        color: 0x70f4ff,
-        transparent: true,
-        opacity: 0.82,
-        depthWrite: false,
-      });
-      this.selectedOrbitLine = new THREE.Line(geo, mat);
-      this.selectedOrbitLine.frustumCulled = false;
-      this.selectedOrbitLine.visible = false;
-      this.group.add(this.selectedOrbitLine);
-    }
     if (!this.selectedMarker) {
       const c = document.createElement('canvas');
-      c.width = 64;
-      c.height = 64;
+      c.width = 128;
+      c.height = 128;
       const ctx = c.getContext('2d');
       if (ctx) {
-        const g = ctx.createRadialGradient(32, 32, 2, 32, 32, 30);
+        const g = ctx.createRadialGradient(64, 64, 2, 64, 64, 60);
         g.addColorStop(0, 'rgba(255,255,255,1)');
-        g.addColorStop(0.28, 'rgba(120,248,255,0.92)');
-        g.addColorStop(0.55, 'rgba(0,220,255,0.28)');
-        g.addColorStop(1, 'rgba(0,200,255,0)');
+        g.addColorStop(0.22, 'rgba(255,255,255,0.88)');
+        g.addColorStop(0.48, 'rgba(255,255,255,0.22)');
+        g.addColorStop(1, 'rgba(255,255,255,0)');
         ctx.fillStyle = g;
-        ctx.fillRect(0, 0, 64, 64);
-        ctx.strokeStyle = 'rgba(180,252,255,0.95)';
-        ctx.lineWidth = 2.5;
+        ctx.fillRect(0, 0, 128, 128);
+        // Clean luminous highlight reticle ring around the selected satellite
+        ctx.strokeStyle = 'rgba(255,255,255,0.92)';
+        ctx.lineWidth = 3.5;
         ctx.beginPath();
-        ctx.arc(32, 32, 20, 0, Math.PI * 2);
+        ctx.arc(64, 64, 38, 0, Math.PI * 2);
         ctx.stroke();
       }
       const tex = new THREE.CanvasTexture(c);
       const mat = new THREE.SpriteMaterial({
         map: tex,
+        color: 0x70f4ff,
         transparent: true,
         depthWrite: false,
         blending: THREE.AdditiveBlending,
@@ -551,7 +536,7 @@ export class EarthConstellationsController {
       this.group.add(this.selectedMarker);
     }
     if (!this.selectedFootprint) {
-      this.selectedFootprint = createOrbitalFootprintVisual(0x70f4ff, 0.78);
+      this.selectedFootprint = createOrbitalFootprintVisual(0x70f4ff, 0.68);
       this.group.add(this.selectedFootprint.group);
     }
   }
@@ -563,44 +548,25 @@ export class EarthConstellationsController {
     }
     this.selectedSatIndex = index;
     this.ensureSelectionVisuals();
-    this.rebuildSelectedOrbit(Number.isFinite(this.lastSatsDateMs) ? this.lastSatsDateMs : Date.now());
+    this.applySelectedHighlightStyle();
   }
 
-  private rebuildSelectedOrbit(dateMs: number): void {
-    if (this.selectedSatIndex < 0 || this.selectedSatIndex >= this.sats.length || !this.selectedOrbitLine) {
+  private applySelectedHighlightStyle(): void {
+    if (this.selectedSatIndex < 0 || this.selectedSatIndex >= this.sats.length) {
       return;
     }
     const sat = this.sats[this.selectedSatIndex];
-    const obliq = -23.439 * DEG2RAD;
-    const cosO = Math.cos(obliq);
-    const sinO = Math.sin(obliq);
-    const periodMs = ((2 * Math.PI) / sat.meanMotionRadPerSec) * 1000;
-    const posAttr = this.selectedOrbitLine.geometry.getAttribute('position') as THREE.BufferAttribute;
-    const arr = posAttr.array as Float32Array;
-    const steps = 128;
-    for (let s = 0; s <= steps; s++) {
-      const t = dateMs + (s / steps) * periodMs;
-      propagateTleInEarthRadii(sat, t, this.tmpPos);
-      arr[s * 3] = this.tmpPos.x * cosO - this.tmpPos.y * sinO;
-      arr[s * 3 + 1] = this.tmpPos.x * sinO + this.tmpPos.y * cosO;
-      arr[s * 3 + 2] = this.tmpPos.z;
-    }
-    posAttr.needsUpdate = true;
     const rgb = GROUP_COLORS[sat.group] ?? [0.44, 0.96, 1.0];
-    (this.selectedOrbitLine.material as THREE.LineBasicMaterial).color.setRGB(
-      Math.min(1, rgb[0] * 1.15),
-      Math.min(1, rgb[1] * 1.15),
-      Math.min(1, rgb[2] * 1.15)
+    const hiColor = new THREE.Color(
+      Math.min(1, rgb[0] * 1.18),
+      Math.min(1, rgb[1] * 1.18),
+      Math.min(1, rgb[2] * 1.18)
     );
-    this.selectedOrbitLine.visible = true;
+    if (this.selectedMarker) {
+      (this.selectedMarker.material as THREE.SpriteMaterial).color.copy(hiColor);
+    }
     if (this.selectedFootprint) {
-      this.selectedFootprint.setColor(
-        new THREE.Color(
-          Math.min(1, rgb[0] * 1.15),
-          Math.min(1, rgb[1] * 1.15),
-          Math.min(1, rgb[2] * 1.15)
-        )
-      );
+      this.selectedFootprint.setColor(hiColor);
     }
     this.syncSelectedMarker();
   }
@@ -617,7 +583,7 @@ export class EarthConstellationsController {
     const arr = this.satPosAttr.array as Float32Array;
     const off = this.selectedSatIndex * 3;
     this.selectedMarker.position.set(arr[off], arr[off + 1], arr[off + 2]);
-    this.selectedMarker.scale.setScalar(0.14);
+    this.selectedMarker.scale.setScalar(0.18);
     this.selectedMarker.visible = true;
     if (this.selectedFootprint) {
       this.tmpFootprintPos.set(arr[off], arr[off + 1], arr[off + 2]);

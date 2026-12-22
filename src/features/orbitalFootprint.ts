@@ -129,13 +129,13 @@ export function createOrbitalFootprintVisual(
 
   capMat.colorNode = Fn(() => {
     const r = uv().y; // 0 at sub-satellite point -> 1 at horizon rim
-    const baseFill = float(0.075).add(pow(r, 2.2).mul(0.11));
-    const outerRim = smoothstep(0.84, 0.99, r).mul(0.28);
+    const baseFill = float(0.018).add(pow(r, 2.8).mul(0.036));
+    const outerRim = smoothstep(0.86, 0.995, r).mul(0.135);
     // Subtle outward radar pulse ripple from nadir to horizon
-    const pulseWave = sin(r.mul(12.56637).sub(uTime.mul(1.8))).mul(0.5).add(0.5);
-    const pulse = pow(pulseWave, 4.0).mul(0.07).mul(smoothstep(0.05, 0.25, r));
-    const nadirDot = float(1.0).sub(smoothstep(0.0, 0.09, r)).mul(0.32);
-    const alpha = clamp(baseFill.add(outerRim).add(pulse).add(nadirDot).mul(uOpacity), 0.0, 0.72);
+    const pulseWave = sin(r.mul(12.56637).sub(uTime.mul(1.6))).mul(0.5).add(0.5);
+    const pulse = pow(pulseWave, 4.5).mul(0.032).mul(smoothstep(0.05, 0.25, r));
+    const nadirDot = float(1.0).sub(smoothstep(0.0, 0.08, r)).mul(0.22);
+    const alpha = clamp(baseFill.add(outerRim).add(pulse).add(nadirDot).mul(uOpacity), 0.0, 0.36);
     return vec4(uColor.mul(alpha), 1.0);
   })();
 
@@ -152,7 +152,7 @@ export function createOrbitalFootprintVisual(
   const rimMat = new THREE.LineBasicMaterial({
     color: colorHex,
     transparent: true,
-    opacity: Math.min(1, initialOpacity * 0.95),
+    opacity: Math.min(1, initialOpacity * 0.78),
     depthWrite: false,
     blending: THREE.AdditiveBlending,
     toneMapped: false,
@@ -170,7 +170,7 @@ export function createOrbitalFootprintVisual(
   const innerMat = new THREE.LineBasicMaterial({
     color: colorHex,
     transparent: true,
-    opacity: Math.min(1, initialOpacity * 0.34),
+    opacity: Math.min(1, initialOpacity * 0.28),
     depthWrite: false,
     blending: THREE.AdditiveBlending,
     toneMapped: false,
@@ -188,7 +188,7 @@ export function createOrbitalFootprintVisual(
   const dropMat = new THREE.LineBasicMaterial({
     color: colorHex,
     transparent: true,
-    opacity: Math.min(1, initialOpacity * 0.55),
+    opacity: Math.min(1, initialOpacity * 0.42),
     depthWrite: false,
     blending: THREE.AdditiveBlending,
     toneMapped: false,

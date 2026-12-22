@@ -738,7 +738,6 @@ export class SpacecraftFleetsController {
         const footprintColors: Record<string, number> = {
           iss: 0x6ef6ff,
           tiangong: 0xffbe5c,
-          hubble: 0xa89cff,
         };
         let footprint: OrbitalFootprintVisual | undefined;
         if (spec.parentBody === 'Earth' && footprintColors[spec.id] !== undefined) {
@@ -1370,18 +1369,16 @@ export class SpacecraftFleetsController {
         }
       }
 
-      // Live 3D Earth-surface horizon visibility footprint for ISS, Tiangong & Hubble
+      // Live 3D Earth-surface horizon visibility footprint for ISS & Tiangong (only when focused)
       if (e.footprint) {
-        const showFootprint =
-          this.earthFootprintsGroup.visible &&
-          (isFocused || (camToParent > parentVisualR * 1.15 && camToParent < parentVisualR * 11.0));
+        const showFootprint = this.earthFootprintsGroup.visible && isFocused;
         e.footprint.group.visible = showFootprint;
         if (showFootprint && parentVisualR > 1e-12) {
           this.tmpFootprintUnit
             .copy(e.mesh.position)
             .sub(this.tmpLocalParent)
             .divideScalar(parentVisualR);
-          e.footprint.setOpacity(isFocused ? 0.85 : 0.46);
+          e.footprint.setOpacity(0.72);
           e.footprint.update(this.tmpFootprintUnit, footprintTimeSec);
         }
       }
