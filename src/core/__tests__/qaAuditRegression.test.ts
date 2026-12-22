@@ -25,7 +25,9 @@ import {
   resolveLaunchMissionLink,
 } from '../../features/spaceportLaunches';
 import { EARTH_MAP_PROVIDERS, HD_SATELLITE_SOURCE_IDS } from '../../features/earthMapOverlay';
-import { ICONIC_SMALL_BODY_CATALOG } from '../../features/smallBodies';
+import { ICONIC_SMALL_BODY_CATALOG, getSmallBodiesComputeStats } from '../../features/smallBodies';
+import { getWindComputeStats } from '../../features/earthAtmosphereFlow';
+import { hdrActiveNode, setHdrEnabled } from '../hdrPipeline';
 import { resolveWikiTitle } from '../../ui/modules/finderMedia';
 import de from '../../i18n/locales/de';
 import nl from '../../i18n/locales/nl';
@@ -240,5 +242,24 @@ describe('QA Audit Regression Suite (S2, Small Bodies, Missions, Earth Atlas & i
       const diffHours = Math.abs(found.peak.date.getTime() - ev.date.getTime()) / 3600_000;
       expect(diffHours, `Transit ${ev.id} peak mismatch (${diffHours.toFixed(2)}h)`).toBeLessThan(1.5);
     }
+  });
+
+  it('exposes calibrated HDR uniform & WebGPU Compute stats for asteroids and global winds (Roadmap 8.5)', () => {
+    const prevHdr = hdrActiveNode.value > 0.5;
+    setHdrEnabled(true);
+    expect(hdrActiveNode.value).toBe(1.0);
+    setHdrEnabled(false);
+    expect(hdrActiveNode.value).toBe(0.0);
+    setHdrEnabled(prevHdr);
+
+    const astStats = getSmallBodiesComputeStats();
+    expect(typeof astStats.active).toBe('boolean');
+    expect(astStats.asteroidCount).toBeGreaterThanOrEqual(0);
+    expect(astStats.dispatches).toBeGreaterThanOrEqual(0);
+
+    const windStats = getWindComputeStats();
+    expect(typeof windStats.active).toBe('boolean');
+    expect(windStats.particleCount).toBeGreaterThanOrEqual(0);
+    expect(windStats.dispatches).toBeGreaterThanOrEqual(0);
   });
 });

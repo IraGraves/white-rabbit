@@ -45,6 +45,7 @@ import {
   vec4,
 } from 'three/tsl';
 import { config, PARSEC_TO_SCENE } from '../config';
+import { hdrActiveNode } from './hdrPipeline';
 import { getGalaxyChunkUrl, getGalaxyManifestUrl } from '../config/tilesetUrls';
 import type { TslNode } from '../materials/tsl/commonNodes';
 import { Logger } from '../utils/logger';
@@ -241,7 +242,12 @@ function createRealGalaxyMaterial(initialOpacity: number): RealGalaxyMaterial {
     });
     // AdditiveBlending multiplies RGB by alpha; keep alpha=1.0 and scale flux delicately so
     // 594k real survey galaxies form silky cosmic-web filaments without over-bright gravel or harsh SDSS Stripe 82 bars.
-    return vec4(col.mul(psf).mul(vAlpha).mul(0.30), 1.0);
+    // HDR calibration: keep dark cosmic voids crisp while giving Gaia DR4 quasars & peak cores selective HDR sparkle.
+    const hdrFilamentCalm = mix(float(1.0), float(0.76), hdrActiveNode);
+    const isQuasar = smoothstep(4.2, 4.8, vMorph);
+    const coreSparkle = smoothstep(0.55, 0.96, psf).mul(mix(float(0.65), float(1.55), isQuasar));
+    const hdrPeakGain = float(1.0).add(coreSparkle.mul(hdrActiveNode));
+    return vec4(col.mul(psf).mul(vAlpha).mul(0.30).mul(hdrFilamentCalm).mul(hdrPeakGain), 1.0);
   })();
 
   const mat = new PointsNodeMaterial({

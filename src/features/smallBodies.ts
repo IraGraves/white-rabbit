@@ -7,7 +7,11 @@
  * visitors (1I/'Oumuamua, 2I/Borisov) with live Keplerian propagation.
  */
 import * as THREE from 'three';
-import { MeshBasicNodeMaterial, PointsNodeMaterial } from 'three/webgpu';
+import {
+  MeshBasicNodeMaterial,
+  PointsNodeMaterial,
+  StorageInstancedBufferAttribute,
+} from 'three/webgpu';
 import {
   abs,
   clamp,
@@ -17,6 +21,7 @@ import {
   Fn,
   If,
   instancedBufferAttribute,
+  instanceIndex,
   Loop,
   max,
   mix,
@@ -27,12 +32,15 @@ import {
   pow,
   sin,
   smoothstep,
+  storage,
   uniform,
   uv,
+  vec3,
   vec4,
   Discard,
 } from 'three/tsl';
 import { AU_TO_SCENE, config } from '../config';
+import { isWebGPUBackendActive, type AppRenderer } from '../core/rendererTypes';
 import { createInstancedPointsSprite, makeInstancedAttr } from '../materials/tsl/billboardPoints';
 import type { FocusableObject, OriginAwareControls } from '../types';
 import { focusOnObject } from './focusMode';
@@ -630,13 +638,41 @@ export async function focusIconicSmallBody(
   return ctrl.focusIconicById(id, camera, controls);
 }
 
+export interface SmallBodiesComputeStats {
+  active: boolean;
+  asteroidCount: number;
+  dispatches: number;
+}
+
+export function getSmallBodiesComputeStats(): SmallBodiesComputeStats {
+  return (
+    activeSmallBodiesController?.getComputeStats() ?? {
+      active: false,
+      asteroidCount: 0,
+      dispatches: 0,
+    }
+  );
+}
+
 export class SmallBodiesController {
   public readonly group: THREE.Group;
   private loaded = false;
   private loading = false;
   private loadPromise: Promise<void> | null = null;
-  private swarmMat: (PointsNodeMaterial & { uniforms: { uDaysSinceJ2000: { value: number } } }) | null = null;
+  private swarmMat:
+    | (PointsNodeMaterial & {
+        uniforms: {
+          uDaysSinceJ2000: { value: number };
+          uUseComputePos: { value: number };
+        };
+      })
+    | null = null;
   private swarmPoints: THREE.Sprite | null = null;
+  private keplerComputeNode: ReturnType<ReturnType<typeof Fn>> | null = null;
+  private swarmCount = 0;
+  private computeActive = false;
+  private computeDispatches = 0;
+  private lastComputedJd = Number.NaN;
   private iconicBodies: IconicSmallBody[] = [];
   private iconicMeshes = new Map<string, THREE.Mesh>();
   private iconicBatchedMesh: THREE.BatchedMesh | null = null;
@@ -666,6 +702,14 @@ export class SmallBodiesController {
     this.iconicGroup = new THREE.Group();
     this.iconicGroup.name = 'IconicSmallBodiesGroup';
     this.group.add(this.iconicGroup);
+  }
+
+  public getComputeStats(): SmallBodiesComputeStats {
+    return {
+      active: this.computeActive,
+      asteroidCount: this.swarmCount,
+      dispatches: this.computeDispatches,
+    };
   }
 
   public getIconicBodies(): Array<{ info: IconicSmallBody; mesh: THREE.Mesh }> {
@@ -749,13 +793,15 @@ export class SmallBodiesController {
     ];
 
     const total = groups.reduce((acc, g) => acc + g.list.length, 0);
+    this.swarmCount = total;
     const J2000_JD = 2451545.0;
     const TWO_PI = Math.PI * 2;
 
-    const dummyPositions = new Float32Array(total * 3);
+    // All compute storage arrays use 16-byte-aligned vec4 stride for strict WGSL layout safety.
     const aOrb1 = new Float32Array(total * 4);
-    const aBasisP = new Float32Array(total * 3);
-    const aBasisQ = new Float32Array(total * 3);
+    const aBasisP4 = new Float32Array(total * 4);
+    const aBasisQ4 = new Float32Array(total * 4);
+    const computedPosInit = new Float32Array(total * 4);
     const colors = new Float32Array(total * 3);
 
     let idx = 0;
@@ -797,16 +843,18 @@ export class SmallBodiesController {
         aOrb1[o4 + 2] = n;
         aOrb1[o4 + 3] = mJ2000;
 
-        const o3 = idx * 3;
         // White Rabbit scene frame: X = X_ecl, Y = Z_ecl (North), Z = -Y_ecl
-        aBasisP[o3] = px;
-        aBasisP[o3 + 1] = pz;
-        aBasisP[o3 + 2] = -py;
+        aBasisP4[o4] = px;
+        aBasisP4[o4 + 1] = pz;
+        aBasisP4[o4 + 2] = -py;
+        aBasisP4[o4 + 3] = 0;
 
-        aBasisQ[o3] = qx;
-        aBasisQ[o3 + 1] = qz;
-        aBasisQ[o3 + 2] = -qy;
+        aBasisQ4[o4] = qx;
+        aBasisQ4[o4 + 1] = qz;
+        aBasisQ4[o4 + 2] = -qy;
+        aBasisQ4[o4 + 3] = 0;
 
+        const o3 = idx * 3;
         // Subtle brightness modulation from absolute magnitude H
         const hMag = t[7] ?? 14;
         const bright = Math.max(0.45, Math.min(1.15, 1.35 - (hMag - 6) * 0.06));
@@ -817,36 +865,80 @@ export class SmallBodiesController {
       }
     }
 
-    const aOrb1Attr = makeInstancedAttr(aOrb1, 4);
-    const aBasisPAttr = makeInstancedAttr(aBasisP, 3);
-    const aBasisQAttr = makeInstancedAttr(aBasisQ, 3);
+    const aOrb1Attr = new StorageInstancedBufferAttribute(aOrb1, 4);
+    const aBasisPAttr = new StorageInstancedBufferAttribute(aBasisP4, 4);
+    const aBasisQAttr = new StorageInstancedBufferAttribute(aBasisQ4, 4);
+    const computedPosAttr = new StorageInstancedBufferAttribute(computedPosInit, 4);
     const aColorAttr = makeInstancedAttr(colors, 3);
 
     const uDaysSinceJ2000 = uniform(dateToJulianDate(config.date) - J2000_JD);
+    const uUseComputePos = uniform(0.0);
     const uOpacity = uniform(0.78);
 
+    // WebGPU Compute Shader: solves 5-step Newton-Raphson Kepler equation ONCE per asteroid when
+    // Julian Date advances (0.00 ms when paused) and writes XYZ directly into GPU VRAM!
+    const orb1Storage = storage(aOrb1Attr, 'vec4', total).toReadOnly();
+    const basisPStorage = storage(aBasisPAttr, 'vec4', total).toReadOnly();
+    const basisQStorage = storage(aBasisQAttr, 'vec4', total).toReadOnly();
+    const computedPosStorage = storage(computedPosAttr, 'vec4', total);
+
+    this.keplerComputeNode = Fn(() => {
+      If(instanceIndex.lessThan(total), () => {
+        const orb1 = orb1Storage.element(instanceIndex);
+        const bP = basisPStorage.element(instanceIndex).xyz;
+        const bQ = basisQStorage.element(instanceIndex).xyz;
+
+        const aScene = orb1.x;
+        const e = orb1.y;
+        const n = orb1.z;
+        const m0 = orb1.w;
+
+        const Mraw = mod(m0.add(n.mul(uDaysSinceJ2000)), 6.28318530718);
+        const M = Mraw.greaterThan(3.14159265359).select(Mraw.sub(6.28318530718), Mraw);
+
+        const E = M.add(e.mul(sin(M))).toVar();
+        Loop(5, () => {
+          const f = E.sub(e.mul(sin(E))).sub(M);
+          const df = max(float(1.0).sub(e.mul(cos(E))), 1e-4);
+          E.subAssign(f.div(df));
+        });
+
+        const pos = bP.mul(cos(E).sub(e)).add(bQ.mul(sin(E))).mul(aScene);
+        computedPosStorage.element(instanceIndex).assign(vec4(pos, 1.0));
+      });
+    })().compute(total);
+
+    const computedPosNode = instancedBufferAttribute<'vec4'>(computedPosAttr);
     const orb1Node = instancedBufferAttribute<'vec4'>(aOrb1Attr);
-    const basisPNode = instancedBufferAttribute<'vec3'>(aBasisPAttr);
-    const basisQNode = instancedBufferAttribute<'vec3'>(aBasisQAttr);
+    const basisPNode = instancedBufferAttribute<'vec4'>(aBasisPAttr).xyz;
+    const basisQNode = instancedBufferAttribute<'vec4'>(aBasisQAttr).xyz;
     const colorNodeAttr = instancedBufferAttribute<'vec3'>(aColorAttr);
 
+    // On WebGPU (uUseComputePos == 1), vertex shader performs a single O(1) VRAM fetch;
+    // on WebGL2 fallback (uUseComputePos == 0), seamlessly evaluates Kepler in vertex stage.
     const swarmPositionNode = Fn(() => {
-      const aScene = orb1Node.x;
-      const e = orb1Node.y;
-      const n = orb1Node.z;
-      const m0 = orb1Node.w;
+      const outPos = vec3(0.0, 0.0, 0.0).toVar();
+      If(uUseComputePos.greaterThan(0.5), () => {
+        outPos.assign(computedPosNode.xyz);
+      }).Else(() => {
+        const aScene = orb1Node.x;
+        const e = orb1Node.y;
+        const n = orb1Node.z;
+        const m0 = orb1Node.w;
 
-      const Mraw = mod(m0.add(n.mul(uDaysSinceJ2000)), 6.28318530718);
-      const M = Mraw.greaterThan(3.14159265359).select(Mraw.sub(6.28318530718), Mraw);
+        const Mraw = mod(m0.add(n.mul(uDaysSinceJ2000)), 6.28318530718);
+        const M = Mraw.greaterThan(3.14159265359).select(Mraw.sub(6.28318530718), Mraw);
 
-      const E = M.add(e.mul(sin(M))).toVar();
-      Loop(5, () => {
-        const f = E.sub(e.mul(sin(E))).sub(M);
-        const df = max(float(1.0).sub(e.mul(cos(E))), 1e-4);
-        E.subAssign(f.div(df));
+        const E = M.add(e.mul(sin(M))).toVar();
+        Loop(5, () => {
+          const f = E.sub(e.mul(sin(E))).sub(M);
+          const df = max(float(1.0).sub(e.mul(cos(E))), 1e-4);
+          E.subAssign(f.div(df));
+        });
+
+        outPos.assign(basisPNode.mul(cos(E).sub(e)).add(basisQNode.mul(sin(E))).mul(aScene));
       });
-
-      return basisPNode.mul(cos(E).sub(e)).add(basisQNode.mul(sin(E))).mul(aScene);
+      return outPos;
     })();
 
     const swarmMat = new PointsNodeMaterial({
@@ -854,7 +946,12 @@ export class SmallBodiesController {
       depthWrite: false,
       blending: THREE.AdditiveBlending,
       sizeAttenuation: false,
-    }) as PointsNodeMaterial & { uniforms: { uDaysSinceJ2000: { value: number } } };
+    }) as PointsNodeMaterial & {
+      uniforms: {
+        uDaysSinceJ2000: { value: number };
+        uUseComputePos: { value: number };
+      };
+    };
     swarmMat.positionNode = swarmPositionNode;
     swarmMat.sizeNode = float(2.1);
     swarmMat.colorNode = Fn(() => {
@@ -868,9 +965,12 @@ export class SmallBodiesController {
     })();
     swarmMat.uniforms = {
       uDaysSinceJ2000: uDaysSinceJ2000 as unknown as { value: number },
+      uUseComputePos: uUseComputePos as unknown as { value: number },
     };
 
-    void dummyPositions;
+    this.computeActive = false;
+    this.computeDispatches = 0;
+    this.lastComputedJd = Number.NaN;
     this.swarmMat = swarmMat;
     this.swarmPoints = createInstancedPointsSprite(swarmMat, total, 'SmallBodiesKeplerSwarm');
     this.group.add(this.swarmPoints);
@@ -1100,7 +1200,7 @@ export class SmallBodiesController {
     }
   }
 
-  public update(date: Date): void {
+  public update(date: Date, renderer?: AppRenderer | null): void {
     if (!this.group.visible) return;
     if (!this.loaded) {
       if (!this.loading) void this.load();
@@ -1108,9 +1208,29 @@ export class SmallBodiesController {
     }
 
     const jd = dateToJulianDate(date);
-    // 0 ms GPU Kepler swarm update: single uniform float assignment!
     if (this.swarmMat) {
       this.swarmMat.uniforms.uDaysSinceJ2000.value = jd - 2451545.0;
+
+      // WebGPU Compute Shader path: propagate all 9,000+ asteroids once per JD change (0.00 ms when paused)
+      const canCompute = Boolean(
+        renderer &&
+          this.keplerComputeNode &&
+          isWebGPUBackendActive(renderer) &&
+          typeof (renderer as { compute?: unknown }).compute === 'function'
+      );
+      if (canCompute && renderer && this.keplerComputeNode) {
+        const jdChanged =
+          !Number.isFinite(this.lastComputedJd) || Math.abs(jd - this.lastComputedJd) > 1e-4;
+        if (this.computeDispatches === 0 || jdChanged) {
+          renderer.compute(this.keplerComputeNode as unknown as Parameters<AppRenderer['compute']>[0]);
+          this.lastComputedJd = jd;
+          this.computeDispatches++;
+          this.computeActive = true;
+          this.swarmMat.uniforms.uUseComputePos.value = 1.0;
+        }
+      } else if (!this.computeActive) {
+        this.swarmMat.uniforms.uUseComputePos.value = 0.0;
+      }
     }
 
     // Throttle iconic 3D mesh re-propagation to > 0.02 days (~29 min) so 1x real-time is near-zero CPU

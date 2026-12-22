@@ -48,6 +48,7 @@ import {
   vec4,
 } from 'three/tsl';
 import { config, PARSEC_TO_SCENE } from '../config';
+import { hdrActiveNode } from './hdrPipeline';
 import type { TslNode } from '../materials/tsl/commonNodes';
 import {
   galaxyMorphColorRGB,
@@ -304,7 +305,12 @@ function createProceduralGalaxyMaterial(cfg: UniverseTierConfig): ProcGalMateria
       Discard();
     });
     // AdditiveBlending multiplies RGB by alpha; keep alpha=1.0 to avoid double-premultiplication dimming the Cosmic Web!
-    return vec4(col.mul(psf).mul(vAlpha).mul(0.62), 1.0);
+    // HDR calibration: suppress overlapping Voronoi haze so voids remain deep black while supercluster cores & quasars gleam.
+    const hdrWebCalm = mix(float(1.0), float(0.74), hdrActiveNode);
+    const isQuasar = smoothstep(4.2, 4.8, vMorph);
+    const coreSparkle = smoothstep(0.58, 0.96, psf).mul(mix(float(0.55), float(1.45), isQuasar));
+    const hdrPeakGain = float(1.0).add(coreSparkle.mul(hdrActiveNode));
+    return vec4(col.mul(psf).mul(vAlpha).mul(0.62).mul(hdrWebCalm).mul(hdrPeakGain), 1.0);
   })();
 
   const mat = new PointsNodeMaterial({

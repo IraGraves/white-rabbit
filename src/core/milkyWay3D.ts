@@ -26,6 +26,7 @@ import {
   instancedBufferAttribute,
   inverseSqrt,
   max,
+  mix,
   positionView,
   pow,
   screenDPR,
@@ -39,6 +40,7 @@ import {
   vec4,
 } from 'three/tsl';
 import { config, PARSEC_TO_SCENE } from '../config';
+import { hdrActiveNode } from './hdrPipeline';
 import { createInstancedPointsSprite, makeInstancedAttr } from '../materials/tsl/billboardPoints';
 import type { TslNode } from '../materials/tsl/commonNodes';
 
@@ -694,7 +696,9 @@ export function createMilkyWay3D(deepSpace3DGroup: THREE.Object3D): MilkyWay3DCo
     const falloff = exp(anisoR2.mul(-11.0))
       .mul(float(1.0).sub(tslSmoothstep(0.14, 0.25, r2)))
       .mul(max(grain, 0.12));
-    return vec4(vNebColor.mul(falloff).mul(vNebAlpha), 1.0);
+    // HDR calibration: rein in broad diffuse haze in HDR so equatorial dark dust lanes stay razor-sharp
+    const hdrHazeScale = mix(float(1.0), float(0.74), hdrActiveNode);
+    return vec4(vNebColor.mul(falloff).mul(vNebAlpha).mul(hdrHazeScale), 1.0);
   })();
   nebMat.uniforms = nebUniforms;
 
@@ -907,7 +911,13 @@ export function createMilkyWay3D(deepSpace3DGroup: THREE.Object3D): MilkyWay3DCo
     const sigmaBox = max(sigmaLin, 0.3);
     const linEnergy = float(6.2831853).mul(sigmaLin).mul(sigmaLin);
     const psf = pow(max(tslGalErfBox2D(pPx, sigmaBox).mul(linEnergy).mul(edgeFade), 0.0), 0.454545);
-    return vec4(vStColor.mul(psf).mul(vStAlpha), 1.0);
+    const flux = psf.mul(vStAlpha);
+    // HDR calibration: calm dim unresolved star-cloud slightly while lifting peak pinpoint OB/star cores into HDR sparkle
+    const hdrCloudCalm = mix(float(1.0), float(0.86), hdrActiveNode);
+    const hdrPinpointBoost = float(1.0).add(
+      tslSmoothstep(0.28, 0.88, flux).mul(hdrActiveNode).mul(0.95)
+    );
+    return vec4(vStColor.mul(flux).mul(hdrCloudCalm).mul(hdrPinpointBoost), 1.0);
   })();
   stMat.uniforms = stUniforms;
 

@@ -732,7 +732,7 @@ export class Simulation {
             })
             .register({
               name: 'earthAtmosphereFlow',
-              update: (ctx) => this.earthAtmosphereFlow?.update(ctx.delta),
+              update: (ctx) => this.earthAtmosphereFlow?.update(ctx.delta, this.renderer),
             })
             .register({
               name: 'earthMapOverlay',
@@ -750,7 +750,7 @@ export class Simulation {
             })
             .register({
               name: 'smallBodies',
-              update: (ctx) => this.smallBodies?.update(ctx.date),
+              update: (ctx) => this.smallBodies?.update(ctx.date, this.renderer),
             })
             .register({
               name: 'solarBoundaries',
@@ -1677,6 +1677,22 @@ export class Simulation {
         label: 'Gaia 3D Octree',
         detail: `${(octTel.starsVisible ?? 0).toLocaleString()} ★`,
         kind: 'stream',
+      });
+    }
+    const sbCompute = this.smallBodies?.getComputeStats();
+    if (sbCompute?.active && sbCompute.asteroidCount > 0) {
+      activeProcesses.push({
+        label: 'WebGPU Compute · Asteroids',
+        detail: `${sbCompute.asteroidCount.toLocaleString()} Kepler (${sbCompute.dispatches}×)`,
+        kind: 'render',
+      });
+    }
+    const windCompute = this.earthAtmosphereFlow?.getWindComputeStats();
+    if (windCompute?.active && windCompute.particleCount > 0) {
+      activeProcesses.push({
+        label: 'WebGPU Compute · Winds',
+        detail: `${windCompute.particleCount.toLocaleString()} pts (${windCompute.dispatches}×)`,
+        kind: 'render',
       });
     }
 

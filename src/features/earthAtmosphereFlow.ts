@@ -12,18 +12,28 @@
  * Zero startup cost: loads & builds lazily only when toggled ON; cutaway & logdepthbuf aware.
  */
 import * as THREE from 'three';
-import { LineBasicNodeMaterial, MeshBasicNodeMaterial } from 'three/webgpu';
+import {
+  LineBasicNodeMaterial,
+  MeshBasicNodeMaterial,
+  PointsNodeMaterial,
+  StorageInstancedBufferAttribute,
+} from 'three/webgpu';
 import {
   abs,
   asin,
   atan,
   attribute,
   clamp,
+  cos,
   Discard,
+  dot,
+  exp,
   float,
   Fn,
   fract,
   If,
+  instancedBufferAttribute,
+  instanceIndex,
   max,
   mix,
   mod,
@@ -32,14 +42,19 @@ import {
   pow,
   sin,
   smoothstep,
+  sqrt,
+  storage,
   uniform,
+  uv,
   varying,
   vec2,
   vec3,
   vec4,
 } from 'three/tsl';
 import { createTextureSlot, getS2FallbackBlackTex } from '../materials/tsl/s2TerrainNodes';
+import { createInstancedPointsSprite } from '../materials/tsl/billboardPoints';
 import { EARTH_SHELL_RADIUS, RENDER_ORDER } from '../core/renderLayers';
+import { isWebGPUBackendActive, type AppRenderer } from '../core/rendererTypes';
 import { config } from '../config';
 import type { PlanetWrapper } from '../types';
 import { EARTH_ATLAS_CHANGE_EVENT, earthAtlasState } from './earthAtlasState';
@@ -65,6 +80,24 @@ export interface LiveAuroraSummary {
   maxProb: number;
   activeCells: number;
   updatedAt: number;
+}
+
+export interface WindComputeStats {
+  active: boolean;
+  particleCount: number;
+  dispatches: number;
+}
+
+const WIND_COMPUTE_PARTICLES = 16384;
+
+export function getWindComputeStats(): WindComputeStats {
+  return (
+    activeFlowController?.getWindComputeStats() ?? {
+      active: false,
+      particleCount: 0,
+      dispatches: 0,
+    }
+  );
 }
 
 interface AuroraNodeMat extends MeshBasicNodeMaterial {
@@ -345,8 +378,18 @@ export class EarthAtmosphereFlowController {
     updatedAt: 0,
   };
 
-  // 2) Global Winds & Jetstream
+  // 2) Global Winds & Jetstreams (streamlines + WebGPU Compute 16,384 live tracer particles)
   private windsObj: { mesh: THREE.LineSegments; material: FlowLineNodeMat } | null = null;
+  private windParticlesObj: {
+    sprite: THREE.Sprite;
+    material: PointsNodeMaterial;
+    computeNode: ReturnType<ReturnType<typeof Fn>>;
+    uDt: { value: number };
+    uTime: { value: number };
+    uCutawayEnabled: { value: number };
+    active: boolean;
+    dispatches: number;
+  } | null = null;
 
   // 3) Ocean Currents
   private currentsObj: { mesh: THREE.LineSegments; material: FlowLineNodeMat } | null = null;
@@ -372,6 +415,14 @@ export class EarthAtmosphereFlowController {
 
   public getAuroraSummary(): LiveAuroraSummary {
     return this.auroraSummary;
+  }
+
+  public getWindComputeStats(): WindComputeStats {
+    return {
+      active: Boolean(this.windParticlesObj?.active),
+      particleCount: this.windParticlesObj ? WIND_COMPUTE_PARTICLES : 0,
+      dispatches: this.windParticlesObj?.dispatches ?? 0,
+    };
   }
 
   /** Populate realistic geomagnetic oval fallback around magnetic poles if offline. */
@@ -565,6 +616,200 @@ export class EarthAtmosphereFlowController {
     mesh.visible = false;
     this.rootGroup.add(mesh);
     this.windsObj = { mesh, material };
+
+    // WebGPU Compute Particle Layer: 16,384 live GPU-advected atmospheric tracers on the exact WGS84 ellipsoid
+    const stateInit = new Float32Array(WIND_COMPUTE_PARTICLES * 4);
+    const renderInit = new Float32Array(WIND_COMPUTE_PARTICLES * 4);
+    for (let i = 0; i < WIND_COMPUTE_PARTICLES; i++) {
+      const lat = Math.max(-82, Math.min(82, (Math.asin(2 * rand() - 1) * 180) / Math.PI));
+      const lon = rand() * 360 - 180;
+      const life = 3.5 + rand() * 4.0;
+      const age = rand() * life;
+      const o4 = i * 4;
+      stateInit[o4] = lat;
+      stateInit[o4 + 1] = lon;
+      stateInit[o4 + 2] = age;
+      stateInit[o4 + 3] = life;
+
+      latLonToPlanetLocalUnit(lat, lon, u0);
+      applyEarthEllipsoidPoint(u0, rWind, v0);
+      const wInit = sampleGlobalWind(lat, lon);
+      renderInit[o4] = v0.x;
+      renderInit[o4 + 1] = v0.y;
+      renderInit[o4 + 2] = v0.z;
+      renderInit[o4 + 3] = Math.max(0, Math.min(1, (wInit.speed - 0.3) / 2.2));
+    }
+
+    const windStateAttr = new StorageInstancedBufferAttribute(stateInit, 4);
+    const windRenderAttr = new StorageInstancedBufferAttribute(renderInit, 4);
+    const stateStorage = storage(windStateAttr, 'vec4', WIND_COMPUTE_PARTICLES);
+    const renderStorage = storage(windRenderAttr, 'vec4', WIND_COMPUTE_PARTICLES);
+
+    const uWindDt = uniform(0.016);
+    const uWindTime = uniform(0.0);
+    const uWindCutaway = uniform(0.0);
+    const DEG_TO_RAD = Math.PI / 180;
+    const RAD_TO_DEG = 180 / Math.PI;
+    const rWindX = rWind * EARTH_WGS84_RX;
+    const rWindY = rWind * EARTH_WGS84_RY;
+
+    const windComputeNode = Fn(() => {
+      If(instanceIndex.lessThan(WIND_COMPUTE_PARTICLES), () => {
+        const st = stateStorage.element(instanceIndex);
+        const latDeg = st.x;
+        const lonDeg = st.y;
+        const age = st.z;
+        const life = st.w;
+
+        const latRad = latDeg.mul(DEG_TO_RAD);
+        const lonRad = lonDeg.mul(DEG_TO_RAD);
+        const absLat = abs(latDeg);
+        const hemi = latDeg.greaterThanEqual(0.0).select(float(1.0), float(-1.0));
+
+        // 3-cell atmospheric zonal flow (Trade Winds, Westerlies + Rossby Jetstreams, Polar Easterlies)
+        const tTrades = absLat.sub(13.0).div(13.0);
+        const trades = float(-0.95).mul(exp(tTrades.mul(tTrades).negate()));
+
+        const tJetN = latDeg.sub(42.0).sub(sin(lonRad.mul(4.0).add(0.6)).mul(6.0)).div(10.5);
+        const jetNorth = float(2.45).mul(exp(tJetN.mul(tJetN).negate()));
+
+        const tJetS = latDeg.add(47.0).add(sin(lonRad.mul(5.0).sub(0.8)).mul(5.0)).div(11.0);
+        const jetSouth = float(2.65).mul(exp(tJetS.mul(tJetS).negate()));
+
+        const tPolar = absLat.sub(74.0).div(9.0);
+        const polar = float(-0.65).mul(exp(tPolar.mul(tPolar).negate()));
+
+        const u = trades.add(jetNorth).add(jetSouth).add(polar);
+
+        // Meridional flow: ITCZ convergence + mid-latitude Rossby waves
+        const tItcz = absLat.sub(12.0).div(12.0);
+        const itcz = hemi.mul(-0.28).mul(exp(tItcz.mul(tItcz).negate()));
+
+        const tRoss = absLat.sub(44.0).div(16.0);
+        const rossPhase = hemi.greaterThan(0.0).select(float(0.6), float(-0.8));
+        const rossby = float(0.58)
+          .mul(cos(lonRad.mul(4.0).add(rossPhase)))
+          .mul(exp(tRoss.mul(tRoss).negate()));
+
+        const v = itcz.add(rossby);
+
+        const cosLat = max(float(0.22), cos(latRad));
+        const dLon = u.div(cosLat);
+        const dLat = v;
+        const speed = sqrt(u.mul(u).add(v.mul(v)));
+
+        const stepScale = uWindDt.mul(6.4);
+        const nextLat = clamp(latDeg.add(dLat.mul(stepScale)), -83.0, 83.0).toVar();
+        const nextLon = mod(lonDeg.add(dLon.mul(stepScale)).add(540.0), 360.0).sub(180.0).toVar();
+        const nextAge = age.add(uWindDt).toVar();
+
+        // Smooth stochastic area-uniform respawn when particle completes its lifetime
+        If(nextAge.greaterThanEqual(life), () => {
+          nextAge.assign(float(0.0));
+          const seedA = float(instanceIndex).mul(0.01731).add(uWindTime.mul(1.37));
+          const h1 = fract(sin(seedA.mul(12.9898)).mul(43758.5453));
+          const h2 = fract(sin(seedA.mul(78.233).add(1.91)).mul(43758.5453));
+          nextLat.assign(clamp(asin(h1.mul(2.0).sub(1.0)).mul(RAD_TO_DEG), -82.0, 82.0));
+          nextLon.assign(h2.mul(360.0).sub(180.0));
+        });
+
+        const nLatRad = nextLat.mul(DEG_TO_RAD);
+        const nLonRad = nextLon.mul(DEG_TO_RAD);
+        const nCosLat = cos(nLatRad);
+        const px = nCosLat.mul(cos(nLonRad)).mul(rWindX);
+        const py = sin(nLatRad).mul(rWindY);
+        const pz = nCosLat.mul(sin(nLonRad)).negate().mul(rWindX);
+        const speedNorm = clamp(speed.sub(0.3).div(2.2), 0.0, 1.0);
+
+        stateStorage.element(instanceIndex).assign(vec4(nextLat, nextLon, nextAge, life));
+        renderStorage.element(instanceIndex).assign(vec4(px, py, pz, speedNorm));
+      });
+    })().compute(WIND_COMPUTE_PARTICLES);
+
+    const windRenderNode = instancedBufferAttribute<'vec4'>(windRenderAttr);
+    const windStateNode = instancedBufferAttribute<'vec4'>(windStateAttr);
+    const vWindLocalPos = varying(windRenderNode.xyz, 'vWindParticleLocalPos');
+    const vWindSpeedNorm = varying(windRenderNode.w, 'vWindParticleSpeed');
+    const vWindLifeFrac = varying(
+      clamp(windStateNode.z.div(max(windStateNode.w, 0.01)), 0.0, 1.0),
+      'vWindParticleLife'
+    );
+
+    const particleMat = new PointsNodeMaterial({
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      sizeAttenuation: false,
+    });
+    particleMat.alphaToCoverage = false;
+    particleMat.positionNode = windRenderNode.xyz;
+    particleMat.sizeNode = mix(float(1.65), float(3.45), windRenderNode.w);
+    particleMat.colorNode = Fn(() => {
+      If(
+        uWindCutaway
+          .greaterThan(0.5)
+          .and(vWindLocalPos.x.greaterThan(0.0))
+          .and(vWindLocalPos.y.greaterThan(0.0))
+          .and(vWindLocalPos.z.greaterThan(0.0)),
+        () => {
+          Discard();
+        }
+      );
+
+      const p = uv().mul(2.0).sub(1.0);
+      const r2 = dot(p, p);
+      If(r2.greaterThan(1.0), () => {
+        Discard();
+      });
+
+      const t = vWindSpeedNorm;
+      const col = vec3(0.18, 0.78, 0.98).toVar();
+      If(t.lessThan(0.35), () => {
+        col.assign(vec3(float(0.18).add(t.mul(0.4)), float(0.78).add(t.mul(0.35)), float(0.98)));
+      })
+        .ElseIf(t.lessThan(0.7), () => {
+          const f = t.sub(0.35).div(0.35);
+          col.assign(
+            vec3(
+              float(0.32).add(f.mul(0.68)),
+              float(0.9).add(f.mul(0.02)),
+              float(0.98).sub(f.mul(0.68))
+            )
+          );
+        })
+        .Else(() => {
+          const f = t.sub(0.7).div(0.3);
+          col.assign(
+            vec3(float(1.0), float(0.92).sub(f.mul(0.52)), float(0.3).add(f.mul(0.55)))
+          );
+        });
+
+      const birthDeath = smoothstep(0.0, 0.14, vWindLifeFrac).mul(
+        float(1.0).sub(smoothstep(0.78, 1.0, vWindLifeFrac))
+      );
+      const glow = exp(r2.mul(-4.2)).mul(float(1.0).sub(smoothstep(0.55, 1.0, r2)));
+      const alpha = glow.mul(birthDeath).mul(mix(float(0.48), float(0.92), t));
+      return vec4(col.mul(alpha), 1.0);
+    })();
+
+    const windSprite = createInstancedPointsSprite(
+      particleMat,
+      WIND_COMPUTE_PARTICLES,
+      'EarthGlobalWindComputeParticles'
+    );
+    windSprite.renderOrder = RENDER_ORDER.EARTH_WIND_STREAMLINES + 1;
+    windSprite.visible = false;
+    this.rootGroup.add(windSprite);
+    this.windParticlesObj = {
+      sprite: windSprite,
+      material: particleMat,
+      computeNode: windComputeNode,
+      uDt: uWindDt as unknown as { value: number },
+      uTime: uWindTime as unknown as { value: number },
+      uCutawayEnabled: uWindCutaway as unknown as { value: number },
+      active: false,
+      dispatches: 0,
+    };
   }
 
   private ensureCurrentsBuilt(): void {
@@ -637,6 +882,10 @@ export class EarthAtmosphereFlowController {
       this.ensureWindsBuilt();
     }
     if (this.windsObj) this.windsObj.mesh.visible = earthAtlasState.showGlobalWinds;
+    if (this.windParticlesObj) {
+      this.windParticlesObj.sprite.visible =
+        earthAtlasState.showGlobalWinds && this.windParticlesObj.active;
+    }
 
     if (earthAtlasState.showOceanCurrents) {
       this.ensureCurrentsBuilt();
@@ -644,14 +893,15 @@ export class EarthAtmosphereFlowController {
     if (this.currentsObj) this.currentsObj.mesh.visible = earthAtlasState.showOceanCurrents;
   }
 
-  public update(deltaSec: number): void {
+  public update(deltaSec: number, renderer?: AppRenderer | null): void {
     const anyOn =
       earthAtlasState.showAuroraOval ||
       earthAtlasState.showGlobalWinds ||
       earthAtlasState.showOceanCurrents;
     if (!anyOn) return;
 
-    this.elapsed += Math.min(0.1, Math.max(0.001, deltaSec));
+    const dt = Math.min(0.1, Math.max(0.001, deltaSec));
+    this.elapsed += dt;
     const cutVal = config.earthCutaway ? 1.0 : 0.0;
 
     if (earthAtlasState.showAuroraOval && this.auroraMaterials.length > 0) {
@@ -663,6 +913,30 @@ export class EarthAtmosphereFlowController {
     if (earthAtlasState.showGlobalWinds && this.windsObj) {
       this.windsObj.material.uniforms.uTime.value = this.elapsed;
       this.windsObj.material.uniforms.uCutawayEnabled.value = cutVal;
+
+      if (this.windParticlesObj) {
+        const canCompute = Boolean(
+          renderer &&
+            isWebGPUBackendActive(renderer) &&
+            typeof (renderer as { compute?: unknown }).compute === 'function'
+        );
+        if (canCompute && renderer) {
+          this.windParticlesObj.uDt.value = dt;
+          this.windParticlesObj.uTime.value = this.elapsed;
+          this.windParticlesObj.uCutawayEnabled.value = cutVal;
+          renderer.compute(
+            this.windParticlesObj.computeNode as unknown as Parameters<AppRenderer['compute']>[0]
+          );
+          this.windParticlesObj.active = true;
+          this.windParticlesObj.dispatches++;
+          this.windParticlesObj.sprite.visible = true;
+          // Subtly soften guide streamlines while 16,384 live WebGPU particles take center stage
+          this.windsObj.material.uniforms.uOpacity.value = 0.44;
+        } else {
+          this.windParticlesObj.sprite.visible = false;
+          this.windsObj.material.uniforms.uOpacity.value = 0.85;
+        }
+      }
     }
     if (earthAtlasState.showOceanCurrents && this.currentsObj) {
       this.currentsObj.material.uniforms.uTime.value = this.elapsed;
@@ -682,6 +956,8 @@ export class EarthAtmosphereFlowController {
     this.auroraTex?.dispose();
     this.windsObj?.mesh.geometry.dispose();
     this.windsObj?.material.dispose();
+    this.windParticlesObj?.sprite.geometry.dispose();
+    this.windParticlesObj?.material.dispose();
     this.currentsObj?.mesh.geometry.dispose();
     this.currentsObj?.material.dispose();
   }

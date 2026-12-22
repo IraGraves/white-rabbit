@@ -50,6 +50,7 @@ import {
   vec4,
 } from 'three/tsl';
 import { config, PARSEC_TO_SCENE } from '../config';
+import { hdrActiveNode } from '../core/hdrPipeline';
 import { createTslBillboardCloud } from '../materials/tsl/billboardPoints';
 import {
   tslSoftDiscAlpha,
@@ -1540,7 +1541,9 @@ export class ExtragalacticUniverseController {
       colors: col,
       size: 2.1,
       sizeAttenuation: false,
-      opacityNode: tslSoftDiscAlpha(uv(), float(0.15), float(1.0)).mul(0.65),
+      opacityNode: tslSoftDiscAlpha(uv(), float(0.15), float(1.0)).mul(
+        mix(float(0.65), float(0.46), hdrActiveNode)
+      ),
       transparent: true,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
