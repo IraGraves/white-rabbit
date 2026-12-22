@@ -614,7 +614,8 @@ export class SpacecraftFleetsController {
         mesh: e.mesh,
         data: {
           name: e.name,
-          radius: Math.max(e.mesh.scale.x * 1.4, 2e-7) / Math.max(config.planetScale, 1e-6),
+          // `isExoplanet: true` bypasses `config.planetScale` in focusMode.ts, so pass scene radius directly!
+          radius: Math.max(e.mesh.scale.x * 0.65, 2e-7),
           requiresRealScale: e.requiresRealScale,
           isExoplanet: true, // Prevent TextureManager from trying to fetch planet textures
         } as unknown as CelestialBodyData,
@@ -1032,12 +1033,14 @@ export class SpacecraftFleetsController {
       viewDirection = zenith.multiplyScalar(0.82).addScaledVector(tangent, 0.57).normalize();
     }
 
-    const visualRadius = Math.max(entry.mesh.scale.x * 1.4, 2e-7);
+    // `isExoplanet: true` sets `currentScale = 1` in focusMode.ts, so `radius` MUST be in direct
+    // scene units (never divide by `config.planetScale`, which blew up 1:1 spacecraft distances by ~5,500x!).
+    const visualRadius = Math.max(entry.mesh.scale.x * 0.65, 2e-7);
     const focusable: FocusableObject = {
       mesh: entry.mesh,
       data: {
         name: entry.name,
-        radius: visualRadius / Math.max(config.planetScale, 1e-6),
+        radius: visualRadius,
         requiresRealScale: entry.requiresRealScale,
         isExoplanet: true, // Prevents TextureManager from fetching planet textures for spacecraft
       } as unknown as CelestialBodyData,
