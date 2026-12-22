@@ -595,6 +595,13 @@ const ar: Record<string, string> = {
   Auto: 'تلقائي',
   Balanced: 'متوازن',
   Ultra: 'فائق',
+  'Highlight Change (2000 → 2020)': 'إبراز التغيّر (2000 → 2020)',
+  Decrease: 'انخفاض',
+  Stable: 'مستقر',
+  'Growth 2000→2020': 'نمو 2000→2020',
+  'Satellite System': 'منظومة الأقمار',
+  'Sub-Satellite': 'الموقع الأرضي',
+  'Click for Quick Info & Full Orbit': 'انقر للمعلومات السريعة والمدار الكامل',
   ...arContent,
 };
 

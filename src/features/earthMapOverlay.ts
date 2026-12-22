@@ -26,11 +26,13 @@
 import * as THREE from 'three';
 import { MeshBasicNodeMaterial } from 'three/webgpu';
 import {
+  abs,
   Discard,
   dot,
   float,
   Fn,
   If,
+  length,
   max,
   mix,
   normalize,
@@ -256,6 +258,7 @@ interface MapTileNodeMat extends MeshBasicNodeMaterial {
     uMap: { value: THREE.Texture | null };
     uMapNext: { value: THREE.Texture | null };
     uBlend: { value: number };
+    uDiffMode: { value: number };
     uOpacity: { value: number };
     uCutawayEnabled: { value: number };
     uUseLighting: { value: number };
@@ -281,6 +284,7 @@ function createMapTileMaterial(
   const mapSlot = createTextureSlot(tex, tex);
   const mapNextSlot = createTextureSlot(tex, tex);
   const uBlend = uniform(0.0);
+  const uDiffMode = uniform(0.0);
   const uOpacity = uniform(earthAtlasState.mapOpacity);
   const uCutawayEnabled = uniform(config.earthCutaway ? 1.0 : 0.0);
   const uUseLighting = uniform(drapeOnTerrain ? 1.0 : 0.0);
@@ -325,6 +329,25 @@ function createMapTileMaterial(
     const rgb = blendedTex.rgb.toVar();
     const a = blendedTex.a.mul(uOpacity).toVar();
 
+    // NASA GPW 2000 -> 2020 Change-Highlight mode: amplifies subtle logarithmic density step shifts
+    // into luminous Coral/Gold (Growth) vs Electric Cyan (Decline) over a muted reference city base.
+    If(uDiffMode.greaterThan(0.5), () => {
+      const luma0 = dot(tex0.rgb, vec3(0.3, 0.5, 0.2));
+      const luma1 = dot(tex1.rgb, vec3(0.3, 0.5, 0.2));
+      const d0 = float(1.0).sub(luma0).mul(tex0.a);
+      const d1 = float(1.0).sub(luma1).mul(tex1.a);
+      const signedDelta = d1.sub(d0).add(tex1.a.sub(tex0.a).mul(0.42));
+      const colorDiff = length(tex1.rgb.sub(tex0.rgb));
+      const changeMag = smoothstep(0.012, 0.14, abs(signedDelta).add(colorDiff.mul(0.55)));
+      const growthCol = mix(vec3(1.0, 0.22, 0.52), vec3(1.0, 0.88, 0.22), smoothstep(0.25, 0.9, changeMag));
+      const declineCol = vec3(0.14, 0.78, 1.0);
+      const diffCol = signedDelta.greaterThanEqual(0.0).select(growthCol, declineCol);
+      const baseAlpha = max(tex0.a, tex1.a);
+      const mutedBase = mix(vec3(0.26, 0.25, 0.28), tex1.rgb.mul(0.45), 0.45);
+      rgb.assign(mix(mutedBase, diffCol, changeMag));
+      a.assign(baseAlpha.mul(mix(float(0.28), float(0.98), changeMag)).mul(uOpacity));
+    });
+
     If(uUseLighting.greaterThan(0.5), () => {
       const n = normalize(vUnitPos);
       const ndotl = dot(n, normalize(uSunDirLocal));
@@ -360,6 +383,7 @@ function createMapTileMaterial(
     uMap: mapSlot.uniform,
     uMapNext: mapNextSlot.uniform,
     uBlend,
+    uDiffMode,
     uOpacity,
     uCutawayEnabled,
     uUseLighting,
@@ -1215,7 +1239,16 @@ export class EarthMapOverlayController {
       const tileAlpha = effOpacity * readyGate * ageFade * fadeMultiplier;
       if (tileAlpha < 0.012) return;
       tile.mesh.visible = true;
-      if (isNasaPopOverlay && popBracket) {
+      if (isNasaPopOverlay && earthAtlasState.nasaPopDiffMode) {
+        this.requestNasaPopEpoch(tile, 2000);
+        this.requestNasaPopEpoch(tile, 2020);
+        const tex2000 = this.findNearestEpochTexture(tile, 2000);
+        const tex2020 = this.findNearestEpochTexture(tile, 2020);
+        if (tex2000) tile.material.uniforms.uMap.value = tex2000;
+        if (tex2020) tile.material.uniforms.uMapNext.value = tex2020;
+        tile.material.uniforms.uBlend.value = 0.0;
+        tile.material.uniforms.uDiffMode.value = tex2000 && tex2020 && tex2000 !== tex2020 ? 1.0 : 0.0;
+      } else if (isNasaPopOverlay && popBracket) {
         const { e0, e1, blend } = popBracket;
         // Prioritize active bracketing epochs first, then silently pre-warm all 5 GPW epochs (2000..2020)
         this.requestNasaPopEpoch(tile, e0);
@@ -1228,8 +1261,10 @@ export class EarthMapOverlayController {
         if (tex0) tile.material.uniforms.uMap.value = tex0;
         if (tex1) tile.material.uniforms.uMapNext.value = tex1;
         tile.material.uniforms.uBlend.value = tex0 && tex1 && tex0 !== tex1 ? blend : 0.0;
+        tile.material.uniforms.uDiffMode.value = 0.0;
       } else {
         tile.material.uniforms.uBlend.value = 0.0;
+        tile.material.uniforms.uDiffMode.value = 0.0;
       }
       tile.material.uniforms.uOpacity.value = tileAlpha;
       tile.material.uniforms.uCutawayEnabled.value = cutVal;

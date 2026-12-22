@@ -22,6 +22,12 @@ import {
   pickCatalogDsoAtScreen,
   pickCatalogStarAtScreen,
 } from '../../features/skyPicker';
+import {
+  clearSelectedEarthSatellite,
+  INSPECT_EARTH_SATELLITE_EVENT,
+  pickVisibleEarthSatelliteAtScreen,
+  type PickedEarthSatellite,
+} from '../../features/earthConstellations';
 import { pickVisibleSpacecraftAtScreen } from '../../features/spacecraftFleets';
 import { getUIPreferences } from '../../ui/modules/uiPreferences';
 import { escapeHtml } from '../../utils/safeHtml';
@@ -73,7 +79,8 @@ export function setupTooltipSystem(
       corner: 'bottom-right',
     },
     onClose: () => {
-      // Optional: Update config or dock state if needed
+      pinnedEarthSatActive = false;
+      clearSelectedEarthSatellite();
     },
   });
 
@@ -82,6 +89,7 @@ export function setupTooltipSystem(
 
   const infoWindow = infoWindowObj?.element; // Keep reference for existing logic checking .info-window class
   let currentInfoObjectName = '';
+  let pinnedEarthSatActive = false;
 
   // Compact "Explorer ↗" shortcut in the Object Info header so users can jump straight from
   // quick telemetry into the rich Finder entry (photos, overview, moons, surface features).
@@ -227,9 +235,49 @@ export function setupTooltipSystem(
     }
   };
 
+  const formatEarthSatelliteCard = (sat: PickedEarthSatellite, includeHint = false): string => {
+    const altStr = `${Math.round(sat.altitudeKm).toLocaleString()} km`;
+    const velStr = `${sat.velocityKmS.toFixed(2)} km/s`;
+    const periodStr =
+      sat.periodMinutes >= 120
+        ? `${(sat.periodMinutes / 60).toFixed(2)} h`
+        : `${sat.periodMinutes.toFixed(1)} min`;
+    const incStr = `${sat.inclinationDeg.toFixed(1)}°`;
+    const latStr = `${Math.abs(sat.subLatDeg).toFixed(1)}° ${sat.subLatDeg >= 0 ? 'N' : 'S'}`;
+    const lonStr = `${Math.abs(sat.subLonDeg).toFixed(1)}° ${sat.subLonDeg >= 0 ? 'E' : 'W'}`;
+    return `
+      <div class="tooltip-container">
+        <div class="tooltip-header" style="display:flex;align-items:center;gap:6px;">
+          <span style="width:8px;height:8px;border-radius:50%;background:${sat.constellationColor};box-shadow:0 0 8px ${sat.constellationColor};flex-shrink:0;"></span>
+          <span>${escapeHtml(sat.name)}</span>
+        </div>
+        <div class="tooltip-content">
+          <div class="tooltip-row"><span class="tooltip-label">Satellite System</span><span class="tooltip-value">${escapeHtml(sat.groupLabel)}</span></div>
+          ${sat.noradId > 0 ? `<div class="tooltip-row"><span class="tooltip-label">NORAD ID</span><span class="tooltip-value">#${sat.noradId}</span></div>` : ''}
+          <div class="tooltip-row"><span class="tooltip-label">Altitude</span><span class="tooltip-value">${altStr}</span></div>
+          <div class="tooltip-row"><span class="tooltip-label">Velocity</span><span class="tooltip-value">${velStr}</span></div>
+          <div class="tooltip-row"><span class="tooltip-label">Period</span><span class="tooltip-value">${periodStr}</span></div>
+          <div class="tooltip-row"><span class="tooltip-label">Inclination</span><span class="tooltip-value">${incStr}</span></div>
+          <div class="tooltip-row"><span class="tooltip-label">Sub-Satellite</span><span class="tooltip-value">${latStr}, ${lonStr}</span></div>
+          ${includeHint ? `<div style="font-size:10.5px;opacity:0.65;margin-top:6px;color:#8de8ff;">Click for Quick Info &amp; Full Orbit</div>` : ''}
+        </div>
+      </div>
+    `;
+  };
+
+  window.addEventListener(INSPECT_EARTH_SATELLITE_EVENT, (ev: Event) => {
+    const sat = (ev as CustomEvent<{ satellite?: PickedEarthSatellite }>).detail?.satellite;
+    if (!sat || !infoWindowObj?.content) return;
+    pinnedEarthSatActive = true;
+    setInfoWindowContent(sat.name, formatEarthSatelliteCard(sat, false), '');
+    windowManager.showWindow('object-info');
+  });
+
   window.addEventListener(DEEP_SPACE_FOCUS_EVENT, (ev: Event) => {
     const target = (ev as CustomEvent<{ target?: DeepSpaceFocusTarget | null }>).detail?.target;
     if (!target || !infoWindowObj?.content) return;
+    pinnedEarthSatActive = false;
+    clearSelectedEarthSatellite();
     setInfoWindowContent(
       target.name,
       formatDeepSpaceCard(
@@ -447,6 +495,18 @@ export function setupTooltipSystem(
       }
     }
 
+    // 0c. 260 Live Earth Satellite Constellations (GPS, Galileo, GLONASS, GEO, Space Stations)
+    let hoveredEarthSat: PickedEarthSatellite | null = null;
+    if (!closestObject) {
+      hoveredEarthSat = pickVisibleEarthSatelliteAtScreen(mouseX, mouseY, camera, 14);
+      if (hoveredEarthSat) {
+        hoverAnchorX = hoveredEarthSat.screenX;
+        hoverAnchorY = hoveredEarthSat.screenY;
+        hoverBoxPx = 22;
+        hoverLabel = `${hoveredEarthSat.name} · ${Math.round(hoveredEarthSat.altitudeKm).toLocaleString()} km`;
+      }
+    }
+
     // 1. Check Planets, Sun, and Moons using Raycaster (3D, non-recursive on visible body spheres only
     // so invisible overlays like Jupiter's 65-radii magnetic field lines never intercept hover tooltips)
     const isEffectivelyVisible = (obj: THREE.Object3D): boolean => {
@@ -652,6 +712,32 @@ export function setupTooltipSystem(
     }
 
     // Display based on mode
+    if (hoveredEarthSat && !closestObject) {
+      document.body.style.cursor = 'pointer';
+      if (hoverAnchorX !== null && hoverAnchorY !== null) {
+        showHoverReticle(hoverAnchorX, hoverAnchorY, hoverLabel || hoveredEarthSat.name, hoverBoxPx, false);
+      }
+      const satHtml = formatEarthSatelliteCard(hoveredEarthSat, true);
+      const winState = windowManager.getWindow('object-info');
+      const isInfoWindowOpen = Boolean(winState && winState.element.style.display !== 'none');
+      if (config.objectInfoMode === 'tooltip' || !isInfoWindowOpen) {
+        tooltip.innerHTML = satHtml;
+        tooltip.style.display = 'block';
+        const tooltipWidth = tooltip.offsetWidth;
+        const tooltipHeight = tooltip.offsetHeight;
+        const margin = 15;
+        let left = mouseX + margin;
+        let top = mouseY + margin;
+        if (left + tooltipWidth > window.innerWidth) left = mouseX - tooltipWidth - margin;
+        if (top + tooltipHeight > window.innerHeight) top = mouseY - tooltipHeight - margin;
+        tooltip.style.left = `${Math.max(margin, left)}px`;
+        tooltip.style.top = `${Math.max(margin, top)}px`;
+      } else {
+        tooltip.style.display = 'none';
+      }
+      return;
+    }
+
     if (hoveredExtragalactic && !closestObject) {
       document.body.style.cursor = 'pointer';
       const activeDeep = getActiveDeepSpaceTarget();
@@ -775,14 +861,14 @@ export function setupTooltipSystem(
       } else if (config.objectInfoMode === 'window') {
         tooltip.style.display = 'none';
 
-        // Only update if window is open (Inspector mode)
-        if (isInfoWindowOpen) {
+        // Only update if window is open (Inspector mode) and not pinned to a clicked Earth satellite
+        if (isInfoWindowOpen && !pinnedEarthSatActive) {
           // Window is open, we can update it.
           if (infoWindowObj?.content) {
             infoWindowObj.content.innerHTML = content;
           }
         } else {
-          // Window is closed. Do not force open.
+          // Window is closed or showing a clicked Earth satellite. Do not overwrite.
           return;
         }
 

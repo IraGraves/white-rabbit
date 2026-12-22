@@ -90,6 +90,42 @@ export function formatSunTooltip(): string {
   return buildTooltip('Sun', fields, liveSection);
 }
 
+/** Known IAU/NASA natural satellite counts for Solar System planets & dwarf planets. */
+const KNOWN_MOON_COUNTS: Record<string, number> = {
+  Mercury: 0,
+  Venus: 0,
+  Earth: 1,
+  Mars: 2,
+  Jupiter: 95,
+  Saturn: 146,
+  Uranus: 28,
+  Neptune: 16,
+  Ceres: 0,
+  Vesta: 0,
+  Pluto: 5,
+  Haumea: 2,
+  Makemake: 1,
+  Eris: 1,
+  Sedna: 0,
+  Quaoar: 1,
+  Gonggong: 1,
+  Orcus: 1,
+};
+
+export function formatPlanetMoonsSummary(data: CelestialBodyData, compact = false): string {
+  const simMoons = Array.isArray(data.moons) ? data.moons : [];
+  const totalCount = Math.max(simMoons.length, KNOWN_MOON_COUNTS[data.name] ?? simMoons.length);
+  if (totalCount === 0) return '0';
+  if (simMoons.length === 0) return String(totalCount);
+  const maxNames = compact ? 2 : 4;
+  const shown = simMoons
+    .slice(0, maxNames)
+    .map((m) => m.name)
+    .join(', ');
+  const suffix = totalCount > maxNames ? ', …' : '';
+  return `${totalCount} (${shown}${suffix})`;
+}
+
 /**
  * Formats tooltip for a planet
  * @param {Object} data - Planet data object
@@ -149,8 +185,11 @@ export function formatPlanetTooltip(data: CelestialBodyData): string {
       { label: 'Sidereal Day', value: data.details.siderealDay || 'N/A' },
       { label: 'Axial Tilt', value: `${data.axialTilt}°` },
       { label: 'Eccentricity', value: data.details.eccentricity || 'N/A' },
-      { label: 'Inclination', value: data.details.inclination || 'N/A' }
+      { label: 'Inclination', value: data.details.inclination || 'N/A' },
+      { label: 'Moons', value: formatPlanetMoonsSummary(data, false) }
     );
+  } else {
+    fields.push({ label: 'Moons', value: formatPlanetMoonsSummary(data, false) });
   }
 
   const liveData = calculatePlanetLiveData(data);

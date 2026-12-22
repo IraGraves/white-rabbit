@@ -595,6 +595,13 @@ const es: Record<string, string> = {
   Auto: 'Auto',
   Balanced: 'Equilibrado',
   Ultra: 'Ultra',
+  'Highlight Change (2000 → 2020)': 'Resaltar cambio (2000 → 2020)',
+  Decrease: 'Descenso',
+  Stable: 'Estable',
+  'Growth 2000→2020': 'Crecimiento 2000→2020',
+  'Satellite System': 'Sistema satelital',
+  'Sub-Satellite': 'Posición (suelo)',
+  'Click for Quick Info & Full Orbit': 'Clic para info rápida y órbita completa',
   ...esContent,
 };
 

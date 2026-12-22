@@ -319,7 +319,7 @@ export class WindowManager {
         Math.max(minH, Math.min(cfg.maxHeight ?? Math.max(minH, window.innerHeight - 120), h))
       );
 
-    // Restore persisted size if present
+    // Restore persisted size if present (keep height='auto' for auto-hugging windows like Explorer)
     if (persist) {
       try {
         const raw = window.localStorage.getItem(storageKey);
@@ -329,7 +329,11 @@ export class WindowManager {
             winObj.element.style.width = `${clampW(parsed.w)}px`;
             winObj.userResized = true;
           }
-          if (typeof parsed.h === 'number' && Number.isFinite(parsed.h)) {
+          if (
+            winObj.defaultHeight !== 'auto' &&
+            typeof parsed.h === 'number' &&
+            Number.isFinite(parsed.h)
+          ) {
             winObj.element.style.height = `${clampH(parsed.h)}px`;
             winObj.userResized = true;
           }
@@ -364,6 +368,8 @@ export class WindowManager {
       document.body.style.cursor = corner === 'bottom-left' ? 'nesw-resize' : 'nwse-resize';
       badge.textContent = `${Math.round(startW)} × ${Math.round(startH)}`;
 
+      let draggedVertically = false;
+
       const onMove = (ev: MouseEvent) => {
         if (!(ev.buttons & 1)) {
           onUp();
@@ -373,9 +379,12 @@ export class WindowManager {
         const dy = ev.clientY - startY;
         const nextW = clampW(corner === 'bottom-left' ? startW - dx : startW + dx);
         const nextH = clampH(startH + dy);
+        if (Math.abs(dy) >= 8) draggedVertically = true;
 
         winObj.element.style.width = `${nextW}px`;
-        winObj.element.style.height = `${nextH}px`;
+        if (winObj.defaultHeight !== 'auto' || draggedVertically) {
+          winObj.element.style.height = `${nextH}px`;
+        }
         winObj.userResized = true;
 
         if (corner === 'bottom-left') {
@@ -401,13 +410,13 @@ export class WindowManager {
         document.body.style.cursor = 'default';
         if (persist) {
           try {
-            window.localStorage.setItem(
-              storageKey,
-              JSON.stringify({
-                w: Math.round(winObj.element.offsetWidth),
-                h: Math.round(winObj.element.offsetHeight),
-              })
-            );
+            const payload: { w: number; h?: number } = {
+              w: Math.round(winObj.element.offsetWidth),
+            };
+            if (winObj.defaultHeight !== 'auto' || draggedVertically) {
+              payload.h = Math.round(winObj.element.offsetHeight);
+            }
+            window.localStorage.setItem(storageKey, JSON.stringify(payload));
           } catch {
             // ignore storage errors
           }

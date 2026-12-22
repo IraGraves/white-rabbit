@@ -595,6 +595,13 @@ const ru: Record<string, string> = {
   Auto: 'Авто',
   Balanced: 'Баланс',
   Ultra: 'Ультра',
+  'Highlight Change (2000 → 2020)': 'Выделить изменения (2000 → 2020)',
+  Decrease: 'Снижение',
+  Stable: 'Стабильно',
+  'Growth 2000→2020': 'Рост 2000→2020',
+  'Satellite System': 'Спутниковая система',
+  'Sub-Satellite': 'Проекция на Землю',
+  'Click for Quick Info & Full Orbit': 'Клик для справки и полной орбиты',
   ...ruContent,
 };
 

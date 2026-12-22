@@ -79,14 +79,31 @@ type SpacecraftClickHandler = (
   mode: 'inspect' | 'focus'
 ) => boolean;
 
-let spacecraftClickHandler: SpacecraftClickHandler | null = null;
+const spacecraftClickHandlers: SpacecraftClickHandler[] = [];
 
 /**
- * Registers a screen-space handler for spacecraft, spaceports, and DSN surface markers
- * so single-click opens their full info card and double-click flies cleanly to them.
+ * Registers a screen-space handler for spacecraft, satellites, spaceports, and DSN surface markers
+ * so single-click opens their quick/full info card and double-click flies cleanly to them.
  */
 export function registerSpacecraftClickHandler(handler: SpacecraftClickHandler): void {
-  spacecraftClickHandler = handler;
+  if (!spacecraftClickHandlers.includes(handler)) {
+    spacecraftClickHandlers.push(handler);
+  }
+}
+
+function dispatchSpacecraftClickHandlers(
+  clientX: number,
+  clientY: number,
+  camera: THREE.Camera,
+  controls: OriginAwareControls,
+  mode: 'inspect' | 'focus'
+): boolean {
+  for (const handler of spacecraftClickHandlers) {
+    if (handler(clientX, clientY, camera, controls, mode)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /**
@@ -140,7 +157,7 @@ export function setupFocusMode(
       if (moveDist < 5 && event.detail === 1) {
         if (
           !isPlanetaryMeasureActive() &&
-          spacecraftClickHandler?.(event.clientX, event.clientY, camera, controls, 'inspect')
+          dispatchSpacecraftClickHandlers(event.clientX, event.clientY, camera, controls, 'inspect')
         ) {
           return;
         }
@@ -229,7 +246,7 @@ export function setupFocusMode(
     if (targetEl && targetEl.tagName !== 'CANVAS') return;
     if (
       !isPlanetaryMeasureActive() &&
-      spacecraftClickHandler?.(event.clientX, event.clientY, camera, controls, 'focus')
+      dispatchSpacecraftClickHandlers(event.clientX, event.clientY, camera, controls, 'focus')
     ) {
       return;
     }

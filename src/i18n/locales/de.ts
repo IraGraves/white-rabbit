@@ -597,6 +597,13 @@ const de: Record<string, string> = {
   Auto: 'Auto',
   Balanced: 'Ausgewogen',
   Ultra: 'Ultra',
+  'Highlight Change (2000 → 2020)': 'Veränderung hervorheben (2000 → 2020)',
+  Decrease: 'Rückgang',
+  Stable: 'Stabil',
+  'Growth 2000→2020': 'Wachstum 2000→2020',
+  'Satellite System': 'Satellitensystem',
+  'Sub-Satellite': 'Position (Boden)',
+  'Click for Quick Info & Full Orbit': 'Klick für Quickinfo & kompletten Orbit',
   ...deContent,
 };
 

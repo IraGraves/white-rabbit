@@ -56,6 +56,7 @@ export interface EarthAtlasState {
   mapOpacity: number;
   mapAutoFadeOnZoom: boolean;
   nasaPopYear: number;
+  nasaPopDiffMode: boolean;
   autoHdSatellite: boolean;
   hdSatelliteSource: HdSatelliteSourceId;
 }
@@ -112,6 +113,7 @@ export const earthAtlasState: EarthAtlasState = {
   mapOpacity: 0.88,
   mapAutoFadeOnZoom: false,
   nasaPopYear: 2020,
+  nasaPopDiffMode: false,
   autoHdSatellite: readPersistedAutoHd(),
   hdSatelliteSource: readPersistedHdSource(),
 };
@@ -134,6 +136,7 @@ export function resetEarthAtlasState(): void {
     mapOpacity: 0.88,
     mapAutoFadeOnZoom: false,
     nasaPopYear: 2020,
+    nasaPopDiffMode: false,
   });
 }
 

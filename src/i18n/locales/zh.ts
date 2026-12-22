@@ -595,6 +595,13 @@ const zh: Record<string, string> = {
   Auto: '自动',
   Balanced: '平衡',
   Ultra: '超高',
+  'Highlight Change (2000 → 2020)': '高亮显示变化 (2000 → 2020)',
+  Decrease: '减少',
+  Stable: '稳定',
+  'Growth 2000→2020': '增长 2000→2020',
+  'Satellite System': '卫星系统',
+  'Sub-Satellite': '星下点坐标',
+  'Click for Quick Info & Full Orbit': '点击查看详情与完整轨道',
   ...zhContent,
 };
 

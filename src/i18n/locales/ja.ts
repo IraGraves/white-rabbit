@@ -595,6 +595,13 @@ const ja: Record<string, string> = {
   Auto: '自動',
   Balanced: 'バランス',
   Ultra: 'ウルトラ',
+  'Highlight Change (2000 → 2020)': '変化を強調表示 (2000 → 2020)',
+  Decrease: '減少',
+  Stable: '安定',
+  'Growth 2000→2020': '増加 2000→2020',
+  'Satellite System': '衛星システム',
+  'Sub-Satellite': '直下点座標',
+  'Click for Quick Info & Full Orbit': 'クリックで詳細と全軌道を表示',
   ...jaContent,
 };
 

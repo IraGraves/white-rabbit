@@ -182,8 +182,12 @@ export function setupEarthAtlasWindow(planets: PlanetWrapper[]): void {
       <div class="ea-legend-ticks" style="margin-top:-2px;">
         <span>2000</span><span>2005</span><span>2010</span><span>2015</span><span>2020</span>
       </div>
-      <div class="ea-legend-bar" style="background:linear-gradient(90deg, #fff2d6 0%, #fdc47c 30%, #f58c38 60%, #d94426 84%, #8c0c14 100%);margin-top:4px;"></div>
-      <div class="ea-legend-ticks">
+      <label class="ea-check-row" style="margin-top:4px;">
+        <input type="checkbox" id="ea-nasa-pop-diff">
+        <span>Highlight Change (2000 → 2020)</span>
+      </label>
+      <div id="ea-nasa-pop-legend-bar" class="ea-legend-bar" style="background:linear-gradient(90deg, #fff2d6 0%, #fdc47c 30%, #f58c38 60%, #d94426 84%, #8c0c14 100%);margin-top:4px;"></div>
+      <div id="ea-nasa-pop-legend-ticks" class="ea-legend-ticks">
         <span>&lt; 1 /km²</span><span>25</span><span>250</span><span>1,000+ /km²</span>
       </div>
       <div class="ea-hint" style="margin-top:2px;">NASA SEDAC GPW v4.11 (~1 km · 5 epochs)</div>
@@ -324,6 +328,9 @@ export function setupEarthAtlasWindow(planets: PlanetWrapper[]): void {
   const nasaPopSlider = pcPanel.querySelector('#ea-nasa-pop-slider') as HTMLInputElement;
   const nasaPopYearEl = pcPanel.querySelector('#ea-nasa-pop-year-val') as HTMLElement;
   const nasaPopPlayBtn = pcPanel.querySelector('#ea-nasa-pop-play') as HTMLButtonElement;
+  const nasaPopDiffCb = pcPanel.querySelector('#ea-nasa-pop-diff') as HTMLInputElement;
+  const nasaPopLegendBar = pcPanel.querySelector('#ea-nasa-pop-legend-bar') as HTMLDivElement;
+  const nasaPopLegendTicks = pcPanel.querySelector('#ea-nasa-pop-legend-ticks') as HTMLDivElement;
   resetTimelapseBtn = () => {
     yearPlayBtn.textContent = '▶ Time-Lapse';
   };
@@ -561,12 +568,23 @@ export function setupEarthAtlasWindow(planets: PlanetWrapper[]): void {
     const yr = Number(nasaPopSlider.value);
     earthAtlasState.nasaPopYear = yr;
     nasaPopYearEl.textContent = String(Math.round(yr));
+    if (earthAtlasState.nasaPopDiffMode) {
+      updateEarthAtlasState({ nasaPopDiffMode: false });
+    }
+  });
+
+  nasaPopDiffCb.addEventListener('change', () => {
+    stopNasaPopTimelapse();
+    updateEarthAtlasState({ nasaPopDiffMode: nasaPopDiffCb.checked });
   });
 
   nasaPopPlayBtn.addEventListener('click', () => {
     if (nasaPopRaf !== null) {
       stopNasaPopTimelapse();
       return;
+    }
+    if (earthAtlasState.nasaPopDiffMode) {
+      updateEarthAtlasState({ nasaPopDiffMode: false });
     }
     if (earthAtlasState.mapOverlay !== 'nasa_pop') {
       updateEarthAtlasState({ mapOverlay: 'nasa_pop' });
@@ -859,9 +877,24 @@ export function setupEarthAtlasWindow(planets: PlanetWrapper[]): void {
     if (!isNasaPop && nasaPopRaf !== null) {
       stopNasaPopTimelapse();
     }
-    if (isNasaPop && nasaPopRaf === null) {
-      nasaPopSlider.value = earthAtlasState.nasaPopYear.toFixed(2);
-      nasaPopYearEl.textContent = String(Math.round(earthAtlasState.nasaPopYear));
+    if (isNasaPop) {
+      const diffOn = earthAtlasState.nasaPopDiffMode;
+      nasaPopDiffCb.checked = diffOn;
+      nasaPopSlider.style.opacity = diffOn ? '0.45' : '1';
+      if (nasaPopRaf === null) {
+        nasaPopSlider.value = earthAtlasState.nasaPopYear.toFixed(2);
+        nasaPopYearEl.textContent = diffOn ? '2000 → 2020' : String(Math.round(earthAtlasState.nasaPopYear));
+      }
+      if (diffOn) {
+        nasaPopLegendBar.style.background =
+          'linear-gradient(90deg, #24c7ff 0%, #444248 45%, #ff3885 75%, #ffe038 100%)';
+        nasaPopLegendTicks.innerHTML = '<span>Decrease</span><span>Stable</span><span>Growth 2000→2020</span>';
+      } else {
+        nasaPopLegendBar.style.background =
+          'linear-gradient(90deg, #fff2d6 0%, #fdc47c 30%, #f58c38 60%, #d94426 84%, #8c0c14 100%)';
+        nasaPopLegendTicks.innerHTML =
+          '<span>&lt; 1 /km²</span><span>25</span><span>250</span><span>1,000+ /km²</span>';
+      }
     }
 
     const legend = getPcGlobeLegend();

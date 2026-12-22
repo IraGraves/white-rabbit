@@ -595,6 +595,13 @@ const nl: Record<string, string> = {
   Auto: 'Auto',
   Balanced: 'Gebalanceerd',
   Ultra: 'Ultra',
+  'Highlight Change (2000 → 2020)': 'Verandering markeren (2000 → 2020)',
+  Decrease: 'Afname',
+  Stable: 'Stabiel',
+  'Growth 2000→2020': 'Groei 2000→2020',
+  'Satellite System': 'Satellietsysteem',
+  'Sub-Satellite': 'Grondpositie',
+  'Click for Quick Info & Full Orbit': 'Klik voor snelle info & volledige baan',
   ...nlContent,
 };
 

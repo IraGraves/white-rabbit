@@ -102,6 +102,7 @@ import {
 import { BUILTIN_TOURS, startBuiltinTour } from '../../features/tourEngine';
 import { getS2GlobeForMesh } from '../../systems/lod/S2BodyGlobe';
 import { calculatePlanetLiveData, calculateSunLiveData } from '../../systems/tooltips/calculations';
+import { formatPlanetMoonsSummary } from '../../systems/tooltips/formatters';
 import type {
   CelestialBodyData,
   DeepSkyObjectData,
@@ -244,7 +245,8 @@ function formatPlanetFacts(data: CelestialBodyData): Array<{ label: string; valu
   } else if (data.details?.siderealDay) {
     facts.push({ label: 'Rotation', value: data.details.siderealDay });
   }
-  return facts.slice(0, 8);
+  facts.push({ label: 'Moons', value: formatPlanetMoonsSummary(data, true) });
+  return facts.slice(0, 9);
 }
 
 function formatMoonFacts(
@@ -2010,6 +2012,7 @@ export function setupFindControlsCustom(
       ${togglesSectionHtml}
       <div class="finder-stats-grid">${factsHtml}</div>
     `;
+    ensureExplorerAutoHeight();
 
     const stationaryBtn = detailEl.querySelector('#btn-stationary') as HTMLButtonElement | null;
     const syncStationaryBtn = () => {
@@ -2481,10 +2484,18 @@ export function setupFindControlsCustom(
   });
 
   // --- Register Single Authoritative Cosmic Search Provider (shared with Spotlight Ctrl+K) ---
+  const ensureExplorerAutoHeight = () => {
+    const expWin = windowManager.getWindow('explorer-window');
+    if (expWin && expWin.defaultHeight === 'auto') {
+      expWin.element.style.height = 'auto';
+    }
+  };
+
   const openExplorerTab = () => {
     if (document.body.classList.contains('is-mobile')) {
       window.dispatchEvent(new CustomEvent('whiterabbit:mobile-open-explore'));
     } else {
+      ensureExplorerAutoHeight();
       windowManager.showWindow('explorer-window');
     }
     const firstTab = document.querySelector<HTMLButtonElement>(

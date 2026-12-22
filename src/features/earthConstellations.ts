@@ -33,6 +33,7 @@ import {
 } from 'three/tsl';
 import { createInstancedPointsSprite, makeInstancedAttr } from '../materials/tsl/billboardPoints';
 import { config } from '../config';
+import { registerSpacecraftClickHandler } from './focusMode';
 
 const EARTH_RADIUS_KM = 6371.0;
 const MU_EARTH_KM3_S2 = 398600.4418;
@@ -40,6 +41,7 @@ const DEG2RAD = Math.PI / 180;
 
 export interface ParsedTle {
   name: string;
+  noradId: number;
   group: string;
   epochMs: number;
   incRad: number;
@@ -51,6 +53,58 @@ export interface ParsedTle {
   semiMajorAxisKm: number;
 }
 
+export interface PickedEarthSatellite {
+  index: number;
+  name: string;
+  noradId: number;
+  group: string;
+  groupLabel: string;
+  constellationColor: string;
+  altitudeKm: number;
+  velocityKmS: number;
+  periodMinutes: number;
+  inclinationDeg: number;
+  eccentricity: number;
+  semiMajorAxisKm: number;
+  subLatDeg: number;
+  subLonDeg: number;
+  screenX: number;
+  screenY: number;
+}
+
+export const INSPECT_EARTH_SATELLITE_EVENT = 'whiterabbit:inspect-earth-satellite';
+
+const GROUP_LABELS: Record<string, string> = {
+  gps: 'GPS · USA Navigation (MEO)',
+  galileo: 'Galileo · ESA Navigation (MEO)',
+  glonass: 'GLONASS · Navigation (MEO)',
+  geo: 'Geostationary Belt (GEO)',
+  stations: 'Orbital Space Station (LEO)',
+};
+
+const GROUP_HEX: Record<string, string> = {
+  gps: '#47eb8f',
+  galileo: '#59b8ff',
+  glonass: '#ff9e4d',
+  geo: '#ffdb5c',
+  stations: '#bffaff',
+};
+
+let activeEarthConstellationsController: EarthConstellationsController | null = null;
+
+export function pickVisibleEarthSatelliteAtScreen(
+  clientX: number,
+  clientY: number,
+  camera: THREE.Camera,
+  hitRadiusPx = 14
+): PickedEarthSatellite | null {
+  return activeEarthConstellationsController?.pickVisibleSatelliteAtScreen(clientX, clientY, camera, hitRadiusPx) ?? null;
+}
+
+export function clearSelectedEarthSatellite(): void {
+  activeEarthConstellationsController?.clearSelection();
+}
+
 interface EarthConstellationsJson {
   groups: Record<string, Array<{ name: string; line1: string; line2: string }>>;
 }
@@ -60,6 +114,7 @@ interface EarthConstellationsJson {
  */
 export function parseTle(name: string, line1: string, line2: string, group: string): ParsedTle | null {
   try {
+    const noradId = parseInt(line1.slice(2, 7).trim(), 10) || 0;
     const epochYear2 = parseInt(line1.slice(18, 20).trim(), 10);
     const epochDay = parseFloat(line1.slice(20, 32).trim());
     const fullYear = epochYear2 >= 57 ? 1900 + epochYear2 : 2000 + epochYear2;
@@ -80,6 +135,7 @@ export function parseTle(name: string, line1: string, line2: string, group: stri
 
     return {
       name: name.trim(),
+      noradId,
       group,
       epochMs,
       incRad: incDeg * DEG2RAD,
@@ -158,8 +214,18 @@ export class EarthConstellationsController {
   private debrisTimeUniform: { value: number } | null = null;
   private lastSatsDateMs = Number.NaN;
   private lastSatsShowTrails = false;
+  private selectedSatIndex = -1;
+  private selectedOrbitLine: THREE.Line | null = null;
+  private selectedMarker: THREE.Sprite | null = null;
   private readonly tmpPos = new THREE.Vector3();
   private readonly tmpPrev = new THREE.Vector3();
+  private readonly tmpWorld = new THREE.Vector3();
+  private readonly tmpEarthWorld = new THREE.Vector3();
+  private readonly tmpProj = new THREE.Vector3();
+  private readonly tmpRayDir = new THREE.Vector3();
+  private readonly tmpOc = new THREE.Vector3();
+  private readonly tmpLocalBody = new THREE.Vector3();
+  private readonly tmpInvEarthQuat = new THREE.Quaternion();
 
   constructor(universeGroup: THREE.Group, earthMesh: THREE.Mesh, earthBaseRadius: number) {
     this.earthMesh = earthMesh;
@@ -169,6 +235,242 @@ export class EarthConstellationsController {
     this.group.name = 'EarthConstellationsGroup';
     this.group.visible = config.showEarthConstellations || config.showEarthDebris;
     universeGroup.add(this.group);
+
+    activeEarthConstellationsController = this;
+    registerSpacecraftClickHandler((clientX, clientY, camera, _controls, _mode) => {
+      const hit = this.pickVisibleSatelliteAtScreen(clientX, clientY, camera, 15);
+      if (!hit) return false;
+      this.selectSatellite(hit.index);
+      window.dispatchEvent(
+        new CustomEvent(INSPECT_EARTH_SATELLITE_EVENT, { detail: { satellite: hit } })
+      );
+      return true;
+    });
+  }
+
+  public clearSelection(): void {
+    this.selectedSatIndex = -1;
+    if (this.selectedOrbitLine) this.selectedOrbitLine.visible = false;
+    if (this.selectedMarker) this.selectedMarker.visible = false;
+  }
+
+  private ensureSelectionVisuals(): void {
+    if (!this.selectedOrbitLine) {
+      const pts = new Float32Array(129 * 3);
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(pts, 3));
+      const mat = new THREE.LineBasicMaterial({
+        color: 0x70f4ff,
+        transparent: true,
+        opacity: 0.82,
+        depthWrite: false,
+      });
+      this.selectedOrbitLine = new THREE.Line(geo, mat);
+      this.selectedOrbitLine.frustumCulled = false;
+      this.selectedOrbitLine.visible = false;
+      this.group.add(this.selectedOrbitLine);
+    }
+    if (!this.selectedMarker) {
+      const c = document.createElement('canvas');
+      c.width = 64;
+      c.height = 64;
+      const ctx = c.getContext('2d');
+      if (ctx) {
+        const g = ctx.createRadialGradient(32, 32, 2, 32, 32, 30);
+        g.addColorStop(0, 'rgba(255,255,255,1)');
+        g.addColorStop(0.28, 'rgba(120,248,255,0.92)');
+        g.addColorStop(0.55, 'rgba(0,220,255,0.28)');
+        g.addColorStop(1, 'rgba(0,200,255,0)');
+        ctx.fillStyle = g;
+        ctx.fillRect(0, 0, 64, 64);
+        ctx.strokeStyle = 'rgba(180,252,255,0.95)';
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.arc(32, 32, 20, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      const tex = new THREE.CanvasTexture(c);
+      const mat = new THREE.SpriteMaterial({
+        map: tex,
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        toneMapped: false,
+      });
+      this.selectedMarker = new THREE.Sprite(mat);
+      this.selectedMarker.visible = false;
+      this.group.add(this.selectedMarker);
+    }
+  }
+
+  public selectSatellite(index: number): void {
+    if (index < 0 || index >= this.sats.length) {
+      this.clearSelection();
+      return;
+    }
+    this.selectedSatIndex = index;
+    this.ensureSelectionVisuals();
+    this.rebuildSelectedOrbit(Number.isFinite(this.lastSatsDateMs) ? this.lastSatsDateMs : Date.now());
+  }
+
+  private rebuildSelectedOrbit(dateMs: number): void {
+    if (this.selectedSatIndex < 0 || this.selectedSatIndex >= this.sats.length || !this.selectedOrbitLine) {
+      return;
+    }
+    const sat = this.sats[this.selectedSatIndex];
+    const obliq = -23.439 * DEG2RAD;
+    const cosO = Math.cos(obliq);
+    const sinO = Math.sin(obliq);
+    const periodMs = ((2 * Math.PI) / sat.meanMotionRadPerSec) * 1000;
+    const posAttr = this.selectedOrbitLine.geometry.getAttribute('position') as THREE.BufferAttribute;
+    const arr = posAttr.array as Float32Array;
+    const steps = 128;
+    for (let s = 0; s <= steps; s++) {
+      const t = dateMs + (s / steps) * periodMs;
+      propagateTleInEarthRadii(sat, t, this.tmpPos);
+      arr[s * 3] = this.tmpPos.x * cosO - this.tmpPos.y * sinO;
+      arr[s * 3 + 1] = this.tmpPos.x * sinO + this.tmpPos.y * cosO;
+      arr[s * 3 + 2] = this.tmpPos.z;
+    }
+    posAttr.needsUpdate = true;
+    const rgb = GROUP_COLORS[sat.group] ?? [0.44, 0.96, 1.0];
+    (this.selectedOrbitLine.material as THREE.LineBasicMaterial).color.setRGB(
+      Math.min(1, rgb[0] * 1.15),
+      Math.min(1, rgb[1] * 1.15),
+      Math.min(1, rgb[2] * 1.15)
+    );
+    this.selectedOrbitLine.visible = true;
+    this.syncSelectedMarker();
+  }
+
+  private syncSelectedMarker(): void {
+    if (
+      !this.selectedMarker ||
+      !this.satPosAttr ||
+      this.selectedSatIndex < 0 ||
+      this.selectedSatIndex >= this.sats.length
+    ) {
+      return;
+    }
+    const arr = this.satPosAttr.array as Float32Array;
+    const off = this.selectedSatIndex * 3;
+    this.selectedMarker.position.set(arr[off], arr[off + 1], arr[off + 2]);
+    this.selectedMarker.scale.setScalar(0.14);
+    this.selectedMarker.visible = true;
+  }
+
+  public pickVisibleSatelliteAtScreen(
+    clientX: number,
+    clientY: number,
+    camera: THREE.Camera,
+    hitRadiusPx = 14
+  ): PickedEarthSatellite | null {
+    if (!config.showEarthConstellations || !this.loaded || !this.points?.visible || !this.satPosAttr) {
+      return null;
+    }
+    const vw = window.innerWidth || 1;
+    const vh = window.innerHeight || 1;
+    const earthVisualR = this.earthBaseRadius * config.planetScale;
+    if (earthVisualR <= 0) return null;
+
+    this.earthMesh.updateWorldMatrix(true, false);
+    this.earthMesh.getWorldPosition(this.tmpEarthWorld);
+    this.group.updateWorldMatrix(true, false);
+
+    // Only pick when camera is reasonably close to Earth (< 35 Earth radii) so deep-space clicks stay unobstructed
+    const camToEarth = camera.position.distanceTo(this.tmpEarthWorld);
+    if (camToEarth > earthVisualR * 42) return null;
+
+    const arr = this.satPosAttr.array as Float32Array;
+    const occludeR = earthVisualR * 0.99;
+    const occludeR2 = occludeR * occludeR;
+    this.tmpOc.subVectors(camera.position, this.tmpEarthWorld);
+    const ocDotOc = this.tmpOc.lengthSq();
+
+    let bestIdx = -1;
+    let bestDistSq = hitRadiusPx * hitRadiusPx;
+    let bestScreenX = 0;
+    let bestScreenY = 0;
+    let bestWorldX = 0;
+    let bestWorldY = 0;
+    let bestWorldZ = 0;
+
+    for (let i = 0; i < this.sats.length; i++) {
+      const off = i * 3;
+      this.tmpWorld.set(arr[off], arr[off + 1], arr[off + 2]).applyMatrix4(this.group.matrixWorld);
+      this.tmpProj.copy(this.tmpWorld).project(camera);
+      if (this.tmpProj.z < -1 || this.tmpProj.z > 1) continue;
+
+      const sx = (this.tmpProj.x * 0.5 + 0.5) * vw;
+      const sy = (-this.tmpProj.y * 0.5 + 0.5) * vh;
+      const dx = sx - clientX;
+      const dy = sy - clientY;
+      const d2 = dx * dx + dy * dy;
+      if (d2 >= bestDistSq) continue;
+
+      // Exact ray-sphere occlusion check so satellites on the far side of Earth are never picked
+      this.tmpRayDir.subVectors(this.tmpWorld, camera.position);
+      const rayLen = this.tmpRayDir.length();
+      if (rayLen > 1e-8) {
+        this.tmpRayDir.multiplyScalar(1 / rayLen);
+        const b = this.tmpOc.dot(this.tmpRayDir);
+        const c = ocDotOc - occludeR2;
+        if (b < 0 && c > 0) {
+          const disc = b * b - c;
+          if (disc > 0) {
+            const tHit = -b - Math.sqrt(disc);
+            if (tHit > 0 && tHit < rayLen) continue;
+          }
+        }
+      }
+
+      bestDistSq = d2;
+      bestIdx = i;
+      bestScreenX = sx;
+      bestScreenY = sy;
+      bestWorldX = this.tmpWorld.x;
+      bestWorldY = this.tmpWorld.y;
+      bestWorldZ = this.tmpWorld.z;
+    }
+
+    if (bestIdx < 0) return null;
+    const sat = this.sats[bestIdx];
+    const off = bestIdx * 3;
+    const rEarthUnits = Math.hypot(arr[off], arr[off + 1], arr[off + 2]);
+    const rKm = Math.max(EARTH_RADIUS_KM + 120, rEarthUnits * EARTH_RADIUS_KM);
+    const altitudeKm = Math.max(0, rKm - EARTH_RADIUS_KM);
+    const velocityKmS = Math.sqrt(
+      Math.max(0.01, MU_EARTH_KM3_S2 * (2 / rKm - 1 / Math.max(sat.semiMajorAxisKm, EARTH_RADIUS_KM)))
+    );
+    const periodMinutes = (2 * Math.PI) / sat.meanMotionRadPerSec / 60;
+
+    // Live sub-satellite latitude/longitude in Earth's rotating body frame
+    this.earthMesh.getWorldQuaternion(this.tmpInvEarthQuat).invert();
+    this.tmpLocalBody
+      .set(bestWorldX - this.tmpEarthWorld.x, bestWorldY - this.tmpEarthWorld.y, bestWorldZ - this.tmpEarthWorld.z)
+      .applyQuaternion(this.tmpInvEarthQuat)
+      .normalize();
+    const subLatDeg = Math.asin(Math.max(-1, Math.min(1, this.tmpLocalBody.y))) * (180 / Math.PI);
+    const subLonDeg = Math.atan2(-this.tmpLocalBody.z, this.tmpLocalBody.x) * (180 / Math.PI);
+
+    return {
+      index: bestIdx,
+      name: sat.name,
+      noradId: sat.noradId,
+      group: sat.group,
+      groupLabel: GROUP_LABELS[sat.group] ?? sat.group.toUpperCase(),
+      constellationColor: GROUP_HEX[sat.group] ?? '#70f4ff',
+      altitudeKm,
+      velocityKmS,
+      periodMinutes,
+      inclinationDeg: sat.incRad * (180 / Math.PI),
+      eccentricity: sat.ecc,
+      semiMajorAxisKm: sat.semiMajorAxisKm,
+      subLatDeg,
+      subLonDeg,
+      screenX: bestScreenX,
+      screenY: bestScreenY,
+    };
   }
 
   public setVisible(visible: boolean): void {
@@ -489,6 +791,7 @@ export class EarthConstellationsController {
       if (this.points) this.points.visible = false;
       if (this.geoRing) this.geoRing.visible = false;
       if (this.trailSegments) this.trailSegments.visible = false;
+      this.clearSelection();
       return;
     }
     if (!this.loaded) {
@@ -558,6 +861,9 @@ export class EarthConstellationsController {
       }
     }
     posAttr.needsUpdate = true;
+    if (this.selectedSatIndex >= 0) {
+      this.syncSelectedMarker();
+    }
     if (showTrails && this.trailSegments) {
       (this.trailSegments.geometry.getAttribute('position') as THREE.BufferAttribute).needsUpdate =
         true;
