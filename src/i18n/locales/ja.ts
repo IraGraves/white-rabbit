@@ -620,6 +620,14 @@ const ja: Record<string, string> = {
   Astronaut: '宇宙飛行士',
   Role: '役割',
   'First Flight': '初飛行',
+  'Nations, Borders & Capitals': '国境・国名・首都',
+  'States / Provinces & Cities': '州・県・主要都市',
+  'Districts / Counties & Towns': '郡・地区・町村',
+  'National Capital Flags': '首都の国旗',
+  'Surface Geographic Labels': '地表の地理ラベル',
+  'Artificial Satellites & ISS': '人工衛星・ISS',
+  'Satellite Orbital Trails': '衛星の軌道ライン',
+  '3D Interior Cutaway (Core & Mantle)': '3D内部断面（核・マントル）',
   ...jaContent,
 };
 

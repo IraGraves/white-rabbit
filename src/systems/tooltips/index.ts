@@ -325,7 +325,7 @@ export function setupTooltipSystem(
 
   window.addEventListener(WINDOW_VISIBILITY_EVENT, (ev: Event) => {
     const detail = (ev as CustomEvent<{ id?: string; visible?: boolean }>).detail;
-    if (detail?.id === 'object-info' && detail.visible) {
+    if (detail?.id === 'object-info' && detail.visible && !pinnedEarthSatActive) {
       populateInfoWindowFromCurrentFocus(true);
     }
   });

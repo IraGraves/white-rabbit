@@ -489,17 +489,37 @@ export function setupFindControlsCustom(
     const lonStr = `${Math.abs(sat.subLonDeg).toFixed(1)}° ${sat.subLonDeg >= 0 ? 'E' : 'W'}`;
     const earthMesh = earthWrapperForSat?.mesh ?? sun;
 
+    const resolveSatelliteWikiName = (s: PickedEarthSatellite): string => {
+      const upper = s.name.toUpperCase();
+      if (upper.includes('ISS') || upper.includes('ZARYA')) return 'International Space Station';
+      if (upper.includes('CSS') || upper.includes('TIANHE') || upper.includes('TIANGONG')) return 'Tiangong space station';
+      if (upper.includes('HST') || upper.includes('HUBBLE')) return 'Hubble Space Telescope';
+      if (s.group === 'galileo') return 'Galileo (satellite navigation)';
+      if (s.group === 'gps') return 'Global Positioning System';
+      if (s.group === 'glonass') return 'GLONASS';
+      if (upper.includes('METEOSAT') || upper.includes('MSG')) return 'Meteosat';
+      if (upper.includes('GOES')) return 'Geostationary Operational Environmental Satellite';
+      if (upper.includes('HIMAWARI')) return 'Himawari (satellite)';
+      if (upper === 'SDO' || upper.includes('SOLAR DYNAMICS')) return 'Solar Dynamics Observatory';
+      if (upper.includes('ASTRA')) return 'Astra (satellite)';
+      if (upper.includes('EUTELSAT')) return 'Eutelsat';
+      if (upper.includes('INTELSAT')) return 'Intelsat';
+      return 'Geosynchronous satellite';
+    };
+
     const focusSatAroundEarth = () => {
-      const live = selectEarthSatelliteByIndex(sat.index, {
-        autoShowLayer: true,
-        emitInspect: true,
-      });
-      if (!live || !camera || !controls || !earthWrapperForSat) return;
+      if (!camera || !controls || !earthWrapperForSat) return;
       focusOnObject(
         { mesh: earthWrapperForSat.mesh, data: earthWrapperForSat.data, type: 'planet' },
         camera,
         controls
       );
+      // Select & emit satellite inspect AFTER focusing Earth so FOCUS_CHANGE_EVENT does not overwrite the satellite Quick Info card
+      const live = selectEarthSatelliteByIndex(sat.index, {
+        autoShowLayer: true,
+        emitInspect: true,
+      });
+      if (!live) return;
       if (getEarthSatelliteWorldPos(sat.index, tmpSatWorldPos)) {
         earthWrapperForSat.mesh.getWorldPosition(tmpEarthWorldPos);
         const dir = tmpSatWorldPos.clone().sub(tmpEarthWorldPos);
@@ -521,7 +541,7 @@ export function setupFindControlsCustom(
     return {
       id: `earthsat:${sat.noradId || sat.index}:${sat.name}`,
       name: sat.name,
-      wikiName: sat.name.replace(/\s*\([^)]*\)\s*/g, '').trim(),
+      wikiName: resolveSatelliteWikiName(sat),
       kind: 'dso',
       badge: `${sat.flag} ${sat.group.toUpperCase()}`,
       subtitle: `${sat.flag} ${sat.country} · ${sat.purpose} · ${Math.round(sat.altitudeKm).toLocaleString()} km`,
@@ -562,12 +582,8 @@ export function setupFindControlsCustom(
       ensureExplorerAutoHeight();
       windowManager.showWindow('explorer-window');
     }
-    const missionsTab = document.querySelector<HTMLButtonElement>(
-      '#explorer-window [data-tab="missions"], #explorer-window .tab-button:nth-child(2)'
-    );
-    if (missionsTab && !missionsTab.classList.contains('active')) {
-      missionsTab.click();
-    }
+    const expWin = windowManager.getWindow('explorer-window');
+    expWin?.controller?.selectTab?.('missions');
     window.dispatchEvent(
       new CustomEvent('mission-selected', { detail: { missionId } })
     );
@@ -919,7 +935,7 @@ export function setupFindControlsCustom(
       subtitle: `${t(item.parentBody)} · ${orgOrCountry ?? catLabel}`,
       color: accent,
       fallbackSummary: item.summary,
-      launchpadId: item.category === 'launchpad' ? item.id : undefined,
+      launchpadId: item.category === 'launchpad' ? item.id.replace(/^launch_/, '') : undefined,
       object: { mesh: item.mesh, data: { name: item.name, radius: 1 }, type: 'planet' },
       getFacts: () => [
         { label: t('Parent Body'), value: t(item.parentBody) },
@@ -1160,23 +1176,27 @@ export function setupFindControlsCustom(
         }
       }
       // Also include Hero Earth Spacecraft (ISS, Hubble, Tiangong, Chandra, JWST, SOHO, DSCOVR, TESS) in Satellites tab
+      // only when viewing All or Stations (or searching by keyword), so GPS/Galileo/GLONASS/GEO show pure constellation members.
       if (category === 'satellites') {
-        const fleets = getSpacecraftFleetEntries();
-        for (const item of fleets) {
-          if (item.category === 'launchpad' || item.category === 'dsn' || item.category === 'lander') continue;
-          if (!query) {
-            if (item.parentBody === 'Earth') {
-              matches.push({ entry: buildFleetEntryForInspector(item), rank: 68 });
-            }
-          } else {
-            const sc = Math.max(
-              scoreText(item.name),
-              scoreText(item.id),
-              item.agency ? scoreText(item.agency) * 0.8 : 0,
-              item.country ? scoreText(item.country) * 0.85 : 0
-            );
-            if (sc >= 32) {
-              matches.push({ entry: buildFleetEntryForInspector(item), rank: sc + 26 });
+        const activeGrp = getActiveEarthConstellationFilter();
+        if (query || activeGrp === 'all' || activeGrp === 'stations') {
+          const fleets = getSpacecraftFleetEntries();
+          for (const item of fleets) {
+            if (item.category === 'launchpad' || item.category === 'dsn' || item.category === 'lander') continue;
+            if (!query) {
+              if (item.parentBody === 'Earth') {
+                matches.push({ entry: buildFleetEntryForInspector(item), rank: 68 });
+              }
+            } else {
+              const sc = Math.max(
+                scoreText(item.name),
+                scoreText(item.id),
+                item.agency ? scoreText(item.agency) * 0.8 : 0,
+                item.country ? scoreText(item.country) * 0.85 : 0
+              );
+              if (sc >= 32) {
+                matches.push({ entry: buildFleetEntryForInspector(item), rank: sc + 26 });
+              }
             }
           }
         }
@@ -2223,6 +2243,7 @@ export function setupFindControlsCustom(
   function selectEntry(entry: FinderEntry): void {
     selectedEntry = entry;
     root.classList.add('has-detail');
+    syncSatGroupBar();
     entry.object.onSelect?.();
     searchInput.value = entry.name;
     clearBtn.style.display = 'flex';
@@ -2236,7 +2257,7 @@ export function setupFindControlsCustom(
         (f) => `
         <div class="finder-stat">
           <span class="finder-stat-label">${escapeHtml(f.label)}</span>
-          <span class="finder-stat-value">${escapeHtml(f.value)}</span>
+          <span class="finder-stat-value" title="${escapeHtml(f.value)}">${escapeHtml(f.value)}</span>
         </div>`
       )
       .join('');
@@ -2905,12 +2926,8 @@ export function setupFindControlsCustom(
       ensureExplorerAutoHeight();
       windowManager.showWindow('explorer-window');
     }
-    const firstTab = document.querySelector<HTMLButtonElement>(
-      '#explorer-window .tab-button:first-child, #explorer-window [data-tab="find"]'
-    );
-    if (firstTab && !firstTab.classList.contains('active')) {
-      firstTab.click();
-    }
+    const expWin = windowManager.getWindow('explorer-window');
+    expWin?.controller?.selectTab?.('find');
   };
 
   const toUnifiedResult = (entry: FinderEntry): UnifiedSearchResult => {
@@ -3017,7 +3034,7 @@ export function setupFindControlsCustom(
         b.classList.toggle('active', b.dataset.cat === 'all');
       });
       searchInput.value = query;
-      clearBtn.classList.toggle('visible', query.length > 0);
+      clearBtn.style.display = query.length > 0 ? 'flex' : 'none';
       renderResultsList();
       requestAnimationFrame(() => {
         searchInput.focus();
@@ -3054,7 +3071,7 @@ export function setupFindControlsCustom(
         b.classList.toggle('active', b.dataset.cat === 'all');
       });
       searchInput.value = trimmed;
-      clearBtn.classList.toggle('visible', trimmed.length > 0);
+      clearBtn.style.display = trimmed.length > 0 ? 'flex' : 'none';
       renderResultsList();
       return false;
     },

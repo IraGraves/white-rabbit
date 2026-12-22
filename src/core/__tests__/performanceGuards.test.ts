@@ -290,6 +290,9 @@ describe('Performance & Resource Regression Guards', () => {
       const m = getCuratedSpaceportManifest(id);
       expect(m.upcoming.length).toBeGreaterThan(0);
       expect(m.past.length).toBeGreaterThan(0);
+      const mPrefixed = getCuratedSpaceportManifest(`launch_${id}`);
+      expect(mPrefixed.upcoming.length).toBe(m.upcoming.length);
+      expect(mPrefixed.past.length).toBe(m.past.length);
     }
   });
 

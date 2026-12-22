@@ -128,9 +128,14 @@ export function setupGUI(
     const infoWin = windowManager.getWindow('object-info');
     const timeWin = windowManager.getWindow('time-window');
     const timeOpen = Boolean(timeWin && timeWin.element.style.display !== 'none');
+    const timeRectTop = timeOpen && timeWin ? timeWin.element.getBoundingClientRect().top : 0;
+    const timeBottomSnapTop =
+      timeOpen && timeWin && timeWin.snapState.y === 'bottom'
+        ? window.innerHeight - (timeWin.element.offsetHeight || 256) - 20
+        : window.innerHeight;
     const timeTop =
       timeOpen && timeWin
-        ? Math.min(timeWin.y, timeWin.element.getBoundingClientRect().top || timeWin.y)
+        ? Math.min(timeWin.y, timeRectTop || timeWin.y, timeBottomSnapTop)
         : window.innerHeight - 78;
     const bottomReserve = timeOpen ? Math.max(120, window.innerHeight - timeTop + 14) : 92;
 
@@ -147,11 +152,26 @@ export function setupGUI(
       const infoWidth = infoWin.element.offsetWidth || 300;
       const sideX = expWin.x + expWidth + 14;
       // On desktop/widescreen: dock Object Info neatly beside Explorer at the top so Explorer can
-      // grow freely downward without ever overlapping Object Info.
+      // grow freely downward without ever overlapping Object Info. Clear the centered top Quickbar
+      // if Object Info's horizontal span reaches under it (e.g. 1440–1920px viewports).
       const fitsBesideExplorer = sideX + infoWidth <= window.innerWidth - 360;
+      const computeDockedY = (targetX: number) => {
+        const qb = document.querySelector<HTMLElement>('.wr-quickbar');
+        if (qb) {
+          const cs = getComputedStyle(qb);
+          if (cs.display !== 'none' && cs.visibility !== 'hidden' && cs.opacity !== '0') {
+            const qbRect = qb.getBoundingClientRect();
+            if (qbRect.width > 0 && targetX < qbRect.right + 8 && targetX + infoWidth > qbRect.left - 8) {
+              return Math.max(expWin.y, Math.ceil(qbRect.bottom + 12));
+            }
+          }
+        }
+        return expWin.y;
+      };
       if (fitsBesideExplorer) {
-        windowManager.setWindowPosition('object-info', sideX, expWin.y, 'none', 'top');
-        infoWin.element.style.maxHeight = `${Math.max(220, window.innerHeight - expWin.y - bottomReserve)}px`;
+        const dockedY = computeDockedY(sideX);
+        windowManager.setWindowPosition('object-info', sideX, dockedY, 'none', 'top');
+        infoWin.element.style.maxHeight = `${Math.max(220, window.innerHeight - dockedY - bottomReserve)}px`;
       } else {
         // Narrow-screen fallback: stack cleanly underneath Explorer along left edge
         const belowY = expWin.y + expHeight + 12;
@@ -161,8 +181,9 @@ export function setupGUI(
           infoWin.element.style.maxHeight = `${Math.max(180, Math.floor(spaceBelow))}px`;
         } else {
           const clampedX = Math.max(20, Math.min(sideX, window.innerWidth - infoWidth - 20));
-          windowManager.setWindowPosition('object-info', clampedX, expWin.y, 'none', 'top');
-          infoWin.element.style.maxHeight = `${Math.max(220, window.innerHeight - expWin.y - bottomReserve)}px`;
+          const dockedY = computeDockedY(clampedX);
+          windowManager.setWindowPosition('object-info', clampedX, dockedY, 'none', 'top');
+          infoWin.element.style.maxHeight = `${Math.max(220, window.innerHeight - dockedY - bottomReserve)}px`;
         }
       }
     } else {

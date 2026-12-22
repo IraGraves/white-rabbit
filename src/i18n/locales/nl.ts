@@ -620,6 +620,14 @@ const nl: Record<string, string> = {
   Astronaut: 'Astronaut',
   Role: 'Rol',
   'First Flight': 'Eerste vlucht',
+  'Nations, Borders & Capitals': 'Landen, grenzen & hoofdsteden',
+  'States / Provinces & Cities': 'Staten, provincies & steden',
+  'Districts / Counties & Towns': 'Districten, gemeenten & dorpen',
+  'National Capital Flags': 'Vlaggen van hoofdsteden',
+  'Surface Geographic Labels': 'Geografische oppervlaktelabels',
+  'Artificial Satellites & ISS': 'Kunstmatige satellieten & ISS',
+  'Satellite Orbital Trails': 'Satellietbanen',
+  '3D Interior Cutaway (Core & Mantle)': '3D-doorsnede (kern & mantel)',
   ...nlContent,
 };
 

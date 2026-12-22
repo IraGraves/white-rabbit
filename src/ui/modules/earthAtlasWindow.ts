@@ -5,6 +5,7 @@
  * dynamic Street/Hybrid/NASA GIBS map overlays, and political border controls.
  */
 import { config } from '../../config';
+import { LOCALE_CHANGE_EVENT, t } from '../../i18n';
 import { html, rawHtml } from '../../utils/safeHtml';
 import {
   EARTH_ATLAS_CHANGE_EVENT,
@@ -82,10 +83,10 @@ export function setupEarthAtlasWindow(planets: PlanetWrapper[]): void {
   earthAtlasInitialized = true;
 
   const win = windowManager.createWindow(EARTH_ATLAS_WINDOW_ID, 'Earth Atlas', {
-    width: '328px',
+    width: '382px',
     snap: { x: 'right', y: 'top' },
     resizable: {
-      minWidth: 290,
+      minWidth: 340,
       maxWidth: 540,
       minHeight: 260,
       corner: 'bottom-left',
@@ -765,9 +766,10 @@ export function setupEarthAtlasWindow(planets: PlanetWrapper[]): void {
 
   // --- Wire Borders & Interior controls ---
   const bordersStack = bordersPanel.querySelector('#ea-borders-stack') as HTMLDivElement;
-  const borderDefs: Array<{ label: string; isActive: () => boolean; toggle: () => void }> = [
+  const borderDefs: Array<{ icon: string; labelKey: string; isActive: () => boolean; toggle: () => void }> = [
     {
-      label: '🗺️ Nations, Borders & Capitals',
+      icon: '🗺️',
+      labelKey: 'Nations, Borders & Capitals',
       isActive: () => config.earthBorders,
       toggle: () => {
         config.earthBorders = !config.earthBorders;
@@ -775,7 +777,8 @@ export function setupEarthAtlasWindow(planets: PlanetWrapper[]): void {
       },
     },
     {
-      label: '🏛️ States / Provinces & Cities',
+      icon: '🏛️',
+      labelKey: 'States / Provinces & Cities',
       isActive: () => config.earthSubNations,
       toggle: () => {
         config.earthSubNations = !config.earthSubNations;
@@ -783,7 +786,8 @@ export function setupEarthAtlasWindow(planets: PlanetWrapper[]): void {
       },
     },
     {
-      label: '🏘️ Districts / Counties & Towns',
+      icon: '🏘️',
+      labelKey: 'Districts / Counties & Towns',
       isActive: () => config.earthDistricts,
       toggle: () => {
         config.earthDistricts = !config.earthDistricts;
@@ -791,7 +795,8 @@ export function setupEarthAtlasWindow(planets: PlanetWrapper[]): void {
       },
     },
     {
-      label: '🚩 National Capital Flags',
+      icon: '🚩',
+      labelKey: 'National Capital Flags',
       isActive: () => config.earthCapitalFlags,
       toggle: () => {
         config.earthCapitalFlags = !config.earthCapitalFlags;
@@ -800,7 +805,8 @@ export function setupEarthAtlasWindow(planets: PlanetWrapper[]): void {
       },
     },
     {
-      label: '🏷️ Surface Geographic Labels',
+      icon: '🏷️',
+      labelKey: 'Surface Geographic Labels',
       isActive: () => isSurfaceLabelsVisibleForBody('Earth'),
       toggle: () => {
         setSurfaceLabelsVisibleForBody('Earth', !isSurfaceLabelsVisibleForBody('Earth'));
@@ -808,7 +814,8 @@ export function setupEarthAtlasWindow(planets: PlanetWrapper[]): void {
       },
     },
     {
-      label: '📡 Artificial Satellites & ISS',
+      icon: '📡',
+      labelKey: 'Artificial Satellites & ISS',
       isActive: () => config.showEarthConstellations || isSpacecraftVisibleForBody('Earth'),
       toggle: () => {
         const next = !(config.showEarthConstellations || isSpacecraftVisibleForBody('Earth'));
@@ -823,7 +830,8 @@ export function setupEarthAtlasWindow(planets: PlanetWrapper[]): void {
       },
     },
     {
-      label: '🌠 Satellite Orbital Trails',
+      icon: '🌠',
+      labelKey: 'Satellite Orbital Trails',
       isActive: () => config.showSpacecraftTrails,
       toggle: () => {
         config.showSpacecraftTrails = !config.showSpacecraftTrails;
@@ -831,7 +839,8 @@ export function setupEarthAtlasWindow(planets: PlanetWrapper[]): void {
       },
     },
     {
-      label: '🍰 3D Interior Cutaway (Core & Mantle)',
+      icon: '🍰',
+      labelKey: '3D Interior Cutaway (Core & Mantle)',
       isActive: () => isCutawayActiveForBody('Earth'),
       toggle: () => {
         setCutawayActiveForBody('Earth', !isCutawayActiveForBody('Earth'));
@@ -839,23 +848,41 @@ export function setupEarthAtlasWindow(planets: PlanetWrapper[]): void {
       },
     },
   ];
-  const borderBtnRefs: Array<{ btn: HTMLButtonElement; stateEl: HTMLSpanElement; isActive: () => boolean }> = [];
+  const borderBtnRefs: Array<{
+    btn: HTMLButtonElement;
+    lblEl: HTMLSpanElement;
+    labelKey: string;
+    stateEl: HTMLSpanElement;
+    isActive: () => boolean;
+  }> = [];
   for (const item of borderDefs) {
     const b = document.createElement('button');
     b.type = 'button';
     b.className = 'ea-toggle-row';
+    const lblWrap = document.createElement('span');
+    lblWrap.style.display = 'inline-flex';
+    lblWrap.style.alignItems = 'center';
+    lblWrap.style.gap = '5px';
+    const ico = document.createElement('span');
+    ico.textContent = item.icon;
     const lbl = document.createElement('span');
-    lbl.textContent = item.label;
+    lbl.textContent = t(item.labelKey);
+    lblWrap.append(ico, lbl);
     const st = document.createElement('span');
     st.className = 'ea-state';
-    b.append(lbl, st);
+    b.append(lblWrap, st);
     b.addEventListener('click', () => {
       item.toggle();
       syncAll();
     });
     bordersStack.appendChild(b);
-    borderBtnRefs.push({ btn: b, stateEl: st, isActive: item.isActive });
+    borderBtnRefs.push({ btn: b, lblEl: lbl, labelKey: item.labelKey, stateEl: st, isActive: item.isActive });
   }
+  window.addEventListener(LOCALE_CHANGE_EVENT, () => {
+    for (const ref of borderBtnRefs) {
+      ref.lblEl.textContent = t(ref.labelKey);
+    }
+  });
 
   // Constellation highlight & filter strip right inside Earth Atlas -> Cartography / Satellites
   const satGroupWrap = document.createElement('div');

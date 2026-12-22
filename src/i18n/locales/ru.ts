@@ -620,6 +620,14 @@ const ru: Record<string, string> = {
   Astronaut: 'Астронавт',
   Role: 'Роль',
   'First Flight': 'Первый полёт',
+  'Nations, Borders & Capitals': 'Страны, границы и столицы',
+  'States / Provinces & Cities': 'Регионы, провинции и города',
+  'Districts / Counties & Towns': 'Районы, округа и населённые пункты',
+  'National Capital Flags': 'Флаги столиц',
+  'Surface Geographic Labels': 'Географические подписи поверхности',
+  'Artificial Satellites & ISS': 'Искусственные спутники и МКС',
+  'Satellite Orbital Trails': 'Орбитальные трассы спутников',
+  '3D Interior Cutaway (Core & Mantle)': '3D-разрез (ядро и мантия)',
   ...ruContent,
 };
 

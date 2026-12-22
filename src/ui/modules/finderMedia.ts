@@ -291,6 +291,14 @@ export function resolveWikiTitle(
     if (mMatch) {
       return { primary: `Messier ${mMatch[1]}` };
     }
+    // Preserve explicit Wikipedia disambiguation titles like "Galileo (satellite navigation)" or "Michael Collins (astronaut)"
+    if (
+      /\((?:astronaut|cosmonaut|satellite|satellite navigation|planet|dwarf planet|moon|star|spacecraft|rover|helicopter)\)$/i.test(
+        name.trim()
+      )
+    ) {
+      return { primary: name.trim() };
+    }
     // Strip trailing catalog/location parenthetical like "Andromeda Galaxy (M31)" or "M42 — Orion Nebula"
     const dashParts = name.split(/\s+—\s+/);
     if (dashParts.length > 1) {

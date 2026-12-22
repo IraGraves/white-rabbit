@@ -620,6 +620,14 @@ const es: Record<string, string> = {
   Astronaut: 'Astronauta',
   Role: 'Rol',
   'First Flight': 'Primer vuelo',
+  'Nations, Borders & Capitals': 'Países, fronteras y capitales',
+  'States / Provinces & Cities': 'Estados, provincias y ciudades',
+  'Districts / Counties & Towns': 'Distritos, condados y pueblos',
+  'National Capital Flags': 'Banderas de capitales',
+  'Surface Geographic Labels': 'Etiquetas geográficas de superficie',
+  'Artificial Satellites & ISS': 'Satélites artificiales e ISS',
+  'Satellite Orbital Trails': 'Trazas orbitales de satélites',
+  '3D Interior Cutaway (Core & Mantle)': 'Corte interior 3D (núcleo y manto)',
   ...esContent,
 };
 

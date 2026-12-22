@@ -10,6 +10,7 @@ import {
   updateMissionProbes,
 } from '../../features/missions';
 import { TrajectoryLoader } from '../../services/TrajectoryLoader';
+import { LOCALE_CHANGE_EVENT, t } from '../../i18n';
 import type { Config, CustomWindow, MissionData, OriginAwareControls } from '../../types';
 import { ModelPreview } from '../components/ModelPreview';
 import { getCosmicSearchProvider } from './cosmicSearch';
@@ -591,12 +592,12 @@ export function setupMissionsTab(container: HTMLElement, config: Config): void {
         <button type="button" class="finder-clear-btn mission-clear-btn" title="Clear search" aria-label="Clear search">×</button>
       </div>
       <div class="finder-filters mission-filters-row">
-        <button type="button" class="finder-pill${activeFilter === 'all' ? ' active' : ''}" data-mfilter="all">All (${missionData.length})</button>
-        <button type="button" class="finder-pill${activeFilter === 'crewed' ? ' active' : ''}" data-mfilter="crewed">👨‍🚀 Crewed (${crewedCount})</button>
-        <button type="button" class="finder-pill${activeFilter === 'visible' ? ' active' : ''}" data-mfilter="visible">Visible</button>
+        <button type="button" class="finder-pill${activeFilter === 'all' ? ' active' : ''}" data-mfilter="all">${t('All')} (${missionData.length})</button>
+        <button type="button" class="finder-pill${activeFilter === 'crewed' ? ' active' : ''}" data-mfilter="crewed">👨‍🚀 ${t('Crewed')} (${crewedCount})</button>
+        <button type="button" class="finder-pill${activeFilter === 'visible' ? ' active' : ''}" data-mfilter="visible">${t('Visible')}</button>
         <button type="button" class="finder-pill${activeFilter === 'nasa' ? ' active' : ''}" data-mfilter="nasa">NASA</button>
         <button type="button" class="finder-pill${activeFilter === 'other' ? ' active' : ''}" data-mfilter="other">ESA / Int.</button>
-        <button type="button" class="finder-pill mission-bulk-btn" style="margin-left:auto;" title="Toggle all mission trajectories"></button>
+        <button type="button" class="finder-pill mission-bulk-btn" style="margin-left:auto;" title="${t('Toggle all mission trajectories')}"></button>
       </div>
     `;
     contentWrapper.appendChild(toolbar);
@@ -624,7 +625,7 @@ export function setupMissionsTab(container: HTMLElement, config: Config): void {
 
     const syncBulkBtnLabel = () => {
       const anyVisible = sortedMissions.some((m) => config.showMissions[m.id]);
-      bulkBtn.textContent = anyVisible ? 'Hide All' : 'Show All';
+      bulkBtn.textContent = anyVisible ? t('Hide All') : t('Show All');
     };
     syncBulkBtnLabel();
 
@@ -652,7 +653,7 @@ export function setupMissionsTab(container: HTMLElement, config: Config): void {
       });
 
       if (filtered.length === 0) {
-        listDiv.innerHTML = `<div class="finder-empty">No missions match current filter</div>`;
+        listDiv.innerHTML = `<div class="finder-empty">${t('No missions match current filter')}</div>`;
         return;
       }
 
@@ -1038,7 +1039,7 @@ export function setupMissionsTab(container: HTMLElement, config: Config): void {
       const crewHead = document.createElement('div');
       crewHead.className = 'mission-crew-head';
       const headLabel = document.createElement('span');
-      headLabel.textContent = `👨‍🚀 Crew (${mission.crew.length})`;
+      headLabel.textContent = `👨‍🚀 ${t('Crew')} (${mission.crew.length})`;
       crewHead.appendChild(headLabel);
 
       const metaBits = [mission.vehicle, mission.launchSite].filter(Boolean);
@@ -1112,6 +1113,11 @@ export function setupMissionsTab(container: HTMLElement, config: Config): void {
     }
   };
   window.addEventListener('mission-selected', onMissionSelected);
+  window.addEventListener(LOCALE_CHANGE_EVENT, () => {
+    if (!contentWrapper.querySelector('.mission-detail-wrapper, .mission-crew-card')) {
+      renderList();
+    }
+  });
 
   // Initial Render: List
   renderList();

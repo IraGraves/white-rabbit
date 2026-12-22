@@ -620,6 +620,14 @@ const ar: Record<string, string> = {
   Astronaut: 'رائد فضاء',
   Role: 'الدور',
   'First Flight': 'أول رحلة',
+  'Nations, Borders & Capitals': 'الدول والحدود والعواصم',
+  'States / Provinces & Cities': 'الولايات والمقاطعات والمدن',
+  'Districts / Counties & Towns': 'المناطق والبلدات',
+  'National Capital Flags': 'أعلام العواصم',
+  'Surface Geographic Labels': 'تسميات جغرافية للسطح',
+  'Artificial Satellites & ISS': 'الأقمار الصناعية ومحطة الفضاء',
+  'Satellite Orbital Trails': 'مسارات مدارات الأقمار',
+  '3D Interior Cutaway (Core & Mantle)': 'مقطع داخلي ثلاثي الأبعاد (اللب والوشاح)',
   ...arContent,
 };
 

@@ -620,6 +620,14 @@ const zh: Record<string, string> = {
   Astronaut: '宇航员',
   Role: '职责',
   'First Flight': '首飞',
+  'Nations, Borders & Capitals': '国家、国界与首都',
+  'States / Provinces & Cities': '州/省与城市',
+  'Districts / Counties & Towns': '区县与城镇',
+  'National Capital Flags': '首都国旗',
+  'Surface Geographic Labels': '地表地理标注',
+  'Artificial Satellites & ISS': '人造卫星与国际空间站',
+  'Satellite Orbital Trails': '卫星轨道轨迹',
+  '3D Interior Cutaway (Core & Mantle)': '3D 内部剖面（地核与地幔）',
   ...zhContent,
 };
 

@@ -635,11 +635,16 @@ function parseLl2Item(item: Ll2LaunchItem, isPast: boolean): SpaceportLaunchReco
   };
 }
 
+function normalizeSpaceportId(launchpadId: string): string {
+  return launchpadId.replace(/^launch_/, '').toLowerCase();
+}
+
 /**
  * Returns the instant offline/curated launch manifest for a spaceport (0 ms latency).
  */
 export function getCuratedSpaceportManifest(launchpadId: string): SpaceportManifestResult {
-  const curated = CURATED_SPACEPORT_LAUNCHES[launchpadId];
+  const key = normalizeSpaceportId(launchpadId);
+  const curated = CURATED_SPACEPORT_LAUNCHES[key];
   return {
     upcoming: curated ? [...curated.upcoming] : [],
     past: curated ? [...curated.past] : [],
@@ -655,13 +660,14 @@ export function getCuratedSpaceportManifest(launchpadId: string): SpaceportManif
 export async function fetchSpaceportLaunchManifest(
   launchpadId: string
 ): Promise<SpaceportManifestResult> {
-  const cached = manifestCache.get(launchpadId);
+  const key = normalizeSpaceportId(launchpadId);
+  const cached = manifestCache.get(key);
   if (cached && Date.now() - cached.ts < CACHE_TTL_MS) {
     return cached.data;
   }
 
-  const curated = CURATED_SPACEPORT_LAUNCHES[launchpadId] ?? { upcoming: [], past: [] };
-  const locId = SPACEPORT_LL2_LOCATION_IDS[launchpadId];
+  const curated = CURATED_SPACEPORT_LAUNCHES[key] ?? { upcoming: [], past: [] };
+  const locId = SPACEPORT_LL2_LOCATION_IDS[key];
   if (!locId) {
     return { upcoming: [...curated.upcoming], past: [...curated.past], liveLoaded: false, liveError: false };
   }
@@ -713,7 +719,7 @@ export async function fetchSpaceportLaunchManifest(
       liveLoaded: true,
       liveError: false,
     };
-    manifestCache.set(launchpadId, { ts: Date.now(), data: result });
+    manifestCache.set(key, { ts: Date.now(), data: result });
     return result;
   } catch {
     return {
