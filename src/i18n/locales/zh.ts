@@ -602,6 +602,11 @@ const zh: Record<string, string> = {
   'Satellite System': '卫星系统',
   'Sub-Satellite': '星下点坐标',
   'Click for Quick Info & Full Orbit': '点击查看详情与完整轨道',
+  Country: '国家/地区',
+  Operator: '运营方',
+  Function: '用途',
+  Stations: '空间站',
+  'Highlight Satellite Constellation': '高亮卫星星座',
   ...zhContent,
 };
 

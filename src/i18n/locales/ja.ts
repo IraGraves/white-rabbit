@@ -602,6 +602,11 @@ const ja: Record<string, string> = {
   'Satellite System': '衛星システム',
   'Sub-Satellite': '直下点座標',
   'Click for Quick Info & Full Orbit': 'クリックで詳細と全軌道を表示',
+  Country: '国・地域',
+  Operator: '運用機関',
+  Function: '役割・用途',
+  Stations: 'ステーション',
+  'Highlight Satellite Constellation': '衛星コンステレーションを強調',
   ...jaContent,
 };
 

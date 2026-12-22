@@ -602,6 +602,11 @@ const ar: Record<string, string> = {
   'Satellite System': 'منظومة الأقمار',
   'Sub-Satellite': 'الموقع الأرضي',
   'Click for Quick Info & Full Orbit': 'انقر للمعلومات السريعة والمدار الكامل',
+  Country: 'الدولة',
+  Operator: 'المشغّل',
+  Function: 'الوظيفة',
+  Stations: 'المحطات',
+  'Highlight Satellite Constellation': 'إبراز كوكبة الأقمار',
   ...arContent,
 };
 

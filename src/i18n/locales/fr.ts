@@ -602,6 +602,11 @@ const fr: Record<string, string> = {
   'Satellite System': 'Système satellitaire',
   'Sub-Satellite': 'Point au sol',
   'Click for Quick Info & Full Orbit': 'Cliquer pour aperçu et orbite complète',
+  Country: 'Pays',
+  Operator: 'Opérateur',
+  Function: 'Fonction',
+  Stations: 'Stations',
+  'Highlight Satellite Constellation': 'Mettre en valeur la constellation',
   ...frContent,
 };
 

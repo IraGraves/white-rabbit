@@ -33,6 +33,7 @@ import {
 } from 'three/tsl';
 import { createInstancedPointsSprite, makeInstancedAttr } from '../materials/tsl/billboardPoints';
 import { config } from '../config';
+import { classifyEarthSatellite } from './earthSatelliteMetadata';
 import { registerSpacecraftClickHandler } from './focusMode';
 
 const EARTH_RADIUS_KM = 6371.0;
@@ -53,6 +54,8 @@ export interface ParsedTle {
   semiMajorAxisKm: number;
 }
 
+export type EarthConstellationGroup = 'all' | 'gps' | 'galileo' | 'glonass' | 'geo' | 'stations';
+
 export interface PickedEarthSatellite {
   index: number;
   name: string;
@@ -60,6 +63,11 @@ export interface PickedEarthSatellite {
   group: string;
   groupLabel: string;
   constellationColor: string;
+  country: string;
+  flag: string;
+  operator: string;
+  purpose: string;
+  summary: string;
   altitudeKm: number;
   velocityKmS: number;
   periodMinutes: number;
@@ -73,6 +81,8 @@ export interface PickedEarthSatellite {
 }
 
 export const INSPECT_EARTH_SATELLITE_EVENT = 'whiterabbit:inspect-earth-satellite';
+export const EARTH_CONSTELLATION_GROUP_CHANGE_EVENT = 'whiterabbit:earth-constellation-group-changed';
+export const EARTH_CONSTELLATIONS_LOADED_EVENT = 'whiterabbit:earth-constellations-loaded';
 
 const GROUP_LABELS: Record<string, string> = {
   gps: 'GPS · USA Navigation (MEO)',
@@ -91,6 +101,73 @@ const GROUP_HEX: Record<string, string> = {
 };
 
 let activeEarthConstellationsController: EarthConstellationsController | null = null;
+let activeConstellationGroupFilter: EarthConstellationGroup = 'all';
+
+export function getActiveEarthConstellationFilter(): EarthConstellationGroup {
+  return activeConstellationGroupFilter;
+}
+
+export function setActiveEarthConstellationFilter(
+  group: EarthConstellationGroup,
+  autoShowLayer = true
+): void {
+  activeConstellationGroupFilter = group;
+  if (autoShowLayer && group !== 'all' && !config.showEarthConstellations) {
+    config.showEarthConstellations = true;
+    activeEarthConstellationsController?.setVisible(true);
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(
+        new CustomEvent('whiterabbit:layer-toggle', {
+          detail: { key: 'showEarthConstellations', visible: true },
+        })
+      );
+    }
+  }
+  activeEarthConstellationsController?.applyConstellationFilter();
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(
+      new CustomEvent(EARTH_CONSTELLATION_GROUP_CHANGE_EVENT, { detail: { group } })
+    );
+  }
+}
+
+export function ensureEarthConstellationsLoaded(): Promise<void> {
+  return activeEarthConstellationsController?.load() ?? Promise.resolve();
+}
+
+export function getEarthConstellationCatalog(): PickedEarthSatellite[] {
+  return activeEarthConstellationsController?.getCatalogSnapshot() ?? [];
+}
+
+export function selectEarthSatelliteByIndex(
+  index: number,
+  options?: { autoShowLayer?: boolean; emitInspect?: boolean }
+): PickedEarthSatellite | null {
+  const ctrl = activeEarthConstellationsController;
+  if (!ctrl) return null;
+  if (options?.autoShowLayer !== false && !config.showEarthConstellations) {
+    config.showEarthConstellations = true;
+    ctrl.setVisible(true);
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(
+        new CustomEvent('whiterabbit:layer-toggle', {
+          detail: { key: 'showEarthConstellations', visible: true },
+        })
+      );
+    }
+  }
+  const sat = ctrl.selectAndBuildTelemetry(index);
+  if (sat && options?.emitInspect && typeof window !== 'undefined') {
+    window.dispatchEvent(
+      new CustomEvent(INSPECT_EARTH_SATELLITE_EVENT, { detail: { satellite: sat } })
+    );
+  }
+  return sat;
+}
+
+export function getEarthSatelliteWorldPos(index: number, out: THREE.Vector3): boolean {
+  return activeEarthConstellationsController?.getSatelliteWorldPosition(index, out) ?? false;
+}
 
 export function pickVisibleEarthSatelliteAtScreen(
   clientX: number,
@@ -208,6 +285,11 @@ export class EarthConstellationsController {
   private sats: ParsedTle[] = [];
   private points: THREE.Sprite | null = null;
   private satPosAttr: THREE.InstancedBufferAttribute | null = null;
+  private satColorAttr: THREE.InstancedBufferAttribute | null = null;
+  private satSizeAttr: THREE.InstancedBufferAttribute | null = null;
+  private baseColors: Float32Array | null = null;
+  private baseSizes: Float32Array | null = null;
+  private baseTrailAlphas: Float32Array | null = null;
   private trailSegments: THREE.LineSegments | null = null;
   private geoRing: THREE.Line | null = null;
   private debrisPoints: THREE.Sprite | null = null;
@@ -246,6 +328,162 @@ export class EarthConstellationsController {
       );
       return true;
     });
+  }
+
+  public applyConstellationFilter(): void {
+    if (!this.satColorAttr || !this.satSizeAttr || !this.baseColors || !this.baseSizes) return;
+    const filter = activeConstellationGroupFilter;
+    const colArr = this.satColorAttr.array as Float32Array;
+    const sizeArr = this.satSizeAttr.array as Float32Array;
+    const n = this.sats.length;
+
+    for (let i = 0; i < n; i++) {
+      const match = filter === 'all' || this.sats[i].group === filter;
+      const cMult = filter === 'all' ? 1.0 : match ? 1.25 : 0.14;
+      const sMult = filter === 'all' ? 1.0 : match ? 1.42 : 0.55;
+      colArr[i * 3] = Math.min(1, this.baseColors[i * 3] * cMult);
+      colArr[i * 3 + 1] = Math.min(1, this.baseColors[i * 3 + 1] * cMult);
+      colArr[i * 3 + 2] = Math.min(1, this.baseColors[i * 3 + 2] * cMult);
+      sizeArr[i] = this.baseSizes[i] * sMult;
+    }
+    this.satColorAttr.needsUpdate = true;
+    this.satSizeAttr.needsUpdate = true;
+
+    if (this.trailSegments && this.baseTrailAlphas) {
+      const alphaAttr = this.trailSegments.geometry.getAttribute('aAlpha') as THREE.BufferAttribute;
+      const aArr = alphaAttr.array as Float32Array;
+      const vertsPerSat = SAT_TRAIL_SEGMENTS * 2;
+      for (let i = 0; i < n; i++) {
+        const match = filter === 'all' || this.sats[i].group === filter;
+        const aMult = filter === 'all' ? 1.0 : match ? 1.35 : 0.0;
+        const baseV = i * vertsPerSat;
+        for (let k = 0; k < vertsPerSat; k++) {
+          aArr[baseV + k] = Math.min(1, this.baseTrailAlphas[baseV + k] * aMult);
+        }
+      }
+      alphaAttr.needsUpdate = true;
+    }
+
+    if (this.geoRing) {
+      const ringMat = this.geoRing.material as THREE.LineBasicMaterial;
+      ringMat.opacity = filter === 'all' ? 0.16 : filter === 'geo' ? 0.42 : 0.035;
+    }
+  }
+
+  private buildSatelliteTelemetry(
+    index: number,
+    dateMs: number,
+    screenX = 0,
+    screenY = 0
+  ): PickedEarthSatellite {
+    const sat = this.sats[index];
+    const meta = classifyEarthSatellite(sat.name, sat.group);
+    const obliq = -23.439 * DEG2RAD;
+    const cosO = Math.cos(obliq);
+    const sinO = Math.sin(obliq);
+
+    let lx: number;
+    let ly: number;
+    let lz: number;
+    if (this.satPosAttr && Math.abs(dateMs - this.lastSatsDateMs) < 1000) {
+      const arr = this.satPosAttr.array as Float32Array;
+      const off = index * 3;
+      lx = arr[off];
+      ly = arr[off + 1];
+      lz = arr[off + 2];
+    } else {
+      propagateTleInEarthRadii(sat, dateMs, this.tmpPos);
+      lx = this.tmpPos.x * cosO - this.tmpPos.y * sinO;
+      ly = this.tmpPos.x * sinO + this.tmpPos.y * cosO;
+      lz = this.tmpPos.z;
+    }
+
+    const rEarthUnits = Math.hypot(lx, ly, lz);
+    const rKm = Math.max(EARTH_RADIUS_KM + 120, rEarthUnits * EARTH_RADIUS_KM);
+    const altitudeKm = Math.max(0, rKm - EARTH_RADIUS_KM);
+    const velocityKmS = Math.sqrt(
+      Math.max(0.01, MU_EARTH_KM3_S2 * (2 / rKm - 1 / Math.max(sat.semiMajorAxisKm, EARTH_RADIUS_KM)))
+    );
+    const periodMinutes = (2 * Math.PI) / sat.meanMotionRadPerSec / 60;
+
+    // Live sub-satellite latitude/longitude in Earth's rotating body frame
+    this.earthMesh.updateWorldMatrix(true, false);
+    this.earthMesh.getWorldPosition(this.tmpEarthWorld);
+    this.group.updateWorldMatrix(true, false);
+    this.tmpWorld.set(lx, ly, lz).applyMatrix4(this.group.matrixWorld);
+    this.earthMesh.getWorldQuaternion(this.tmpInvEarthQuat).invert();
+    this.tmpLocalBody
+      .set(
+        this.tmpWorld.x - this.tmpEarthWorld.x,
+        this.tmpWorld.y - this.tmpEarthWorld.y,
+        this.tmpWorld.z - this.tmpEarthWorld.z
+      )
+      .applyQuaternion(this.tmpInvEarthQuat)
+      .normalize();
+    const subLatDeg = Math.asin(Math.max(-1, Math.min(1, this.tmpLocalBody.y))) * (180 / Math.PI);
+    const subLonDeg = Math.atan2(-this.tmpLocalBody.z, this.tmpLocalBody.x) * (180 / Math.PI);
+
+    return {
+      index,
+      name: sat.name,
+      noradId: sat.noradId,
+      group: sat.group,
+      groupLabel: GROUP_LABELS[sat.group] ?? sat.group.toUpperCase(),
+      constellationColor: GROUP_HEX[sat.group] ?? '#70f4ff',
+      country: meta.country,
+      flag: meta.flag,
+      operator: meta.operator,
+      purpose: meta.purpose,
+      summary: meta.summary,
+      altitudeKm,
+      velocityKmS,
+      periodMinutes,
+      inclinationDeg: sat.incRad * (180 / Math.PI),
+      eccentricity: sat.ecc,
+      semiMajorAxisKm: sat.semiMajorAxisKm,
+      subLatDeg,
+      subLonDeg,
+      screenX,
+      screenY,
+    };
+  }
+
+  public getCatalogSnapshot(): PickedEarthSatellite[] {
+    if (!this.loaded || this.sats.length === 0) return [];
+    const dateMs = config.date.getTime();
+    const result: PickedEarthSatellite[] = [];
+    for (let i = 0; i < this.sats.length; i++) {
+      result.push(this.buildSatelliteTelemetry(i, dateMs));
+    }
+    return result;
+  }
+
+  public selectAndBuildTelemetry(index: number): PickedEarthSatellite | null {
+    if (!this.loaded || index < 0 || index >= this.sats.length) return null;
+    this.selectSatellite(index);
+    return this.buildSatelliteTelemetry(index, config.date.getTime());
+  }
+
+  public getSatelliteWorldPosition(index: number, out: THREE.Vector3): boolean {
+    if (!this.loaded || index < 0 || index >= this.sats.length) return false;
+    this.earthMesh.updateWorldMatrix(true, false);
+    this.group.position.copy(this.earthMesh.position);
+    const earthVisualR = this.earthBaseRadius * config.planetScale;
+    this.group.scale.setScalar(earthVisualR);
+    this.group.updateWorldMatrix(true, false);
+    const sat = this.sats[index];
+    const obliq = -23.439 * DEG2RAD;
+    const cosO = Math.cos(obliq);
+    const sinO = Math.sin(obliq);
+    propagateTleInEarthRadii(sat, config.date.getTime(), this.tmpPos);
+    out
+      .set(
+        this.tmpPos.x * cosO - this.tmpPos.y * sinO,
+        this.tmpPos.x * sinO + this.tmpPos.y * cosO,
+        this.tmpPos.z
+      )
+      .applyMatrix4(this.group.matrixWorld);
+    return true;
   }
 
   public clearSelection(): void {
@@ -391,11 +629,14 @@ export class EarthConstellationsController {
     let bestDistSq = hitRadiusPx * hitRadiusPx;
     let bestScreenX = 0;
     let bestScreenY = 0;
-    let bestWorldX = 0;
-    let bestWorldY = 0;
-    let bestWorldZ = 0;
 
     for (let i = 0; i < this.sats.length; i++) {
+      if (
+        activeConstellationGroupFilter !== 'all' &&
+        this.sats[i].group !== activeConstellationGroupFilter
+      ) {
+        continue;
+      }
       const off = i * 3;
       this.tmpWorld.set(arr[off], arr[off + 1], arr[off + 2]).applyMatrix4(this.group.matrixWorld);
       this.tmpProj.copy(this.tmpWorld).project(camera);
@@ -428,49 +669,15 @@ export class EarthConstellationsController {
       bestIdx = i;
       bestScreenX = sx;
       bestScreenY = sy;
-      bestWorldX = this.tmpWorld.x;
-      bestWorldY = this.tmpWorld.y;
-      bestWorldZ = this.tmpWorld.z;
     }
 
     if (bestIdx < 0) return null;
-    const sat = this.sats[bestIdx];
-    const off = bestIdx * 3;
-    const rEarthUnits = Math.hypot(arr[off], arr[off + 1], arr[off + 2]);
-    const rKm = Math.max(EARTH_RADIUS_KM + 120, rEarthUnits * EARTH_RADIUS_KM);
-    const altitudeKm = Math.max(0, rKm - EARTH_RADIUS_KM);
-    const velocityKmS = Math.sqrt(
-      Math.max(0.01, MU_EARTH_KM3_S2 * (2 / rKm - 1 / Math.max(sat.semiMajorAxisKm, EARTH_RADIUS_KM)))
+    return this.buildSatelliteTelemetry(
+      bestIdx,
+      Number.isFinite(this.lastSatsDateMs) ? this.lastSatsDateMs : config.date.getTime(),
+      bestScreenX,
+      bestScreenY
     );
-    const periodMinutes = (2 * Math.PI) / sat.meanMotionRadPerSec / 60;
-
-    // Live sub-satellite latitude/longitude in Earth's rotating body frame
-    this.earthMesh.getWorldQuaternion(this.tmpInvEarthQuat).invert();
-    this.tmpLocalBody
-      .set(bestWorldX - this.tmpEarthWorld.x, bestWorldY - this.tmpEarthWorld.y, bestWorldZ - this.tmpEarthWorld.z)
-      .applyQuaternion(this.tmpInvEarthQuat)
-      .normalize();
-    const subLatDeg = Math.asin(Math.max(-1, Math.min(1, this.tmpLocalBody.y))) * (180 / Math.PI);
-    const subLonDeg = Math.atan2(-this.tmpLocalBody.z, this.tmpLocalBody.x) * (180 / Math.PI);
-
-    return {
-      index: bestIdx,
-      name: sat.name,
-      noradId: sat.noradId,
-      group: sat.group,
-      groupLabel: GROUP_LABELS[sat.group] ?? sat.group.toUpperCase(),
-      constellationColor: GROUP_HEX[sat.group] ?? '#70f4ff',
-      altitudeKm,
-      velocityKmS,
-      periodMinutes,
-      inclinationDeg: sat.incRad * (180 / Math.PI),
-      eccentricity: sat.ecc,
-      semiMajorAxisKm: sat.semiMajorAxisKm,
-      subLatDeg,
-      subLonDeg,
-      screenX: bestScreenX,
-      screenY: bestScreenY,
-    };
   }
 
   public setVisible(visible: boolean): void {
@@ -636,7 +843,11 @@ export class EarthConstellationsController {
       this.sats = parsed;
       this.buildVisuals();
       this.loaded = true;
+      this.applyConstellationFilter();
       this.update(config.date);
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent(EARTH_CONSTELLATIONS_LOADED_EVENT));
+      }
     } catch (err) {
       console.warn('[EarthConstellations] Failed to load:', err);
     } finally {
@@ -661,9 +872,13 @@ export class EarthConstellationsController {
 
     // Crisp anti-aliased circular sunlit pinpoint TSL shader on WebGPU-native instanced Sprite
     const posAttr = makeInstancedAttr(positions, 3, THREE.DynamicDrawUsage);
-    const colorAttr = makeInstancedAttr(colors, 3);
-    const sizeAttr = makeInstancedAttr(sizes, 1);
+    const colorAttr = makeInstancedAttr(colors, 3, THREE.DynamicDrawUsage);
+    const sizeAttr = makeInstancedAttr(sizes, 1, THREE.DynamicDrawUsage);
     this.satPosAttr = posAttr;
+    this.satColorAttr = colorAttr;
+    this.satSizeAttr = sizeAttr;
+    this.baseColors = new Float32Array(colors);
+    this.baseSizes = new Float32Array(sizes);
 
     const vColor = varying(instancedBufferAttribute<'vec3'>(colorAttr, 'vec3'));
     const mat = new PointsNodeMaterial({
@@ -717,6 +932,7 @@ export class EarthConstellationsController {
       }
     }
 
+    this.baseTrailAlphas = new Float32Array(trailAlpha);
     const trailGeo = new THREE.BufferGeometry();
     trailGeo.setAttribute('position', new THREE.BufferAttribute(trailPos, 3));
     trailGeo.setAttribute('color', new THREE.BufferAttribute(trailCol, 3));

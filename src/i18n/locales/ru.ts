@@ -602,6 +602,11 @@ const ru: Record<string, string> = {
   'Satellite System': 'Спутниковая система',
   'Sub-Satellite': 'Проекция на Землю',
   'Click for Quick Info & Full Orbit': 'Клик для справки и полной орбиты',
+  Country: 'Страна',
+  Operator: 'Оператор',
+  Function: 'Назначение',
+  Stations: 'Станции',
+  'Highlight Satellite Constellation': 'Выделить группировку спутников',
   ...ruContent,
 };
 

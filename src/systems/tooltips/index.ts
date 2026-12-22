@@ -256,6 +256,9 @@ export function setupTooltipSystem(
           <span>${escapeHtml(sat.name)}</span>
         </div>
         <div class="tooltip-content">
+          <div class="tooltip-row"><span class="tooltip-label">Country</span><span class="tooltip-value">${sat.flag} ${escapeHtml(sat.country)}</span></div>
+          <div class="tooltip-row"><span class="tooltip-label">Operator</span><span class="tooltip-value">${escapeHtml(sat.operator)}</span></div>
+          <div class="tooltip-row"><span class="tooltip-label">Function</span><span class="tooltip-value">${escapeHtml(sat.purpose)}</span></div>
           <div class="tooltip-row"><span class="tooltip-label">Satellite System</span><span class="tooltip-value">${escapeHtml(sat.groupLabel)}</span></div>
           ${sat.noradId > 0 ? `<div class="tooltip-row"><span class="tooltip-label">NORAD ID</span><span class="tooltip-value">#${sat.noradId}</span></div>` : ''}
           <div class="tooltip-row"><span class="tooltip-label">Altitude</span><span class="tooltip-value">${altStr}</span></div>
@@ -273,7 +276,7 @@ export function setupTooltipSystem(
     const sat = (ev as CustomEvent<{ satellite?: PickedEarthSatellite }>).detail?.satellite;
     if (!sat || !infoWindowObj?.content) return;
     pinnedEarthSatActive = true;
-    setInfoWindowContent(sat.name, formatEarthSatelliteCard(sat, false), '');
+    setInfoWindowContent(sat.name, formatEarthSatelliteCard(sat, false), sat.name);
     windowManager.showWindow('object-info');
   });
 
@@ -529,7 +532,7 @@ export function setupTooltipSystem(
         hoverAnchorX = hoveredEarthSat.screenX;
         hoverAnchorY = hoveredEarthSat.screenY;
         hoverBoxPx = 22;
-        hoverLabel = `${hoveredEarthSat.name} · ${Math.round(hoveredEarthSat.altitudeKm).toLocaleString()} km`;
+        hoverLabel = `${hoveredEarthSat.flag} ${hoveredEarthSat.name} · ${hoveredEarthSat.purpose}`;
       }
     }
 

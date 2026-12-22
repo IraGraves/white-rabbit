@@ -105,6 +105,52 @@
   color: #7df9ff;
 }
 
+.finder-sat-groups {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 5px 6px;
+  border-radius: 8px;
+  background: rgba(0, 200, 255, 0.045);
+  border: 1px solid rgba(110, 210, 255, 0.14);
+}
+
+.finder-sat-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.04);
+  color: rgba(215, 232, 248, 0.78);
+  font-size: 10.5px;
+  font-family: var(--font-family);
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.finder-sat-pill i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  display: inline-block;
+  flex-shrink: 0;
+}
+
+.finder-sat-pill:hover {
+  background: rgba(0, 225, 255, 0.12);
+  border-color: rgba(0, 225, 255, 0.36);
+  color: #fff;
+}
+
+.finder-sat-pill.active {
+  background: rgba(0, 225, 255, 0.2);
+  border-color: rgba(0, 225, 255, 0.62);
+  color: #a8fcff;
+  box-shadow: 0 0 8px rgba(0, 225, 255, 0.18);
+}
+
 .finder-body {
   display: flex;
   flex-direction: column;

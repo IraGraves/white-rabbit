@@ -604,6 +604,11 @@ const de: Record<string, string> = {
   'Satellite System': 'Satellitensystem',
   'Sub-Satellite': 'Position (Boden)',
   'Click for Quick Info & Full Orbit': 'Klick für Quickinfo & kompletten Orbit',
+  Country: 'Land',
+  Operator: 'Betreiber',
+  Function: 'Funktion',
+  Stations: 'Stationen',
+  'Highlight Satellite Constellation': 'Satellitenkonstellation hervorheben',
   ...deContent,
 };
 

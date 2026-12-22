@@ -26,6 +26,18 @@ import {
   EARTH_ATLAS_CHANGE_EVENT,
   getActiveEarthAtlasLayerCount,
 } from '../../features/earthAtlasState';
+import {
+  EARTH_CONSTELLATION_GROUP_CHANGE_EVENT,
+  EARTH_CONSTELLATIONS_LOADED_EVENT,
+  ensureEarthConstellationsLoaded,
+  getActiveEarthConstellationFilter,
+  getEarthConstellationCatalog,
+  getEarthSatelliteWorldPos,
+  selectEarthSatelliteByIndex,
+  setActiveEarthConstellationFilter,
+  type EarthConstellationGroup,
+  type PickedEarthSatellite,
+} from '../../features/earthConstellations';
 import { openEarthAtlasWindow } from './earthAtlasWindow';
 import {
   CAMERA_MODE_CHANGE_EVENT,
@@ -131,7 +143,7 @@ import {
 } from './cosmicSearch';
 import { DISPLAY_SYNC_EVENT, emitDisplaySyncEvent, updateEarthDisplay } from './visual';
 
-type FinderCategory = 'all' | 'planets' | 'moons' | 'stars' | 'dso';
+type FinderCategory = 'all' | 'planets' | 'moons' | 'stars' | 'dso' | 'satellites';
 type FinderKind = 'sun' | 'planet' | 'dwarf' | 'moon' | 'star' | 'dso';
 
 interface FindSelectedObject {
@@ -392,6 +404,15 @@ export function setupFindControlsCustom(
       <button type="button" class="finder-pill" data-cat="moons">Moons</button>
       <button type="button" class="finder-pill" data-cat="stars">Stars</button>
       <button type="button" class="finder-pill" data-cat="dso">Deep Sky</button>
+      <button type="button" class="finder-pill" data-cat="satellites">Satellites</button>
+    </div>
+    <div class="finder-sat-groups" style="display:none;" role="group" aria-label="Satellite constellations">
+      <button type="button" class="finder-sat-pill active" data-sat-group="all">All</button>
+      <button type="button" class="finder-sat-pill" data-sat-group="gps"><i style="background:#47eb8f"></i>GPS</button>
+      <button type="button" class="finder-sat-pill" data-sat-group="galileo"><i style="background:#59b8ff"></i>Galileo</button>
+      <button type="button" class="finder-sat-pill" data-sat-group="glonass"><i style="background:#ff9e4d"></i>GLONASS</button>
+      <button type="button" class="finder-sat-pill" data-sat-group="geo"><i style="background:#ffdb5c"></i>GEO</button>
+      <button type="button" class="finder-sat-pill" data-sat-group="stations"><i style="background:#bffaff"></i>Stations</button>
     </div>
     <div class="finder-body">
       <div class="finder-highlights"></div>
@@ -404,9 +425,122 @@ export function setupFindControlsCustom(
   const searchInput = root.querySelector('#finder-search-input') as HTMLInputElement;
   const clearBtn = root.querySelector('.finder-clear-btn') as HTMLButtonElement;
   const filterButtons = Array.from(root.querySelectorAll('.finder-pill')) as HTMLButtonElement[];
+  const satGroupsBar = root.querySelector('.finder-sat-groups') as HTMLDivElement;
+  const satGroupButtons = Array.from(root.querySelectorAll('.finder-sat-pill')) as HTMLButtonElement[];
   const highlightsEl = root.querySelector('.finder-highlights') as HTMLDivElement;
   const listEl = root.querySelector('.finder-list') as HTMLDivElement;
   const detailEl = root.querySelector('.finder-detail') as HTMLDivElement;
+
+  const syncSatGroupBar = () => {
+    const showBar = !selectedEntry && activeCategory === 'satellites';
+    satGroupsBar.style.display = showBar ? 'flex' : 'none';
+    const activeGrp = getActiveEarthConstellationFilter();
+    satGroupButtons.forEach((b) => {
+      b.classList.toggle('active', b.dataset.satGroup === activeGrp);
+    });
+  };
+
+  satGroupButtons.forEach((btn) => {
+    btn.onclick = () => {
+      const grp = (btn.dataset.satGroup as EarthConstellationGroup) || 'all';
+      setActiveEarthConstellationFilter(grp, true);
+      syncSatGroupBar();
+      renderResultsList();
+    };
+  });
+
+  window.addEventListener(EARTH_CONSTELLATION_GROUP_CHANGE_EVENT, () => {
+    syncSatGroupBar();
+    if (activeCategory === 'satellites' && !selectedEntry) {
+      renderResultsList();
+    }
+  });
+
+  window.addEventListener(EARTH_CONSTELLATIONS_LOADED_EVENT, () => {
+    if (activeCategory === 'satellites' || searchInput.value.trim().length > 0) {
+      renderResultsList();
+    }
+    emitCosmicSearchIndexUpdated();
+  });
+
+  const tmpSatWorldPos = new THREE.Vector3();
+  const tmpEarthWorldPos = new THREE.Vector3();
+  const earthWrapperForSat = planets.find((p) => p.data.name === 'Earth') ?? null;
+
+  function buildEarthSatelliteEntry(sat: PickedEarthSatellite): FinderEntry {
+    const periodStr =
+      sat.periodMinutes >= 120
+        ? `${(sat.periodMinutes / 60).toFixed(2)} h`
+        : `${sat.periodMinutes.toFixed(1)} min`;
+    const latStr = `${Math.abs(sat.subLatDeg).toFixed(1)}° ${sat.subLatDeg >= 0 ? 'N' : 'S'}`;
+    const lonStr = `${Math.abs(sat.subLonDeg).toFixed(1)}° ${sat.subLonDeg >= 0 ? 'E' : 'W'}`;
+    const earthMesh = earthWrapperForSat?.mesh ?? sun;
+
+    const focusSatAroundEarth = () => {
+      const live = selectEarthSatelliteByIndex(sat.index, {
+        autoShowLayer: true,
+        emitInspect: true,
+      });
+      if (!live || !camera || !controls || !earthWrapperForSat) return;
+      focusOnObject(
+        { mesh: earthWrapperForSat.mesh, data: earthWrapperForSat.data, type: 'planet' },
+        camera,
+        controls
+      );
+      if (getEarthSatelliteWorldPos(sat.index, tmpSatWorldPos)) {
+        earthWrapperForSat.mesh.getWorldPosition(tmpEarthWorldPos);
+        const dir = tmpSatWorldPos.clone().sub(tmpEarthWorldPos);
+        const satDist = dir.length();
+        const earthR = (earthWrapperForSat.data.radius || 1) * config.planetScale;
+        if (satDist > 1e-9) {
+          dir.normalize();
+          const viewDist = Math.max(satDist * 1.95, earthR * 3.8);
+          const camOffset = dir
+            .clone()
+            .multiplyScalar(viewDist)
+            .add(new THREE.Vector3(0, viewDist * 0.22, 0));
+          const vTarget = controls.getVirtualTarget?.() ?? tmpEarthWorldPos.clone();
+          controls.setVirtualPosition?.(vTarget.clone().add(camOffset));
+        }
+      }
+    };
+
+    return {
+      id: `earthsat:${sat.noradId || sat.index}:${sat.name}`,
+      name: sat.name,
+      wikiName: sat.name.replace(/\s*\([^)]*\)\s*/g, '').trim(),
+      kind: 'dso',
+      badge: `${sat.flag} ${sat.group.toUpperCase()}`,
+      subtitle: `${sat.flag} ${sat.country} · ${sat.purpose} · ${Math.round(sat.altitudeKm).toLocaleString()} km`,
+      color: sat.constellationColor,
+      fallbackSummary: sat.summary,
+      object: {
+        mesh: earthMesh,
+        data: { name: sat.name, radius: 0.05 },
+        type: 'planet',
+      },
+      getFacts: () => [
+        { label: 'Country', value: `${sat.flag} ${sat.country}` },
+        { label: 'Operator', value: sat.operator },
+        { label: 'Function', value: sat.purpose },
+        { label: 'Satellite System', value: sat.groupLabel },
+        ...(sat.noradId > 0 ? [{ label: 'NORAD ID', value: `#${sat.noradId}` }] : []),
+        { label: 'Altitude', value: `${Math.round(sat.altitudeKm).toLocaleString()} km` },
+        { label: 'Velocity', value: `${sat.velocityKmS.toFixed(2)} km/s` },
+        { label: 'Period', value: periodStr },
+        { label: 'Inclination', value: `${sat.inclinationDeg.toFixed(1)}°` },
+        { label: 'Sub-Satellite', value: `${latStr}, ${lonStr}` },
+      ],
+      customGoTo: focusSatAroundEarth,
+      customLookAt: () => {
+        selectEarthSatelliteByIndex(sat.index, { autoShowLayer: true, emitInspect: true });
+        if (camera && controls && getEarthSatelliteWorldPos(sat.index, tmpSatWorldPos)) {
+          camera.lookAt(tmpSatWorldPos);
+          controls.update();
+        }
+      },
+    };
+  }
 
   function buildExoPlanetEntry(sys: ExoplanetSystem, pl: ExoplanetRecord): FinderEntry {
     return {
@@ -913,6 +1047,71 @@ export function setupFindControlsCustom(
       }
     }
 
+    // 5c. 260 Live Earth Satellite Constellations (GPS, Galileo, GLONASS, GEO, Space Stations)
+    if (category === 'satellites' || (category === 'all' && query)) {
+      const satCatalog = getEarthConstellationCatalog();
+      if (satCatalog.length === 0) {
+        void ensureEarthConstellationsLoaded();
+      } else {
+        const activeGrp = category === 'satellites' ? getActiveEarthConstellationFilter() : 'all';
+        const groupOrder: Record<string, number> = {
+          stations: 5,
+          gps: 4,
+          galileo: 3,
+          glonass: 2,
+          geo: 1,
+        };
+        for (const sat of satCatalog) {
+          if (activeGrp !== 'all' && sat.group !== activeGrp) continue;
+          if (!query) {
+            matches.push({
+              entry: buildEarthSatelliteEntry(sat),
+              rank: 30 + (groupOrder[sat.group] ?? 0) * 5,
+            });
+            continue;
+          }
+          const sc = Math.max(
+            scoreText(sat.name),
+            scoreText(sat.country) * 0.92,
+            scoreText(sat.operator) * 0.88,
+            scoreText(sat.purpose) * 0.9,
+            scoreText(sat.groupLabel) * 0.82,
+            scoreText(sat.group) * 0.8,
+            sat.noradId > 0 ? scoreText(String(sat.noradId)) : 0,
+            scoreText('Satellites') * 0.45
+          );
+          if (sc >= 32) {
+            matches.push({
+              entry: buildEarthSatelliteEntry(sat),
+              rank: sc + (category === 'satellites' ? 24 : 16),
+            });
+          }
+        }
+      }
+      // Also include Hero Earth Spacecraft (ISS, Hubble, Tiangong, Chandra, JWST, SOHO, DSCOVR, TESS) in Satellites tab
+      if (category === 'satellites') {
+        const fleets = getSpacecraftFleetEntries();
+        for (const item of fleets) {
+          if (item.category === 'launchpad' || item.category === 'dsn' || item.category === 'lander') continue;
+          if (!query) {
+            if (item.parentBody === 'Earth') {
+              matches.push({ entry: buildFleetEntryForInspector(item), rank: 68 });
+            }
+          } else {
+            const sc = Math.max(
+              scoreText(item.name),
+              scoreText(item.id),
+              item.agency ? scoreText(item.agency) * 0.8 : 0,
+              item.country ? scoreText(item.country) * 0.85 : 0
+            );
+            if (sc >= 32) {
+              matches.push({ entry: buildFleetEntryForInspector(item), rank: sc + 26 });
+            }
+          }
+        }
+      }
+    }
+
     if (query) {
       // 6. Spacecraft, Telescopes, Orbiters, Landers, Spaceports & DSN
       if (category === 'all') {
@@ -1296,6 +1495,7 @@ export function setupFindControlsCustom(
     matches.sort((a, b) => b.rank - a.rank);
 
     // Deduplicate overlapping catalog entries (e.g. Messier vs 3D DSO vs OpenNGC) keeping highest rank
+    const maxListItems = category === 'satellites' ? 80 : 32;
     const seenKeys = new Set<string>();
     const deduped: FinderEntry[] = [];
     for (const m of matches) {
@@ -1304,7 +1504,7 @@ export function setupFindControlsCustom(
       seenKeys.add(m.entry.id);
       seenKeys.add(norm);
       deduped.push(m.entry);
-      if (deduped.length >= 32) break;
+      if (deduped.length >= maxListItems) break;
     }
     return deduped;
   }
@@ -1362,6 +1562,7 @@ export function setupFindControlsCustom(
     const query = searchInput.value.trim();
     const shouldShowHighlights = !selectedEntry && query.length === 0 && activeCategory === 'all';
     root.classList.toggle('has-detail', Boolean(selectedEntry));
+    syncSatGroupBar();
 
     highlightsEl.style.display = shouldShowHighlights ? 'block' : 'none';
     if (shouldShowHighlights) {
@@ -2228,6 +2429,9 @@ export function setupFindControlsCustom(
       });
       selectedEntry = null;
       detailEl.style.display = 'none';
+      if (activeCategory === 'satellites') {
+        void ensureEarthConstellationsLoaded();
+      }
       renderResultsList();
     };
   });

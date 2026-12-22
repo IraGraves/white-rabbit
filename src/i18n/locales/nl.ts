@@ -602,6 +602,11 @@ const nl: Record<string, string> = {
   'Satellite System': 'Satellietsysteem',
   'Sub-Satellite': 'Grondpositie',
   'Click for Quick Info & Full Orbit': 'Klik voor snelle info & volledige baan',
+  Country: 'Land',
+  Operator: 'Beheerder',
+  Function: 'Functie',
+  Stations: 'Stations',
+  'Highlight Satellite Constellation': 'Satellietconstellatie markeren',
   ...nlContent,
 };
 

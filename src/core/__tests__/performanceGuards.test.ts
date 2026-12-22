@@ -23,6 +23,7 @@ import {
   stepDrsController,
 } from '../qualityProfile';
 import { buildSphericalTileGeometry } from '../../features/earthMapOverlay';
+import { classifyEarthSatellite } from '../../features/earthSatelliteMetadata';
 import {
   getHdrRuntimeStatus,
   getHdrSettings,
@@ -238,6 +239,31 @@ describe('Performance & Resource Regression Guards', () => {
     tileW.dispose();
     tileE.dispose();
     tileS.dispose();
+  });
+
+  it('classifies Earth constellation satellites with accurate country, flag, operator, and function', () => {
+    const bw = classifyEarthSatellite('COMSATBW-1', 'geo');
+    expect(bw.country).toBe('Germany');
+    expect(bw.flag).toBe('🇩🇪');
+    expect(bw.purpose).toBe('Military Comms');
+
+    const meteo = classifyEarthSatellite('METEOSAT-9 (MSG-2)', 'geo');
+    expect(meteo.country).toBe('Europe');
+    expect(meteo.operator).toBe('EUMETSAT');
+    expect(meteo.purpose).toBe('Weather & Climate');
+
+    const sdo = classifyEarthSatellite('SDO', 'geo');
+    expect(sdo.country).toBe('USA');
+    expect(sdo.operator).toBe('NASA');
+    expect(sdo.purpose).toBe('Solar Observatory');
+
+    const gal = classifyEarthSatellite('GSAT0201 (GALILEO 5)', 'galileo');
+    expect(gal.flag).toBe('🇪🇺');
+    expect(gal.purpose).toBe('Navigation (GNSS)');
+
+    const gps = classifyEarthSatellite('GPS BIIF-1 (PRN 25)', 'gps');
+    expect(gps.flag).toBe('🇺🇸');
+    expect(gps.purpose).toBe('Navigation (GNSS)');
   });
 
   it('keeps src/ 100% free of legacy WebGLRenderer, GLSL ShaderMaterial, onBeforeCompile, and LineMaterial', () => {

@@ -16,6 +16,12 @@ import {
   type PcGlobePaletteId,
 } from '../../features/earthAtlasState';
 import {
+  EARTH_CONSTELLATION_GROUP_CHANGE_EVENT,
+  getActiveEarthConstellationFilter,
+  setActiveEarthConstellationFilter,
+  type EarthConstellationGroup,
+} from '../../features/earthConstellations';
+import {
   getLiveAuroraSummary,
 } from '../../features/earthAtmosphereFlow';
 import { EARTH_MAP_PROVIDERS, HD_SATELLITE_SOURCE_IDS } from '../../features/earthMapOverlay';
@@ -851,6 +857,33 @@ export function setupEarthAtlasWindow(planets: PlanetWrapper[]): void {
     borderBtnRefs.push({ btn: b, stateEl: st, isActive: item.isActive });
   }
 
+  // Constellation highlight & filter strip right inside Earth Atlas -> Cartography / Satellites
+  const satGroupWrap = document.createElement('div');
+  satGroupWrap.className = 'ea-field';
+  satGroupWrap.style.marginTop = '4px';
+  satGroupWrap.innerHTML = `
+    <label class="ea-label">Highlight Satellite Constellation</label>
+    <div class="ea-pill-row" id="ea-sat-group-row">
+      <button type="button" class="ea-pill" data-sat-grp="all">All</button>
+      <button type="button" class="ea-pill" data-sat-grp="gps">GPS</button>
+      <button type="button" class="ea-pill" data-sat-grp="galileo">Galileo</button>
+      <button type="button" class="ea-pill" data-sat-grp="glonass">GLONASS</button>
+      <button type="button" class="ea-pill" data-sat-grp="geo">GEO</button>
+      <button type="button" class="ea-pill" data-sat-grp="stations">Stations</button>
+    </div>
+  `;
+  bordersStack.appendChild(satGroupWrap);
+  const satGrpBtns = Array.from(
+    satGroupWrap.querySelectorAll<HTMLButtonElement>('[data-sat-grp]')
+  );
+  satGrpBtns.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const grp = (btn.dataset.satGrp as EarthConstellationGroup) || 'all';
+      setActiveEarthConstellationFilter(grp, true);
+      syncAll();
+    });
+  });
+
   const syncAll = () => {
     // PC Globe (unified mutually-exclusive selector including 1 km NASA GPW Grid)
     const isNasaPop = earthAtlasState.mapOverlay === 'nasa_pop';
@@ -1079,9 +1112,15 @@ export function setupEarthAtlasWindow(planets: PlanetWrapper[]): void {
       ref.btn.classList.toggle('active', on);
       ref.stateEl.textContent = on ? 'ON' : 'OFF';
     }
+    const activeSatGrp = getActiveEarthConstellationFilter();
+    satGroupWrap.style.display = config.showEarthConstellations ? 'flex' : 'none';
+    for (const btn of satGrpBtns) {
+      btn.classList.toggle('active', btn.dataset.satGrp === activeSatGrp);
+    }
   };
 
   window.addEventListener(EARTH_ATLAS_CHANGE_EVENT, syncAll);
+  window.addEventListener(EARTH_CONSTELLATION_GROUP_CHANGE_EVENT, syncAll);
   window.addEventListener(PCGLOBE_SELECT_EVENT, () => {
     renderInspector();
     if (getSelectedPcGlobeCountry() && activeTab !== 'pcglobe') selectTab('pcglobe');
