@@ -15,6 +15,32 @@
  *  5. 19.6 - 23.5s: Particles drift gently back into stardust and dispose cleanly (0 VRAM)
  */
 import * as THREE from 'three';
+import { PointsNodeMaterial } from 'three/webgpu';
+import {
+  clamp,
+  cos,
+  dot,
+  exp,
+  float,
+  Fn,
+  fract,
+  If,
+  instancedBufferAttribute,
+  max,
+  mix,
+  modelViewMatrix,
+  pow,
+  sin,
+  smoothstep,
+  sqrt,
+  uniform,
+  uv,
+  varying,
+  vec3,
+  vec4,
+  Discard,
+} from 'three/tsl';
+import { createInstancedPointsSprite, makeInstancedAttr } from '../materials/tsl/billboardPoints';
 
 const SECRET_WORD = 'farah';
 const FORM_DURATION_SEC = 2.4;
@@ -23,154 +49,16 @@ const MORPH_DURATION_SEC = 3.1;
 const FADE_START_SEC = 19.6;
 const TOTAL_DURATION_SEC = 23.5;
 
-const HEART_CAT_VERTEX_SHADER = /* glsl */ `
-  attribute vec3 aStartPos;
-  attribute vec3 aCatPos;
-  attribute vec3 aScatterDir;
-  attribute vec3 aColor;
-  attribute vec3 aCatColor;
-  attribute float aSize;
-  attribute float aCatSize;
-  attribute float aPhase;
-  attribute float aKind;    // 0 = surface star, 1 = inner nebula glow, 2 = orbiting stardust
-  attribute float aCatPart; // 0 = body/head/ears, 1 = face/eyes/whiskers, 2 = tail (sways gently), 3 = aura
-
-  uniform float uTime;
-  uniform float uForm;      // 0 -> 1 assemble heart
-  uniform float uMorph;     // 0 -> 1 morph heart -> cat
-  uniform float uDissolve;  // 0 -> 1 dissolve back to stardust
-  uniform float uBeat;      // 0 -> 1 gentle heartbeat pulse (heart phase)
-  uniform float uPixelRatio;
-
-  varying vec3 vColor;
-  varying float vAlpha;
-  varying float vKind;
-
-  void main() {
-    // 1) Smooth staggered arrival into the 3D heart
-    float stagger = fract(aPhase * 0.37) * 0.28;
-    float localForm = clamp((uForm - stagger) / (1.0 - stagger), 0.0, 1.0);
-    float easeForm = 1.0 - pow(1.0 - localForm, 3.0);
-
-    float swirlAngle = (1.0 - easeForm) * (2.6 + aPhase * 0.4);
-    float cs = cos(swirlAngle);
-    float sn = sin(swirlAngle);
-    vec3 startSwirled = vec3(
-      aStartPos.x * cs - aStartPos.z * sn,
-      aStartPos.y,
-      aStartPos.x * sn + aStartPos.z * cs
-    );
-
-    // Heart target with gentle heartbeat scale
-    float beatScale = 1.0 + uBeat * (aKind < 1.5 ? 0.052 : 0.025);
-    vec3 heartPos = position * beatScale;
-    if (aKind > 1.5) {
-      float drift = uTime * 0.35 + aPhase * 6.2831;
-      heartPos += vec3(cos(drift), sin(drift * 0.7), sin(drift)) * 0.06;
-    }
-
-    // 2) Cat target with gentle tail sway & breathing
-    vec3 catPos = aCatPos;
-    if (aCatPart > 1.5 && aCatPart < 2.5) {
-      // Tail sways gracefully stronger toward its raised tip
-      float tipFactor = clamp((catPos.x - 0.35) * 0.85, 0.0, 1.0);
-      float wag = sin(uTime * 1.9) * 0.14 * tipFactor * tipFactor;
-      catPos.x += wag * 0.45;
-      catPos.y += cos(uTime * 1.9) * 0.05 * tipFactor;
-      catPos.z += wag;
-    } else if (aCatPart > 2.5) {
-      float driftC = uTime * 0.32 + aPhase * 6.2831;
-      catPos += vec3(cos(driftC), sin(driftC * 0.8), sin(driftC)) * 0.07;
-    } else {
-      // Very subtle calm breathing
-      float breath = 1.0 + sin(uTime * 1.4) * 0.012;
-      catPos *= breath;
-    }
-
-    // 3) Seamless staggered 3D firefly-swirl morph from Heart -> Cat
-    float mStagger = fract(aPhase * 0.61 + 0.17) * 0.30;
-    float localMorph = clamp((uMorph - mStagger) / (1.0 - mStagger), 0.0, 1.0);
-    float easeMorph = localMorph * localMorph * (3.0 - 2.0 * localMorph);
-
-    vec3 morphedPos = mix(heartPos, catPos, easeMorph);
-    // Graceful mid-morph helical bloom so particles dance organically between shapes
-    float midArch = sin(easeMorph * 3.14159265);
-    float morphSpin = midArch * (0.85 + (aPhase - 0.5) * 0.9);
-    float mcs = cos(morphSpin);
-    float msn = sin(morphSpin);
-    vec3 spun = vec3(
-      morphedPos.x * mcs - morphedPos.z * msn,
-      morphedPos.y + midArch * 0.18 * sin(aPhase * 12.566),
-      morphedPos.x * msn + morphedPos.z * mcs
-    );
-    vec3 shapedPos = mix(morphedPos, spun, midArch * 0.72);
-
-    vec3 pos = mix(startSwirled, shapedPos, easeForm);
-
-    // 4) Gentle outward dissolve back into cosmic dust
-    float easeDissolve = uDissolve * uDissolve;
-    pos += aScatterDir * (easeDissolve * 3.9);
-
-    vec4 mvPosition = modelViewMatrix * vec4(pos, 1.0);
-    gl_Position = projectionMatrix * mvPosition;
-
-    float twinkle = 0.78 + 0.22 * sin(uTime * (2.2 + fract(aPhase) * 2.8) + aPhase * 17.0);
-    // Slight sparkle surge during morph
-    float morphShimmer = 1.0 + midArch * 0.35;
-    float beatGlow = 1.0 + uBeat * 0.42;
-    float distScale = 275.0 / max(0.8, -mvPosition.z);
-
-    float blendedSize = mix(aSize, aCatSize, easeMorph);
-    gl_PointSize = clamp(
-      blendedSize * distScale * uPixelRatio * (0.95 + 0.16 * uBeat + 0.12 * midArch),
-      2.0,
-      84.0
-    );
-
-    float fadeIn = smoothstep(0.0, 0.20, localForm);
-    float fadeOut = 1.0 - smoothstep(0.0, 1.0, uDissolve);
-
-    float heartAlpha = aKind < 0.5 ? 0.92 : (aKind < 1.5 ? 0.26 : 0.65);
-    float catAlpha = aCatPart > 0.5 && aCatPart < 1.5
-      ? 0.98
-      : (aCatPart > 2.5 ? 0.48 : (aKind > 0.5 && aKind < 1.5 ? 0.24 : 0.90));
-    float baseAlpha = mix(heartAlpha, catAlpha, easeMorph);
-
-    vec3 blendedCol = mix(aColor, aCatColor, easeMorph);
-    vColor = blendedCol * (0.95 + 0.25 * twinkle) * beatGlow * morphShimmer;
-    vAlpha = baseAlpha * twinkle * fadeIn * fadeOut;
-    vKind = (aCatPart > 0.5 && aCatPart < 1.5 && easeMorph > 0.5) ? 0.0 : aKind;
-  }
-`;
-
-const HEART_CAT_FRAGMENT_SHADER = /* glsl */ `
-  varying vec3 vColor;
-  varying float vAlpha;
-  varying float vKind;
-
-  void main() {
-    vec2 uv = gl_PointCoord * 2.0 - 1.0;
-    float r2 = dot(uv, uv);
-    if (r2 > 1.0) discard;
-
-    float r = sqrt(r2);
-    float shape;
-    vec3 col = vColor;
-
-    if (vKind > 0.5 && vKind < 1.5) {
-      // Soft volumetric nebula puff
-      shape = pow(1.0 - r, 2.0);
-    } else {
-      // Crisp radiant Airy-disk star core + glowing halo
-      float core = exp(-r2 * 11.0);
-      float halo = pow(1.0 - r, 2.2) * 0.62;
-      shape = clamp(core + halo, 0.0, 1.0);
-      col = mix(col, vec3(1.0, 0.98, 0.99), core * 0.72);
-    }
-
-    gl_FragColor = vec4(col, vAlpha * shape);
-  }
-`;
+interface FarahNodeMat extends PointsNodeMaterial {
+  uniforms: {
+    uTime: { value: number };
+    uForm: { value: number };
+    uMorph: { value: number };
+    uDissolve: { value: number };
+    uBeat: { value: number };
+    uPixelRatio: { value: number };
+  };
+}
 
 function taubinHeartF(x: number, y: number, z: number): number {
   const a = x * x + 2.25 * z * z + y * y - 1.0;
@@ -428,9 +316,9 @@ function buildCatTargets(count: number, rand: () => number): CatParticleTarget[]
 }
 
 function buildHeartToCatPoints(): {
-  points: THREE.Points;
+  points: THREE.Sprite;
   geometry: THREE.BufferGeometry;
-  material: THREE.ShaderMaterial;
+  material: FarahNodeMat;
 } {
   const RIM_COUNT = 720;
   const SURFACE_COUNT = 2100;
@@ -615,40 +503,136 @@ function buildHeartToCatPoints(): {
     scatterDirs[i3 + 2] = out.z * (0.6 + rand() * 0.8);
   }
 
-  const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute('position', new THREE.BufferAttribute(positions.subarray(0, idx * 3), 3));
-  geometry.setAttribute('aStartPos', new THREE.BufferAttribute(startPositions.subarray(0, idx * 3), 3));
-  geometry.setAttribute('aCatPos', new THREE.BufferAttribute(catPositions.subarray(0, idx * 3), 3));
-  geometry.setAttribute('aScatterDir', new THREE.BufferAttribute(scatterDirs.subarray(0, idx * 3), 3));
-  geometry.setAttribute('aColor', new THREE.BufferAttribute(colors.subarray(0, idx * 3), 3));
-  geometry.setAttribute('aCatColor', new THREE.BufferAttribute(catColors.subarray(0, idx * 3), 3));
-  geometry.setAttribute('aSize', new THREE.BufferAttribute(sizes.subarray(0, idx), 1));
-  geometry.setAttribute('aCatSize', new THREE.BufferAttribute(catSizes.subarray(0, idx), 1));
-  geometry.setAttribute('aPhase', new THREE.BufferAttribute(phases.subarray(0, idx), 1));
-  geometry.setAttribute('aKind', new THREE.BufferAttribute(kinds.subarray(0, idx), 1));
-  geometry.setAttribute('aCatPart', new THREE.BufferAttribute(catParts.subarray(0, idx), 1));
+  const aPos = instancedBufferAttribute<'vec3'>(makeInstancedAttr(positions.subarray(0, idx * 3), 3));
+  const aStartPos = instancedBufferAttribute<'vec3'>(makeInstancedAttr(startPositions.subarray(0, idx * 3), 3));
+  const aCatPos = instancedBufferAttribute<'vec3'>(makeInstancedAttr(catPositions.subarray(0, idx * 3), 3));
+  const aScatterDir = instancedBufferAttribute<'vec3'>(makeInstancedAttr(scatterDirs.subarray(0, idx * 3), 3));
+  const aColor = instancedBufferAttribute<'vec3'>(makeInstancedAttr(colors.subarray(0, idx * 3), 3));
+  const aCatColor = instancedBufferAttribute<'vec3'>(makeInstancedAttr(catColors.subarray(0, idx * 3), 3));
+  const aSize = instancedBufferAttribute<'float'>(makeInstancedAttr(sizes.subarray(0, idx), 1));
+  const aCatSize = instancedBufferAttribute<'float'>(makeInstancedAttr(catSizes.subarray(0, idx), 1));
+  const aPhase = instancedBufferAttribute<'float'>(makeInstancedAttr(phases.subarray(0, idx), 1));
+  const aKind = instancedBufferAttribute<'float'>(makeInstancedAttr(kinds.subarray(0, idx), 1));
+  const aCatPart = instancedBufferAttribute<'float'>(makeInstancedAttr(catParts.subarray(0, idx), 1));
 
-  const material = new THREE.ShaderMaterial({
-    vertexShader: HEART_CAT_VERTEX_SHADER,
-    fragmentShader: HEART_CAT_FRAGMENT_SHADER,
-    uniforms: {
-      uTime: { value: 0 },
-      uForm: { value: 0 },
-      uMorph: { value: 0 },
-      uDissolve: { value: 0 },
-      uBeat: { value: 0 },
-      uPixelRatio: { value: Math.min(window.devicePixelRatio || 1, 2) },
-    },
+  const uTime = uniform(0.0);
+  const uForm = uniform(0.0);
+  const uMorph = uniform(0.0);
+  const uDissolve = uniform(0.0);
+  const uBeat = uniform(0.0);
+  const uPixelRatio = uniform(Math.min(window.devicePixelRatio || 1, 2));
+
+  const stagger = fract(aPhase.mul(0.37)).mul(0.28);
+  const localForm = clamp(uForm.sub(stagger).div(float(1.0).sub(stagger)), 0.0, 1.0);
+  const easeForm = float(1.0).sub(pow(float(1.0).sub(localForm), 3.0));
+  const mStagger = fract(aPhase.mul(0.61).add(0.17)).mul(0.3);
+  const localMorph = clamp(uMorph.sub(mStagger).div(float(1.0).sub(mStagger)), 0.0, 1.0);
+  const easeMorph = localMorph.mul(localMorph).mul(float(3.0).sub(localMorph.mul(2.0)));
+  const midArch = sin(easeMorph.mul(3.14159265));
+
+  const particlePos = Fn(() => {
+    const swirlAngle = float(1.0).sub(easeForm).mul(float(2.6).add(aPhase.mul(0.4)));
+    const cs = cos(swirlAngle);
+    const sn = sin(swirlAngle);
+    const startSwirled = vec3(
+      aStartPos.x.mul(cs).sub(aStartPos.z.mul(sn)),
+      aStartPos.y,
+      aStartPos.x.mul(sn).add(aStartPos.z.mul(cs))
+    );
+
+    const beatScale = float(1.0).add(uBeat.mul(aKind.lessThan(1.5).select(float(0.052), float(0.025))));
+    const heartPos = aPos.mul(beatScale).toVar();
+    If(aKind.greaterThan(1.5), () => {
+      const drift = uTime.mul(0.35).add(aPhase.mul(6.2831));
+      heartPos.addAssign(vec3(cos(drift), sin(drift.mul(0.7)), sin(drift)).mul(0.06));
+    });
+
+    const catPos = aCatPos.toVar();
+    If(aCatPart.greaterThan(1.5).and(aCatPart.lessThan(2.5)), () => {
+      const tipFactor = clamp(catPos.x.sub(0.35).mul(0.85), 0.0, 1.0);
+      const wag = sin(uTime.mul(1.9)).mul(0.14).mul(tipFactor).mul(tipFactor);
+      catPos.x.addAssign(wag.mul(0.45));
+      catPos.y.addAssign(cos(uTime.mul(1.9)).mul(0.05).mul(tipFactor));
+      catPos.z.addAssign(wag);
+    }).ElseIf(aCatPart.greaterThan(2.5), () => {
+      const driftC = uTime.mul(0.32).add(aPhase.mul(6.2831));
+      catPos.addAssign(vec3(cos(driftC), sin(driftC.mul(0.8)), sin(driftC)).mul(0.07));
+    }).Else(() => {
+      catPos.mulAssign(float(1.0).add(sin(uTime.mul(1.4)).mul(0.012)));
+    });
+
+    const morphedPos = mix(heartPos, catPos, easeMorph);
+    const morphSpin = midArch.mul(float(0.85).add(aPhase.sub(0.5).mul(0.9)));
+    const mcs = cos(morphSpin);
+    const msn = sin(morphSpin);
+    const spun = vec3(
+      morphedPos.x.mul(mcs).sub(morphedPos.z.mul(msn)),
+      morphedPos.y.add(midArch.mul(0.18).mul(sin(aPhase.mul(12.566)))),
+      morphedPos.x.mul(msn).add(morphedPos.z.mul(mcs))
+    );
+    const shapedPos = mix(morphedPos, spun, midArch.mul(0.72));
+    return mix(startSwirled, shapedPos, easeForm).add(aScatterDir.mul(uDissolve.mul(uDissolve).mul(3.9)));
+  })();
+
+  const mvPos = modelViewMatrix.mul(vec4(particlePos, 1.0));
+  const distScale = float(275.0).div(max(0.8, mvPos.z.negate()));
+  const blendedSize = mix(aSize, aCatSize, easeMorph);
+  const twinkle = float(0.78).add(sin(uTime.mul(float(2.2).add(fract(aPhase).mul(2.8))).add(aPhase.mul(17.0))).mul(0.22));
+  const morphShimmer = float(1.0).add(midArch.mul(0.35));
+  const beatGlow = float(1.0).add(uBeat.mul(0.42));
+  const fadeIn = smoothstep(0.0, 0.2, localForm);
+  const fadeOut = float(1.0).sub(smoothstep(0.0, 1.0, uDissolve));
+  const heartAlpha = aKind.lessThan(0.5).select(float(0.92), aKind.lessThan(1.5).select(float(0.26), float(0.65)));
+  const catAlpha = aCatPart
+    .greaterThan(0.5)
+    .and(aCatPart.lessThan(1.5))
+    .select(
+      float(0.98),
+      aCatPart.greaterThan(2.5).select(float(0.48), aKind.greaterThan(0.5).and(aKind.lessThan(1.5)).select(float(0.24), float(0.9)))
+    );
+  const vColor = varying(vec3(mix(aColor, aCatColor, easeMorph).mul(float(0.95).add(twinkle.mul(0.25))).mul(beatGlow).mul(morphShimmer)));
+  const vAlpha = varying(float(mix(heartAlpha, catAlpha, easeMorph).mul(twinkle).mul(fadeIn).mul(fadeOut)));
+  const vKind = varying(
+    float(aCatPart.greaterThan(0.5).and(aCatPart.lessThan(1.5)).and(easeMorph.greaterThan(0.5)).select(float(0.0), aKind))
+  );
+
+  const material = new PointsNodeMaterial({
     transparent: true,
     depthWrite: false,
     depthTest: false,
     blending: THREE.AdditiveBlending,
-  });
+    sizeAttenuation: false,
+  }) as FarahNodeMat;
+  material.positionNode = particlePos;
+  material.sizeNode = clamp(blendedSize.mul(distScale).mul(float(0.95).add(uBeat.mul(0.16)).add(midArch.mul(0.12))), 2.0, 84.0);
+  material.colorNode = Fn(() => {
+    const p = uv().mul(2.0).sub(1.0);
+    const r2 = dot(p, p);
+    If(r2.greaterThan(1.0), () => {
+      Discard();
+    });
+    const r = sqrt(r2);
+    const core = exp(r2.mul(-11.0));
+    const halo = pow(float(1.0).sub(r), 2.2).mul(0.62);
+    const starShape = clamp(core.add(halo), 0.0, 1.0);
+    const nebShape = pow(float(1.0).sub(r), 2.0);
+    const isNeb = vKind.greaterThan(0.5).and(vKind.lessThan(1.5));
+    const shape = isNeb.select(nebShape, starShape);
+    const col = isNeb.select(vColor, mix(vColor, vec3(1.0, 0.98, 0.99), core.mul(0.72)));
+    return vec4(col, vAlpha.mul(shape));
+  })();
+  material.uniforms = {
+    uTime: uTime as unknown as { value: number },
+    uForm: uForm as unknown as { value: number },
+    uMorph: uMorph as unknown as { value: number },
+    uDissolve: uDissolve as unknown as { value: number },
+    uBeat: uBeat as unknown as { value: number },
+    uPixelRatio: uPixelRatio as unknown as { value: number },
+  };
 
-  const points = new THREE.Points(geometry, material);
-  points.frustumCulled = false;
+  const points = createInstancedPointsSprite(material, idx, 'FarahHeartCatCloud');
   points.renderOrder = 40;
-  return { points, geometry, material };
+  return { points, geometry: points.geometry, material };
 }
 
 export class FarahEasterEggController {
@@ -658,9 +642,8 @@ export class FarahEasterEggController {
   private lastKeyAt = 0;
 
   private activeGroup: THREE.Group | null = null;
-  private activePoints: THREE.Points | null = null;
-  private activeGeometry: THREE.BufferGeometry | null = null;
-  private activeMaterial: THREE.ShaderMaterial | null = null;
+  private activePoints: THREE.Sprite | null = null;
+  private activeMaterial: FarahNodeMat | null = null;
   private elapsed = 0;
   private dissolvingEarly = false;
 
@@ -734,7 +717,7 @@ export class FarahEasterEggController {
   public trigger(): void {
     this.clearActive();
 
-    const { points, geometry, material } = buildHeartToCatPoints();
+    const { points, material } = buildHeartToCatPoints();
     const group = new THREE.Group();
     group.name = 'FarahCosmicHeartCat';
     group.add(points);
@@ -748,7 +731,6 @@ export class FarahEasterEggController {
     this.hostScene.add(group);
     this.activeGroup = group;
     this.activePoints = points;
-    this.activeGeometry = geometry;
     this.activeMaterial = material;
     this.elapsed = 0;
     this.dissolvingEarly = false;
@@ -802,11 +784,9 @@ export class FarahEasterEggController {
     if (this.activeGroup) {
       this.hostScene.remove(this.activeGroup);
     }
-    this.activeGeometry?.dispose();
     this.activeMaterial?.dispose();
     this.activeGroup = null;
     this.activePoints = null;
-    this.activeGeometry = null;
     this.activeMaterial = null;
     this.elapsed = 0;
     this.dissolvingEarly = false;

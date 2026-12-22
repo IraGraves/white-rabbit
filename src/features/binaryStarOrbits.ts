@@ -15,6 +15,31 @@
  */
 
 import * as THREE from 'three';
+import { MeshBasicNodeMaterial, SpriteNodeMaterial } from 'three/webgpu';
+import {
+  atan,
+  clamp,
+  dot,
+  exp,
+  float,
+  Fn,
+  If,
+  length,
+  mix,
+  normalView,
+  normalize,
+  positionLocal,
+  positionViewDirection,
+  pow,
+  sin,
+  smoothstep,
+  uniform,
+  uv,
+  vec3,
+  vec4,
+  Discard,
+} from 'three/tsl';
+import { tslValueNoise3D } from '../materials/tsl/commonNodes';
 import { AU_TO_SCENE, config, PARSEC_TO_SCENE } from '../config';
 import { getSpectralProfile, type SpectralProfile } from '../core/starCloseup';
 import { J2000_UNIX_MS, MS_PER_JULIAN_YEAR } from '../core/starPhysics';
@@ -163,124 +188,10 @@ export function solveKepler3D(
 // Shaders: Spectral Photosphere + Relativistic Black Hole Einstein Ring
 // ============================================================================
 
-const BINARY_STAR_VERT = /* glsl */ `
-  varying vec3 vNormalView;
-  varying vec3 vViewDir;
-  varying vec3 vLocalDir;
-  void main() {
-    vLocalDir = normalize(position);
-    vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
-    vNormalView = normalize(normalMatrix * normal);
-    vViewDir = normalize(-mvPos.xyz);
-    gl_Position = projectionMatrix * mvPos;
-  }
-`;
-
-const BINARY_STAR_FRAG = /* glsl */ `
-  uniform float uTime;
-  uniform vec3 uCoreColor;
-  uniform vec3 uMidColor;
-  uniform vec3 uLimbColor;
-  uniform float uCellFreq;
-
-  varying vec3 vNormalView;
-  varying vec3 vViewDir;
-  varying vec3 vLocalDir;
-
-  float hash3(vec3 p) {
-    return fract(sin(dot(p, vec3(12.9898, 78.233, 37.719))) * 43758.5453);
-  }
-  float noise3(vec3 p) {
-    vec3 i = floor(p);
-    vec3 f = fract(p);
-    f = f * f * (3.0 - 2.0 * f);
-    float n000 = hash3(i);
-    float n100 = hash3(i + vec3(1,0,0));
-    float n010 = hash3(i + vec3(0,1,0));
-    float n110 = hash3(i + vec3(1,1,0));
-    float n001 = hash3(i + vec3(0,0,1));
-    float n101 = hash3(i + vec3(1,0,1));
-    float n011 = hash3(i + vec3(0,1,1));
-    float n111 = hash3(i + vec3(1,1,1));
-    return mix(
-      mix(mix(n000, n100, f.x), mix(n010, n110, f.x), f.y),
-      mix(mix(n001, n101, f.x), mix(n011, n111, f.x), f.y),
-      f.z
-    );
-  }
-
-  void main() {
-    vec3 d = normalize(vLocalDir) * uCellFreq;
-    float g = noise3(d + vec3(uTime * 0.25, -uTime * 0.18, 0.0)) * 0.65
-            + noise3(d * 2.3 - vec3(0.0, uTime * 0.35, uTime * 0.2)) * 0.35;
-    float mu = clamp(dot(normalize(vNormalView), normalize(vViewDir)), 0.0, 1.0);
-    vec3 col = mix(uLimbColor, uMidColor, smoothstep(0.22, 0.68, g));
-    col = mix(col, uCoreColor, smoothstep(0.62, 0.95, g));
-    float limb = mix(0.35, 1.05, pow(mu, 0.52));
-    float rim = pow(1.0 - mu, 3.2) * 0.55;
-    gl_FragColor = vec4(col * limb + uLimbColor * rim, 1.0);
-  }
-`;
-
-const BH_LENS_VERT = /* glsl */ `
-  varying vec2 vUv;
-  void main() {
-    vUv = uv;
-    vec4 mvCenter = modelViewMatrix * vec4(0.0, 0.0, 0.0, 1.0);
-    float scaleX = length(modelMatrix[0].xyz);
-    mvCenter.xy += position.xy * scaleX;
-    gl_Position = projectionMatrix * mvCenter;
-  }
-`;
-
-const BH_LENS_FRAG = /* glsl */ `
-  uniform float uTime;
-  varying vec2 vUv;
-
-  void main() {
-    vec2 p = (vUv - vec2(0.5)) * 2.0;
-    float r = length(p);
-    if (r > 1.0) discard;
-
-    float ang = atan(p.y, p.x);
-    // Razor-sharp relativistic photon ring just outside the Schwarzschild shadow (r = 0.30)
-    float shadow = smoothstep(0.285, 0.315, r);
-    float photonRing = exp(-pow((r - 0.325) / 0.035, 2.0)) * 1.45;
-    // Warped subtle gravitational lensing Einstein halo + faint dormant accretion shimmer
-    float swirl = 0.82 + 0.18 * sin(ang * 3.0 - uTime * 1.4 + r * 8.0);
-    float einsteinHalo = exp(-pow((r - 0.42) / 0.16, 2.0)) * 0.52 * swirl;
-    float outerWarp = exp(-r * 3.8) * (1.0 - smoothstep(0.75, 1.0, r)) * 0.25;
-
-    // Deep pitch-black interior event horizon inside r < 0.295
-    if (r < 0.295) {
-      gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0);
-      return;
-    }
-
-    vec3 ringCol = mix(vec3(0.45, 0.72, 1.0), vec3(1.0, 0.88, 0.65), clamp(photonRing, 0.0, 1.0));
-    float intensity = (photonRing + einsteinHalo + outerWarp) * shadow;
-    float alpha = clamp(intensity, 0.0, 0.96);
-    gl_FragColor = vec4(ringCol * intensity * 1.25, alpha);
-  }
-`;
-
-const GLOW_HALO_FRAG = /* glsl */ `
-  uniform vec3 uColor;
-  uniform float uOpacity;
-  varying vec2 vUv;
-  void main() {
-    vec2 p = vUv - vec2(0.5);
-    float r = length(p) * 2.0;
-    if (r > 1.0) discard;
-    float g = exp(-r * r * 10.0) * 0.65 + exp(-r * 3.6) * (1.0 - smoothstep(0.65, 1.0, r)) * 0.35;
-    gl_FragColor = vec4(uColor * g * uOpacity, g * uOpacity);
-  }
-`;
-
 function createStarMeshPair(name: string): {
   group: THREE.Group;
   sphere: THREE.Mesh;
-  halo: THREE.Mesh;
+  halo: THREE.Sprite;
   starUniforms: {
     uTime: { value: number };
     uCoreColor: { value: THREE.Color };
@@ -293,39 +204,64 @@ function createStarMeshPair(name: string): {
   const group = new THREE.Group();
   group.name = name;
 
+  const uTime = uniform(0.0);
+  const uCoreColor = uniform(new THREE.Color(0xffffff));
+  const uMidColor = uniform(new THREE.Color(0xffd268));
+  const uLimbColor = uniform(new THREE.Color(0xf27b18));
+  const uCellFreq = uniform(10.0);
+
   const starUniforms = {
-    uTime: { value: 0 },
-    uCoreColor: { value: new THREE.Color(0xffffff) },
-    uMidColor: { value: new THREE.Color(0xffd268) },
-    uLimbColor: { value: new THREE.Color(0xf27b18) },
-    uCellFreq: { value: 10.0 },
+    uTime: uTime as unknown as { value: number },
+    uCoreColor: uCoreColor as unknown as { value: THREE.Color },
+    uMidColor: uMidColor as unknown as { value: THREE.Color },
+    uLimbColor: uLimbColor as unknown as { value: THREE.Color },
+    uCellFreq: uCellFreq as unknown as { value: number },
   };
-  const sphere = new THREE.Mesh(
-    new THREE.SphereGeometry(1, 48, 48),
-    new THREE.ShaderMaterial({
-      uniforms: starUniforms,
-      vertexShader: BINARY_STAR_VERT,
-      fragmentShader: BINARY_STAR_FRAG,
-    })
-  );
+
+  const sphereMat = new MeshBasicNodeMaterial();
+  sphereMat.colorNode = Fn(() => {
+    const d = normalize(positionLocal).mul(uCellFreq);
+    const g = tslValueNoise3D(d.add(vec3(uTime.mul(0.25), uTime.mul(-0.18), 0.0)))
+      .mul(0.65)
+      .add(tslValueNoise3D(d.mul(2.3).sub(vec3(0.0, uTime.mul(0.35), uTime.mul(0.2)))).mul(0.35));
+    const mu = clamp(dot(normalize(normalView), normalize(positionViewDirection)), 0.0, 1.0);
+    const col1 = mix(uLimbColor, uMidColor, smoothstep(0.22, 0.68, g));
+    const col = mix(col1, uCoreColor, smoothstep(0.62, 0.95, g));
+    const limb = mix(float(0.35), float(1.05), pow(mu, 0.52));
+    const rim = pow(float(1.0).sub(mu), 3.2).mul(0.55);
+    return vec4(col.mul(limb).add(uLimbColor.mul(rim)), 1.0);
+  })();
+
+  const sphere = new THREE.Mesh(new THREE.SphereGeometry(1, 48, 48), sphereMat);
   sphere.frustumCulled = false;
   group.add(sphere);
 
+  const uHaloColor = uniform(new THREE.Color(0xffaa38));
+  const uHaloOpacity = uniform(0.85);
   const haloUniforms = {
-    uColor: { value: new THREE.Color(0xffaa38) },
-    uOpacity: { value: 0.85 },
+    uColor: uHaloColor as unknown as { value: THREE.Color },
+    uOpacity: uHaloOpacity as unknown as { value: number },
   };
-  const halo = new THREE.Mesh(
-    new THREE.PlaneGeometry(6.8, 6.8),
-    new THREE.ShaderMaterial({
-      uniforms: haloUniforms,
-      vertexShader: BH_LENS_VERT,
-      fragmentShader: GLOW_HALO_FRAG,
-      transparent: true,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    })
-  );
+
+  const haloMat = new SpriteNodeMaterial({
+    transparent: true,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  haloMat.colorNode = Fn(() => {
+    const r = length(uv().sub(0.5)).mul(2.0);
+    If(r.greaterThan(1.0), () => {
+      Discard();
+    });
+    const g = exp(r.mul(r).mul(-10.0))
+      .mul(0.65)
+      .add(exp(r.mul(-3.6)).mul(float(1.0).sub(smoothstep(0.65, 1.0, r))).mul(0.35));
+    const a = g.mul(uHaloOpacity);
+    return vec4(uHaloColor.mul(a), a);
+  })();
+
+  const halo = new THREE.Sprite(haloMat as unknown as THREE.SpriteMaterial);
+  halo.scale.set(6.8, 6.8, 1);
   halo.frustumCulled = false;
   halo.raycast = () => {};
   group.add(halo);
@@ -367,10 +303,11 @@ export class BinaryStarOrbitsController implements ISimulationSubsystem {
   private readonly barycenterAnchor: THREE.Mesh;
   private readonly primaryPair: ReturnType<typeof createStarMeshPair>;
   private readonly secondaryPair: ReturnType<typeof createStarMeshPair>;
-  private readonly bhBillboard: THREE.Mesh;
-  private readonly bhUniforms = { uTime: { value: 0 } };
-  private readonly orbitLine1: THREE.LineLoop;
-  private readonly orbitLine2: THREE.LineLoop;
+  private readonly bhBillboard: THREE.Sprite;
+  private readonly bhTimeNode = uniform(0.0);
+  private readonly bhUniforms: { uTime: { value: number } };
+  private readonly orbitLine1: THREE.Line;
+  private readonly orbitLine2: THREE.Line;
 
   private activeSystem: BinaryStarSystemRecord | null = null;
   private hasBeenApproached = false;
@@ -404,17 +341,34 @@ export class BinaryStarOrbitsController implements ISimulationSubsystem {
     this.group.add(this.primaryPair.group);
     this.group.add(this.secondaryPair.group);
 
+    this.bhUniforms = { uTime: this.bhTimeNode as unknown as { value: number } };
+
     // Black Hole gravitational-lens billboard (shown instead of secondaryPair for Gaia BH1..BHn)
-    this.bhBillboard = new THREE.Mesh(
-      new THREE.PlaneGeometry(5.5, 5.5),
-      new THREE.ShaderMaterial({
-        uniforms: this.bhUniforms,
-        vertexShader: BH_LENS_VERT,
-        fragmentShader: BH_LENS_FRAG,
-        transparent: true,
-        depthWrite: false,
-      })
-    );
+    const bhMat = new SpriteNodeMaterial({
+      transparent: true,
+      depthWrite: false,
+    });
+    bhMat.colorNode = Fn(() => {
+      const p = uv().sub(0.5).mul(2.0);
+      const r = length(p);
+      If(r.greaterThan(1.0), () => {
+        Discard();
+      });
+      const ang = atan(p.y, p.x);
+      const shadow = smoothstep(0.285, 0.315, r);
+      const prDiff = r.sub(0.325).div(0.035);
+      const photonRing = exp(prDiff.mul(prDiff).negate()).mul(1.45);
+      const swirl = float(0.82).add(sin(ang.mul(3.0).sub(this.bhTimeNode.mul(1.4)).add(r.mul(8.0))).mul(0.18));
+      const ehDiff = r.sub(0.42).div(0.16);
+      const einsteinHalo = exp(ehDiff.mul(ehDiff).negate()).mul(0.52).mul(swirl);
+      const outerWarp = exp(r.mul(-3.8)).mul(float(1.0).sub(smoothstep(0.75, 1.0, r))).mul(0.25);
+      const ringCol = mix(vec3(0.45, 0.72, 1.0), vec3(1.0, 0.88, 0.65), clamp(photonRing, 0.0, 1.0));
+      const intensity = photonRing.add(einsteinHalo).add(outerWarp).mul(shadow);
+      const alpha = clamp(intensity, 0.0, 0.96);
+      return r.lessThan(0.295).select(vec4(0.0, 0.0, 0.0, 1.0), vec4(ringCol.mul(intensity).mul(1.25), alpha));
+    })();
+    this.bhBillboard = new THREE.Sprite(bhMat as unknown as THREE.SpriteMaterial);
+    this.bhBillboard.scale.set(5.5, 5.5, 1);
     this.bhBillboard.name = 'GaiaBlackHoleLens';
     this.bhBillboard.frustumCulled = false;
     this.bhBillboard.visible = false;
@@ -422,14 +376,14 @@ export class BinaryStarOrbitsController implements ISimulationSubsystem {
 
     const makeOrbitLine = (color: number) => {
       const geo = new THREE.BufferGeometry();
-      geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(128 * 3), 3));
+      geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(129 * 3), 3));
       const mat = new THREE.LineBasicMaterial({
         color,
         transparent: true,
         opacity: 0.42,
         depthWrite: false,
       });
-      const line = new THREE.LineLoop(geo, mat);
+      const line = new THREE.Line(geo, mat);
       line.frustumCulled = false;
       return line;
     };
@@ -558,8 +512,9 @@ export class BinaryStarOrbitsController implements ISimulationSubsystem {
     const n = pos1.count;
     const tmp = new THREE.Vector3();
 
+    const segs = Math.max(1, n - 1);
     for (let i = 0; i < n; i++) {
-      const M = (i / n) * Math.PI * 2;
+      const M = (i / segs) * Math.PI * 2;
       solveKepler3D(M, sys.semiMajorAxisAU, sys.ecc, sys.incDeg, sys.omegaDeg, sys.OmegaDeg, tmp);
       const sx = tmp.x * this.orbitVisualScale;
       const sy = tmp.y * this.orbitVisualScale;

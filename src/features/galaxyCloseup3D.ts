@@ -15,8 +15,37 @@
  */
 
 import * as THREE from 'three';
+import { MeshBasicNodeMaterial, PointsNodeMaterial } from 'three/webgpu';
+import {
+  abs,
+  attribute,
+  clamp,
+  Discard,
+  dot,
+  exp,
+  float,
+  Fn,
+  If,
+  inversesqrt,
+  max,
+  mix,
+  modelViewMatrix,
+  normalize,
+  normalView,
+  positionViewDirection,
+  pow,
+  screenDPR,
+  sign,
+  smoothstep,
+  uniform,
+  uv,
+  varying,
+  vec2,
+  vec3,
+  vec4,
+} from 'three/tsl';
 import { config, PARSEC_TO_SCENE } from '../config';
-import { STAR_SUBPIXEL_ERF_CHUNK } from '../materials/shaderChunks';
+import type { TslNode } from '../materials/tsl/commonNodes';
 import {
   GalaxyMorphCode,
   galaxyMorphColorRGB,
@@ -504,131 +533,60 @@ function hashStr(s: string): number {
   return h >>> 0;
 }
 
-const VOL_GALAXY_VERT = /* glsl */ `
-  #include <common>
-  #include <logdepthbuf_pars_vertex>
-  attribute vec3 aColor;
-  attribute float aSize;
-  attribute float aAlpha;
-  uniform float uPixelRatio;
-  uniform float uScaleRender;
-  varying vec3 vColor;
-  varying float vAlpha;
+const tslWrErf2 = Fn(([x_immutable]: [TslNode]) => {
+  const x = vec2(x_immutable);
+  const s = sign(x);
+  const a = abs(x);
+  const t = vec2(1.0).div(vec2(1.0).add(a.mul(0.3275911)));
+  const poly = t
+    .mul(1.061405429)
+    .sub(1.453152027)
+    .mul(t)
+    .add(1.421413741)
+    .mul(t)
+    .sub(0.284496736)
+    .mul(t)
+    .add(0.254829592)
+    .mul(t);
+  const y = vec2(1.0).sub(poly.mul(exp(a.mul(a).negate())));
+  return s.mul(y);
+});
 
-  void main() {
-    vColor = aColor;
-    vAlpha = aAlpha;
-    vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
-    gl_Position = projectionMatrix * mvPos;
-    #include <logdepthbuf_vertex>
-    float dist = max(-mvPos.z, 0.2);
-    float pt = (aSize * uScaleRender * 420.0 / dist) * uPixelRatio;
-    gl_PointSize = clamp(pt, 1.4 * uPixelRatio, 84.0 * uPixelRatio);
-  }
-`;
+const tslWrErfBox2D = Fn(([pPx_immutable, sigmaPx_immutable]: [TslNode, TslNode]) => {
+  const pPx = vec2(pPx_immutable);
+  const sigmaPx = float(sigmaPx_immutable);
+  const inv = float(0.70710678).div(max(sigmaPx, 0.05));
+  const d = tslWrErf2(pPx.add(0.5).mul(inv)).sub(tslWrErf2(pPx.sub(0.5).mul(inv))).mul(0.5);
+  return max(float(0.0), d.x.mul(d.y));
+});
 
-const VOL_GALAXY_FRAG = /* glsl */ `
-  #include <logdepthbuf_pars_fragment>
-  varying vec3 vColor;
-  varying float vAlpha;
+function createSpriteQuadGeometry(): THREE.BufferGeometry {
+  const geo = new THREE.BufferGeometry();
+  const quadPos = new Float32Array([
+    -0.5, -0.5, 0,
+     0.5, -0.5, 0,
+     0.5,  0.5, 0,
+    -0.5,  0.5, 0,
+  ]);
+  const quadUv = new Float32Array([
+    0, 0,
+    1, 0,
+    1, 1,
+    0, 1,
+  ]);
+  geo.setIndex([0, 1, 2, 0, 2, 3]);
+  geo.setAttribute('position', new THREE.BufferAttribute(quadPos, 3));
+  geo.setAttribute('uv', new THREE.BufferAttribute(quadUv, 2));
+  return geo;
+}
 
-  void main() {
-    #include <logdepthbuf_fragment>
-    vec2 p = gl_PointCoord - vec2(0.5);
-    float r2 = dot(p, p);
-    if (r2 > 0.25) discard;
-    float falloff = exp(-r2 * 13.5) * (1.0 - smoothstep(0.16, 0.25, r2));
-    gl_FragColor = vec4(vColor * falloff * vAlpha, falloff * vAlpha);
-  }
-`;
+type CloudNodeMaterial = PointsNodeMaterial & {
+  uniforms: { uScaleRender: { value: number } };
+};
 
-const BULGE_VERT = /* glsl */ `
-  #include <common>
-  #include <logdepthbuf_pars_vertex>
-  varying vec3 vNormalView;
-  varying vec3 vViewDir;
-  void main() {
-    vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
-    vNormalView = normalize(normalMatrix * normal);
-    vViewDir = normalize(-mvPos.xyz);
-    gl_Position = projectionMatrix * mvPos;
-    #include <logdepthbuf_vertex>
-  }
-`;
-
-const BULGE_FRAG = /* glsl */ `
-  #include <logdepthbuf_pars_fragment>
-  uniform vec3 uCoreColor;
-  uniform vec3 uHaloColor;
-  uniform float uOpacity;
-  varying vec3 vNormalView;
-  varying vec3 vViewDir;
-  void main() {
-    #include <logdepthbuf_fragment>
-    float ndotv = abs(dot(normalize(vNormalView), normalize(vViewDir)));
-    float glow = pow(ndotv, 2.8);
-    vec3 col = mix(uHaloColor, uCoreColor, pow(ndotv, 4.2));
-    gl_FragColor = vec4(col * glow * uOpacity, glow * uOpacity);
-  }
-`;
-
-// Crisp individual Moffat/Airy stars revealed when flying INSIDE any foreign galaxy!
-const FOREIGN_STAR_VERT = /* glsl */ `
-  #include <common>
-  #include <logdepthbuf_pars_vertex>
-  attribute vec3 aColor;
-  attribute float aSize;
-  uniform float uPixelRatio;
-  uniform float uFade;
-  varying vec3 vColor;
-  varying float vFade;
-  varying float vDesiredPt;
-  varying float vRenderPt;
-
-  void main() {
-    vColor = aColor;
-    vFade = uFade;
-    vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
-    gl_Position = projectionMatrix * mvPos;
-    #include <logdepthbuf_vertex>
-    float dist = max(-mvPos.z, 0.05);
-    float desiredPt = clamp(aSize * (16.0 / (dist + 2.5)), 1.1, 8.5) * uPixelRatio;
-    float renderPt = max(desiredPt, 5.2);
-    vDesiredPt = desiredPt;
-    vRenderPt = renderPt;
-    gl_PointSize = renderPt;
-  }
-`;
-
-const FOREIGN_STAR_FRAG = /* glsl */ `
-  #include <logdepthbuf_pars_fragment>
-  varying vec3 vColor;
-  varying float vFade;
-  varying float vDesiredPt;
-  varying float vRenderPt;
-
-  ${STAR_SUBPIXEL_ERF_CHUNK}
-
-  void main() {
-    #include <logdepthbuf_fragment>
-    if (vFade < 0.005) discard;
-    vec2 p = gl_PointCoord - vec2(0.5);
-    float r2Quad = dot(p, p);
-    if (r2Quad > 0.25) discard;
-
-    float edgeFade = 1.0 - smoothstep(0.16, 0.25, r2Quad);
-    vec2 pPx = p * vRenderPt;
-    float sLin = (vDesiredPt * inversesqrt(88.0)) * 0.67419986;
-    float linCore = wrErfBox2D(pPx, max(sLin, 0.34)) * (6.2831853 * sLin * sLin);
-    float sHalo = (vDesiredPt * 0.18) * 0.67419986;
-    float linHalo = wrErfBox2D(pPx, max(sHalo, 0.72)) * (6.2831853 * sHalo * sHalo) * 0.148;
-
-    float core = pow(max(linCore, 0.0), 0.454545);
-    float psf = clamp(pow(max((linCore + linHalo) * edgeFade, 0.0), 0.454545), 0.0, 1.35);
-    vec3 col = mix(vColor, vec3(1.0), core * 0.45);
-    gl_FragColor = vec4(col * psf * vFade, clamp(psf * vFade, 0.0, 1.0));
-  }
-`;
+type InteriorStarNodeMaterial = PointsNodeMaterial & {
+  uniforms: { uFade: { value: number } };
+};
 
 export class GalaxyCloseup3DController implements ISimulationSubsystem {
   readonly name = 'galaxyCloseup3D';
@@ -636,16 +594,16 @@ export class GalaxyCloseup3DController implements ISimulationSubsystem {
   private readonly group: THREE.Group;
   private readonly assembly: THREE.Group;
   private readonly bulgeMesh: THREE.Mesh;
-  private readonly bulgeUniforms = {
-    uCoreColor: { value: new THREE.Color(0xfff5db) },
-    uHaloColor: { value: new THREE.Color(0xffc77a) },
-    uOpacity: { value: 0.9 },
+  private readonly bulgeUniforms: {
+    uCoreColor: { value: THREE.Color };
+    uHaloColor: { value: THREE.Color };
+    uOpacity: { value: number };
   };
-  private starCloud: THREE.Points | null = null;
-  private interiorStars: THREE.Points | null = null;
+  private starCloud: THREE.Sprite | null = null;
+  private interiorStars: THREE.Sprite | null = null;
   private interiorStarCount = 0;
-  private readonly cloudMaterial: THREE.ShaderMaterial;
-  private readonly interiorMaterial: THREE.ShaderMaterial;
+  private readonly cloudMaterial: CloudNodeMaterial;
+  private readonly interiorMaterial: InteriorStarNodeMaterial;
 
   private activeGalaxy: NamedGalaxyRecord | null = null;
   private activeMpc: [number, number, number] = [0, 0, 0];
@@ -673,44 +631,124 @@ export class GalaxyCloseup3DController implements ISimulationSubsystem {
     this.assembly.name = 'GalaxyCloseupAssembly';
     this.group.add(this.assembly);
 
-    this.bulgeMesh = new THREE.Mesh(
-      new THREE.SphereGeometry(1, 32, 24),
-      new THREE.ShaderMaterial({
-        uniforms: this.bulgeUniforms,
-        vertexShader: BULGE_VERT,
-        fragmentShader: BULGE_FRAG,
-        transparent: true,
-        depthWrite: false,
-        blending: THREE.AdditiveBlending,
-      })
-    );
+    const uBulgeCore = uniform(new THREE.Color(0xfff5db));
+    const uBulgeHalo = uniform(new THREE.Color(0xffc77a));
+    const uBulgeOpacity = uniform(0.9);
+    this.bulgeUniforms = {
+      uCoreColor: uBulgeCore as unknown as { value: THREE.Color },
+      uHaloColor: uBulgeHalo as unknown as { value: THREE.Color },
+      uOpacity: uBulgeOpacity as unknown as { value: number },
+    };
+
+    const bulgeMat = new MeshBasicNodeMaterial({
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    bulgeMat.colorNode = Fn(() => {
+      const ndotv = abs(dot(normalize(normalView), normalize(positionViewDirection)));
+      const glow = pow(ndotv, 2.8);
+      const col = mix(uBulgeHalo, uBulgeCore, pow(ndotv, 4.2));
+      return vec4(col.mul(glow).mul(uBulgeOpacity), glow.mul(uBulgeOpacity));
+    })();
+
+    this.bulgeMesh = new THREE.Mesh(new THREE.SphereGeometry(1, 32, 24), bulgeMat);
     this.bulgeMesh.frustumCulled = false;
     this.assembly.add(this.bulgeMesh);
 
-    const dpr = typeof window !== 'undefined' ? Math.min(window.devicePixelRatio || 1, 2) : 1;
-    this.cloudMaterial = new THREE.ShaderMaterial({
-      uniforms: {
-        uPixelRatio: { value: dpr },
-        uScaleRender: { value: 10.0 },
-      },
-      vertexShader: VOL_GALAXY_VERT,
-      fragmentShader: VOL_GALAXY_FRAG,
-      transparent: true,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-    });
+    // Volumetric galaxy cloud material (PointsNodeMaterial on instanced THREE.Sprite)
+    const uScaleRender = uniform(10.0);
+    const cPos = attribute('aPos', 'vec3');
+    const cColor = attribute('aColor', 'vec3');
+    const cSize = attribute('aSize', 'float');
+    const cAlpha = attribute('aAlpha', 'float');
 
-    this.interiorMaterial = new THREE.ShaderMaterial({
-      uniforms: {
-        uPixelRatio: { value: dpr },
-        uFade: { value: 0.0 },
-      },
-      vertexShader: FOREIGN_STAR_VERT,
-      fragmentShader: FOREIGN_STAR_FRAG,
+    const cloudSizeNode = Fn(() => {
+      const mvPos = modelViewMatrix.mul(vec4(cPos, 1.0));
+      const dist = max(mvPos.z.negate(), 0.2);
+      // CSS pixels (PointsNodeMaterial scales by screenDPR automatically)
+      return clamp(cSize.mul(uScaleRender).mul(420.0).div(dist), 1.4, 84.0);
+    })();
+
+    const cloudColorNode = Fn(() => {
+      const p = uv().sub(vec2(0.5));
+      const r2 = dot(p, p);
+      If(r2.greaterThan(0.25), () => {
+        Discard();
+      });
+      const falloff = exp(r2.mul(-13.5)).mul(float(1.0).sub(smoothstep(0.16, 0.25, r2)));
+      return vec4(cColor.mul(falloff).mul(cAlpha), falloff.mul(cAlpha));
+    })();
+
+    const cloudMat = new PointsNodeMaterial({
       transparent: true,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
+      sizeAttenuation: false,
+    }) as CloudNodeMaterial;
+    cloudMat.alphaToCoverage = false;
+    cloudMat.positionNode = cPos;
+    cloudMat.sizeNode = cloudSizeNode;
+    cloudMat.colorNode = cloudColorNode;
+    cloudMat.uniforms = { uScaleRender: uScaleRender as unknown as { value: number } };
+    this.cloudMaterial = cloudMat;
+
+    // Crisp individual Moffat/Airy stars revealed when flying INSIDE any foreign galaxy!
+    const uFade = uniform(0.0);
+    const iPos = attribute('aPos', 'vec3');
+    const iColor = attribute('aColor', 'vec3');
+    const iSize = attribute('aSize', 'float');
+
+    const calcInteriorVert = Fn(() => {
+      const mvPos = modelViewMatrix.mul(vec4(iPos, 1.0));
+      const dist = max(mvPos.z.negate(), 0.05);
+      const desiredPt = clamp(iSize.mul(float(16.0).div(dist.add(2.5))), 1.1, 8.5).mul(screenDPR);
+      const renderPt = max(desiredPt, 5.2);
+      return vec2(desiredPt, renderPt);
     });
+    const vInteriorPts = varying(calcInteriorVert(), 'vForeignStarPts');
+
+    const interiorSizeNode = vInteriorPts.y.div(max(screenDPR, 1.0));
+
+    const interiorColorNode = Fn(() => {
+      If(uFade.lessThan(0.005), () => {
+        Discard();
+      });
+      const p = uv().sub(vec2(0.5));
+      const r2Quad = dot(p, p);
+      If(r2Quad.greaterThan(0.25), () => {
+        Discard();
+      });
+
+      const vDesiredPt = vInteriorPts.x;
+      const vRenderPt = vInteriorPts.y;
+      const edgeFade = float(1.0).sub(smoothstep(0.16, 0.25, r2Quad));
+      const pPx = p.mul(vRenderPt);
+      const sLin = vDesiredPt.mul(inversesqrt(88.0)).mul(0.67419986);
+      const linCore = tslWrErfBox2D(pPx, max(sLin, 0.34)).mul(sLin.mul(sLin).mul(6.2831853));
+      const sHalo = vDesiredPt.mul(0.18).mul(0.67419986);
+      const linHalo = tslWrErfBox2D(pPx, max(sHalo, 0.72))
+        .mul(sHalo.mul(sHalo).mul(6.2831853))
+        .mul(0.148);
+
+      const core = pow(max(linCore, 0.0), 0.454545);
+      const psf = clamp(pow(max(linCore.add(linHalo).mul(edgeFade), 0.0), 0.454545), 0.0, 1.35);
+      const col = mix(iColor, vec3(1.0), core.mul(0.45));
+      return vec4(col.mul(psf).mul(uFade), clamp(psf.mul(uFade), 0.0, 1.0));
+    })();
+
+    const intMat = new PointsNodeMaterial({
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      sizeAttenuation: false,
+    }) as InteriorStarNodeMaterial;
+    intMat.alphaToCoverage = false;
+    intMat.positionNode = iPos;
+    intMat.sizeNode = interiorSizeNode;
+    intMat.colorNode = interiorColorNode;
+    intMat.uniforms = { uFade: uFade as unknown as { value: number } };
+    this.interiorMaterial = intMat;
   }
 
   /** Builds a deterministic 3D volumetric star/nebula cloud matching the galaxy's true Hubble type. */
@@ -842,13 +880,15 @@ export class GalaxyCloseup3DController implements ISimulationSubsystem {
       alpha[i] = a;
     }
 
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-    geo.setAttribute('aColor', new THREE.Float32BufferAttribute(col, 3));
-    geo.setAttribute('aSize', new THREE.Float32BufferAttribute(size, 1));
-    geo.setAttribute('aAlpha', new THREE.Float32BufferAttribute(alpha, 1));
+    const geo = createSpriteQuadGeometry();
+    geo.setAttribute('aPos', new THREE.InstancedBufferAttribute(pos, 3));
+    geo.setAttribute('aColor', new THREE.InstancedBufferAttribute(col, 3));
+    geo.setAttribute('aSize', new THREE.InstancedBufferAttribute(size, 1));
+    geo.setAttribute('aAlpha', new THREE.InstancedBufferAttribute(alpha, 1));
 
-    this.starCloud = new THREE.Points(geo, this.cloudMaterial);
+    this.starCloud = new THREE.Sprite(this.cloudMaterial as unknown as THREE.SpriteMaterial);
+    this.starCloud.geometry = geo;
+    this.starCloud.count = count;
     this.starCloud.frustumCulled = false;
     this.assembly.add(this.starCloud);
 
@@ -955,11 +995,13 @@ export class GalaxyCloseup3DController implements ISimulationSubsystem {
       size[i] = 1.0 + rng() ** 2.4 * 2.8;
     }
 
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-    geo.setAttribute('aColor', new THREE.Float32BufferAttribute(col, 3));
-    geo.setAttribute('aSize', new THREE.Float32BufferAttribute(size, 1));
-    this.interiorStars = new THREE.Points(geo, this.interiorMaterial);
+    const geo = createSpriteQuadGeometry();
+    geo.setAttribute('aPos', new THREE.InstancedBufferAttribute(pos, 3));
+    geo.setAttribute('aColor', new THREE.InstancedBufferAttribute(col, 3));
+    geo.setAttribute('aSize', new THREE.InstancedBufferAttribute(size, 1));
+    this.interiorStars = new THREE.Sprite(this.interiorMaterial as unknown as THREE.SpriteMaterial);
+    this.interiorStars.geometry = geo;
+    this.interiorStars.count = count;
     this.interiorStars.name = 'ForeignGalaxyInteriorStars';
     this.interiorStars.frustumCulled = false;
     this.interiorStars.visible = false;

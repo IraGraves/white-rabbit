@@ -33,11 +33,12 @@ import * as Astronomy from 'astronomy-engine';
 import * as THREE from 'three';
 import { Line2 } from 'three/examples/jsm/lines/Line2.js';
 import { LineGeometry } from 'three/examples/jsm/lines/LineGeometry.js';
-import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js';
+import { Line2MaterialCompat as LineMaterial } from '../materials/tsl/line2Nodes';
 import { AU_TO_SCENE, config, REAL_PLANET_SCALE_FACTOR } from '../config';
 import { textureManager } from '../managers/TextureManager';
 import { patchMaterialForOrigin } from '../materials/MaterialFactory';
 import { createOrbitLineMaterial } from '../materials/OrbitLineMaterial';
+import type { AppRenderer } from '../core/rendererTypes';
 import type { CelestialBodyData, MoonData, MoonWrapper, PlanetWrapper } from '../types';
 import { resolveS2PlanetId } from '../config/tilesetUrls';
 import { S2BodyGlobe } from './lod/S2BodyGlobe';
@@ -221,7 +222,7 @@ function getPlanetDistanceAU(planetData: CelestialBodyData): number | null {
 function createMoonMesh(
   moonData: MoonData,
   _scene: THREE.Object3D,
-  renderer?: THREE.WebGLRenderer
+  renderer?: AppRenderer
 ): THREE.Mesh {
   const segs = moonData.category === 'largest' ? 48 : moonData.category === 'major' ? 32 : 24;
   const moonGeo = new THREE.SphereGeometry(moonData.radius, segs, segs);
@@ -828,7 +829,7 @@ export function createMoons(
   planetGroup: THREE.Group,
   orbitLinesGroup: THREE.Group,
   scene: THREE.Object3D,
-  renderer?: THREE.WebGLRenderer
+  renderer?: AppRenderer
 ): MoonWrapper[] {
   const moons: MoonWrapper[] = [];
   if (!planetData.moons) return moons;

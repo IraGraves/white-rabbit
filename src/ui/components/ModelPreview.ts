@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { WebGPURenderer } from 'three/webgpu';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls';
 import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader';
@@ -16,7 +17,8 @@ export class ModelPreview {
   height: number;
   scene: THREE.Scene;
   camera: THREE.PerspectiveCamera;
-  renderer: THREE.WebGLRenderer;
+  renderer: WebGPURenderer;
+  private rendererReady = false;
   controls: OrbitControls;
   boundAnimate: () => void;
   animationId: number | null;
@@ -45,11 +47,19 @@ export class ModelPreview {
     );
     this.camera.position.set(2, 2, 4);
 
-    // Renderer
-    this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+    // Use WebGPURenderer's TSL WebGL2 backend for this auxiliary transparent preview canvas so we
+    // avoid allocating a second GPUDevice alongside the primary WebGPU simulation canvas.
+    this.renderer = new WebGPURenderer({
+      antialias: true,
+      alpha: true,
+      forceWebGL: true,
+    });
     this.renderer.setSize(this.width, this.height);
-    this.renderer.setPixelRatio(window.devicePixelRatio);
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     this.container.appendChild(this.renderer.domElement);
+    void this.renderer.init().then(() => {
+      this.rendererReady = true;
+    });
 
     // Stop propagation of drag events to prevent window moving
     this.renderer.domElement.addEventListener('pointerdown', (e) => e.stopPropagation());
@@ -199,7 +209,9 @@ export class ModelPreview {
   animate() {
     this.animationId = requestAnimationFrame(this.boundAnimate);
     this.controls.update();
-    this.renderer.render(this.scene, this.camera);
+    if (this.rendererReady) {
+      this.renderer.render(this.scene, this.camera);
+    }
   }
 
   onResize() {
@@ -226,7 +238,6 @@ export class ModelPreview {
     this.controls.dispose();
 
     this.renderer.dispose();
-    this.renderer.forceContextLoss();
     if (this.container.contains(this.renderer.domElement)) {
       this.container.removeChild(this.renderer.domElement);
     }

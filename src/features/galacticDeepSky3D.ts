@@ -9,7 +9,31 @@
  * on demand when approached or visited via Finder "Go To".
  */
 import * as THREE from 'three';
+import { MeshBasicNodeMaterial } from 'three/webgpu';
+import {
+  abs,
+  clamp,
+  Discard,
+  dot,
+  float,
+  Fn,
+  If,
+  mix,
+  normalize,
+  normalView,
+  positionLocal,
+  positionViewDirection,
+  pow,
+  smoothstep,
+  texture,
+  uniform,
+  uv,
+  vec3,
+  vec4,
+} from 'three/tsl';
 import { config } from '../config';
+import { createTslBillboardCloud } from '../materials/tsl/billboardPoints';
+import { tslSoftDiscAlpha, tslValueNoise3D, type TslNode } from '../materials/tsl/commonNodes';
 import type { OriginAwareControls } from '../types';
 import {
   isSmoothDeepSpaceFlightActive,
@@ -37,6 +61,26 @@ import {
   seededRand,
 } from './galactic/materials';
 export { GALACTIC_DSO_3D_CATALOG, resolveGalacticDso3DId, type GalacticDsoKind, type GalacticDsoSpec };
+
+const tslHypergiantFbm3D = Fn(([p_immutable]: [TslNode]) => {
+  const p = vec3(p_immutable).toVar();
+  const v = float(0.0).toVar();
+  const a = float(0.5).toVar();
+  v.addAssign(tslValueNoise3D(p).mul(a));
+  p.assign(p.mul(2.08).add(vec3(1.9, -1.4, 2.3)));
+  a.mulAssign(0.5);
+  v.addAssign(tslValueNoise3D(p).mul(a));
+  p.assign(p.mul(2.08).add(vec3(1.9, -1.4, 2.3)));
+  a.mulAssign(0.5);
+  v.addAssign(tslValueNoise3D(p).mul(a));
+  p.assign(p.mul(2.08).add(vec3(1.9, -1.4, 2.3)));
+  a.mulAssign(0.5);
+  v.addAssign(tslValueNoise3D(p).mul(a));
+  p.assign(p.mul(2.08).add(vec3(1.9, -1.4, 2.3)));
+  a.mulAssign(0.5);
+  v.addAssign(tslValueNoise3D(p).mul(a));
+  return v;
+});
 
 interface BuiltDsoNode {
   spec: GalacticDsoSpec;
@@ -369,42 +413,25 @@ export class GalacticDeepSky3DController {
       // Relativistic bipolar jets with soft longitudinal & radial fade for active X-ray binary / microquasar black holes
       if (spec.id === 'cygnus_x1' || spec.id === 'v404_cyg') {
         const jetGeo = new THREE.ConeGeometry(0.14, 2.5, 24, 1, true);
-        const jetMat = new THREE.ShaderMaterial({
-          uniforms: {
-            uColor: { value: new THREE.Color(spec.id === 'v404_cyg' ? 0x84e0ff : 0x56b8ff) },
-          },
-          vertexShader: /* glsl */ `
-            #include <common>
-            #include <logdepthbuf_pars_vertex>
-            varying vec2 vUv;
-            varying float vEdge;
-            void main() {
-              vUv = uv;
-              vec3 vn = normalize(normalMatrix * normal);
-              vec3 vv = normalize(-(modelViewMatrix * vec4(position, 1.0)).xyz);
-              vEdge = pow(abs(dot(vn, vv)), 1.6);
-              gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-              #include <logdepthbuf_vertex>
-            }
-          `,
-          fragmentShader: /* glsl */ `
-            #include <logdepthbuf_pars_fragment>
-            uniform vec3 uColor;
-            varying vec2 vUv;
-            varying float vEdge;
-            void main() {
-              #include <logdepthbuf_fragment>
-              float fadeTip = smoothstep(0.0, 0.82, vUv.y) * (1.0 - smoothstep(0.65, 1.0, vUv.y));
-              float a = fadeTip * vEdge * 0.52;
-              if (a < 0.005) discard;
-              gl_FragColor = vec4(uColor, a);
-            }
-          `,
+        const uJetColor = uniform(new THREE.Color(spec.id === 'v404_cyg' ? 0x84e0ff : 0x56b8ff));
+        const jetMat = new MeshBasicNodeMaterial({
           transparent: true,
           depthWrite: false,
           side: THREE.DoubleSide,
           blending: THREE.AdditiveBlending,
         });
+        jetMat.colorNode = Fn(() => {
+          const vUv = uv();
+          const vEdge = pow(abs(dot(normalize(normalView), normalize(positionViewDirection))), 1.6);
+          const fadeTip = smoothstep(0.0, 0.82, vUv.y).mul(
+            float(1.0).sub(smoothstep(0.65, 1.0, vUv.y))
+          );
+          const a = fadeTip.mul(vEdge).mul(0.52);
+          If(a.lessThan(0.005), () => {
+            Discard();
+          });
+          return vec4(uJetColor, a);
+        })();
         const jetTop = new THREE.Mesh(jetGeo, jetMat);
         jetTop.position.y = 1.54;
         jetTop.rotation.x = Math.PI;
@@ -462,40 +489,15 @@ export class GalacticDeepSky3DController {
         const compColor =
           spec.id === 'cygnus_x1' ? 0x76c8ff : spec.id === 'gaia_bh1' ? 0xffe49c : 0xffb86c;
         const compR = spec.id === 'cygnus_x1' ? 0.14 : 0.11;
-        const compMat = new THREE.ShaderMaterial({
-          uniforms: {
-            uCoreColor: { value: new THREE.Color(compColor).lerp(new THREE.Color(0xffffff), 0.45) },
-            uLimbColor: { value: new THREE.Color(compColor) },
-          },
-          vertexShader: /* glsl */ `
-            #include <common>
-            #include <logdepthbuf_pars_vertex>
-            varying vec3 vN;
-            varying vec3 vV;
-            void main() {
-              vN = normalize(normalMatrix * normal);
-              vec4 mv = modelViewMatrix * vec4(position, 1.0);
-              vV = normalize(-mv.xyz);
-              gl_Position = projectionMatrix * mv;
-              #include <logdepthbuf_vertex>
-            }
-          `,
-          fragmentShader: /* glsl */ `
-            #include <common>
-            #include <logdepthbuf_pars_fragment>
-            uniform vec3 uCoreColor;
-            uniform vec3 uLimbColor;
-            varying vec3 vN;
-            varying vec3 vV;
-            void main() {
-              #include <logdepthbuf_fragment>
-              float mu = clamp(dot(normalize(vN), normalize(vV)), 0.0, 1.0);
-              float limb = 0.42 + 0.58 * pow(mu, 0.55);
-              vec3 col = mix(uLimbColor, uCoreColor, pow(mu, 0.7)) * limb * 1.15;
-              gl_FragColor = vec4(col, 1.0);
-            }
-          `,
-        });
+        const uCompCore = uniform(new THREE.Color(compColor).lerp(new THREE.Color(0xffffff), 0.45));
+        const uCompLimb = uniform(new THREE.Color(compColor));
+        const compMat = new MeshBasicNodeMaterial();
+        compMat.colorNode = Fn(() => {
+          const mu = clamp(dot(normalize(normalView), normalize(positionViewDirection)), 0.0, 1.0);
+          const limb = float(0.42).add(pow(mu, 0.55).mul(0.58));
+          const col = mix(uCompLimb, uCompCore, pow(mu, 0.7)).mul(limb).mul(1.15);
+          return vec4(col, 1.0);
+        })();
         const compMesh = new THREE.Mesh(new THREE.SphereGeometry(compR, 28, 28), compMat);
         if (this.softGlowTex) {
           const halo = new THREE.Sprite(
@@ -517,44 +519,23 @@ export class GalacticDeepSky3DController {
       node.orbiters = orbiters;
     } else if (spec.kind === 'pulsar') {
       // Blazing limb-darkened neutron star / magnetar core with glowing magnetic polar caps + sweeping lighthouse beams
-      const nsCoreMat = new THREE.ShaderMaterial({
-        uniforms: {
-          uCoreColor: { value: new THREE.Color(spec.coreColor) },
-          uPrimaryColor: { value: new THREE.Color(spec.primaryColor) },
-        },
-        vertexShader: /* glsl */ `
-          #include <common>
-          #include <logdepthbuf_pars_vertex>
-          varying vec3 vLocalN;
-          varying vec3 vViewN;
-          varying vec3 vViewDir;
-          void main() {
-            vLocalN = normalize(position);
-            vViewN = normalize(normalMatrix * normal);
-            vec4 mv = modelViewMatrix * vec4(position, 1.0);
-            vViewDir = normalize(-mv.xyz);
-            gl_Position = projectionMatrix * mv;
-            #include <logdepthbuf_vertex>
-          }
-        `,
-        fragmentShader: /* glsl */ `
-          #include <logdepthbuf_pars_fragment>
-          uniform vec3 uCoreColor;
-          uniform vec3 uPrimaryColor;
-          varying vec3 vLocalN;
-          varying vec3 vViewN;
-          varying vec3 vViewDir;
-          void main() {
-            #include <logdepthbuf_fragment>
-            float mu = clamp(dot(normalize(vViewN), normalize(vViewDir)), 0.0, 1.0);
-            float polarCap = smoothstep(0.62, 0.96, abs(vLocalN.y));
-            float limb = 0.38 + 0.62 * pow(mu, 0.6);
-            vec3 col = mix(uPrimaryColor, uCoreColor, clamp(pow(mu, 0.65) * 0.72 + polarCap * 0.65, 0.0, 1.0));
-            col *= limb * (1.05 + polarCap * 0.35);
-            gl_FragColor = vec4(col, 1.0);
-          }
-        `,
-      });
+      const uNsCore = uniform(new THREE.Color(spec.coreColor));
+      const uNsPrimary = uniform(new THREE.Color(spec.primaryColor));
+      const nsCoreMat = new MeshBasicNodeMaterial();
+      nsCoreMat.colorNode = Fn(() => {
+        const localN = normalize(positionLocal);
+        const mu = clamp(dot(normalize(normalView), normalize(positionViewDirection)), 0.0, 1.0);
+        const polarCap = smoothstep(0.62, 0.96, abs(localN.y));
+        const limb = float(0.38).add(pow(mu, 0.6).mul(0.62));
+        const col = mix(
+          uNsPrimary,
+          uNsCore,
+          clamp(pow(mu, 0.65).mul(0.72).add(polarCap.mul(0.65)), 0.0, 1.0)
+        )
+          .mul(limb)
+          .mul(float(1.05).add(polarCap.mul(0.35)));
+        return vec4(col, 1.0);
+      })();
       const coreMesh = new THREE.Mesh(new THREE.SphereGeometry(0.11, 32, 32), nsCoreMat);
       group.add(coreMesh);
       if (this.softGlowTex) {
@@ -579,46 +560,26 @@ export class GalacticDeepSky3DController {
       rotorGroup.add(magGroup);
 
       const coneGeo = new THREE.ConeGeometry(0.36, 2.3, 28, 1, true);
-      const coneMat = new THREE.ShaderMaterial({
-        uniforms: {
-          uColor: { value: new THREE.Color(spec.primaryColor) },
-          uCoreColor: { value: new THREE.Color(spec.coreColor) },
-        },
-        vertexShader: /* glsl */ `
-          #include <common>
-          #include <logdepthbuf_pars_vertex>
-          varying vec2 vUv;
-          varying float vEdge;
-          void main() {
-            vUv = uv;
-            vec3 vn = normalize(normalMatrix * normal);
-            vec3 vv = normalize(-(modelViewMatrix * vec4(position, 1.0)).xyz);
-            vEdge = pow(abs(dot(vn, vv)), 1.75);
-            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-            #include <logdepthbuf_vertex>
-          }
-        `,
-        fragmentShader: /* glsl */ `
-          #include <logdepthbuf_pars_fragment>
-          uniform vec3 uColor;
-          uniform vec3 uCoreColor;
-          varying vec2 vUv;
-          varying float vEdge;
-          void main() {
-            #include <logdepthbuf_fragment>
-            // Cone apex is vUv.y = 1.0 (near neutron star), wide rim is vUv.y = 0.0 -> fade smoothly to 0!
-            float along = pow(clamp(vUv.y, 0.0, 1.0), 1.45) * smoothstep(0.0, 0.32, vUv.y);
-            vec3 col = mix(uColor, uCoreColor, smoothstep(0.55, 1.0, vUv.y) * 0.7);
-            float a = along * vEdge * 0.72;
-            if (a < 0.005) discard;
-            gl_FragColor = vec4(col, a);
-          }
-        `,
+      const uConeColor = uniform(new THREE.Color(spec.primaryColor));
+      const uConeCore = uniform(new THREE.Color(spec.coreColor));
+      const coneMat = new MeshBasicNodeMaterial({
         transparent: true,
         depthWrite: false,
         side: THREE.DoubleSide,
         blending: THREE.AdditiveBlending,
       });
+      coneMat.colorNode = Fn(() => {
+        const vUv = uv();
+        const vEdge = pow(abs(dot(normalize(normalView), normalize(positionViewDirection))), 1.75);
+        // Cone apex is vUv.y = 1.0 (near neutron star), wide rim is vUv.y = 0.0 -> fade smoothly to 0!
+        const along = pow(clamp(vUv.y, 0.0, 1.0), 1.45).mul(smoothstep(0.0, 0.32, vUv.y));
+        const col = mix(uConeColor, uConeCore, smoothstep(0.55, 1.0, vUv.y).mul(0.7));
+        const a = along.mul(vEdge).mul(0.72);
+        If(a.lessThan(0.005), () => {
+          Discard();
+        });
+        return vec4(col, a);
+      })();
       const coneTop = new THREE.Mesh(coneGeo, coneMat);
       coneTop.position.y = 1.15;
       coneTop.rotation.x = Math.PI;
@@ -665,67 +626,30 @@ export class GalacticDeepSky3DController {
       const makeStar = (r: number, colHex: number, glowScale: number, starSeed: number) => {
         const limbCol = new THREE.Color(colHex);
         const coreCol = limbCol.clone().lerp(new THREE.Color(0xffffff), 0.48);
-        const starMat = new THREE.ShaderMaterial({
-          uniforms: {
-            uTime: { value: 0 },
-            uCoreColor: { value: coreCol },
-            uLimbColor: { value: limbCol },
-            uSeed: { value: starSeed },
-          },
-          vertexShader: /* glsl */ `
-            #include <common>
-            #include <logdepthbuf_pars_vertex>
-            varying vec3 vPos;
-            varying vec3 vN;
-            varying vec3 vV;
-            void main() {
-              vPos = normalize(position);
-              vN = normalize(normalMatrix * normal);
-              vec4 mv = modelViewMatrix * vec4(position, 1.0);
-              vV = normalize(-mv.xyz);
-              gl_Position = projectionMatrix * mv;
-              #include <logdepthbuf_vertex>
-            }
-          `,
-          fragmentShader: /* glsl */ `
-            #include <logdepthbuf_pars_fragment>
-            uniform float uTime;
-            uniform vec3 uCoreColor;
-            uniform vec3 uLimbColor;
-            uniform float uSeed;
-            varying vec3 vPos;
-            varying vec3 vN;
-            varying vec3 vV;
-            float h3(vec3 p) {
-              p = fract(p * 0.3183099 + 0.1);
-              p *= 17.0;
-              return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
-            }
-            float n3(vec3 x) {
-              vec3 i = floor(x);
-              vec3 f = fract(x);
-              f = f * f * (3.0 - 2.0 * f);
-              return mix(
-                mix(mix(h3(i+vec3(0,0,0)), h3(i+vec3(1,0,0)), f.x),
-                    mix(h3(i+vec3(0,1,0)), h3(i+vec3(1,1,0)), f.x), f.y),
-                mix(mix(h3(i+vec3(0,0,1)), h3(i+vec3(1,0,1)), f.x),
-                    mix(h3(i+vec3(0,1,1)), h3(i+vec3(1,1,1)), f.x), f.y),
-                f.z
-              );
-            }
-            void main() {
-              #include <logdepthbuf_fragment>
-              float mu = clamp(dot(normalize(vN), normalize(vV)), 0.0, 1.0);
-              vec3 p = vPos * 9.5 + vec3(uSeed, uTime * 0.14, -uSeed * 0.7);
-              float gran = 0.55 * n3(p) + 0.30 * n3(p * 2.2) + 0.15 * n3(p * 4.6);
-              float limb = 0.36 + 0.64 * pow(mu, 0.58);
-              vec3 col = mix(uLimbColor * 0.78, uCoreColor, clamp(pow(mu, 0.62) * 0.75 + (gran - 0.35) * 0.55, 0.0, 1.0));
-              col *= limb * (0.95 + 0.25 * gran);
-              gl_FragColor = vec4(col, 1.0);
-            }
-          `,
-        });
-        timeUniforms.push(starMat.uniforms.uTime);
+        const uTime = uniform(0.0);
+        const uCoreColor = uniform(coreCol);
+        const uLimbColor = uniform(limbCol);
+        const uSeed = uniform(starSeed);
+        const starMat = new MeshBasicNodeMaterial();
+        starMat.colorNode = Fn(() => {
+          const vPos = normalize(positionLocal);
+          const mu = clamp(dot(normalize(normalView), normalize(positionViewDirection)), 0.0, 1.0);
+          const p = vPos.mul(9.5).add(vec3(uSeed, uTime.mul(0.14), uSeed.mul(-0.7)));
+          const gran = tslValueNoise3D(p)
+            .mul(0.55)
+            .add(tslValueNoise3D(p.mul(2.2)).mul(0.3))
+            .add(tslValueNoise3D(p.mul(4.6)).mul(0.15));
+          const limb = float(0.36).add(pow(mu, 0.58).mul(0.64));
+          const col = mix(
+            uLimbColor.mul(0.78),
+            uCoreColor,
+            clamp(pow(mu, 0.62).mul(0.75).add(gran.sub(0.35).mul(0.55)), 0.0, 1.0)
+          )
+            .mul(limb)
+            .mul(float(0.95).add(gran.mul(0.25)));
+          return vec4(col, 1.0);
+        })();
+        timeUniforms.push(uTime as unknown as { value: number });
         const m = new THREE.Mesh(new THREE.SphereGeometry(r, 32, 32), starMat);
         if (this.softGlowTex) {
           const spr = new THREE.Sprite(
@@ -781,97 +705,38 @@ export class GalacticDeepSky3DController {
       }
       node.orbiters = orbiters;
     } else if (spec.kind === 'hypergiant') {
-      const hgMat = new THREE.ShaderMaterial({
-        uniforms: {
-          uTime: { value: 0 },
-          uCol1: { value: new THREE.Color(spec.primaryColor) },
-          uCol2: { value: new THREE.Color(spec.secondaryColor) },
-          uCore: { value: new THREE.Color(spec.coreColor) },
-        },
-        vertexShader: /* glsl */ `
-          #include <common>
-          #include <logdepthbuf_pars_vertex>
-          varying vec3 vPos;
-          varying vec3 vNorm;
-          varying vec3 vView;
-          void main() {
-            vPos = normalize(position);
-            vNorm = normalize(normalMatrix * normal);
-            vec4 mv = modelViewMatrix * vec4(position, 1.0);
-            vView = normalize(-mv.xyz);
-            gl_Position = projectionMatrix * mv;
-            #include <logdepthbuf_vertex>
-          }
-        `,
-        fragmentShader: /* glsl */ `
-          #include <logdepthbuf_pars_fragment>
-          uniform float uTime;
-          uniform vec3 uCol1;
-          uniform vec3 uCol2;
-          uniform vec3 uCore;
-          varying vec3 vPos;
-          varying vec3 vNorm;
-          varying vec3 vView;
+      const uHgTime = uniform(0.0);
+      const uCol1 = uniform(new THREE.Color(spec.primaryColor));
+      const uCol2 = uniform(new THREE.Color(spec.secondaryColor));
+      const uCore = uniform(new THREE.Color(spec.coreColor));
+      const hgMat = new MeshBasicNodeMaterial();
+      hgMat.colorNode = Fn(() => {
+        const vPos = normalize(positionLocal);
+        // Boiling multi-scale convective supergranulation (VLT/Betelgeuse-grade red hypergiant surface)
+        const drift = vec3(uHgTime.mul(0.06), uHgTime.mul(-0.04), uHgTime.mul(0.05));
+        const warp = vec3(
+          tslHypergiantFbm3D(vPos.mul(3.8).add(drift)),
+          tslHypergiantFbm3D(vPos.mul(3.8).add(vec3(4.1, -2.7, 1.3)).sub(drift.mul(0.7))),
+          tslHypergiantFbm3D(vPos.mul(3.8).add(vec3(-1.8, 3.2, -4.4)).add(drift.mul(0.5)))
+        );
+        const superCell = tslHypergiantFbm3D(vPos.mul(5.2).add(warp.mul(1.45)));
+        const fineGran = tslHypergiantFbm3D(vPos.mul(15.0).sub(warp.mul(0.8)).add(drift.mul(1.6)));
+        const lanes = smoothstep(0.26, 0.72, superCell.mul(0.72).add(fineGran.mul(0.34)));
+        const hotspots = smoothstep(0.64, 0.92, superCell.mul(0.65).add(fineGran.mul(0.45)));
 
-          float h3(vec3 p) {
-            p = fract(p * 0.3183099 + 0.1);
-            p *= 17.0;
-            return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
-          }
-          float n3(vec3 x) {
-            vec3 i = floor(x);
-            vec3 f = fract(x);
-            f = f * f * (3.0 - 2.0 * f);
-            return mix(
-              mix(mix(h3(i+vec3(0,0,0)), h3(i+vec3(1,0,0)), f.x),
-                  mix(h3(i+vec3(0,1,0)), h3(i+vec3(1,1,0)), f.x), f.y),
-              mix(mix(h3(i+vec3(0,0,1)), h3(i+vec3(1,0,1)), f.x),
-                  mix(h3(i+vec3(0,1,1)), h3(i+vec3(1,1,1)), f.x), f.y),
-              f.z
-            );
-          }
-          float fbm(vec3 p) {
-            float v = 0.0;
-            float a = 0.5;
-            for (int i = 0; i < 5; i++) {
-              v += a * n3(p);
-              p = p * 2.08 + vec3(1.9, -1.4, 2.3);
-              a *= 0.5;
-            }
-            return v;
-          }
+        const mu = clamp(dot(normalize(normalView), normalize(positionViewDirection)), 0.0, 1.0);
+        const limb = pow(mu, 0.52);
+        const chromoRim = pow(float(1.0).sub(mu), 3.2).mul(float(0.55).add(fineGran.mul(0.45)));
 
-          void main() {
-            #include <logdepthbuf_fragment>
-            // Boiling multi-scale convective supergranulation (VLT/Betelgeuse-grade red hypergiant surface)
-            vec3 drift = vec3(uTime * 0.06, -uTime * 0.04, uTime * 0.05);
-            vec3 warp = vec3(
-              fbm(vPos * 3.8 + drift),
-              fbm(vPos * 3.8 + vec3(4.1, -2.7, 1.3) - drift * 0.7),
-              fbm(vPos * 3.8 + vec3(-1.8, 3.2, -4.4) + drift * 0.5)
-            );
-            float superCell = fbm(vPos * 5.2 + warp * 1.45);
-            float fineGran = fbm(vPos * 15.0 - warp * 0.8 + drift * 1.6);
-            // Dark cool magnetic convection lanes + blazing upwelling plasma plumes
-            float lanes = smoothstep(0.26, 0.72, superCell * 0.72 + fineGran * 0.34);
-            float hotspots = smoothstep(0.64, 0.92, superCell * 0.65 + fineGran * 0.45);
-
-            float mu = clamp(dot(normalize(vNorm), normalize(vView)), 0.0, 1.0);
-            float limb = pow(mu, 0.52);
-            float chromoRim = pow(1.0 - mu, 3.2) * (0.55 + 0.45 * fineGran);
-
-            vec3 darkSpot = uCol1 * 0.22;
-            vec3 col = mix(darkSpot, uCol1, smoothstep(0.05, 0.55, lanes));
-            col = mix(col, uCol2, smoothstep(0.42, 0.85, lanes));
-            col = mix(col, uCore, hotspots * (0.45 + 0.55 * limb));
-            col *= 0.38 + 0.82 * limb;
-            // Fiery chromospheric limb glow
-            col += mix(uCol1, uCol2, 0.5) * chromoRim * 0.85;
-            gl_FragColor = vec4(col, 1.0);
-          }
-        `,
-      });
-      timeUniforms.push(hgMat.uniforms.uTime);
+        const darkSpot = uCol1.mul(0.22);
+        const col = mix(darkSpot, uCol1, smoothstep(0.05, 0.55, lanes)).toVar();
+        col.assign(mix(col, uCol2, smoothstep(0.42, 0.85, lanes)));
+        col.assign(mix(col, uCore, hotspots.mul(float(0.45).add(limb.mul(0.55)))));
+        col.mulAssign(float(0.38).add(limb.mul(0.82)));
+        col.addAssign(mix(uCol1, uCol2, 0.5).mul(chromoRim).mul(0.85));
+        return vec4(col, 1.0);
+      })();
+      timeUniforms.push(uHgTime as unknown as { value: number });
       const starMesh = new THREE.Mesh(new THREE.SphereGeometry(0.68, 64, 64), hgMat);
       group.add(starMesh);
       if (this.softGlowTex) {
@@ -913,20 +778,22 @@ export class GalacticDeepSky3DController {
         col[i * 3 + 1] = tmpC.g * b;
         col[i * 3 + 2] = tmpC.b * b;
       }
-      const pGeo = new THREE.BufferGeometry();
-      pGeo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-      pGeo.setAttribute('color', new THREE.BufferAttribute(col, 3));
-      const pMat = new THREE.PointsMaterial({
+      const pinwheelMask = this.softGlowTex
+        ? texture(this.softGlowTex, uv()).a.mul(0.88)
+        : tslSoftDiscAlpha(uv(), float(0.1), float(1.0)).mul(0.88);
+      const pinwheelCloud = createTslBillboardCloud({
+        count,
+        positions: pos,
+        colors: col,
         size: 7.0,
         sizeAttenuation: false,
-        vertexColors: true,
-        map: this.softGlowTex ?? undefined,
+        opacityNode: pinwheelMask,
         transparent: true,
-        opacity: 0.88,
         depthWrite: false,
         blending: THREE.AdditiveBlending,
       });
-      spiralGroup.add(new THREE.Points(pGeo, pMat));
+      pinwheelCloud.material.alphaToCoverage = false;
+      spiralGroup.add(pinwheelCloud.sprite);
       if (this.sparkTex) {
         const core = new THREE.Sprite(
           new THREE.SpriteMaterial({

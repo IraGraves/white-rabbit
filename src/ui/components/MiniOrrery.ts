@@ -1,5 +1,34 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import {
+  abs,
+  clamp,
+  cos,
+  Discard,
+  dot,
+  float,
+  Fn,
+  fract,
+  If,
+  instancedBufferAttribute,
+  length,
+  max,
+  mix,
+  modelViewMatrix,
+  normalView,
+  normalize,
+  positionLocal,
+  positionView,
+  pow,
+  sin,
+  smoothstep,
+  uniform,
+  uv,
+  varying,
+  vec3,
+  vec4,
+} from 'three/tsl';
+import { MeshBasicNodeMaterial, PointsNodeMaterial, WebGPURenderer } from 'three/webgpu';
 import { AU_TO_SCENE, config, PARSEC_TO_SCENE } from '../../config';
 import { worldScenePosToGalacticCenterLy } from '../../core/milkyWay3D';
 import {
@@ -7,6 +36,8 @@ import {
   type ExtragalacticLandmark,
   raDecDistMlyToEqMpc,
 } from '../../features/extragalacticUniverse';
+import { makeInstancedAttr } from '../../materials/tsl/billboardPoints';
+import { tslFbm3D } from '../../materials/tsl/commonNodes';
 import type { PlanetWrapper } from '../../types';
 
 export type MiniOrreryScale =
@@ -31,7 +62,9 @@ export class MiniOrrery {
   private container: HTMLElement | null = null;
   private scene: THREE.Scene;
   private camera: THREE.PerspectiveCamera;
-  private renderer: THREE.WebGLRenderer;
+  private renderer: WebGPURenderer;
+  private rendererReady = false;
+  private uSharedTime = uniform(0);
   private controls: OrbitControls;
 
   private planetsMap: Map<string, THREE.Mesh> = new Map();
@@ -77,12 +110,11 @@ export class MiniOrrery {
   private extendedOortCloudRing: THREE.Object3D | null = null; // Only visible in outer solar system view
   private moonMesh: THREE.Mesh | null = null; // Earth's moon for terrestrial view
   private moonOrbitLine: THREE.Line | null = null; // Moon's orbit line for terrestrial view
-  private vatiraBelt: THREE.Points | null = null;
-  private atiraBelt: THREE.Points | null = null;
-  private mainAsteroidBelt: THREE.Points | null = null;
-  private kuiperBelt: THREE.Points | null = null;
-  private solarMainBelt: THREE.Points | null = null;
-  private solarKuiperBelt: THREE.Points | null = null;
+  private vatiraBelt: THREE.Object3D | null = null;
+  private atiraBelt: THREE.Object3D | null = null;
+  private mainAsteroidBelt: THREE.Object3D | null = null;
+  private kuiperBelt: THREE.Object3D | null = null;
+  private solarKuiperBelt: THREE.Object3D | null = null;
   private onScaleChange: ((scale: MiniOrreryScale) => void) | null = null;
   private onSelectSolarSystem: (() => void) | null = null;
   private onSelectExtragalacticLandmark: ((landmarkId: string) => void) | null = null;
@@ -135,10 +167,12 @@ export class MiniOrrery {
     this.camera.position.set(0, 42, 74);
     this.camera.lookAt(0, 0, 0);
 
-    // Renderer setup
-    this.renderer = new THREE.WebGLRenderer({
+    // Use WebGPURenderer's TSL WebGL2 backend for this auxiliary transparent overlay canvas so we
+    // avoid allocating a second GPUDevice (~40 MB VRAM) and Chromium's multi-device alpha-swapchain blanking.
+    this.renderer = new WebGPURenderer({
       alpha: true,
       antialias: true,
+      forceWebGL: true,
     });
     this.renderer.setPixelRatio(window.devicePixelRatio);
     this.renderer.setClearColor(0x000000, 0); // Transparent background
@@ -166,62 +200,27 @@ export class MiniOrrery {
 
     // Sun (Center) - with smaller base radius (0.5) to allow precise scaling
     const sunGeo = new THREE.SphereGeometry(1.0, 32, 32);
-    const sunMat = new THREE.ShaderMaterial({
-      uniforms: {
-        time: { value: 0 },
-        color1: { value: new THREE.Color(0xffdd00) },
-        color2: { value: new THREE.Color(0xff6600) },
-      },
-      vertexShader: `
-        varying vec3 vNormal;
-        varying vec2 vUv;
-        void main() {
-          vNormal = normalize(normalMatrix * normal);
-          vUv = uv;
-          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-        }
-      `,
-      fragmentShader: `
-        uniform float time;
-        uniform vec3 color1;
-        uniform vec3 color2;
-        varying vec3 vNormal;
-        varying vec2 vUv;
-        void main() {
-          // Fresnel for edge glow
-          float fresnel = pow(1.0 - dot(vNormal, vec3(0.0, 0.0, 1.0)), 1.5);
-          // Animated color mix
-          float pulse = sin(time * 2.0) * 0.5 + 0.5;
-          vec3 color = mix(color1, color2, pulse * 0.3 + fresnel * 0.3);
-          gl_FragColor = vec4(color, 1.0);
-        }
-      `,
+    const sunCol1 = uniform(new THREE.Color(0xffdd00));
+    const sunCol2 = uniform(new THREE.Color(0xff6600));
+    const sunMat = new MeshBasicNodeMaterial({
+      colorNode: Fn(() => {
+        const fresnel = pow(max(0.0, float(1.0).sub(dot(normalize(normalView), vec3(0.0, 0.0, 1.0)))), 1.5);
+        const pulse = sin(this.uSharedTime.mul(2.0)).mul(0.5).add(0.5);
+        const color = mix(sunCol1, sunCol2, clamp(pulse.mul(0.3).add(fresnel.mul(0.3)), 0.0, 1.0));
+        return vec4(color, 1.0);
+      })(),
     });
     this.sunMesh = new THREE.Mesh(sunGeo, sunMat);
     this.systemGroup.add(this.sunMesh);
 
     // Sun corona (outer glow)
     const coronaGeo = new THREE.SphereGeometry(1.4, 32, 32);
-    const coronaMat = new THREE.ShaderMaterial({
-      uniforms: {
-        color: { value: new THREE.Color(0xffaa00) },
-      },
-      vertexShader: `
-        varying vec3 vNormal;
-        void main() {
-          vNormal = normalize(normalMatrix * normal);
-          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-        }
-      `,
-      fragmentShader: `
-        uniform vec3 color;
-        varying vec3 vNormal;
-        void main() {
-          // Reverse fresnel for inner fade
-          float intensity = pow(0.6 - dot(vNormal, vec3(0.0, 0.0, 1.0)), 2.0);
-          gl_FragColor = vec4(color, intensity * 0.5);
-        }
-      `,
+    const coronaCol = uniform(new THREE.Color(0xffaa00));
+    const coronaMat = new MeshBasicNodeMaterial({
+      colorNode: Fn(() => {
+        const intensity = pow(max(0.0, float(0.6).sub(dot(normalize(normalView), vec3(0.0, 0.0, 1.0)))), 2.0);
+        return vec4(coronaCol, intensity.mul(0.5));
+      })(),
       transparent: true,
       side: THREE.BackSide,
       blending: THREE.AdditiveBlending,
@@ -261,6 +260,21 @@ export class MiniOrrery {
 
     // Attach
     container.appendChild(this.renderer.domElement);
+
+    // Initialize WebGPURenderer now that the canvas is attached & sized
+    void this.renderer
+      .init()
+      .then(() => {
+        const w = container.clientWidth || width;
+        const h = container.clientHeight || height;
+        this.renderer.setSize(w, h);
+        this.camera.aspect = w / h;
+        this.camera.updateProjectionMatrix();
+        this.rendererReady = true;
+      })
+      .catch((err) => {
+        console.warn('[MiniOrrery] WebGPURenderer init failed:', err);
+      });
 
     // Create labels after container is attached
     this.createGridLabels();
@@ -518,33 +532,15 @@ export class MiniOrrery {
     this.scene.add(this.hologramShellGroup);
 
     const sphereGeo = new THREE.SphereGeometry(SPHERE_R, 48, 32);
-    const sphereMat = new THREE.ShaderMaterial({
-      uniforms: {
-        time: { value: 0 },
-        color: { value: new THREE.Color(0x00e5ff) },
-      },
-      vertexShader: `
-        varying vec3 vNormalView;
-        varying vec3 vViewDir;
-        void main() {
-          vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
-          vNormalView = normalize(normalMatrix * normal);
-          vViewDir = normalize(-mvPos.xyz);
-          gl_Position = projectionMatrix * mvPos;
-        }
-      `,
-      fragmentShader: `
-        uniform vec3 color;
-        varying vec3 vNormalView;
-        varying vec3 vViewDir;
-        void main() {
-          float ndotv = abs(dot(normalize(vNormalView), normalize(vViewDir)));
-          float rim = pow(1.0 - ndotv, 3.4);
-          // Subtle glass sheen only near silhouette edge so interior objects stay razor-sharp
-          float alpha = rim * 0.24 + 0.008;
-          gl_FragColor = vec4(color, alpha);
-        }
-      `,
+    const holoCol = uniform(new THREE.Color(0x00e5ff));
+    const sphereMat = new MeshBasicNodeMaterial({
+      colorNode: Fn(() => {
+        const viewDir = normalize(positionView.negate());
+        const ndotv = abs(dot(normalize(normalView), viewDir));
+        const rim = pow(max(0.0, float(1.0).sub(ndotv)), 3.4);
+        const alpha = rim.mul(0.24).add(0.008);
+        return vec4(holoCol, alpha);
+      })(),
       transparent: true,
       side: THREE.FrontSide,
       depthWrite: false,
@@ -567,7 +563,7 @@ export class MiniOrrery {
         blending: THREE.AdditiveBlending,
         depthWrite: false,
       });
-      const loop = new THREE.LineLoop(geo, mat);
+      const loop = new THREE.Line(geo, mat);
       loop.rotation.set(rotX, rotY, 0);
       loop.raycast = () => {};
       this.hologramShellGroup!.add(loop);
@@ -614,6 +610,65 @@ export class MiniOrrery {
       this.labelContainer.appendChild(label);
       this.gridLabels.push(label);
     }
+  }
+
+  private createParticleBeltCloud(
+    positions: Float32Array,
+    hexColor: number,
+    baseOpacity: number,
+    size: number,
+    driftFreqX: number,
+    driftFreqY: number,
+    driftSpace: number,
+    driftAmpX: number,
+    driftAmpY: number,
+    noiseSpeed: number,
+    noiseMin: number
+  ): THREE.Sprite {
+    const count = Math.floor(positions.length / 3);
+    const aPos = instancedBufferAttribute<'vec3'>(makeInstancedAttr(positions, 3));
+    const colU = uniform(new THREE.Color(hexColor));
+
+    const pos = vec3(
+      aPos.x.add(sin(this.uSharedTime.mul(driftFreqX).add(aPos.z.mul(driftSpace))).mul(driftAmpX)),
+      aPos.y.add(cos(this.uSharedTime.mul(driftFreqY).add(aPos.x.mul(driftSpace))).mul(driftAmpY)),
+      aPos.z
+    );
+    const mvPos = modelViewMatrix.mul(vec4(pos, 1.0));
+    const distEye = max(mvPos.z.negate(), 1.0);
+    const sizeNode = clamp(float(size).mul(float(200.0).div(distEye)), 1.0, 12.0);
+    const vPos = varying(vec3(aPos), 'vMiniBeltPos');
+
+    const colorNode = Fn(() => {
+      const dist = length(uv().sub(0.5));
+      If(dist.greaterThan(0.5), () => {
+        Discard();
+      });
+      const n = fract(
+        sin(dot(vPos.add(this.uSharedTime.mul(noiseSpeed)), vec3(12.9898, 78.233, 45.123))).mul(43758.5453)
+      );
+      const alpha = float(1.0)
+        .sub(dist.mul(2.0))
+        .mul(baseOpacity)
+        .mul(float(noiseMin).add(n.mul(1.0 - noiseMin)));
+      return vec4(colU, alpha);
+    })();
+
+    const mat = new PointsNodeMaterial({
+      positionNode: pos,
+      sizeNode,
+      colorNode,
+      sizeAttenuation: false,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+
+    const sprite = new THREE.Sprite(mat);
+    sprite.count = count;
+    sprite.frustumCulled = false;
+    sprite.raycast = () => {};
+    return sprite;
   }
 
   /**
@@ -674,7 +729,7 @@ export class MiniOrrery {
         transparent: true,
         opacity: 0.4,
       });
-      const orbitLine = new THREE.LineLoop(orbitGeo, orbitMat);
+      const orbitLine = new THREE.Line(orbitGeo, orbitMat);
       orbitLine.userData = {
         type: 'heliosphere',
         name: `${planet.name} Orbit`,
@@ -774,66 +829,9 @@ export class MiniOrrery {
       });
     }
 
-    // Volumetric Cloud Shader for Particles
-    const cloudShaderMat = new THREE.ShaderMaterial({
-      uniforms: {
-        uTime: { value: 0 },
-        uColor: { value: new THREE.Color(0x6666cc) },
-        uBaseOpacity: { value: 0.15 },
-        uSize: { value: 2.0 },
-      },
-      vertexShader: `
-        uniform float uTime;
-        uniform float uSize;
-        varying vec3 vPosition;
-
-        void main() {
-          vPosition = position;
-          
-          // Subtle organic drift
-          vec3 pos = position;
-          pos.x += sin(uTime * 0.1 + position.z * 0.5) * 0.2;
-          pos.y += cos(uTime * 0.15 + position.x * 0.5) * 0.1;
-          
-          vec4 mvPosition = modelViewMatrix * vec4(pos, 1.0);
-          
-          // Size attenuation (standard for points)
-          gl_PointSize = uSize * (200.0 / -mvPosition.z);
-          gl_Position = projectionMatrix * mvPosition;
-        }
-      `,
-      fragmentShader: `
-        uniform vec3 uColor;
-        uniform float uBaseOpacity;
-        uniform float uTime;
-        varying vec3 vPosition;
-
-        // Simple noise function for sparkle/density
-        float noise(vec3 p) {
-          return fract(sin(dot(p, vec3(12.9898, 78.233, 45.123))) * 43758.5453);
-        }
-
-        void main() {
-          // Circular point shape
-          vec2 uv = gl_PointCoord - 0.5;
-          float dist = length(uv);
-          if (dist > 0.5) discard;
-          
-          // Sparkling/Hazy noise
-          float n = noise(vPosition + uTime * 0.05);
-          float alpha = (1.0 - dist * 2.0) * uBaseOpacity * (0.5 + 0.5 * n);
-          
-          gl_FragColor = vec4(uColor, alpha);
-        }
-      `,
-      transparent: true,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-    });
-
     // Inner Oort Cloud (Solar View)
-    // Helper to create volumetric points in a torus
-    const createTorusPoints = (
+    // Helper to create volumetric particle positions in a torus
+    const createTorusPositions = (
       midRadius: number,
       tubeRadius: number,
       count: number,
@@ -853,9 +851,7 @@ export class MiniOrrery {
         positions[i * 3 + 1] = r * Math.sin(phi);
         positions[i * 3 + 2] = (midRadius + r * Math.cos(phi)) * Math.sin(theta);
       }
-      const geo = new THREE.BufferGeometry();
-      geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-      return geo;
+      return positions;
     };
 
     // Inner Oort Cloud (Solar View)
@@ -867,13 +863,20 @@ export class MiniOrrery {
     const midR1 = cylinderEdge;
     const tubeR1 = cylinderEdge - innerThresholdRadius;
 
-    const innerPointsGeo = createTorusPoints(midR1, tubeR1, 12000, true);
-    const innerPointsMat = cloudShaderMat.clone();
-    innerPointsMat.uniforms.uColor.value.setHex(0x5555cc); // Denim blue
-    innerPointsMat.uniforms.uBaseOpacity.value = 0.45;
-    innerPointsMat.uniforms.uSize.value = 1.7;
-
-    this.innerOortCloudTorus = new THREE.Points(innerPointsGeo, innerPointsMat);
+    const innerPositions = createTorusPositions(midR1, tubeR1, 12000, true);
+    this.innerOortCloudTorus = this.createParticleBeltCloud(
+      innerPositions,
+      0x5555cc,
+      0.45,
+      1.7,
+      0.1,
+      0.15,
+      0.5,
+      0.2,
+      0.1,
+      0.05,
+      0.5
+    );
     this.innerOortCloudTorus.userData = {
       type: 'heliosphere',
       name: 'Oort Cloud Start',
@@ -883,13 +886,20 @@ export class MiniOrrery {
 
     // Extended Oort Cloud (Outer View)
     // Consistently starts at 2,000 AU (radius ~7) and extends to 100,000 AU (radius ~30.6)
-    const outerPointsGeo = createTorusPoints(18.8, 11.8, 28000);
-    const outerPointsMat = cloudShaderMat.clone();
-    outerPointsMat.uniforms.uColor.value.setHex(0x5555cc); // Denim blue
-    outerPointsMat.uniforms.uBaseOpacity.value = 0.45;
-    outerPointsMat.uniforms.uSize.value = 1.7;
-
-    this.extendedOortCloudRing = new THREE.Points(outerPointsGeo, outerPointsMat);
+    const outerPositions = createTorusPositions(18.8, 11.8, 28000);
+    this.extendedOortCloudRing = this.createParticleBeltCloud(
+      outerPositions,
+      0x5555cc,
+      0.45,
+      1.7,
+      0.1,
+      0.15,
+      0.5,
+      0.2,
+      0.1,
+      0.05,
+      0.5
+    );
     this.extendedOortCloudRing.userData = {
       type: 'heliosphere',
       name: 'Outer Oort Cloud',
@@ -914,13 +924,7 @@ export class MiniOrrery {
         positions[i * 3 + 1] = height;
         positions[i * 3 + 2] = Math.sin(angle) * radius;
       }
-      const geo = new THREE.BufferGeometry();
-      geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-      const mat = cloudShaderMat.clone();
-      mat.uniforms.uColor.value.setHex(color);
-      mat.uniforms.uBaseOpacity.value = 0.3;
-      mat.uniforms.uSize.value = 1.0;
-      return new THREE.Points(geo, mat);
+      return this.createParticleBeltCloud(positions, color, 0.3, 1.0, 0.1, 0.15, 0.5, 0.2, 0.1, 0.05, 0.5);
     };
 
     // Note: Main Asteroid Belt (2.1-3.3 AU) is too close to Sun at zoom=50 (~0.6 units)
@@ -976,7 +980,7 @@ export class MiniOrrery {
       opacity: 0.2,
     });
     geometryLine.rotateX(-Math.PI / 2);
-    this.moonOrbitLine = new THREE.LineLoop(geometryLine, materialLine);
+    this.moonOrbitLine = new THREE.Line(geometryLine, materialLine);
     this.terrestrialGroup.add(this.moonOrbitLine);
 
     // Asteroid Belts
@@ -989,49 +993,6 @@ export class MiniOrrery {
   }
 
   private createAsteroidBelts(container: THREE.Group) {
-    // Shared shader material (reused from Oort logic)
-    const asteroidMaterial = new THREE.ShaderMaterial({
-      uniforms: {
-        uTime: { value: 0 },
-        uColor: { value: new THREE.Color(0x888888) },
-        uBaseOpacity: { value: 0.3 },
-        uSize: { value: 1.2 },
-      },
-      vertexShader: `
-        uniform float uTime;
-        uniform float uSize;
-        varying vec3 vPosition;
-        void main() {
-          vPosition = position;
-          vec3 pos = position;
-          pos.x += sin(uTime * 0.2 + position.z * 0.5) * 0.05;
-          pos.y += cos(uTime * 0.25 + position.x * 0.5) * 0.05;
-          vec4 mvPosition = modelViewMatrix * vec4(pos, 1.0);
-          gl_PointSize = uSize * (200.0 / -mvPosition.z);
-          gl_Position = projectionMatrix * mvPosition;
-        }
-      `,
-      fragmentShader: `
-        uniform vec3 uColor;
-        uniform float uBaseOpacity;
-        uniform float uTime;
-        varying vec3 vPosition;
-        float noise(vec3 p) {
-          return fract(sin(dot(p, vec3(12.9898, 78.233, 45.123))) * 43758.5453);
-        }
-        void main() {
-          vec2 uv = gl_PointCoord - 0.5;
-          if (length(uv) > 0.5) discard;
-          float n = noise(vPosition + uTime * 0.05);
-          float alpha = (1.0 - length(uv) * 2.0) * uBaseOpacity * (0.6 + 0.4 * n);
-          gl_FragColor = vec4(uColor, alpha);
-        }
-      `,
-      transparent: true,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-    });
-
     const createBelt = (minAU: number, maxAU: number, count: number, color: number) => {
       const positions = new Float32Array(count * 3);
       for (let i = 0; i < count; i++) {
@@ -1044,11 +1005,7 @@ export class MiniOrrery {
         positions[i * 3 + 1] = height;
         positions[i * 3 + 2] = Math.sin(angle) * radius;
       }
-      const geo = new THREE.BufferGeometry();
-      geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-      const mat = asteroidMaterial.clone();
-      mat.uniforms.uColor.value.setHex(color);
-      return new THREE.Points(geo, mat);
+      return this.createParticleBeltCloud(positions, color, 0.3, 1.2, 0.2, 0.25, 0.5, 0.05, 0.05, 0.05, 0.6);
     };
 
     // Vatira Belt: 0.3 - 0.718 AU
@@ -1076,49 +1033,6 @@ export class MiniOrrery {
   }
 
   private createPlanetaryBelts(): void {
-    // Shared shader material for planetary belts
-    const beltMaterial = new THREE.ShaderMaterial({
-      uniforms: {
-        uTime: { value: 0 },
-        uColor: { value: new THREE.Color(0x888888) },
-        uBaseOpacity: { value: 0.25 },
-        uSize: { value: 1.0 },
-      },
-      vertexShader: `
-        uniform float uTime;
-        uniform float uSize;
-        varying vec3 vPosition;
-        void main() {
-          vPosition = position;
-          vec3 pos = position;
-          pos.x += sin(uTime * 0.15 + position.z * 0.3) * 0.03;
-          pos.y += cos(uTime * 0.2 + position.x * 0.3) * 0.03;
-          vec4 mvPosition = modelViewMatrix * vec4(pos, 1.0);
-          gl_PointSize = uSize * (200.0 / -mvPosition.z);
-          gl_Position = projectionMatrix * mvPosition;
-        }
-      `,
-      fragmentShader: `
-        uniform vec3 uColor;
-        uniform float uBaseOpacity;
-        uniform float uTime;
-        varying vec3 vPosition;
-        float noise(vec3 p) {
-          return fract(sin(dot(p, vec3(12.9898, 78.233, 45.123))) * 43758.5453);
-        }
-        void main() {
-          vec2 uv = gl_PointCoord - 0.5;
-          if (length(uv) > 0.5) discard;
-          float n = noise(vPosition + uTime * 0.03);
-          float alpha = (1.0 - length(uv) * 2.0) * uBaseOpacity * (0.6 + 0.4 * n);
-          gl_FragColor = vec4(uColor, alpha);
-        }
-      `,
-      transparent: true,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-    });
-
     const createBelt = (minAU: number, maxAU: number, count: number, color: number) => {
       const positions = new Float32Array(count * 3);
       for (let i = 0; i < count; i++) {
@@ -1131,11 +1045,7 @@ export class MiniOrrery {
         positions[i * 3 + 1] = height;
         positions[i * 3 + 2] = Math.sin(angle) * radius;
       }
-      const geo = new THREE.BufferGeometry();
-      geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-      const mat = beltMaterial.clone();
-      mat.uniforms.uColor.value.setHex(color);
-      return new THREE.Points(geo, mat);
+      return this.createParticleBeltCloud(positions, color, 0.25, 1.0, 0.15, 0.2, 0.3, 0.03, 0.03, 0.03, 0.6);
     };
 
     // Main Asteroid Belt: 2.1 - 3.3 AU (between Mars and Jupiter)
@@ -1290,31 +1200,15 @@ export class MiniOrrery {
     // Whisper-soft translucent Local Bubble cavity (~300 ly radius around Sun, Fresnel rim glow)
     const bubbleR = Math.log10(((300 * LY_TO_AU) / zoomOrion) * this.LOG_K + 1) * this.LOG_S;
     const bubbleGeo = new THREE.SphereGeometry(bubbleR, 36, 24);
-    const bubbleMat = new THREE.ShaderMaterial({
-      uniforms: {
-        color: { value: new THREE.Color(0x00d8ff) },
-      },
-      vertexShader: `
-        varying vec3 vNormalView;
-        varying vec3 vViewDir;
-        void main() {
-          vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
-          vNormalView = normalize(normalMatrix * normal);
-          vViewDir = normalize(-mvPos.xyz);
-          gl_Position = projectionMatrix * mvPos;
-        }
-      `,
-      fragmentShader: `
-        uniform vec3 color;
-        varying vec3 vNormalView;
-        varying vec3 vViewDir;
-        void main() {
-          float ndotv = abs(dot(normalize(vNormalView), normalize(vViewDir)));
-          float rim = pow(1.0 - ndotv, 2.8);
-          float alpha = rim * 0.14 + 0.012;
-          gl_FragColor = vec4(color, alpha);
-        }
-      `,
+    const bubbleCol = uniform(new THREE.Color(0x00d8ff));
+    const bubbleMat = new MeshBasicNodeMaterial({
+      colorNode: Fn(() => {
+        const viewDir = normalize(positionView.negate());
+        const ndotv = abs(dot(normalize(normalView), viewDir));
+        const rim = pow(max(0.0, float(1.0).sub(ndotv)), 2.8);
+        const alpha = rim.mul(0.14).add(0.012);
+        return vec4(bubbleCol, alpha);
+      })(),
       transparent: true,
       side: THREE.FrontSide,
       depthWrite: false,
@@ -1498,7 +1392,7 @@ export class MiniOrrery {
       new THREE.EllipseCurve(0, 0, 1.85, 1.85, 0, Math.PI * 2, false, 0).getPoints(36)
     );
     sunRingGeo.rotateX(-Math.PI / 2);
-    const sunRing = new THREE.LineLoop(
+    const sunRing = new THREE.Line(
       sunRingGeo,
       new THREE.LineBasicMaterial({
         color: 0x00ffff,
@@ -1737,7 +1631,7 @@ export class MiniOrrery {
         new THREE.EllipseCurve(0, 0, 2.2, 2.2, 0, 2 * Math.PI, false, 0).getPoints(32)
       );
       mwRingGeo.rotateX(-Math.PI / 2);
-      const mwRing = new THREE.LineLoop(
+      const mwRing = new THREE.Line(
         mwRingGeo,
         new THREE.LineBasicMaterial({
           color: 0x00ffff,
@@ -1756,7 +1650,7 @@ export class MiniOrrery {
           new THREE.EllipseCurve(0, 0, lgBoundR, lgBoundR, 0, 2 * Math.PI, false, 0).getPoints(64)
         );
         boundGeo.rotateX(-Math.PI / 2);
-        const boundLine = new THREE.LineLoop(
+        const boundLine = new THREE.Line(
           boundGeo,
           new THREE.LineBasicMaterial({
             color: 0x4de0a8,
@@ -2068,67 +1962,33 @@ export class MiniOrrery {
 
         // 3D Translucent ESA Planck Cosmic Microwave Background (CMB) Last-Scattering Horizon Sphere
         const cmbSphereGeo = new THREE.SphereGeometry(cmbR, 48, 36);
-        const cmbSphereMat = new THREE.ShaderMaterial({
-          vertexShader: /* glsl */ `
-            varying vec3 vDir;
-            varying vec3 vNormalView;
-            varying vec3 vViewDir;
-            void main() {
-              vDir = normalize(position);
-              vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
-              vNormalView = normalize(normalMatrix * normal);
-              vViewDir = normalize(-mvPos.xyz);
-              gl_Position = projectionMatrix * mvPos;
-            }
-          `,
-          fragmentShader: /* glsl */ `
-            varying vec3 vDir;
-            varying vec3 vNormalView;
-            varying vec3 vViewDir;
-            float h3(vec3 p) {
-              p = fract(p * 0.3183099 + 0.1);
-              p *= 17.0;
-              return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
-            }
-            float n3(vec3 x) {
-              vec3 i = floor(x);
-              vec3 f = fract(x);
-              f = f * f * (3.0 - 2.0 * f);
-              return mix(
-                mix(mix(h3(i+vec3(0,0,0)), h3(i+vec3(1,0,0)), f.x),
-                    mix(h3(i+vec3(0,1,0)), h3(i+vec3(1,1,0)), f.x), f.y),
-                mix(mix(h3(i+vec3(0,0,1)), h3(i+vec3(1,0,1)), f.x),
-                    mix(h3(i+vec3(0,1,1)), h3(i+vec3(1,1,1)), f.x), f.y),
-                f.z
-              );
-            }
-            float fbm(vec3 p) {
-              float v = 0.0;
-              float a = 0.5;
-              for (int i = 0; i < 4; i++) {
-                v += a * n3(p);
-                p = p * 2.15 + vec3(3.1, -1.7, 2.3);
-                a *= 0.52;
-              }
-              return v;
-            }
-            void main() {
-              // Authentic ESA Planck acoustic-peak temperature palette (cold blue -> cyan -> warm gold -> hot orange-red)
-              float t = clamp((fbm(vDir * 6.5) * 0.65 + fbm(vDir * 15.0) * 0.35 - 0.18) * 1.65, 0.0, 1.0);
-              vec3 c0 = vec3(0.06, 0.20, 0.62);
-              vec3 c1 = vec3(0.18, 0.66, 0.92);
-              vec3 c2 = vec3(0.96, 0.84, 0.38);
-              vec3 c3 = vec3(0.92, 0.28, 0.12);
-              vec3 col = t < 0.35 ? mix(c0, c1, t / 0.35)
-                       : t < 0.68 ? mix(c1, c2, (t - 0.35) / 0.33)
-                                  : mix(c2, c3, (t - 0.68) / 0.32);
-              // Fresnel-weighted shell so interior Cosmic Web & ship remain razor-sharp while the CMB horizon glows vibrantly
-              float ndotv = abs(dot(normalize(vNormalView), normalize(vViewDir)));
-              float rim = pow(1.0 - ndotv, 2.1);
-              float alpha = 0.055 + rim * 0.34;
-              gl_FragColor = vec4(col, alpha);
-            }
-          `,
+        const vCmbDir = varying(vec3(normalize(positionLocal)), 'vMiniCmbDir');
+        const cmbSphereMat = new MeshBasicNodeMaterial({
+          colorNode: Fn(() => {
+            const t = clamp(
+              tslFbm3D(vCmbDir.mul(6.5))
+                .mul(0.65)
+                .add(tslFbm3D(vCmbDir.mul(15.0)).mul(0.35))
+                .sub(0.18)
+                .mul(1.65),
+              0.0,
+              1.0
+            );
+            const c0 = vec3(0.06, 0.2, 0.62);
+            const c1 = vec3(0.18, 0.66, 0.92);
+            const c2 = vec3(0.96, 0.84, 0.38);
+            const c3 = vec3(0.92, 0.28, 0.12);
+            const low = mix(c0, c1, clamp(t.div(0.35), 0.0, 1.0));
+            const mid = mix(c1, c2, clamp(t.sub(0.35).div(0.33), 0.0, 1.0));
+            const hi = mix(c2, c3, clamp(t.sub(0.68).div(0.32), 0.0, 1.0));
+            const col = mix(mix(low, mid, smoothstep(0.34, 0.36, t)), hi, smoothstep(0.67, 0.69, t));
+
+            const viewDir = normalize(positionView.negate());
+            const ndotv = abs(dot(normalize(normalView), viewDir));
+            const rim = pow(max(0.0, float(1.0).sub(ndotv)), 2.1);
+            const alpha = float(0.055).add(rim.mul(0.34));
+            return vec4(col, alpha);
+          })(),
           transparent: true,
           side: THREE.DoubleSide,
           depthWrite: false,
@@ -2430,20 +2290,7 @@ export class MiniOrrery {
     if (!this.container) return;
 
     const time = performance.now() / 1000;
-
-    // Update Oort Cloud shader time
-    if (this.innerOortCloudTorus instanceof THREE.Points) {
-      const mat = this.innerOortCloudTorus.material;
-      if (mat instanceof THREE.ShaderMaterial) {
-        mat.uniforms.uTime.value = time;
-      }
-    }
-    if (this.extendedOortCloudRing instanceof THREE.Points) {
-      const mat = this.extendedOortCloudRing.material;
-      if (mat instanceof THREE.ShaderMaterial) {
-        mat.uniforms.uTime.value = time;
-      }
-    }
+    this.uSharedTime.value = time;
 
     // Update Grid Labels
     this.updateGridLabels();
@@ -2636,32 +2483,7 @@ export class MiniOrrery {
       }
     }
 
-    // Update Hologram Shader
-    if (this.hologramSphere && this.hologramSphere.material instanceof THREE.ShaderMaterial) {
-      this.hologramSphere.material.uniforms.time.value = time;
-    }
-
-    // Update Sun Shader
-    if (this.sunMesh && this.sunMesh.material instanceof THREE.ShaderMaterial) {
-      this.sunMesh.material.uniforms.time.value = time;
-    }
-
-    // Update Particle Belts (Asteroids & Oort)
-    const updatePointsTime = (points: THREE.Points | null) => {
-      if (points?.material instanceof THREE.ShaderMaterial) {
-        points.material.uniforms.uTime.value = time;
-      }
-    };
-    updatePointsTime(this.vatiraBelt);
-    updatePointsTime(this.atiraBelt);
-    updatePointsTime(this.mainAsteroidBelt);
-    updatePointsTime(this.kuiperBelt);
-    updatePointsTime(this.solarMainBelt);
-    updatePointsTime(this.solarKuiperBelt);
-    if (this.innerOortCloudTorus instanceof THREE.Points)
-      updatePointsTime(this.innerOortCloudTorus);
-    if (this.extendedOortCloudRing instanceof THREE.Points)
-      updatePointsTime(this.extendedOortCloudRing);
+    // Shared TSL time uniform drives hologram, Sun, and all particle belts automatically.
 
     // Update heliosphere planets when in solar or interstellar scale
     if (
@@ -2740,50 +2562,24 @@ export class MiniOrrery {
         const color = new THREE.Color(p.data.color || 0xffffff);
 
         // Planet with fresnel edge glow
-        const material = new THREE.ShaderMaterial({
-          uniforms: {
-            baseColor: { value: color },
-          },
-          vertexShader: `
-            varying vec3 vNormal;
-            void main() {
-              vNormal = normalize(normalMatrix * normal);
-              gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-            }
-          `,
-          fragmentShader: `
-            uniform vec3 baseColor;
-            varying vec3 vNormal;
-            void main() {
-              float fresnel = pow(1.0 - abs(dot(vNormal, vec3(0.0, 0.0, 1.0))), 2.0);
-              vec3 glowColor = baseColor + vec3(0.3) * fresnel;
-              gl_FragColor = vec4(glowColor, 1.0);
-            }
-          `,
+        const baseColVec = vec3(color.r, color.g, color.b);
+        const material = new MeshBasicNodeMaterial({
+          colorNode: Fn(() => {
+            const fresnel = pow(max(0.0, float(1.0).sub(abs(dot(normalize(normalView), vec3(0.0, 0.0, 1.0))))), 2.0);
+            const glowColor = baseColVec.add(vec3(0.3, 0.3, 0.3).mul(fresnel));
+            return vec4(glowColor, 1.0);
+          })(),
         });
         mesh = new THREE.Mesh(geometry, material);
 
         // Glow halo
         const haloGeo = new THREE.SphereGeometry(Math.max(0.5, visualRadius) * 1.2, 16, 16);
-        const haloMat = new THREE.ShaderMaterial({
-          uniforms: {
-            glowColor: { value: color },
-          },
-          vertexShader: `
-            varying vec3 vNormal;
-            void main() {
-              vNormal = normalize(normalMatrix * normal);
-              gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-            }
-          `,
-          fragmentShader: `
-            uniform vec3 glowColor;
-            varying vec3 vNormal;
-            void main() {
-              float intensity = pow(0.5 - dot(vNormal, vec3(0.0, 0.0, 1.0)), 2.0);
-              gl_FragColor = vec4(glowColor, intensity * 0.4);
-            }
-          `,
+        const haloColU = uniform(color.clone());
+        const haloMat = new MeshBasicNodeMaterial({
+          colorNode: Fn(() => {
+            const intensity = pow(max(0.0, float(0.5).sub(dot(normalize(normalView), vec3(0.0, 0.0, 1.0)))), 2.0);
+            return vec4(haloColU, intensity.mul(0.4));
+          })(),
           transparent: true,
           side: THREE.BackSide,
           blending: THREE.AdditiveBlending,
@@ -2838,7 +2634,7 @@ export class MiniOrrery {
         // Rotate loop to X-Z plane
         geometryLine.rotateX(-Math.PI / 2);
 
-        const orbitLine = new THREE.LineLoop(geometryLine, materialLine);
+        const orbitLine = new THREE.Line(geometryLine, materialLine);
         // Store reference in userData to update radius later
         mesh.userData.orbitLine = orbitLine;
         mesh.userData.baseRadius = radius;
@@ -2866,19 +2662,19 @@ export class MiniOrrery {
         const isVisible = currentRadius <= 32.1; // Slight buffer for ring alignment
         mesh.visible = isVisible;
         if (mesh.userData.orbitLine) {
-          (mesh.userData.orbitLine as THREE.LineLoop).visible = isVisible;
+          (mesh.userData.orbitLine as THREE.Line).visible = isVisible;
         }
       } else {
         // Reset visibility for other views
         mesh.visible = true;
         if (mesh.userData.orbitLine) {
-          (mesh.userData.orbitLine as THREE.LineLoop).visible = true;
+          (mesh.userData.orbitLine as THREE.Line).visible = true;
         }
       }
 
       // Update Orbit Trace radius if it exists
       if (mesh.userData.orbitLine) {
-        const orbitLine = mesh.userData.orbitLine as THREE.LineLoop;
+        const orbitLine = mesh.userData.orbitLine as THREE.Line;
         const baseRadius = mesh.userData.baseRadius || 1;
 
         // Scale the orbit line to match the new visual radius
@@ -2886,7 +2682,9 @@ export class MiniOrrery {
       }
     });
 
-    this.renderer.render(this.scene, this.camera);
+    if (this.rendererReady) {
+      this.renderer.render(this.scene, this.camera);
+    }
   }
 
   private updateGridLabels() {

@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import { config } from '../../config';
 import { appEvents } from '../eventBus';
+import type { AppRenderer } from '../rendererTypes';
 import { syncFullSceneFromConfig } from '../sceneSync';
 
 describe('Architecture & Dev/Control Tooling Contracts', () => {
@@ -10,7 +11,7 @@ describe('Architecture & Dev/Control Tooling Contracts', () => {
     const planetMesh = new THREE.Mesh();
     const moonMesh = new THREE.Mesh();
     const deepSkyGroup = new THREE.Group();
-    const fakeRenderer = { toneMappingExposure: 1 } as unknown as THREE.WebGLRenderer;
+    const fakeRenderer = { toneMappingExposure: 1 } as unknown as AppRenderer;
 
     const visLog: Record<string, boolean> = {};
     const prevSunScale = config.sunScale;

@@ -17,8 +17,37 @@
  */
 
 import * as THREE from 'three';
+import { PointsNodeMaterial } from 'three/webgpu';
+import {
+  abs,
+  attribute,
+  clamp,
+  Discard,
+  dot,
+  exp,
+  float,
+  Fn,
+  If,
+  inversesqrt,
+  length,
+  log,
+  max,
+  min,
+  mix,
+  modelViewMatrix,
+  pow,
+  screenDPR,
+  sign,
+  smoothstep,
+  uniform,
+  uv,
+  varying,
+  vec2,
+  vec3,
+  vec4,
+} from 'three/tsl';
 import { config, PARSEC_TO_SCENE } from '../config';
-import { STAR_SUBPIXEL_ERF_CHUNK } from '../materials/shaderChunks';
+import type { TslNode } from '../materials/tsl/commonNodes';
 import type { StarData } from '../types';
 import {
   GAL_X_EQ,
@@ -100,7 +129,7 @@ interface ProceduralSector {
   absMags?: Float32Array;
   bvs?: Float32Array;
   popSample: GalacticDensitySample;
-  points: THREE.Points;
+  points: THREE.Sprite;
   starCount: number;
   lastUsedFrame: number;
 }
@@ -125,121 +154,65 @@ interface SharedStarUniformsSource {
   pixelRatioUniform?: { value: number };
 }
 
-const PROC_STAR_VERTEX_SHADER = /* glsl */ `
-  attribute float aAbsMag;
-  attribute vec3 aColor;
+const tslWrErf2 = Fn(([x_immutable]: [TslNode]) => {
+  const x = vec2(x_immutable);
+  const s = sign(x);
+  const a = abs(x);
+  const t = vec2(1.0).div(vec2(1.0).add(a.mul(0.3275911)));
+  const poly = t
+    .mul(1.061405429)
+    .sub(1.453152027)
+    .mul(t)
+    .add(1.421413741)
+    .mul(t)
+    .sub(0.284496736)
+    .mul(t)
+    .add(0.254829592)
+    .mul(t);
+  const y = vec2(1.0).sub(poly.mul(exp(a.mul(a).negate())));
+  return s.mul(y);
+});
 
-  uniform float uSizeScale;
-  uniform float uFovScale;
-  uniform float uPixelRatio;
-  uniform float uFadeStartScene;
-  uniform float uFadeEndScene;
-  uniform float uParsecToScene;
+const tslWrErfBox2D = Fn(([pPx_immutable, sigmaPx_immutable]: [TslNode, TslNode]) => {
+  const pPx = vec2(pPx_immutable);
+  const sigmaPx = float(sigmaPx_immutable);
+  const inv = float(0.70710678).div(max(sigmaPx, 0.05));
+  const d = tslWrErf2(pPx.add(0.5).mul(inv)).sub(tslWrErf2(pPx.sub(0.5).mul(inv))).mul(0.5);
+  return max(float(0.0), d.x.mul(d.y));
+});
 
-  varying vec3 vColor;
-  varying float vAppMag;
-  varying float vDistFade;
-  varying float vDesiredPt;
-  varying float vRenderPt;
+function createSpriteQuadGeometry(): THREE.BufferGeometry {
+  const geo = new THREE.BufferGeometry();
+  const quadPos = new Float32Array([
+    -0.5, -0.5, 0,
+     0.5, -0.5, 0,
+     0.5,  0.5, 0,
+    -0.5,  0.5, 0,
+  ]);
+  const quadUv = new Float32Array([
+    0, 0,
+    1, 0,
+    1, 1,
+    0, 1,
+  ]);
+  geo.setIndex([0, 1, 2, 0, 2, 3]);
+  geo.setAttribute('position', new THREE.BufferAttribute(quadPos, 3));
+  geo.setAttribute('uv', new THREE.BufferAttribute(quadUv, 2));
+  return geo;
+}
 
-  void main() {
-    vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
-    gl_Position = projectionMatrix * mvPosition;
+interface ProcStarTierUniforms {
+  uBrightness: { value: number };
+  uOpacity: { value: number };
+  uSizeScale: { value: number };
+  uSaturation: { value: number };
+  uFovScale: { value: number };
+  uFadeStartScene: { value: number };
+  uFadeEndScene: { value: number };
+  uParsecToScene: { value: number };
+}
 
-    float distScene = length(mvPosition.xyz);
-    // Smooth horizon fade so sector streaming & eviction has zero visual popping
-    vDistFade = 1.0 - smoothstep(uFadeStartScene, uFadeEndScene, distScene);
-    if (vDistFade < 0.005) {
-      gl_PointSize = 0.0;
-      vColor = vec3(0.0);
-      vAppMag = 20.0;
-      vDesiredPt = 1.0;
-      vRenderPt = 5.2;
-      return;
-    }
-
-    // Physical inverse-square apparent magnitude from live 3D camera distance!
-    float distPc = max(distScene / uParsecToScene, 0.04);
-    float appMag = aAbsMag + 5.0 * (log(distPc) / 2.30258509 - 1.0);
-    vAppMag = appMag;
-
-    // Smooth brightness & point-size curve matched seamlessly to real Gaia DR4 stars
-    float intensity = 1.0;
-    if (appMag > 1.5) {
-      if (appMag <= 9.5) {
-        intensity = max(0.14, 1.0 - (appMag - 1.5) * 0.105);
-      } else {
-        intensity = max(0.0, 0.14 * exp(-(appMag - 9.5) * 0.42));
-      }
-    }
-    vColor = aColor * intensity;
-
-    float logFlux = -0.921 * appMag;
-    float baseSize = logFlux < -5.5
-      ? max(0.75, 1.35 + (logFlux + 5.5) * 0.07)
-      : min(13.5, 1.35 + pow(logFlux + 5.5, 1.42) * 0.38);
-
-    float fovFactor = mix(1.0, uFovScale, smoothstep(2.0, 7.5, appMag));
-    float desiredPt = clamp(baseSize * uSizeScale * fovFactor * uPixelRatio, 1.0, 22.0 * uPixelRatio);
-    float renderPt = max(desiredPt, 5.2);
-    vDesiredPt = desiredPt;
-    vRenderPt = renderPt;
-    gl_PointSize = intensity > 0.01 ? renderPt : 0.0;
-  }
-`;
-
-const PROC_STAR_FRAGMENT_SHADER = /* glsl */ `
-  uniform float uBrightness;
-  uniform float uOpacity;
-  uniform float uSaturation;
-
-  varying vec3 vColor;
-  varying float vAppMag;
-  varying float vDistFade;
-  varying float vDesiredPt;
-  varying float vRenderPt;
-
-  ${STAR_SUBPIXEL_ERF_CHUNK}
-
-  void main() {
-    if (vDistFade < 0.005) discard;
-    vec2 p = gl_PointCoord - vec2(0.5);
-    float r2Quad = dot(p, p);
-    if (r2Quad > 0.25) discard;
-
-    float edgeFade = 1.0 - smoothstep(0.16, 0.25, r2Quad);
-    vec2 pPx = p * vRenderPt;
-
-    float brightFactor = 1.0 - smoothstep(-0.5, 3.0, vAppMag);
-    float kCore = mix(28.0, 52.0, brightFactor);
-    float sigmaCoreLin = (vDesiredPt * inversesqrt(2.0 * kCore)) * 0.67419986;
-    float sigmaCoreBox = max(sigmaCoreLin, 0.34);
-    float coreEnergy = 6.2831853 * sigmaCoreLin * sigmaCoreLin;
-    float linCore = wrErfBox2D(pPx, sigmaCoreBox) * coreEnergy;
-
-    float haloW = 0.26 + 0.52 * brightFactor;
-    float sigmaHaloLin = (vDesiredPt * 0.165) * 0.67419986;
-    float sigmaHaloBox = max(sigmaHaloLin, 0.72);
-    float haloEnergy = 6.2831853 * sigmaHaloLin * sigmaHaloLin * pow(haloW, 2.2);
-    float linHalo = wrErfBox2D(pPx, sigmaHaloBox) * haloEnergy;
-
-    float core = pow(max(linCore, 0.0), 0.454545);
-    float psf = clamp(pow(max((linCore + linHalo) * edgeFade, 0.0), 0.454545), 0.0, 1.45);
-
-    vec3 col = vColor * uBrightness * 1.35;
-    float lum = dot(col, vec3(0.299, 0.587, 0.114));
-    // Gentle Purkinje scotopic desaturation for faint field stars so cool K/M dwarfs don't tint the Milky Way yellow
-    float scotopicDesat = smoothstep(4.5, 9.2, vAppMag) * 0.58;
-    col = mix(col, vec3(lum), scotopicDesat);
-    if (uSaturation > 0.05) {
-      float lum2 = dot(col, vec3(0.299, 0.587, 0.114));
-      col = mix(vec3(lum2), col, 1.0 + uSaturation * 0.35 * (1.0 - scotopicDesat * 0.7));
-    }
-    vec3 finalRgb = mix(col, max(col, vec3(1.0) * uBrightness * 0.72), core * 0.5 * brightFactor);
-    float alpha = uOpacity * clamp(psf * vDistFade, 0.0, 1.0);
-    gl_FragColor = vec4(finalRgb * psf * vDistFade, alpha);
-  }
-`;
+type ProcStarMaterial = PointsNodeMaterial & { uniforms: ProcStarTierUniforms };
 
 function galacticCenterLyToEqLy(gcX: number, gcY: number, gcZ: number): [number, number, number] {
   const gx = gcX + GC_DIST_LY;
@@ -264,7 +237,7 @@ export class ProceduralGalaxyStarsController implements ISimulationSubsystem {
 
   private readonly group: THREE.Group;
   private readonly starsRef: { value: THREE.Group | null };
-  private readonly tierMaterials: [THREE.ShaderMaterial | null, THREE.ShaderMaterial | null] = [
+  private readonly tierMaterials: [ProcStarMaterial | null, ProcStarMaterial | null] = [
     null,
     null,
   ];
@@ -292,7 +265,7 @@ export class ProceduralGalaxyStarsController implements ISimulationSubsystem {
     backgroundScene.add(this.group);
   }
 
-  private ensureMaterial(tierIdx: 0 | 1): THREE.ShaderMaterial | null {
+  private ensureMaterial(tierIdx: 0 | 1): ProcStarMaterial | null {
     const existing = this.tierMaterials[tierIdx];
     if (existing) return existing;
 
@@ -300,24 +273,162 @@ export class ProceduralGalaxyStarsController implements ISimulationSubsystem {
     if (!mgr?.brightnessUniform) return null;
 
     const cfg = TIERS[tierIdx];
-    const mat = new THREE.ShaderMaterial({
-      uniforms: {
-        uBrightness: mgr.brightnessUniform,
-        uOpacity: mgr.opacityUniform ?? { value: 0.9 },
-        uSizeScale: mgr.sizeScaleUniform ?? { value: 1.0 },
-        uSaturation: mgr.saturationUniform ?? { value: 0.3 },
-        uFovScale: mgr.fovScaleUniform ?? { value: 1.0 },
-        uPixelRatio: mgr.pixelRatioUniform ?? { value: 1.0 },
-        uFadeStartScene: { value: cfg.fadeStartLy * LY_TO_SCENE },
-        uFadeEndScene: { value: cfg.fadeEndLy * LY_TO_SCENE },
-        uParsecToScene: { value: PARSEC_TO_SCENE },
-      },
-      vertexShader: PROC_STAR_VERTEX_SHADER,
-      fragmentShader: PROC_STAR_FRAGMENT_SHADER,
+    const uBrightness = uniform(mgr.brightnessUniform.value);
+    const uOpacity = uniform(mgr.opacityUniform?.value ?? 0.9);
+    const uSizeScale = uniform(mgr.sizeScaleUniform?.value ?? 1.0);
+    const uSaturation = uniform(mgr.saturationUniform?.value ?? 0.3);
+    const uFovScale = uniform(mgr.fovScaleUniform?.value ?? 1.0);
+    const uFadeStartScene = uniform(cfg.fadeStartLy * LY_TO_SCENE);
+    const uFadeEndScene = uniform(cfg.fadeEndLy * LY_TO_SCENE);
+    const uParsecToScene = uniform(PARSEC_TO_SCENE);
+
+    const aPos = attribute('aPos', 'vec3');
+    const aColor = attribute('aColor', 'vec3');
+    const aAbsMag = attribute('aAbsMag', 'float');
+
+    // Vertex-stage inverse-square apparent magnitude, horizon fade, and physical-pixel PSF size
+    const calcVertexStar = Fn(() => {
+      const mvPos = modelViewMatrix.mul(vec4(aPos, 1.0));
+      const distScene = length(mvPos.xyz);
+      const distFade = float(1.0).sub(smoothstep(uFadeStartScene, uFadeEndScene, distScene));
+
+      const outIntensity = float(0.0).toVar();
+      const outAppMag = float(20.0).toVar();
+      const outDesiredPt = float(1.0).toVar();
+
+      If(distFade.greaterThanEqual(0.005), () => {
+        const distPc = max(distScene.div(uParsecToScene), 0.04);
+        const appMag = aAbsMag.add(log(distPc).div(2.30258509).sub(1.0).mul(5.0));
+        outAppMag.assign(appMag);
+
+        const intensity = float(1.0).toVar();
+        If(appMag.greaterThan(1.5), () => {
+          If(appMag.lessThanEqual(9.5), () => {
+            intensity.assign(max(0.14, float(1.0).sub(appMag.sub(1.5).mul(0.105))));
+          }).Else(() => {
+            intensity.assign(max(0.0, exp(appMag.sub(9.5).mul(-0.42)).mul(0.14)));
+          });
+        });
+        outIntensity.assign(intensity);
+
+        const logFlux = appMag.mul(-0.921);
+        const baseSize = float(1.35).toVar();
+        If(logFlux.lessThan(-5.5), () => {
+          baseSize.assign(max(0.75, float(1.35).add(logFlux.add(5.5).mul(0.07))));
+        }).Else(() => {
+          baseSize.assign(min(13.5, float(1.35).add(pow(max(logFlux.add(5.5), 0.0), 1.42).mul(0.38))));
+        });
+
+        const fovFactor = mix(float(1.0), uFovScale, smoothstep(2.0, 7.5, appMag));
+        const desiredPt = clamp(
+          baseSize.mul(uSizeScale).mul(fovFactor).mul(screenDPR),
+          1.0,
+          float(22.0).mul(screenDPR)
+        );
+        outDesiredPt.assign(desiredPt);
+      });
+
+      return vec4(outIntensity, outAppMag, distFade, outDesiredPt);
+    });
+
+    const vStar = varying(calcVertexStar(), 'vProcStarData');
+
+    const sizeNode = Fn(() => {
+      const outSize = float(0.0).toVar();
+      const intensity = vStar.x;
+      const distFade = vStar.z;
+      const desiredPt = vStar.w;
+      If(distFade.greaterThanEqual(0.005).and(intensity.greaterThan(0.01)), () => {
+        const renderPt = max(desiredPt, 5.2);
+        // PointsNodeMaterial multiplies sizeNode by screenDPR, so divide by screenDPR to stay in CSS px
+        outSize.assign(renderPt.div(max(screenDPR, 1.0)));
+      });
+      return outSize;
+    })();
+
+    const colorNode = Fn(() => {
+      const intensity = vStar.x;
+      const vAppMag = vStar.y;
+      const vDistFade = vStar.z;
+      const vDesiredPt = vStar.w;
+      const vRenderPt = max(vDesiredPt, 5.2);
+
+      If(vDistFade.lessThan(0.005), () => {
+        Discard();
+      });
+
+      const p = uv().sub(vec2(0.5));
+      const r2Quad = dot(p, p);
+      If(r2Quad.greaterThan(0.25), () => {
+        Discard();
+      });
+
+      const edgeFade = float(1.0).sub(smoothstep(0.16, 0.25, r2Quad));
+      const pPx = p.mul(vRenderPt);
+
+      const brightFactor = float(1.0).sub(smoothstep(-0.5, 3.0, vAppMag));
+      const kCore = mix(float(28.0), float(52.0), brightFactor);
+      const sigmaCoreLin = vDesiredPt.mul(inversesqrt(kCore.mul(2.0))).mul(0.67419986);
+      const sigmaCoreBox = max(sigmaCoreLin, 0.34);
+      const coreEnergy = sigmaCoreLin.mul(sigmaCoreLin).mul(6.2831853);
+      const linCore = tslWrErfBox2D(pPx, sigmaCoreBox).mul(coreEnergy);
+
+      const haloW = float(0.26).add(brightFactor.mul(0.52));
+      const sigmaHaloLin = vDesiredPt.mul(0.165).mul(0.67419986);
+      const sigmaHaloBox = max(sigmaHaloLin, 0.72);
+      const haloEnergy = sigmaHaloLin.mul(sigmaHaloLin).mul(6.2831853).mul(pow(haloW, 2.2));
+      const linHalo = tslWrErfBox2D(pPx, sigmaHaloBox).mul(haloEnergy);
+
+      const core = pow(max(linCore, 0.0), 0.454545);
+      const psf = clamp(pow(max(linCore.add(linHalo).mul(edgeFade), 0.0), 0.454545), 0.0, 1.45);
+
+      const vColor = aColor.mul(intensity);
+      const col = vColor.mul(uBrightness).mul(1.35).toVar();
+      const lum = dot(col, vec3(0.299, 0.587, 0.114));
+      const scotopicDesat = smoothstep(4.5, 9.2, vAppMag).mul(0.58);
+      col.assign(mix(col, vec3(lum), scotopicDesat));
+
+      If(uSaturation.greaterThan(0.05), () => {
+        const lum2 = dot(col, vec3(0.299, 0.587, 0.114));
+        col.assign(
+          mix(
+            vec3(lum2),
+            col,
+            float(1.0).add(uSaturation.mul(0.35).mul(float(1.0).sub(scotopicDesat.mul(0.7))))
+          )
+        );
+      });
+
+      const finalRgb = mix(
+        col,
+        max(col, vec3(1.0).mul(uBrightness).mul(0.72)),
+        core.mul(0.5).mul(brightFactor)
+      );
+      const alpha = uOpacity.mul(clamp(psf.mul(vDistFade), 0.0, 1.0));
+      return vec4(finalRgb.mul(psf).mul(vDistFade), alpha);
+    })();
+
+    const mat = new PointsNodeMaterial({
       transparent: true,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
-    });
+      sizeAttenuation: false,
+    }) as ProcStarMaterial;
+    mat.alphaToCoverage = false;
+    mat.positionNode = aPos;
+    mat.sizeNode = sizeNode;
+    mat.colorNode = colorNode;
+    mat.uniforms = {
+      uBrightness: uBrightness as unknown as { value: number },
+      uOpacity: uOpacity as unknown as { value: number },
+      uSizeScale: uSizeScale as unknown as { value: number },
+      uSaturation: uSaturation as unknown as { value: number },
+      uFovScale: uFovScale as unknown as { value: number },
+      uFadeStartScene: uFadeStartScene as unknown as { value: number },
+      uFadeEndScene: uFadeEndScene as unknown as { value: number },
+      uParsecToScene: uParsecToScene as unknown as { value: number },
+    };
+
     this.tierMaterials[tierIdx] = mat;
     return mat;
   }
@@ -406,6 +517,23 @@ export class ProceduralGalaxyStarsController implements ISimulationSubsystem {
     const mat0 = this.ensureMaterial(0);
     const mat1 = this.ensureMaterial(1);
     if (!mat0 || !mat1) return;
+
+    // Sync shared live starfield uniform values from stars.ts manager
+    const mgr = this.starsRef.value?.userData?.manager as SharedStarUniformsSource | undefined;
+    if (mgr?.brightnessUniform) {
+      const bVal = mgr.brightnessUniform.value;
+      const oVal = mgr.opacityUniform?.value ?? 0.9;
+      const sVal = mgr.sizeScaleUniform?.value ?? 1.0;
+      const satVal = mgr.saturationUniform?.value ?? 0.3;
+      const fovVal = mgr.fovScaleUniform?.value ?? 1.0;
+      for (const m of [mat0, mat1]) {
+        m.uniforms.uBrightness.value = bVal;
+        m.uniforms.uOpacity.value = oVal;
+        m.uniforms.uSizeScale.value = sVal;
+        m.uniforms.uSaturation.value = satVal;
+        m.uniforms.uFovScale.value = fovVal;
+      }
+    }
 
     this.group.visible = true;
 
@@ -514,7 +642,7 @@ export class ProceduralGalaxyStarsController implements ISimulationSubsystem {
     iy: number,
     iz: number,
     key: string,
-    mat: THREE.ShaderMaterial,
+    mat: ProcStarMaterial,
     camSceneX: number,
     camSceneY: number,
     camSceneZ: number
@@ -594,12 +722,17 @@ export class ProceduralGalaxyStarsController implements ISimulationSubsystem {
       actual++;
     }
 
-    const geometry = new THREE.BufferGeometry();
-    geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions.subarray(0, actual * 3), 3));
-    geometry.setAttribute('aColor', new THREE.Float32BufferAttribute(colors.subarray(0, actual * 3), 3));
-    geometry.setAttribute('aAbsMag', new THREE.Float32BufferAttribute(absMags.subarray(0, actual), 1));
+    const geometry = createSpriteQuadGeometry();
+    const posBuf = actual > 0 ? positions.subarray(0, actual * 3) : new Float32Array(3);
+    const colBuf = actual > 0 ? colors.subarray(0, actual * 3) : new Float32Array(3);
+    const magBuf = actual > 0 ? absMags.subarray(0, actual) : new Float32Array(1);
+    geometry.setAttribute('aPos', new THREE.InstancedBufferAttribute(posBuf, 3));
+    geometry.setAttribute('aColor', new THREE.InstancedBufferAttribute(colBuf, 3));
+    geometry.setAttribute('aAbsMag', new THREE.InstancedBufferAttribute(magBuf, 1));
 
-    const points = new THREE.Points(geometry, mat);
+    const points = new THREE.Sprite(mat as unknown as THREE.SpriteMaterial);
+    points.geometry = geometry;
+    points.count = actual;
     points.name = `ProcGalSector_${key}`;
     points.frustumCulled = false;
     points.visible = actual > 0;

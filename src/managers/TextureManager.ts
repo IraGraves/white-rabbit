@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { KTX2Loader } from 'three/examples/jsm/loaders/KTX2Loader.js';
+import { asThreeRenderer, type AppRenderer } from '../core/rendererTypes';
 import { Logger } from '../utils/logger';
 
 interface TextureQueueItem {
@@ -72,10 +73,10 @@ export class TextureManager {
 
   /**
    * Initialize KTX2Loader with the renderer.
-   * Must be called after the WebGLRenderer is created.
+   * Must be called after `await renderer.init()`.
    */
-  setupKTX2(renderer: THREE.WebGLRenderer) {
-    this.ktx2Loader.detectSupport(renderer);
+  setupKTX2(renderer: AppRenderer) {
+    this.ktx2Loader.detectSupport(asThreeRenderer(renderer));
     Logger.log('TextureManager: KTX2Loader initialized with renderer support');
   }
 

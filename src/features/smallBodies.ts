@@ -7,7 +7,33 @@
  * visitors (1I/'Oumuamua, 2I/Borisov) with live Keplerian propagation.
  */
 import * as THREE from 'three';
+import { MeshBasicNodeMaterial, PointsNodeMaterial } from 'three/webgpu';
+import {
+  abs,
+  clamp,
+  cos,
+  dot,
+  float,
+  Fn,
+  If,
+  instancedBufferAttribute,
+  Loop,
+  max,
+  mix,
+  mod,
+  normalView,
+  normalize,
+  positionViewDirection,
+  pow,
+  sin,
+  smoothstep,
+  uniform,
+  uv,
+  vec4,
+  Discard,
+} from 'three/tsl';
 import { AU_TO_SCENE, config } from '../config';
+import { createInstancedPointsSprite, makeInstancedAttr } from '../materials/tsl/billboardPoints';
 import type { FocusableObject, OriginAwareControls } from '../types';
 import { focusOnObject } from './focusMode';
 
@@ -96,91 +122,50 @@ const EXTRA_ICONIC_BODIES: Record<string, Omit<IconicSmallBody, 'id'>> = {
   },
 };
 
-const SWARM_KEPLER_VERT = /* glsl */ `
-  #include <common>
-  #include <logdepthbuf_pars_vertex>
-  attribute vec4 aOrb1;   // (aScene, e, nRadPerDay, M_j2000)
-  attribute vec3 aBasisP; // perifocal P vector in White Rabbit scene frame
-  attribute vec3 aBasisQ; // perifocal Q * sqrt(1 - e^2) in scene frame
-  attribute vec3 aColor;
-  uniform float uDaysSinceJ2000;
-  uniform float uPointSize;
-  varying vec3 vColor;
+interface CometTailMat extends MeshBasicNodeMaterial {
+  uniforms: {
+    uColorHead: { value: THREE.Color };
+    uColorTail: { value: THREE.Color };
+    uOpacity: { value: number };
+  };
+}
 
-  void main() {
-    vColor = aColor;
-    float aScene = aOrb1.x;
-    float e = aOrb1.y;
-    float n = aOrb1.z;
-    float m0 = aOrb1.w;
+function createCometTailNodeMaterial(
+  colorHeadHex: number,
+  colorTailHex: number,
+  opacity: number
+): CometTailMat {
+  const uColorHead = uniform(new THREE.Color(colorHeadHex));
+  const uColorTail = uniform(new THREE.Color(colorTailHex));
+  const uOpacity = uniform(opacity);
 
-    float M = mod(m0 + n * uDaysSinceJ2000, 6.28318530718);
-    if (M > 3.14159265359) M -= 6.28318530718;
+  const mat = new MeshBasicNodeMaterial({
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+  }) as CometTailMat;
 
-    // 5-iteration Newton-Raphson Kepler solver directly on the GPU (0 ms CPU per frame!)
-    float E = M + e * sin(M);
-    for (int iter = 0; iter < 5; iter++) {
-      float f = E - e * sin(E) - M;
-      float df = max(1.0 - e * cos(E), 1e-4);
-      E -= f / df;
-    }
+  mat.colorNode = Fn(() => {
+    const vY = uv().y;
+    const vEdge = pow(abs(dot(normalize(normalView), normalize(positionViewDirection))), 1.35);
+    const along = pow(clamp(vY, 0.0, 1.0), 1.65);
+    const headSoft = smoothstep(1.0, 0.92, vY);
+    const col = mix(uColorTail, uColorHead, clamp(vY.mul(1.15), 0.0, 1.0));
+    const a = along.mul(headSoft).mul(vEdge).mul(uOpacity);
+    If(a.lessThan(0.005), () => {
+      Discard();
+    });
+    return vec4(col, a);
+  })();
 
-    vec3 scenePos = aScene * ((cos(E) - e) * aBasisP + sin(E) * aBasisQ);
-    gl_Position = projectionMatrix * modelViewMatrix * vec4(scenePos, 1.0);
-    gl_PointSize = uPointSize;
-    #include <logdepthbuf_vertex>
-  }
-`;
-
-const SWARM_KEPLER_FRAG = /* glsl */ `
-  #include <common>
-  #include <logdepthbuf_pars_fragment>
-  uniform float uOpacity;
-  varying vec3 vColor;
-  void main() {
-    #include <logdepthbuf_fragment>
-    vec2 p = gl_PointCoord * 2.0 - 1.0;
-    float r2 = dot(p, p);
-    if (r2 > 1.0) discard;
-    float soft = 1.0 - r2 * 0.65;
-    gl_FragColor = vec4(vColor, uOpacity * soft);
-  }
-`;
-
-const COMET_TAIL_VERT = /* glsl */ `
-  #include <common>
-  #include <logdepthbuf_pars_vertex>
-  varying vec2 vUv;
-  varying float vEdge;
-  void main() {
-    vUv = uv;
-    // Soft radial edge falloff from cylinder/cone normal
-    vec3 vNorm = normalize(normalMatrix * normal);
-    vec3 vView = normalize(-(modelViewMatrix * vec4(position, 1.0)).xyz);
-    vEdge = pow(abs(dot(vNorm, vView)), 1.35);
-    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-    #include <logdepthbuf_vertex>
-  }
-`;
-
-const COMET_TAIL_FRAG = /* glsl */ `
-  #include <logdepthbuf_pars_fragment>
-  uniform vec3 uColorHead;
-  uniform vec3 uColorTail;
-  uniform float uOpacity;
-  varying vec2 vUv;
-  varying float vEdge;
-  void main() {
-    #include <logdepthbuf_fragment>
-    // vUv.y = 1 near nucleus, 0 at far tail tip
-    float along = pow(clamp(vUv.y, 0.0, 1.0), 1.65);
-    float headSoft = smoothstep(1.0, 0.92, vUv.y);
-    vec3 col = mix(uColorTail, uColorHead, clamp(vUv.y * 1.15, 0.0, 1.0));
-    float a = along * headSoft * vEdge * uOpacity;
-    if (a < 0.005) discard;
-    gl_FragColor = vec4(col, a);
-  }
-`;
+  mat.uniforms = {
+    uColorHead: uColorHead as unknown as { value: THREE.Color },
+    uColorTail: uColorTail as unknown as { value: THREE.Color },
+    uOpacity: uOpacity as unknown as { value: number },
+  };
+  return mat;
+}
 
 export function dateToJulianDate(date: Date): number {
   return date.getTime() / 86400000 + 2440587.5;
@@ -384,8 +369,8 @@ function getComaSpriteTexture(): THREE.CanvasTexture {
 
 function createCometTailVisuals(baseRadius: number): {
   group: THREE.Group;
-  ionMat: THREE.ShaderMaterial;
-  dustMat: THREE.ShaderMaterial;
+  ionMat: CometTailMat;
+  dustMat: CometTailMat;
   comaMat: THREE.SpriteMaterial;
 } {
   const group = new THREE.Group();
@@ -395,19 +380,7 @@ function createCometTailVisuals(baseRadius: number): {
   const ionGeo = new THREE.ConeGeometry(baseRadius * 2.2, baseRadius * 28, 18, 1, true);
   ionGeo.translate(0, -baseRadius * 14, 0);
   ionGeo.rotateX(Math.PI / 2); // Tip at origin (vUv.y = 1), flares along +Z (vUv.y = 0)
-  const ionMat = new THREE.ShaderMaterial({
-    vertexShader: COMET_TAIL_VERT,
-    fragmentShader: COMET_TAIL_FRAG,
-    uniforms: {
-      uColorHead: { value: new THREE.Color(0x9beeff) },
-      uColorTail: { value: new THREE.Color(0x2874ff) },
-      uOpacity: { value: 0.65 },
-    },
-    transparent: true,
-    depthWrite: false,
-    side: THREE.DoubleSide,
-    blending: THREE.AdditiveBlending,
-  });
+  const ionMat = createCometTailNodeMaterial(0x9beeff, 0x2874ff, 0.65);
   const ionMesh = new THREE.Mesh(ionGeo, ionMat);
   ionMesh.frustumCulled = false;
   group.add(ionMesh);
@@ -416,19 +389,7 @@ function createCometTailVisuals(baseRadius: number): {
   const dustGeo = new THREE.ConeGeometry(baseRadius * 4.4, baseRadius * 20, 18, 1, true);
   dustGeo.translate(0, -baseRadius * 10, 0);
   dustGeo.rotateX(Math.PI / 2);
-  const dustMat = new THREE.ShaderMaterial({
-    vertexShader: COMET_TAIL_VERT,
-    fragmentShader: COMET_TAIL_FRAG,
-    uniforms: {
-      uColorHead: { value: new THREE.Color(0xfff4d4) },
-      uColorTail: { value: new THREE.Color(0xffb85c) },
-      uOpacity: { value: 0.48 },
-    },
-    transparent: true,
-    depthWrite: false,
-    side: THREE.DoubleSide,
-    blending: THREE.AdditiveBlending,
-  });
+  const dustMat = createCometTailNodeMaterial(0xfff4d4, 0xffb85c, 0.48);
   const dustMesh = new THREE.Mesh(dustGeo, dustMat);
   dustMesh.rotation.y = 0.22; // Slight orbital lag angle relative to straight plasma tail
   dustMesh.frustumCulled = false;
@@ -464,8 +425,8 @@ function createCometTailVisuals(baseRadius: number): {
 
 interface CometTailEntry {
   group: THREE.Group;
-  ionMat: THREE.ShaderMaterial;
-  dustMat: THREE.ShaderMaterial;
+  ionMat: CometTailMat;
+  dustMat: CometTailMat;
   comaMat: THREE.SpriteMaterial;
 }
 
@@ -674,8 +635,8 @@ export class SmallBodiesController {
   private loaded = false;
   private loading = false;
   private loadPromise: Promise<void> | null = null;
-  private swarmMat: THREE.ShaderMaterial | null = null;
-  private swarmPoints: THREE.Points | null = null;
+  private swarmMat: (PointsNodeMaterial & { uniforms: { uDaysSinceJ2000: { value: number } } }) | null = null;
+  private swarmPoints: THREE.Sprite | null = null;
   private iconicBodies: IconicSmallBody[] = [];
   private iconicMeshes = new Map<string, THREE.Mesh>();
   private iconicBatchedMesh: THREE.BatchedMesh | null = null;
@@ -856,29 +817,62 @@ export class SmallBodiesController {
       }
     }
 
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.BufferAttribute(dummyPositions, 3));
-    geo.setAttribute('aOrb1', new THREE.BufferAttribute(aOrb1, 4));
-    geo.setAttribute('aBasisP', new THREE.BufferAttribute(aBasisP, 3));
-    geo.setAttribute('aBasisQ', new THREE.BufferAttribute(aBasisQ, 3));
-    geo.setAttribute('aColor', new THREE.BufferAttribute(colors, 3));
+    const aOrb1Attr = makeInstancedAttr(aOrb1, 4);
+    const aBasisPAttr = makeInstancedAttr(aBasisP, 3);
+    const aBasisQAttr = makeInstancedAttr(aBasisQ, 3);
+    const aColorAttr = makeInstancedAttr(colors, 3);
 
-    const dpr = typeof window !== 'undefined' ? Math.min(window.devicePixelRatio || 1, 2) : 1;
-    this.swarmMat = new THREE.ShaderMaterial({
-      vertexShader: SWARM_KEPLER_VERT,
-      fragmentShader: SWARM_KEPLER_FRAG,
-      uniforms: {
-        uDaysSinceJ2000: { value: dateToJulianDate(config.date) - J2000_JD },
-        uPointSize: { value: 2.1 * dpr },
-        uOpacity: { value: 0.78 },
-      },
+    const uDaysSinceJ2000 = uniform(dateToJulianDate(config.date) - J2000_JD);
+    const uOpacity = uniform(0.78);
+
+    const orb1Node = instancedBufferAttribute<'vec4'>(aOrb1Attr);
+    const basisPNode = instancedBufferAttribute<'vec3'>(aBasisPAttr);
+    const basisQNode = instancedBufferAttribute<'vec3'>(aBasisQAttr);
+    const colorNodeAttr = instancedBufferAttribute<'vec3'>(aColorAttr);
+
+    const swarmPositionNode = Fn(() => {
+      const aScene = orb1Node.x;
+      const e = orb1Node.y;
+      const n = orb1Node.z;
+      const m0 = orb1Node.w;
+
+      const Mraw = mod(m0.add(n.mul(uDaysSinceJ2000)), 6.28318530718);
+      const M = Mraw.greaterThan(3.14159265359).select(Mraw.sub(6.28318530718), Mraw);
+
+      const E = M.add(e.mul(sin(M))).toVar();
+      Loop(5, () => {
+        const f = E.sub(e.mul(sin(E))).sub(M);
+        const df = max(float(1.0).sub(e.mul(cos(E))), 1e-4);
+        E.subAssign(f.div(df));
+      });
+
+      return basisPNode.mul(cos(E).sub(e)).add(basisQNode.mul(sin(E))).mul(aScene);
+    })();
+
+    const swarmMat = new PointsNodeMaterial({
       transparent: true,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
-    });
+      sizeAttenuation: false,
+    }) as PointsNodeMaterial & { uniforms: { uDaysSinceJ2000: { value: number } } };
+    swarmMat.positionNode = swarmPositionNode;
+    swarmMat.sizeNode = float(2.1);
+    swarmMat.colorNode = Fn(() => {
+      const p = uv().mul(2.0).sub(1.0);
+      const r2 = dot(p, p);
+      If(r2.greaterThan(1.0), () => {
+        Discard();
+      });
+      const soft = float(1.0).sub(r2.mul(0.65));
+      return vec4(colorNodeAttr, uOpacity.mul(soft));
+    })();
+    swarmMat.uniforms = {
+      uDaysSinceJ2000: uDaysSinceJ2000 as unknown as { value: number },
+    };
 
-    this.swarmPoints = new THREE.Points(geo, this.swarmMat);
-    this.swarmPoints.frustumCulled = false;
+    void dummyPositions;
+    this.swarmMat = swarmMat;
+    this.swarmPoints = createInstancedPointsSprite(swarmMat, total, 'SmallBodiesKeplerSwarm');
     this.group.add(this.swarmPoints);
   }
 

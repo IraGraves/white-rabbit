@@ -10,6 +10,33 @@
  * ray-sphere + spatial-grid vector hover/click country inspection.
  */
 import * as THREE from 'three';
+import { MeshBasicNodeMaterial } from 'three/webgpu';
+import {
+  abs,
+  atan,
+  attribute,
+  clamp,
+  Discard,
+  float,
+  floor,
+  Fn,
+  fract,
+  If,
+  max,
+  min,
+  mix,
+  mod,
+  normalize,
+  positionLocal,
+  sin,
+  smoothstep,
+  uniform,
+  varying,
+  vec2,
+  vec3,
+  vec4,
+} from 'three/tsl';
+import { createTextureSlot, getS2FallbackBlackTex } from '../materials/tsl/s2TerrainNodes';
 import { EARTH_SHELL_RADIUS, RENDER_ORDER } from '../core/renderLayers';
 import { config } from '../config';
 import { html } from '../utils/safeHtml';
@@ -166,109 +193,164 @@ export function getCountryMetricValue(
   return series[String(keys[keys.length - 1])];
 }
 
-const VECTOR_CHOROPLETH_VERT = /* glsl */ `
-  #include <common>
-  #include <logdepthbuf_pars_vertex>
-  attribute float aCountryId;
-  varying vec3 vUnitPos;
-  varying float vCountryId;
-  void main() {
-    vUnitPos = normalize(position);
-    vCountryId = aCountryId;
-    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-    #include <logdepthbuf_vertex>
-  }
-`;
+interface ChoroplethNodeMat extends MeshBasicNodeMaterial {
+  uniforms: {
+    uLutPrev: { value: THREE.Texture | null };
+    uLutCurr: { value: THREE.Texture | null };
+    uMix: { value: number };
+    uOpacity: { value: number };
+    uHoverId: { value: number };
+    uCutawayEnabled: { value: number };
+    uTime: { value: number };
+  };
+}
 
-const VECTOR_CHOROPLETH_FRAG = /* glsl */ `
-  #include <common>
-  #include <logdepthbuf_pars_fragment>
-  uniform sampler2D uLutPrev;
-  uniform sampler2D uLutCurr;
-  uniform float uMix;
-  uniform float uOpacity;
-  uniform float uHoverId;
-  uniform float uCutawayEnabled;
-  uniform float uTime;
+interface TimeZonesNodeMat extends MeshBasicNodeMaterial {
+  uniforms: {
+    uOpacity: { value: number };
+    uCutawayEnabled: { value: number };
+  };
+}
 
-  varying vec3 vUnitPos;
-  varying float vCountryId;
+function createVectorChoroplethMaterial(
+  lutPrevTex: THREE.Texture,
+  lutCurrTex: THREE.Texture,
+  initialOpacity: number
+): ChoroplethNodeMat {
+  const lutPrevSlot = createTextureSlot(lutPrevTex, getS2FallbackBlackTex());
+  const lutCurrSlot = createTextureSlot(lutCurrTex, getS2FallbackBlackTex());
+  const uMix = uniform(1.0);
+  const uOpacity = uniform(initialOpacity);
+  const uHoverId = uniform(0.0);
+  const uCutawayEnabled = uniform(0.0);
+  const uTime = uniform(0.0);
 
-  void main() {
-    #include <logdepthbuf_fragment>
-    vec3 dir = normalize(vUnitPos);
-    if (uCutawayEnabled > 0.5 && dir.x > 0.0 && dir.y > 0.0 && dir.z > 0.0) {
-      discard;
-    }
-    if (uOpacity <= 0.005) discard;
+  const vUnitPos = varying(normalize(positionLocal));
+  const vCountryId = varying(attribute('aCountryId', 'float'));
 
-    float cid = floor(vCountryId + 0.5);
-    if (cid < 0.5) discard;
+  const mat = new MeshBasicNodeMaterial({
+    transparent: true,
+    depthWrite: false,
+    side: THREE.FrontSide,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    toneMapped: false,
+  }) as ChoroplethNodeMat;
 
-    float lutU = (cid + 0.5) / 256.0;
-    vec4 c0 = texture2D(uLutPrev, vec2(lutU, 0.5));
-    vec4 c1 = texture2D(uLutCurr, vec2(lutU, 0.5));
-    vec4 col = mix(c0, c1, uMix);
-    if (col.a < 0.02) discard;
+  mat.colorNode = Fn(() => {
+    const dir = normalize(vUnitPos);
+    const cid = floor(vCountryId.add(0.5));
+    const lutU = cid.add(0.5).div(256.0);
+    const lutUv = vec2(lutU, 0.5);
+    // Explicit LOD 0 sampling before conditional discards guarantees WGSL uniformity
+    const c0 = vec4(lutPrevSlot.sample(lutUv, float(0.0)));
+    const c1 = vec4(lutCurrSlot.sample(lutUv, float(0.0)));
+
+    If(
+      uCutawayEnabled
+        .greaterThan(0.5)
+        .and(dir.x.greaterThan(0.0))
+        .and(dir.y.greaterThan(0.0))
+        .and(dir.z.greaterThan(0.0)),
+      () => {
+        Discard();
+      }
+    );
+    If(uOpacity.lessThanEqual(0.005), () => {
+      Discard();
+    });
+    If(cid.lessThan(0.5), () => {
+      Discard();
+    });
+
+    const colRgb = mix(c0.rgb, c1.rgb, uMix).toVar();
+    const colA = mix(c0.a, c1.a, uMix).toVar();
+    If(colA.lessThan(0.02), () => {
+      Discard();
+    });
 
     // Crisp hover/selected highlight on the country currently under the cursor
-    if (uHoverId > 0.5 && abs(cid - uHoverId) < 0.4) {
-      float pulse = 0.78 + 0.22 * sin(uTime * 5.0);
-      col.rgb = mix(col.rgb, vec3(1.0, 0.98, 0.82), 0.46 * pulse);
-      col.a = min(1.0, col.a + 0.25);
-    }
+    If(uHoverId.greaterThan(0.5).and(abs(cid.sub(uHoverId)).lessThan(0.4)), () => {
+      const pulse = float(0.78).add(sin(uTime.mul(5.0)).mul(0.22));
+      colRgb.assign(mix(colRgb, vec3(1.0, 0.98, 0.82), pulse.mul(0.46)));
+      colA.assign(min(float(1.0), colA.add(0.25)));
+    });
 
-    gl_FragColor = vec4(col.rgb, col.a * uOpacity);
-  }
-`;
+    return vec4(colRgb, colA.mul(uOpacity));
+  })();
 
-const TIMEZONES_VERT = /* glsl */ `
-  #include <common>
-  #include <logdepthbuf_pars_vertex>
-  varying vec3 vUnitPos;
-  void main() {
-    vUnitPos = normalize(position);
-    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-    #include <logdepthbuf_vertex>
-  }
-`;
+  mat.uniforms = {
+    uLutPrev: lutPrevSlot.uniform,
+    uLutCurr: lutCurrSlot.uniform,
+    uMix,
+    uOpacity,
+    uHoverId,
+    uCutawayEnabled,
+    uTime,
+  };
+  return mat;
+}
 
-const TIMEZONES_FRAG = /* glsl */ `
-  #include <common>
-  #include <logdepthbuf_pars_fragment>
-  uniform float uOpacity;
-  uniform float uCutawayEnabled;
+function createTimeZonesMaterial(initialOpacity: number): TimeZonesNodeMat {
+  const uOpacity = uniform(initialOpacity);
+  const uCutawayEnabled = uniform(0.0);
+  const vUnitPos = varying(normalize(positionLocal));
 
-  varying vec3 vUnitPos;
+  const mat = new MeshBasicNodeMaterial({
+    transparent: true,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    toneMapped: false,
+  }) as TimeZonesNodeMat;
 
-  void main() {
-    #include <logdepthbuf_fragment>
-    vec3 dir = normalize(vUnitPos);
-    if (uCutawayEnabled > 0.5 && dir.x > 0.0 && dir.y > 0.0 && dir.z > 0.0) {
-      discard;
-    }
-    if (uOpacity <= 0.005) discard;
+  mat.colorNode = Fn(() => {
+    const dir = normalize(vUnitPos);
+    If(
+      uCutawayEnabled
+        .greaterThan(0.5)
+        .and(dir.x.greaterThan(0.0))
+        .and(dir.y.greaterThan(0.0))
+        .and(dir.z.greaterThan(0.0)),
+      () => {
+        Discard();
+      }
+    );
+    If(uOpacity.lessThanEqual(0.005), () => {
+      Discard();
+    });
 
-    float lon = atan(-dir.z, dir.x); // -pi .. +pi
+    const lon = atan(dir.z.negate(), dir.x); // -pi .. +pi
     // Analytical 24 Solar Time-Zone Bands (15 deg each, centered on Greenwich 0 deg)
-    float lonDeg = lon * 57.2957795;
-    float band = floor((lonDeg + 7.5) / 15.0);
-    float bandFrac = fract((lonDeg + 7.5) / 15.0);
-    float parity = mod(band + 24.0, 2.0);
-    vec3 cEven = vec3(0.08, 0.42, 0.78);
-    vec3 cOdd  = vec3(0.14, 0.68, 0.86);
-    vec3 col = mix(cEven, cOdd, parity);
-    float edgeLine = smoothstep(0.018, 0.0, min(bandFrac, 1.0 - bandFrac));
+    const lonDeg = lon.mul(57.2957795);
+    const bandCoord = lonDeg.add(7.5).div(15.0);
+    const band = floor(bandCoord);
+    const bandFrac = fract(bandCoord);
+    const parity = mod(band.add(24.0), 2.0);
+    const cEven = vec3(0.08, 0.42, 0.78);
+    const cOdd = vec3(0.14, 0.68, 0.86);
+    const col = mix(cEven, cOdd, parity).toVar();
+    const edgeLine = float(1.0).sub(
+      smoothstep(0.0, 0.018, min(bandFrac, float(1.0).sub(bandFrac)))
+    );
     // Highlight Prime Meridian (UTC 0) in gold & International Date Line (180 deg) in magenta
-    float primeGlow = smoothstep(0.75, 0.0, abs(lonDeg));
-    float idlGlow = smoothstep(0.95, 0.0, abs(abs(lonDeg) - 180.0));
-    col = mix(col, vec3(0.85, 0.96, 1.0), edgeLine * 0.55);
-    col = mix(col, vec3(1.0, 0.86, 0.30), primeGlow * 0.9);
-    col = mix(col, vec3(1.0, 0.35, 0.72), idlGlow * 0.85);
-    float alpha = uOpacity * (0.28 + edgeLine * 0.36 + max(primeGlow, idlGlow) * 0.55);
-    gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.9));
-  }
-`;
+    const primeGlow = float(1.0).sub(smoothstep(0.0, 0.75, abs(lonDeg)));
+    const idlGlow = float(1.0).sub(smoothstep(0.0, 0.95, abs(abs(lonDeg).sub(180.0))));
+    col.assign(mix(col, vec3(0.85, 0.96, 1.0), edgeLine.mul(0.55)));
+    col.assign(mix(col, vec3(1.0, 0.86, 0.3), primeGlow.mul(0.9)));
+    col.assign(mix(col, vec3(1.0, 0.35, 0.72), idlGlow.mul(0.85)));
+    const alpha = uOpacity.mul(
+      float(0.28).add(edgeLine.mul(0.36)).add(max(primeGlow, idlGlow).mul(0.55))
+    );
+    return vec4(col, clamp(alpha, 0.0, 0.9));
+  })();
+
+  mat.uniforms = {
+    uOpacity,
+    uCutawayEnabled,
+  };
+  return mat;
+}
 
 export const PCGLOBE_SELECT_EVENT = 'whiterabbit:pcglobe-country-selected';
 
@@ -311,9 +393,9 @@ export class EarthPcGlobeController {
   private camera: THREE.Camera | null = null;
 
   private mesh: THREE.Mesh | null = null;
-  private material: THREE.ShaderMaterial | null = null;
+  private material: ChoroplethNodeMat | null = null;
   private tzMesh: THREE.Mesh | null = null;
-  private tzMaterial: THREE.ShaderMaterial | null = null;
+  private tzMaterial: TimeZonesNodeMat | null = null;
 
   // Compact vector triangle spatial pick index (zero 33 MB pixel buffer, <0.02ms exact border picking!)
   private pickVertLatQ: Int16Array | null = null;
@@ -431,18 +513,7 @@ export class EarthPcGlobeController {
   private ensureTzMesh(): void {
     if (this.tzMesh || !this.earthMesh) return;
     const geo = new THREE.SphereGeometry(this.earthRadius * EARTH_SHELL_RADIUS.PC_GLOBE, 64, 32);
-    this.tzMaterial = new THREE.ShaderMaterial({
-      vertexShader: TIMEZONES_VERT,
-      fragmentShader: TIMEZONES_FRAG,
-      uniforms: {
-        uOpacity: { value: earthAtlasState.pcGlobeOpacity },
-        uCutawayEnabled: { value: 0 },
-      },
-      transparent: true,
-      depthWrite: false,
-      polygonOffset: true,
-      polygonOffsetFactor: -1,
-    });
+    this.tzMaterial = createTimeZonesMaterial(earthAtlasState.pcGlobeOpacity);
     this.tzMesh = new THREE.Mesh(geo, this.tzMaterial);
     this.tzMesh.name = 'EarthPcGlobeTimeZones';
     this.tzMesh.renderOrder = RENDER_ORDER.EARTH_PC_GLOBE;
@@ -553,24 +624,11 @@ export class EarthPcGlobeController {
     geo.setIndex(new THREE.BufferAttribute(indices, 1));
     geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0, 0), radius);
 
-    this.material = new THREE.ShaderMaterial({
-      vertexShader: VECTOR_CHOROPLETH_VERT,
-      fragmentShader: VECTOR_CHOROPLETH_FRAG,
-      uniforms: {
-        uLutPrev: { value: this.lutPrevTex },
-        uLutCurr: { value: this.lutCurrTex },
-        uMix: { value: 1.0 },
-        uOpacity: { value: earthAtlasState.pcGlobeOpacity },
-        uHoverId: { value: 0 },
-        uCutawayEnabled: { value: 0 },
-        uTime: { value: 0 },
-      },
-      transparent: true,
-      depthWrite: false,
-      side: THREE.FrontSide,
-      polygonOffset: true,
-      polygonOffsetFactor: -1,
-    });
+    this.material = createVectorChoroplethMaterial(
+      this.lutPrevTex,
+      this.lutCurrTex,
+      earthAtlasState.pcGlobeOpacity
+    );
 
     this.mesh = new THREE.Mesh(geo, this.material);
     this.mesh.name = 'EarthPcGlobeChoropleth';

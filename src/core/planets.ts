@@ -20,7 +20,7 @@ import * as Astronomy from 'astronomy-engine';
 import * as THREE from 'three';
 import { Line2 } from 'three/examples/jsm/lines/Line2.js';
 import { LineGeometry } from 'three/examples/jsm/lines/LineGeometry.js';
-import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js';
+import { Line2MaterialCompat as LineMaterial } from '../materials/tsl/line2Nodes';
 import { AU_TO_SCENE, config } from '../config';
 import { dwarfPlanetData, planetData } from '../data/bodies';
 import { textureManager } from '../managers/TextureManager';
@@ -33,6 +33,7 @@ import { S2BodyGlobe } from '../systems/lod/S2BodyGlobe';
 import { getBodyIauQuaternion } from './planetaryOrientation';
 import { createOrbitLine } from '../systems/orbits';
 import { createRing } from '../systems/rings';
+import type { AppRenderer } from './rendererTypes';
 import type { CelestialBodyData, MoonWrapper, PlanetWrapper } from '../types';
 
 const PLANET_J2000_MS = Date.UTC(2000, 0, 1, 12, 0, 0);
@@ -112,7 +113,7 @@ function createSun(scene: THREE.Group | THREE.Scene): THREE.Mesh {
 export function createPlanets(
   scene: THREE.Group | THREE.Scene,
   orbitGroup: THREE.Group,
-  renderer?: THREE.WebGLRenderer
+  renderer?: AppRenderer
 ): { planets: PlanetWrapper[]; sun: THREE.Mesh; dwarfPlanets: PlanetWrapper[] } {
   const planets: PlanetWrapper[] = [];
   const dwarfPlanets: PlanetWrapper[] = []; // Separate array for toggling

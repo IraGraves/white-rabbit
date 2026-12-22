@@ -28,6 +28,7 @@ import {
   updateSunVisibility,
   updateZodiacSignsVisibility,
 } from '../ui/modules/visual/sceneUpdates';
+import type { AppRenderer } from './rendererTypes';
 import type { MilkyWayController } from './milkyWay';
 import type { MilkyWay3DController } from './milkyWay3D';
 
@@ -44,7 +45,7 @@ export interface SceneSyncDeps {
   constellationsGroup: THREE.Group;
   zodiacSignsGroup: THREE.Group;
   starsRef: { value: THREE.Group | null };
-  renderer: THREE.WebGLRenderer | null;
+  renderer: AppRenderer | null;
   getMilkyWay: () => MilkyWayController | null;
   getMilkyWay3D: () => MilkyWay3DController | null;
   getDeepSkyGroup: () => THREE.Group | null;

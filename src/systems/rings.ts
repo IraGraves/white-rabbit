@@ -12,7 +12,34 @@
  * - Ringed minor body textures (Chariklo, Quaoar, Haumea)
  */
 import * as THREE from 'three';
+import { MeshBasicNodeMaterial } from 'three/webgpu';
+import {
+  abs,
+  atan,
+  clamp,
+  dot,
+  float,
+  floor,
+  Fn,
+  length,
+  max,
+  mix,
+  normalize,
+  positionLocal,
+  pow,
+  sin,
+  smoothstep,
+  step,
+  texture,
+  uniform,
+  vec2,
+  vec3,
+  vec4,
+  Discard,
+  If,
+} from 'three/tsl';
 import { textureManager } from '../managers/TextureManager';
+import { tslHash21 } from '../materials/tsl/commonNodes';
 import type { CelestialBodyData } from '../types';
 
 export interface PlanetaryRingUniforms {
@@ -137,141 +164,118 @@ function createPlanetaryRingMaterial(
   outerRadius: number,
   opacity: number,
   forwardScatter: number
-): { material: THREE.ShaderMaterial; uniforms: PlanetaryRingUniforms } {
+): { material: MeshBasicNodeMaterial; uniforms: PlanetaryRingUniforms } {
+  const uSunDirLocal = uniform(new THREE.Vector3(1, 0.2, 0).normalize());
+  const uCamPosLocal = uniform(new THREE.Vector3(0, 20, 40));
+  const uPlanetRadius = uniform(planetRadius);
+  const uOblateness = uniform(oblateness);
+  const uInnerRadius = uniform(innerRadius);
+  const uOuterRadius = uniform(outerRadius);
+  const uOpacity = uniform(opacity);
+  const uAmbient = uniform(0.045);
+  const uCloseup = uniform(0.0);
+  const uTime = uniform(0.0);
+  const uForwardScatter = uniform(forwardScatter);
+
   const uniforms: PlanetaryRingUniforms = {
     uMap: { value: ringTexture },
-    uSunDirLocal: { value: new THREE.Vector3(1, 0.2, 0).normalize() },
-    uCamPosLocal: { value: new THREE.Vector3(0, 20, 40) },
-    uPlanetRadius: { value: planetRadius },
-    uOblateness: { value: oblateness },
-    uInnerRadius: { value: innerRadius },
-    uOuterRadius: { value: outerRadius },
-    uOpacity: { value: opacity },
-    uAmbient: { value: 0.045 },
-    uCloseup: { value: 0.0 },
-    uTime: { value: 0.0 },
-    uForwardScatter: { value: forwardScatter },
+    uSunDirLocal: uSunDirLocal as unknown as { value: THREE.Vector3 },
+    uCamPosLocal: uCamPosLocal as unknown as { value: THREE.Vector3 },
+    uPlanetRadius: uPlanetRadius as unknown as { value: number },
+    uOblateness: uOblateness as unknown as { value: number },
+    uInnerRadius: uInnerRadius as unknown as { value: number },
+    uOuterRadius: uOuterRadius as unknown as { value: number },
+    uOpacity: uOpacity as unknown as { value: number },
+    uAmbient: uAmbient as unknown as { value: number },
+    uCloseup: uCloseup as unknown as { value: number },
+    uTime: uTime as unknown as { value: number },
+    uForwardScatter: uForwardScatter as unknown as { value: number },
   };
 
-  const material = new THREE.ShaderMaterial({
-    uniforms: uniforms as unknown as Record<string, THREE.IUniform>,
-    vertexShader: /* glsl */ `
-      #include <common>
-      #include <logdepthbuf_pars_vertex>
-      varying vec2 vUv;
-      varying vec3 vPlanetLocalPos;
+  // Ring mesh has rotation.x = +PI/2 relative to planet mesh:
+  // ring local (x, y, 0) -> planet local (x, 0, y)
+  const planetLocalPos = vec3(positionLocal.x, float(0.0), positionLocal.y);
+  const r = length(vec2(planetLocalPos.x, planetLocalPos.z));
+  const u = clamp(r.sub(uInnerRadius).div(max(uOuterRadius.sub(uInnerRadius), 0.0001)), 0.0, 1.0);
+  const tex = texture(ringTexture, vec2(u, float(0.5)));
+  const baseAlpha = tex.a;
 
-      void main() {
-        vUv = uv;
-        // Ring mesh has rotation.x = +PI/2 relative to planet mesh:
-        // ring local (x, y, 0) -> planet local (x, 0, y)
-        vPlanetLocalPos = vec3(position.x, 0.0, position.y);
-        vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
-        gl_Position = projectionMatrix * mvPosition;
-        #include <logdepthbuf_vertex>
-      }
-    `,
-    fragmentShader: /* glsl */ `
-      precision highp float;
-      #include <common>
-      #include <logdepthbuf_pars_fragment>
+  // Close-up procedural concentric micro-ringlets & Cassini spiral density waves
+  const fineWave1 = sin(u.mul(420.0).add(sin(u.mul(37.0)).mul(1.4))).mul(0.5).add(0.5);
+  const fineWave2 = sin(u.mul(1180.0).sub(u.mul(19.0))).mul(0.5).add(0.5);
+  const microMod = mix(
+    float(1.0),
+    float(0.84).add(fineWave1.mul(0.22)).add(fineWave2.mul(0.12)),
+    uCloseup.mul(smoothstep(0.05, 0.28, baseAlpha))
+  );
 
-      uniform sampler2D uMap;
-      uniform vec3 uSunDirLocal;
-      uniform vec3 uCamPosLocal;
-      uniform float uPlanetRadius;
-      uniform float uOblateness;
-      uniform float uInnerRadius;
-      uniform float uOuterRadius;
-      uniform float uOpacity;
-      uniform float uAmbient;
-      uniform float uCloseup;
-      uniform float uTime;
-      uniform float uForwardScatter;
+  const albedo = tex.rgb.mul(microMod);
+  const alpha = clamp(
+    baseAlpha.mul(uOpacity).mul(mix(float(1.0), float(0.92).add(fineWave1.mul(0.14)), uCloseup)),
+    0.0,
+    0.98
+  );
 
-      varying vec2 vUv;
-      varying vec3 vPlanetLocalPos;
+  // 1. Exact Real-Time Analytic Oblate Planet Shadow on Ring Plane
+  const sunDir = normalize(uSunDirLocal);
+  const pEllip = vec3(planetLocalPos.x, planetLocalPos.y.div(uOblateness), planetLocalPos.z);
+  const sEllip = normalize(vec3(sunDir.x, sunDir.y.div(uOblateness), sunDir.z));
+  const proj = dot(pEllip, sEllip);
+  const closest = pEllip.sub(sEllip.mul(proj));
+  const perpDist = length(closest);
+  const penumbra = smoothstep(uPlanetRadius.mul(0.972), uPlanetRadius.mul(1.024), perpDist);
+  const shadowFactor = proj.lessThan(0.0).select(penumbra, float(1.0));
 
-      float ringHash(vec2 p) {
-        p = fract(p * vec2(123.34, 456.21));
-        p += dot(p, p + 45.32);
-        return fract(p.x * p.y);
-      }
+  // 2. View / Phase Geometry (Opposition Surge + Backlit Mie Forward Scatter)
+  const toCam = normalize(uCamPosLocal.sub(planetLocalPos));
+  const cosPhase = dot(toCam, sunDir);
+  const sunSide = sunDir.y;
+  const camSide = toCam.y;
+  const sameSide = smoothstep(-0.08, 0.08, sunSide.mul(camSide));
 
-      void main() {
-        #include <logdepthbuf_fragment>
+  const transmission = mix(float(0.32), float(0.86), float(1.0).sub(clamp(baseAlpha, 0.0, 1.0))).mul(
+    float(0.48).add(uForwardScatter.mul(0.52))
+  );
+  const faceLight = mix(transmission, float(1.0), sameSide);
+  const sunElev = float(0.58).add(smoothstep(0.0, 0.32, abs(sunSide)).mul(0.42));
 
-        float r = length(vPlanetLocalPos.xz);
-        float u = clamp((r - uInnerRadius) / max(uOuterRadius - uInnerRadius, 0.0001), 0.0, 1.0);
-        vec4 tex = texture2D(uMap, vec2(u, 0.5));
-        float baseAlpha = tex.a;
-        if (baseAlpha < 0.004) discard;
+  const oppositionSurge = float(1.0).add(pow(max(cosPhase, 0.0), 6.0).mul(0.34).mul(sameSide));
+  const forwardGlow = pow(max(cosPhase.negate(), 0.0), 4.0)
+    .mul(uForwardScatter)
+    .mul(float(1.0).sub(baseAlpha.mul(0.42)));
 
-        // Close-up procedural concentric micro-ringlets & Cassini spiral density waves
-        float fineWave1 = sin(u * 420.0 + sin(u * 37.0) * 1.4) * 0.5 + 0.5;
-        float fineWave2 = sin(u * 1180.0 - u * 19.0) * 0.5 + 0.5;
-        float microMod = mix(1.0, 0.84 + 0.22 * fineWave1 + 0.12 * fineWave2, uCloseup * smoothstep(0.05, 0.28, baseAlpha));
+  // 3. Close-Up Ice-Crystal Sparkle
+  const angle = atan(planetLocalPos.z, planetLocalPos.x);
+  const keplerRate = float(0.025).div(pow(max(r.div(max(uInnerRadius, 0.01)), 0.5), 1.5));
+  const sparkCell = floor(vec2(u.mul(950.0), angle.add(uTime.mul(keplerRate)).mul(2600.0)));
+  const sparkRnd = tslHash21(sparkCell);
+  const sparkle = step(0.988, sparkRnd)
+    .mul(float(0.45).add(sin(sparkRnd.mul(140.0).add(uTime.mul(2.4))).mul(0.55)))
+    .mul(uCloseup)
+    .mul(shadowFactor)
+    .mul(smoothstep(0.12, 0.55, baseAlpha));
 
-        vec3 albedo = tex.rgb * microMod;
-        float alpha = clamp(baseAlpha * uOpacity * mix(1.0, 0.92 + 0.14 * fineWave1, uCloseup), 0.0, 0.98);
+  const directLit = shadowFactor.mul(faceLight).mul(sunElev).mul(oppositionSurge);
+  const planetShine = vec3(0.11, 0.09, 0.07)
+    .mul(float(1.0).sub(shadowFactor))
+    .mul(smoothstep(uOuterRadius, uInnerRadius, r))
+    .mul(0.45);
+  const litColor = albedo
+    .mul(directLit.mul(1.38).add(uAmbient).add(forwardGlow.mul(shadowFactor).mul(0.95)))
+    .add(vec3(1.0, 0.96, 0.88).mul(sparkle).mul(0.62))
+    .add(planetShine.mul(albedo));
 
-        // --- 1. Exact Real-Time Analytic Oblate Planet Shadow on Ring Plane ---
-        vec3 sunDir = normalize(uSunDirLocal);
-        // Scale Y by 1/oblateness so the oblate planet maps cleanly to a unit sphere of radius uPlanetRadius
-        vec3 pEllip = vec3(vPlanetLocalPos.x, vPlanetLocalPos.y / uOblateness, vPlanetLocalPos.z);
-        vec3 sEllip = normalize(vec3(sunDir.x, sunDir.y / uOblateness, sunDir.z));
-        float proj = dot(pEllip, sEllip);
-        float shadowFactor = 1.0;
-        if (proj < 0.0) {
-          vec3 closest = pEllip - sEllip * proj;
-          float perpDist = length(closest);
-          // Soft physical solar-disk penumbra (~2.4% of planet radius)
-          shadowFactor = smoothstep(uPlanetRadius * 0.972, uPlanetRadius * 1.024, perpDist);
-        }
-
-        // --- 2. View / Phase Geometry (Opposition Surge + Backlit Mie Forward Scatter) ---
-        vec3 toCam = normalize(uCamPosLocal - vPlanetLocalPos);
-        float cosPhase = dot(toCam, sunDir); // +1 = opposition (Sun behind camera), -1 = backlit (looking toward Sun)
-
-        // Lit vs unlit side of the ring plane (normal = +Y in planet-local coordinates)
-        float sunSide = sunDir.y;
-        float camSide = toCam.y;
-        float sameSide = smoothstep(-0.08, 0.08, sunSide * camSide);
-
-        // Lit face reflects strongly; unlit face transmits sunlight through optically thinner rings
-        float transmission = mix(0.32, 0.86, 1.0 - clamp(baseAlpha, 0.0, 1.0)) * (0.48 + 0.52 * uForwardScatter);
-        float faceLight = mix(transmission, 1.0, sameSide);
-
-        // Soft Sun-elevation grazing illumination (rings are 3D ice boulders, not flat mirrors -> never go totally black at equinox)
-        float sunElev = 0.58 + 0.42 * smoothstep(0.0, 0.32, abs(sunSide));
-
-        // Seeliger opposition surge when Sun is behind viewer + Mie forward glow when backlit
-        float oppositionSurge = 1.0 + 0.34 * pow(max(cosPhase, 0.0), 6.0) * sameSide;
-        float forwardGlow = pow(max(-cosPhase, 0.0), 4.0) * uForwardScatter * (1.0 - baseAlpha * 0.42);
-
-        // --- 3. Close-Up Ice-Crystal Sparkle (glinting icy boulders in sunlight) ---
-        float angle = atan(vPlanetLocalPos.z, vPlanetLocalPos.x);
-        // Keplerian differential angular drift so ice glints subtly orbit when zoomed in close!
-        float keplerRate = 0.025 / pow(max(r / max(uInnerRadius, 0.01), 0.5), 1.5);
-        vec2 sparkCell = floor(vec2(u * 950.0, (angle + uTime * keplerRate) * 2600.0));
-        float sparkRnd = ringHash(sparkCell);
-        float sparkle = step(0.988, sparkRnd) * (0.45 + 0.55 * sin(sparkRnd * 140.0 + uTime * 2.4))
-                        * uCloseup * shadowFactor * smoothstep(0.12, 0.55, baseAlpha);
-
-        // Combine direct sunlight, forward-scattered halo, sparkle, and faint planet-shine ambient
-        float directLit = shadowFactor * faceLight * sunElev * oppositionSurge;
-        vec3 planetShine = vec3(0.11, 0.09, 0.07) * (1.0 - shadowFactor) * smoothstep(uOuterRadius, uInnerRadius, r) * 0.45;
-        vec3 litColor = albedo * (directLit * 1.38 + uAmbient + forwardGlow * shadowFactor * 0.95)
-                      + vec3(1.0, 0.96, 0.88) * sparkle * 0.62
-                      + planetShine * albedo;
-
-        gl_FragColor = vec4(litColor, alpha);
-      }
-    `,
+  const material = new MeshBasicNodeMaterial({
     transparent: true,
     side: THREE.DoubleSide,
     depthWrite: false,
   });
+  material.colorNode = Fn(() => {
+    If(baseAlpha.lessThan(0.004), () => {
+      Discard();
+    });
+    return vec4(litColor, alpha);
+  })();
 
   return { material, uniforms };
 }

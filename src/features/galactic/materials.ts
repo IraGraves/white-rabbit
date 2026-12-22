@@ -3,6 +3,46 @@
  * @description Procedural volumetric nebula, relativistic black hole, and star-cloud shader materials.
  */
 import * as THREE from 'three';
+import { MeshBasicNodeMaterial } from 'three/webgpu';
+import {
+  abs,
+  atan,
+  Break,
+  cameraPosition,
+  clamp,
+  Continue,
+  cos,
+  cross,
+  Discard,
+  dot,
+  exp,
+  float,
+  Fn,
+  If,
+  length,
+  Loop,
+  max,
+  min,
+  mix,
+  modelWorldMatrixInverse,
+  normalize,
+  normalWorld,
+  positionLocal,
+  positionWorld,
+  pow,
+  sin,
+  smoothstep,
+  sqrt,
+  texture,
+  uniform,
+  uv,
+  varying,
+  vec2,
+  vec3,
+  vec4,
+} from 'three/tsl';
+import { createTslBillboardCloud } from '../../materials/tsl/billboardPoints';
+import { tslFbm2D, tslFbm3D, tslStarPsf } from '../../materials/tsl/commonNodes';
 
 export function createRadialGlowTexture(innerRgba: string, midRgba: string): THREE.CanvasTexture | null {
   if (typeof document === 'undefined') return null;
@@ -54,155 +94,137 @@ export function seededRand(seedInit: number): () => number {
   };
 }
 
-// ---------- SHARED VOLUMETRIC SHADERS (with full logarithmicDepthBuffer support!) ----------
+// Retained empty export for backward signature compatibility (volumetric box shaders are now TSL).
+export const VOLUMETRIC_BOX_VERT = '';
 
-export const VOLUMETRIC_BOX_VERT = /* glsl */ `
-  #include <common>
-  #include <logdepthbuf_pars_vertex>
-  varying vec3 vLocalPos;
-  varying vec3 vLocalCam;
-  void main() {
-    vLocalPos = position;
-    vLocalCam = (inverse(modelMatrix) * vec4(cameraPosition, 1.0)).xyz;
-    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-    #include <logdepthbuf_vertex>
-  }
-`;
+export type UniformedNodeMaterial<U> = MeshBasicNodeMaterial & { uniforms: U };
 
 /**
  * Raymarched Relativistic Black Hole (Sagittarius A*):
  * Event horizon shadow, gravitationally bent upper & lower photon-ring arcs,
  * swirling Doppler-beamed golden accretion plasma, and soft relativistic halo.
  */
-export function createBlackHoleMaterial(): THREE.ShaderMaterial {
-  return new THREE.ShaderMaterial({
-    uniforms: {
-      uTime: { value: 0 },
-    },
-    vertexShader: VOLUMETRIC_BOX_VERT,
-    fragmentShader: /* glsl */ `
-      #include <common>
-      #include <logdepthbuf_pars_fragment>
-      uniform float uTime;
-      varying vec3 vLocalPos;
-      varying vec3 vLocalCam;
+export function createBlackHoleMaterial(): UniformedNodeMaterial<{ uTime: { value: number } }> {
+  const uTime = uniform(0.0);
+  const vLocalPos = varying(positionLocal, 'vBhLocalPos');
+  const vLocalCam = varying(
+    modelWorldMatrixInverse.mul(vec4(cameraPosition, 1.0)).xyz,
+    'vBhLocalCam'
+  );
 
-      float hash(vec2 p) {
-        return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
-      }
+  const colorNode = Fn(() => {
+    const ro = vLocalCam;
+    const rd = normalize(vLocalPos.sub(vLocalCam));
 
-      float noise(vec2 p) {
-        vec2 i = floor(p);
-        vec2 f = fract(p);
-        f = f * f * (3.0 - 2.0 * f);
-        return mix(
-          mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x),
-          mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x),
-          f.y
+    // Intersect ray with bounding sphere r = 1.0
+    const b = dot(ro, rd);
+    const c = dot(ro, ro).sub(1.0);
+    const disc = b.mul(b).sub(c);
+    If(disc.lessThan(0.0), () => {
+      Discard();
+    });
+    const sq = sqrt(max(disc, 0.0));
+    const tNear = max(float(0.0), b.negate().sub(sq));
+    const tFar = b.negate().add(sq);
+    If(tFar.lessThanEqual(tNear), () => {
+      Discard();
+    });
+
+    const pos = ro.add(rd.mul(tNear)).toVar();
+    const vel = vec3(rd).toVar();
+    const rs = float(0.16);
+    const dt = tFar.sub(tNear).div(68.0);
+
+    const accum = vec3(0.0).toVar();
+    const alpha = float(0.0).toVar();
+    const swallowed = float(0.0).toVar();
+
+    Loop(68, () => {
+      const r2 = dot(pos, pos);
+      const r = sqrt(max(r2, 1e-5));
+      If(r.lessThan(rs), () => {
+        swallowed.assign(1.0);
+        Break();
+      });
+      If(r.greaterThan(1.08).and(dot(pos, vel).greaterThan(0.0)), () => {
+        Break();
+      });
+
+      // Approximate Schwarzschild geodesic light bending: a ~ -1.5 * rs * |L|^2 / r^5 * pos
+      const L = cross(pos, vel);
+      const L2 = dot(L, L);
+      const accel = pos.negate().mul(rs.mul(1.45).mul(L2).div(max(r2.mul(r2).mul(r), 1e-4)));
+      vel.assign(normalize(vel.add(accel.mul(dt))));
+
+      const nextPos = pos.add(vel.mul(dt));
+
+      // Accretion disk crossing or volumetric sampling near equatorial plane (y = 0)
+      const diskThick = float(0.028).add(r.mul(0.02));
+      const inDiskY = exp(pos.y.mul(pos.y).negate().div(diskThick.mul(diskThick)));
+      const inDiskR = smoothstep(rs.mul(1.42), rs.mul(1.95), r).mul(
+        float(1.0).sub(smoothstep(0.3, 0.92, r))
+      );
+      If(inDiskY.mul(inDiskR).greaterThan(0.005), () => {
+        const ang = atan(pos.z, pos.x);
+        const swirl = ang.add(uTime.mul(float(1.4).div(max(r, 0.18)))).sub(r.mul(7.5));
+        const rings = float(0.55).add(sin(r.mul(38.0).sub(uTime.mul(2.0))).mul(0.45));
+        const turb = tslFbm2D(vec2(r.mul(9.0), swirl.mul(1.6)));
+        const density = inDiskY
+          .mul(inDiskR)
+          .mul(float(0.45).add(turb.mul(0.85)))
+          .mul(float(0.65).add(rings.mul(0.35)));
+
+        // Relativistic Doppler beaming (approaching side hotter & brighter)
+        const tangVel = normalize(vec3(pos.z.negate(), 0.0, pos.x));
+        const doppler = clamp(dot(tangVel, rd.negate()), -1.0, 1.0);
+        const beam = pow(max(float(1.0).add(doppler.mul(0.42)), 0.01), 2.2);
+
+        const temp = float(1.0).sub(smoothstep(rs.mul(1.6), 0.85, r));
+        const hotCol = mix(vec3(1.0, 0.34, 0.08), vec3(1.0, 0.78, 0.36), temp).toVar();
+        hotCol.assign(
+          mix(hotCol, vec3(1.0, 0.97, 0.9), smoothstep(0.55, 1.0, temp.add(doppler.mul(0.3))))
         );
-      }
 
-      float fbm(vec2 p) {
-        float v = 0.0;
-        float a = 0.5;
-        for (int i = 0; i < 4; i++) {
-          v += a * noise(p);
-          p *= 2.05;
-          a *= 0.5;
-        }
-        return v;
-      }
+        accum.addAssign(
+          hotCol.mul(density).mul(beam).mul(dt).mul(5.8).mul(float(1.0).sub(alpha))
+        );
+        alpha.assign(min(1.0, alpha.add(density.mul(dt).mul(2.8))));
+      });
 
-      void main() {
-        vec3 ro = vLocalCam;
-        vec3 rd = normalize(vLocalPos - vLocalCam);
+      // Sharp photon sphere glow right outside 1.5 * rs
+      const dPhoton = r.sub(rs.mul(1.52)).div(0.032);
+      const photonBand = exp(dPhoton.mul(dPhoton).negate());
+      accum.addAssign(
+        vec3(1.0, 0.84, 0.52).mul(photonBand).mul(dt).mul(1.35).mul(float(1.0).sub(alpha))
+      );
 
-        // Intersect ray with bounding sphere r = 1.0
-        float b = dot(ro, rd);
-        float c = dot(ro, ro) - 1.0;
-        float disc = b * b - c;
-        if (disc < 0.0) discard;
-        float sq = sqrt(disc);
-        float tNear = max(0.0, -b - sq);
-        float tFar = -b + sq;
-        if (tFar <= tNear) discard;
+      pos.assign(nextPos);
+    });
 
-        vec3 pos = ro + rd * tNear;
-        vec3 vel = rd;
-        float rs = 0.16; // Event horizon radius in local unit box
-        float dt = (tFar - tNear) / 68.0;
+    const outAlpha = float(0.0).toVar();
+    If(swallowed.greaterThan(0.5), () => {
+      outAlpha.assign(1.0);
+    }).Else(() => {
+      outAlpha.assign(clamp(alpha.add(length(accum).mul(0.65)), 0.0, 1.0));
+    });
 
-        vec3 accum = vec3(0.0);
-        float alpha = 0.0;
-        bool swallowed = false;
+    const col = vec3(1.0).sub(exp(accum.mul(-1.35)));
+    If(outAlpha.lessThan(0.008), () => {
+      Discard();
+    });
+    return vec4(col, outAlpha);
+  })();
 
-        for (int i = 0; i < 68; i++) {
-          float r2 = dot(pos, pos);
-          float r = sqrt(max(r2, 1e-5));
-          if (r < rs) {
-            swallowed = true;
-            break;
-          }
-          if (r > 1.08 && dot(pos, vel) > 0.0) break;
-
-          // Approximate Schwarzschild geodesic light bending: a ~ -1.5 * rs * |L|^2 / r^5 * pos
-          vec3 L = cross(pos, vel);
-          float L2 = dot(L, L);
-          vec3 accel = -pos * (1.45 * rs * L2 / max(r2 * r2 * r, 1e-4));
-          vel = normalize(vel + accel * dt);
-
-          vec3 nextPos = pos + vel * dt;
-
-          // Accretion disk crossing or volumetric sampling near equatorial plane (y = 0)
-          float diskThick = 0.028 + 0.02 * r;
-          float inDiskY = exp(-(pos.y * pos.y) / (diskThick * diskThick));
-          float inDiskR = smoothstep(rs * 1.42, rs * 1.95, r) * (1.0 - smoothstep(0.30, 0.92, r));
-          if (inDiskY * inDiskR > 0.005) {
-            float ang = atan(pos.z, pos.x);
-            // Keplerian differential swirl
-            float swirl = ang + uTime * (1.4 / max(r, 0.18)) - r * 7.5;
-            float rings = 0.55 + 0.45 * sin(r * 38.0 - uTime * 2.0);
-            float turb = fbm(vec2(r * 9.0, swirl * 1.6));
-            float density = inDiskY * inDiskR * (0.45 + 0.85 * turb) * (0.65 + 0.35 * rings);
-
-            // Relativistic Doppler beaming (approaching side hotter & brighter)
-            vec3 tangVel = normalize(vec3(-pos.z, 0.0, pos.x));
-            float doppler = clamp(dot(tangVel, -rd), -1.0, 1.0);
-            float beam = pow(1.0 + 0.42 * doppler, 2.2);
-
-            float temp = 1.0 - smoothstep(rs * 1.6, 0.85, r);
-            vec3 hotCol = mix(vec3(1.0, 0.34, 0.08), vec3(1.0, 0.78, 0.36), temp);
-            hotCol = mix(hotCol, vec3(1.0, 0.97, 0.90), smoothstep(0.55, 1.0, temp + doppler * 0.3));
-
-            accum += hotCol * density * beam * dt * 5.8 * (1.0 - alpha);
-            alpha = min(1.0, alpha + density * dt * 2.8);
-          }
-
-          // Sharp photon sphere glow right outside 1.5 * rs
-          float photonBand = exp(-pow((r - rs * 1.52) / 0.032, 2.0));
-          accum += vec3(1.0, 0.84, 0.52) * photonBand * dt * 1.35 * (1.0 - alpha);
-
-          pos = nextPos;
-        }
-
-        if (swallowed) {
-          // Pure black event horizon silhouette framed by accumulated foreground disk & photon ring
-          alpha = 1.0;
-        } else {
-          alpha = clamp(alpha + length(accum) * 0.65, 0.0, 1.0);
-        }
-
-        // Tone-map fiery highlights cleanly
-        vec3 col = 1.0 - exp(-accum * 1.35);
-        if (alpha < 0.008) discard;
-        gl_FragColor = vec4(col, alpha);
-        #include <logdepthbuf_fragment>
-      }
-    `,
+  const mat = new MeshBasicNodeMaterial({
     transparent: true,
     depthWrite: false,
     side: THREE.BackSide,
-  });
+  }) as UniformedNodeMaterial<{ uTime: { value: number } }>;
+  mat.colorNode = colorNode;
+  mat.uniforms = {
+    uTime: uTime as unknown as { value: number },
+  };
+  return mat;
 }
 
 /**
@@ -216,138 +238,151 @@ export function createPlanetaryNebulaMaterial(
   mode: 0 | 1 | 2,
   innerHex: number,
   outerHex: number
-): THREE.ShaderMaterial {
-  return new THREE.ShaderMaterial({
-    uniforms: {
-      uMode: { value: mode },
-      uInnerColor: { value: new THREE.Color(innerHex) },
-      uOuterColor: { value: new THREE.Color(outerHex) },
-      uTime: { value: 0 },
-    },
-    vertexShader: VOLUMETRIC_BOX_VERT,
-    fragmentShader: /* glsl */ `
-      #include <common>
-      #include <logdepthbuf_pars_fragment>
-      uniform float uMode;
-      uniform vec3 uInnerColor;
-      uniform vec3 uOuterColor;
-      uniform float uTime;
-      varying vec3 vLocalPos;
-      varying vec3 vLocalCam;
+): UniformedNodeMaterial<{
+  uMode: { value: number };
+  uInnerColor: { value: THREE.Color };
+  uOuterColor: { value: THREE.Color };
+  uTime: { value: number };
+}> {
+  const uMode = uniform(mode);
+  const uInnerColor = uniform(new THREE.Color(innerHex));
+  const uOuterColor = uniform(new THREE.Color(outerHex));
+  const uTime = uniform(0.0);
 
-      float hash3(vec3 p) {
-        p = fract(p * 0.3183099 + 0.1);
-        p *= 17.0;
-        return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
-      }
+  const vLocalPos = varying(positionLocal, 'vPnLocalPos');
+  const vLocalCam = varying(
+    modelWorldMatrixInverse.mul(vec4(cameraPosition, 1.0)).xyz,
+    'vPnLocalCam'
+  );
 
-      float noise3(vec3 x) {
-        vec3 i = floor(x);
-        vec3 f = fract(x);
-        f = f * f * (3.0 - 2.0 * f);
-        return mix(
-          mix(mix(hash3(i + vec3(0,0,0)), hash3(i + vec3(1,0,0)), f.x),
-              mix(hash3(i + vec3(0,1,0)), hash3(i + vec3(1,1,0)), f.x), f.y),
-          mix(mix(hash3(i + vec3(0,0,1)), hash3(i + vec3(1,0,1)), f.x),
-              mix(hash3(i + vec3(0,1,1)), hash3(i + vec3(1,1,1)), f.x), f.y),
-          f.z
+  const colorNode = Fn(() => {
+    const ro = vLocalCam;
+    const rd = normalize(vLocalPos.sub(vLocalCam));
+
+    const b = dot(ro, rd);
+    const c = dot(ro, ro).sub(1.0);
+    const disc = b.mul(b).sub(c);
+    If(disc.lessThan(0.0), () => {
+      Discard();
+    });
+    const sq = sqrt(max(disc, 0.0));
+    const tNear = max(float(0.0), b.negate().sub(sq));
+    const tFar = b.negate().add(sq);
+    If(tFar.lessThanEqual(tNear), () => {
+      Discard();
+    });
+
+    const dt = tFar.sub(tNear).div(44.0);
+    const accum = vec3(0.0).toVar();
+    const totalA = float(0.0).toVar();
+
+    Loop(44, ({ i }) => {
+      const t = tNear.add(float(i).add(0.5).mul(dt));
+      const p = ro.add(rd.mul(t));
+      const r = length(p);
+      If(r.greaterThan(0.98), () => {
+        Continue();
+      });
+
+      const rho = length(p.xy);
+      const z = p.z;
+      const fil = tslFbm3D(p.mul(4.8).add(vec3(0.0, 0.0, uTime.mul(0.015))));
+      const fine = tslFbm3D(p.mul(11.0));
+      const density = float(0.0).toVar();
+      const ionGrad = float(0.0).toVar();
+
+      If(uMode.lessThan(0.5), () => {
+        // M57 Ring Nebula: slightly prolate barrel torus with open poles + faint outer halo
+        const ps = vec3(p.x.mul(1.05), p.y.mul(1.22), p.z.mul(0.92));
+        const rs = length(ps);
+        const dShell = rs.sub(0.58).div(0.145);
+        const shell = exp(dShell.mul(dShell).negate());
+        const polarPinch = smoothstep(0.08, 0.52, length(ps.xy));
+        const innerFill = exp(rs.mul(rs).mul(-5.2)).mul(0.34);
+        density.assign(
+          shell
+            .mul(float(0.35).add(polarPinch.mul(0.95)))
+            .mul(float(0.45).add(fil.mul(0.95)))
+            .add(innerFill.mul(float(0.7).add(fine.mul(0.4))))
         );
-      }
+        ionGrad.assign(smoothstep(0.38, 0.72, rs.add(fil.sub(0.5).mul(0.14))));
+      })
+        .ElseIf(uMode.lessThan(1.5), () => {
+          // NGC 7293 Helix Nebula: twin tilted interwoven rings + radial cometary knots
+          const ang = atan(p.y, p.x);
+          const dr1 = rho.sub(0.52).div(0.13);
+          const dz1 = z.sub(sin(ang).mul(0.1)).div(0.19);
+          const ring1 = exp(dr1.mul(dr1).negate()).mul(exp(dz1.mul(dz1).negate()));
+          const dr2 = rho.sub(0.68).div(0.11);
+          const dz2 = z.add(cos(ang).mul(0.14)).div(0.22);
+          const ring2 = exp(dr2.mul(dr2).negate()).mul(exp(dz2.mul(dz2).negate()));
+          const radialKnots = float(0.55).add(sin(ang.mul(26.0).add(fil.mul(6.0))).mul(0.45));
+          const coreGas = exp(r.mul(r).mul(-6.5)).mul(0.42);
+          density.assign(
+            ring1
+              .mul(1.1)
+              .add(ring2.mul(0.85))
+              .mul(float(0.4).add(fil.mul(radialKnots).mul(0.8)))
+              .add(coreGas)
+          );
+          ionGrad.assign(smoothstep(0.32, 0.7, rho.add(fil.sub(0.5).mul(0.16))));
+        })
+        .Else(() => {
+          // M27 Dumbbell Nebula: luminous bipolar hourglass + equatorial waist
+          const waist = float(0.28).add(abs(z).mul(0.48));
+          const dLobe = rho.sub(waist).div(0.22);
+          const zLobe = z.div(0.64);
+          const zLobe2 = zLobe.mul(zLobe);
+          const lobe = exp(dLobe.mul(dLobe).negate()).mul(exp(zLobe2.mul(zLobe2).negate()));
+          const dInner = rho.div(waist.add(0.08));
+          const zInner = z.div(0.56);
+          const innerLobe = exp(dInner.mul(dInner).negate())
+            .mul(exp(zInner.mul(zInner).negate()))
+            .mul(0.55);
+          density.assign(
+            lobe.mul(float(0.45).add(fil.mul(0.95))).add(innerLobe.mul(float(0.55).add(fine.mul(0.55))))
+          );
+          ionGrad.assign(smoothstep(0.28, 0.68, r.add(fil.sub(0.5).mul(0.22))));
+        });
 
-      float fbm3(vec3 p) {
-        float v = 0.0;
-        float a = 0.55;
-        for (int i = 0; i < 4; i++) {
-          v += a * noise3(p);
-          p = p * 2.1 + vec3(1.7, -2.3, 0.9);
-          a *= 0.48;
-        }
-        return v;
-      }
+      density.mulAssign(float(1.0).sub(smoothstep(0.72, 0.98, r)));
+      If(density.greaterThan(0.002), () => {
+        const midCol = mix(uInnerColor, vec3(1.0, 0.82, 0.45), 0.45);
+        const col = mix(uInnerColor, midCol, smoothstep(0.18, 0.58, ionGrad)).toVar();
+        col.assign(mix(col, uOuterColor, smoothstep(0.52, 0.92, ionGrad)));
+        const stepA = density.mul(dt).mul(2.4);
+        accum.addAssign(col.mul(stepA).mul(float(1.0).sub(totalA.mul(0.55))));
+        totalA.assign(min(1.0, totalA.add(stepA.mul(0.75))));
+      });
+    });
 
-      void main() {
-        vec3 ro = vLocalCam;
-        vec3 rd = normalize(vLocalPos - vLocalCam);
+    const finalCol = vec3(1.0).sub(exp(accum.mul(-1.5)));
+    const outA = clamp(max(totalA, length(finalCol).mul(0.75)), 0.0, 1.0);
+    If(outA.lessThan(0.006), () => {
+      Discard();
+    });
+    return vec4(finalCol, outA);
+  })();
 
-        float b = dot(ro, rd);
-        float c = dot(ro, ro) - 1.0;
-        float disc = b * b - c;
-        if (disc < 0.0) discard;
-        float sq = sqrt(disc);
-        float tNear = max(0.0, -b - sq);
-        float tFar = -b + sq;
-        if (tFar <= tNear) discard;
-
-        const int STEPS = 44;
-        float dt = (tFar - tNear) / float(STEPS);
-        vec3 accum = vec3(0.0);
-        float totalA = 0.0;
-
-        for (int i = 0; i < STEPS; i++) {
-          float t = tNear + (float(i) + 0.5) * dt;
-          vec3 p = ro + rd * t;
-          float r = length(p);
-          if (r > 0.98) continue;
-
-          float rho = length(p.xy);
-          float z = p.z;
-          float fil = fbm3(p * 4.8 + vec3(0.0, 0.0, uTime * 0.015));
-          float fine = fbm3(p * 11.0);
-          float density = 0.0;
-          float ionGrad = 0.0;
-
-          if (uMode < 0.5) {
-            // M57 Ring Nebula: slightly prolate barrel torus with open poles + faint outer halo
-            vec3 ps = vec3(p.x * 1.05, p.y * 1.22, p.z * 0.92);
-            float rs = length(ps);
-            float shell = exp(-pow((rs - 0.58) / 0.145, 2.0));
-            // Open polar caps so face-on shows the classic dark-teal hollow ring!
-            float polarPinch = smoothstep(0.08, 0.52, length(ps.xy));
-            float innerFill = exp(-rs * rs * 5.2) * 0.34;
-            density = (shell * (0.35 + 0.95 * polarPinch) * (0.45 + 0.95 * fil) + innerFill * (0.7 + 0.4 * fine));
-            ionGrad = smoothstep(0.38, 0.72, rs + (fil - 0.5) * 0.14);
-          } else if (uMode < 1.5) {
-            // NGC 7293 Helix Nebula: twin tilted interwoven rings + radial cometary knots
-            float ang = atan(p.y, p.x);
-            float ring1 = exp(-pow((rho - 0.52) / 0.13, 2.0)) * exp(-pow((z - 0.10 * sin(ang)) / 0.19, 2.0));
-            float ring2 = exp(-pow((rho - 0.68) / 0.11, 2.0)) * exp(-pow((z + 0.14 * cos(ang)) / 0.22, 2.0));
-            float radialKnots = 0.55 + 0.45 * sin(ang * 26.0 + fil * 6.0);
-            float coreGas = exp(-r * r * 6.5) * 0.42;
-            density = (ring1 * 1.1 + ring2 * 0.85) * (0.4 + 0.8 * fil * radialKnots) + coreGas;
-            ionGrad = smoothstep(0.32, 0.70, rho + (fil - 0.5) * 0.16);
-          } else {
-            // M27 Dumbbell Nebula: luminous bipolar hourglass + equatorial waist
-            float waist = 0.28 + 0.48 * abs(z);
-            float lobe = exp(-pow((rho - waist) / 0.22, 2.0)) * exp(-pow(z / 0.64, 4.0));
-            float innerLobe = exp(-pow(rho / (waist + 0.08), 2.0)) * exp(-pow(z / 0.56, 2.0)) * 0.55;
-            density = (lobe * (0.45 + 0.95 * fil) + innerLobe * (0.55 + 0.55 * fine));
-            ionGrad = smoothstep(0.28, 0.68, r + (fil - 0.5) * 0.22);
-          }
-
-          // Smooth outer radial fade to guarantee zero bounding-sphere seam
-          density *= 1.0 - smoothstep(0.72, 0.98, r);
-          if (density > 0.002) {
-            vec3 midCol = mix(uInnerColor, vec3(1.0, 0.82, 0.45), 0.45);
-            vec3 col = mix(uInnerColor, midCol, smoothstep(0.18, 0.58, ionGrad));
-            col = mix(col, uOuterColor, smoothstep(0.52, 0.92, ionGrad));
-            float stepA = density * dt * 2.4;
-            accum += col * stepA * (1.0 - totalA * 0.55);
-            totalA = min(1.0, totalA + stepA * 0.75);
-          }
-        }
-
-        vec3 finalCol = 1.0 - exp(-accum * 1.5);
-        float outA = clamp(max(totalA, length(finalCol) * 0.75), 0.0, 1.0);
-        if (outA < 0.006) discard;
-        gl_FragColor = vec4(finalCol, outA);
-        #include <logdepthbuf_fragment>
-      }
-    `,
+  const mat = new MeshBasicNodeMaterial({
     transparent: true,
     depthWrite: false,
     blending: THREE.AdditiveBlending,
     side: THREE.BackSide,
-  });
+  }) as UniformedNodeMaterial<{
+    uMode: { value: number };
+    uInnerColor: { value: THREE.Color };
+    uOuterColor: { value: THREE.Color };
+    uTime: { value: number };
+  }>;
+  mat.colorNode = colorNode;
+  mat.uniforms = {
+    uMode: uMode as unknown as { value: number },
+    uInnerColor: uInnerColor as unknown as { value: THREE.Color },
+    uOuterColor: uOuterColor as unknown as { value: THREE.Color },
+    uTime: uTime as unknown as { value: number },
+  };
+  return mat;
 }
 
 /**
@@ -362,173 +397,161 @@ export function createDiffuseNebulaVolumeMaterial(
   coreHex: number,
   seedOffset: number,
   isSupernova: boolean
-): THREE.ShaderMaterial {
-  return new THREE.ShaderMaterial({
-    uniforms: {
-      uPrimary: { value: new THREE.Color(primaryHex) },
-      uSecondary: { value: new THREE.Color(secondaryHex) },
-      uCore: { value: new THREE.Color(coreHex) },
-      uSeed: { value: seedOffset },
-      uIsSnr: { value: isSupernova ? 1.0 : 0.0 },
-    },
-    vertexShader: VOLUMETRIC_BOX_VERT,
-    fragmentShader: /* glsl */ `
-      #include <common>
-      #include <logdepthbuf_pars_fragment>
-      uniform vec3 uPrimary;
-      uniform vec3 uSecondary;
-      uniform vec3 uCore;
-      uniform float uSeed;
-      uniform float uIsSnr;
-      varying vec3 vLocalPos;
-      varying vec3 vLocalCam;
+): UniformedNodeMaterial<{
+  uPrimary: { value: THREE.Color };
+  uSecondary: { value: THREE.Color };
+  uCore: { value: THREE.Color };
+  uSeed: { value: number };
+  uIsSnr: { value: number };
+}> {
+  const uPrimary = uniform(new THREE.Color(primaryHex));
+  const uSecondary = uniform(new THREE.Color(secondaryHex));
+  const uCore = uniform(new THREE.Color(coreHex));
+  const uSeed = uniform(seedOffset);
+  const uIsSnr = uniform(isSupernova ? 1.0 : 0.0);
 
-      float hash3(vec3 p) {
-        p = fract(p * 0.3183099 + 0.1);
-        p *= 17.0;
-        return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
-      }
+  const vLocalPos = varying(positionLocal, 'vDnLocalPos');
+  const vLocalCam = varying(
+    modelWorldMatrixInverse.mul(vec4(cameraPosition, 1.0)).xyz,
+    'vDnLocalCam'
+  );
 
-      float noise3(vec3 x) {
-        vec3 i = floor(x);
-        vec3 f = fract(x);
-        f = f * f * (3.0 - 2.0 * f);
-        return mix(
-          mix(mix(hash3(i + vec3(0,0,0)), hash3(i + vec3(1,0,0)), f.x),
-              mix(hash3(i + vec3(0,1,0)), hash3(i + vec3(1,1,0)), f.x), f.y),
-          mix(mix(hash3(i + vec3(0,0,1)), hash3(i + vec3(1,0,1)), f.x),
-              mix(hash3(i + vec3(0,1,1)), hash3(i + vec3(1,1,1)), f.x), f.y),
-          f.z
-        );
-      }
+  const colorNode = Fn(() => {
+    const ro = vLocalCam;
+    const rd = normalize(vLocalPos.sub(vLocalCam));
+    const b = dot(ro, rd);
+    const c = dot(ro, ro).sub(1.0);
+    const disc = b.mul(b).sub(c);
+    If(disc.lessThan(0.0), () => {
+      Discard();
+    });
+    const sq = sqrt(max(disc, 0.0));
+    const tNear = max(float(0.0), b.negate().sub(sq));
+    const tFar = b.negate().add(sq);
+    If(tFar.lessThanEqual(tNear), () => {
+      Discard();
+    });
 
-      float fbm3(vec3 p) {
-        float v = 0.0;
-        float a = 0.52;
-        for (int i = 0; i < 4; i++) {
-          v += a * noise3(p);
-          p = p * 2.07 + vec3(2.1, -1.7, 1.3);
-          a *= 0.49;
-        }
-        return v;
-      }
+    const dt = tFar.sub(tNear).div(36.0);
+    const accum = vec3(0.0).toVar();
+    const totalA = float(0.0).toVar();
+    const seedVec = vec3(uSeed.mul(3.1), uSeed.mul(1.7), uSeed.mul(-2.3));
 
-      void main() {
-        vec3 ro = vLocalCam;
-        vec3 rd = normalize(vLocalPos - vLocalCam);
-        float b = dot(ro, rd);
-        float c = dot(ro, ro) - 1.0;
-        float disc = b * b - c;
-        if (disc < 0.0) discard;
-        float sq = sqrt(disc);
-        float tNear = max(0.0, -b - sq);
-        float tFar = -b + sq;
-        if (tFar <= tNear) discard;
+    Loop(36, ({ i }) => {
+      const t = tNear.add(float(i).add(0.5).mul(dt));
+      const p = ro.add(rd.mul(t));
+      const r = length(p);
+      If(r.greaterThan(0.98), () => {
+        Continue();
+      });
 
-        const int STEPS = 36;
-        float dt = (tFar - tNear) / float(STEPS);
-        vec3 accum = vec3(0.0);
-        float totalA = 0.0;
-        vec3 seedVec = vec3(uSeed * 3.1, uSeed * 1.7, -uSeed * 2.3);
+      const n1 = tslFbm3D(p.mul(3.4).add(seedVec));
+      const n2 = tslFbm3D(p.mul(7.2).sub(seedVec.mul(0.5)));
+      const radial = float(1.0).sub(smoothstep(0.12, 0.96, r));
+      const density = float(0.0).toVar();
+      const col = uPrimary.rgb.toVar();
 
-        for (int i = 0; i < STEPS; i++) {
-          float t = tNear + (float(i) + 0.5) * dt;
-          vec3 p = ro + rd * t;
-          float r = length(p);
-          if (r > 0.98) continue;
+      If(uIsSnr.greaterThan(0.5), () => {
+        // Supernova remnant: filamentary web shell + blue synchrotron interior
+        const filWeb = pow(max(float(1.0).sub(abs(n2.mul(2.0).sub(1.0))), 0.0), 3.0);
+        const dShell = r.sub(0.58).div(0.24);
+        const shell = exp(dShell.mul(dShell).negate());
+        const synch = exp(r.mul(r).mul(-4.2)).mul(float(0.65).add(n1.mul(0.55)));
+        density.assign(shell.mul(filWeb).mul(1.45).add(synch.mul(0.65)));
+        col.assign(mix(uSecondary, uPrimary, smoothstep(0.28, 0.72, r.add(filWeb.sub(0.4).mul(0.4)))));
+        col.assign(mix(col, uCore, synch.mul(0.55)));
+      }).Else(() => {
+        // Sculpted billowing H-II cloud with dark dust veins & hot illuminated core
+        const cloud = smoothstep(0.32, 0.78, n1.mul(0.72).add(n2.mul(0.42))).mul(radial);
+        const darkDust = smoothstep(0.58, 0.8, tslFbm3D(p.mul(4.5).add(seedVec).add(vec3(4.2))));
+        const coreGlow = exp(r.mul(r).mul(-5.5)).mul(float(0.6).add(n2.mul(0.5)));
+        density.assign(cloud.mul(float(1.0).sub(darkDust.mul(0.65))).add(coreGlow.mul(0.55)).mul(radial));
+        col.assign(mix(uPrimary, uSecondary, smoothstep(0.35, 0.75, n2)));
+        col.assign(mix(col, uCore, clamp(coreGlow.mul(0.9), 0.0, 1.0)));
+      });
 
-          float n1 = fbm3(p * 3.4 + seedVec);
-          float n2 = fbm3(p * 7.2 - seedVec * 0.5);
-          float radial = 1.0 - smoothstep(0.12, 0.96, r);
-          float density = 0.0;
-          vec3 col = uPrimary;
+      If(density.greaterThan(0.003), () => {
+        const stepA = density.mul(dt).mul(1.9);
+        accum.addAssign(col.mul(stepA).mul(float(1.0).sub(totalA.mul(0.45))));
+        totalA.assign(min(1.0, totalA.add(stepA.mul(0.7))));
+      });
+    });
 
-          if (uIsSnr > 0.5) {
-            // Supernova remnant: filamentary web shell + blue synchrotron interior
-            float filWeb = pow(1.0 - abs(n2 * 2.0 - 1.0), 3.0);
-            float shell = exp(-pow((r - 0.58) / 0.24, 2.0));
-            float synch = exp(-r * r * 4.2) * (0.65 + 0.55 * n1);
-            density = shell * filWeb * 1.45 + synch * 0.65;
-            col = mix(uSecondary, uPrimary, smoothstep(0.28, 0.72, r + (filWeb - 0.4) * 0.4));
-            col = mix(col, uCore, synch * 0.55);
-          } else {
-            // Sculpted billowing H-II cloud with dark dust veins & hot illuminated core
-            float cloud = smoothstep(0.32, 0.78, n1 * 0.72 + n2 * 0.42) * radial;
-            float darkDust = smoothstep(0.58, 0.80, fbm3(p * 4.5 + seedVec + vec3(4.2)));
-            float coreGlow = exp(-r * r * 5.5) * (0.6 + 0.5 * n2);
-            density = (cloud * (1.0 - darkDust * 0.65) + coreGlow * 0.55) * radial;
-            col = mix(uPrimary, uSecondary, smoothstep(0.35, 0.75, n2));
-            col = mix(col, uCore, clamp(coreGlow * 0.9, 0.0, 1.0));
-          }
+    const finalCol = vec3(1.0).sub(exp(accum.mul(-1.3)));
+    const outA = clamp(max(totalA, length(finalCol).mul(0.65)), 0.0, 1.0);
+    If(outA.lessThan(0.005), () => {
+      Discard();
+    });
+    return vec4(finalCol, outA.mul(0.85));
+  })();
 
-          if (density > 0.003) {
-            float stepA = density * dt * 1.9;
-            accum += col * stepA * (1.0 - totalA * 0.45);
-            totalA = min(1.0, totalA + stepA * 0.7);
-          }
-        }
-
-        vec3 finalCol = 1.0 - exp(-accum * 1.3);
-        float outA = clamp(max(totalA, length(finalCol) * 0.65), 0.0, 1.0);
-        if (outA < 0.005) discard;
-        gl_FragColor = vec4(finalCol, outA * 0.85);
-        #include <logdepthbuf_fragment>
-      }
-    `,
+  const mat = new MeshBasicNodeMaterial({
     transparent: true,
     depthWrite: false,
     blending: THREE.AdditiveBlending,
     side: THREE.BackSide,
-  });
+  }) as UniformedNodeMaterial<{
+    uPrimary: { value: THREE.Color };
+    uSecondary: { value: THREE.Color };
+    uCore: { value: THREE.Color };
+    uSeed: { value: number };
+    uIsSnr: { value: number };
+  }>;
+  mat.colorNode = colorNode;
+  mat.uniforms = {
+    uPrimary: uPrimary as unknown as { value: THREE.Color },
+    uSecondary: uSecondary as unknown as { value: THREE.Color },
+    uCore: uCore as unknown as { value: THREE.Color },
+    uSeed: uSeed as unknown as { value: number },
+    uIsSnr: uIsSnr as unknown as { value: number },
+  };
+  return mat;
 }
 
 /**
  * Multi-angle Hubble/ESO photograph slice shader: gently fades when viewed edge-on
  * so crossed 3D Hubble image slices never show sharp flat card edges!
  */
-export function createNebulaPhotoSliceMaterial(texture: THREE.Texture, opacity: number): THREE.ShaderMaterial {
-  return new THREE.ShaderMaterial({
-    uniforms: {
-      uMap: { value: texture },
-      uOpacity: { value: opacity },
-    },
-    vertexShader: /* glsl */ `
-      #include <common>
-      #include <logdepthbuf_pars_vertex>
-      varying vec2 vUv;
-      varying float vFacing;
-      void main() {
-        vUv = uv;
-        vec3 worldNormal = normalize(mat3(modelMatrix) * normal);
-        vec4 worldPos = modelMatrix * vec4(position, 1.0);
-        vec3 viewDir = normalize(cameraPosition - worldPos.xyz);
-        vFacing = abs(dot(worldNormal, viewDir));
-        gl_Position = projectionMatrix * viewMatrix * worldPos;
-        #include <logdepthbuf_vertex>
-      }
-    `,
-    fragmentShader: /* glsl */ `
-      #include <common>
-      #include <logdepthbuf_pars_fragment>
-      uniform sampler2D uMap;
-      uniform float uOpacity;
-      varying vec2 vUv;
-      varying float vFacing;
-      void main() {
-        vec4 tex = texture2D(uMap, vUv);
-        // Smooth grazing-angle fade prevents thin razor-edge artifacts during 360° orbit
-        float angleFade = smoothstep(0.08, 0.45, vFacing);
-        float a = tex.a * uOpacity * angleFade;
-        if (a < 0.004) discard;
-        gl_FragColor = vec4(tex.rgb * a, a);
-        #include <logdepthbuf_fragment>
-      }
-    `,
+export function createNebulaPhotoSliceMaterial(
+  tex: THREE.Texture,
+  opacity: number
+): UniformedNodeMaterial<{ uMap: { value: THREE.Texture }; uOpacity: { value: number } }> {
+  const uOpacity = uniform(opacity);
+  const texNode = texture(tex, uv());
+  const vFacing = varying(
+    abs(dot(normalize(normalWorld), normalize(cameraPosition.sub(positionWorld)))),
+    'vNebSliceFacing'
+  );
+
+  const colorNode = Fn(() => {
+    const sample = texNode;
+    const angleFade = smoothstep(0.08, 0.45, vFacing);
+    const a = sample.a.mul(uOpacity).mul(angleFade);
+    If(a.lessThan(0.004), () => {
+      Discard();
+    });
+    return vec4(sample.rgb.mul(a), a);
+  })();
+
+  const mat = new MeshBasicNodeMaterial({
     transparent: true,
     depthWrite: false,
     blending: THREE.AdditiveBlending,
     side: THREE.DoubleSide,
-  });
+  }) as UniformedNodeMaterial<{ uMap: { value: THREE.Texture }; uOpacity: { value: number } }>;
+  mat.colorNode = colorNode;
+  mat.uniforms = {
+    uMap: {
+      get value() {
+        return texNode.value;
+      },
+      set value(v: THREE.Texture) {
+        texNode.value = v;
+      },
+    },
+    uOpacity: uOpacity as unknown as { value: number },
+  };
+  return mat;
 }
 
 export function buildStarCloudPoints(
@@ -539,7 +562,7 @@ export function buildStarCloudPoints(
   primaryHex: number,
   secondaryHex: number,
   sparkTex: THREE.CanvasTexture | null
-): THREE.Points {
+): THREE.Sprite {
   const rand = seededRand(seed);
   const pos = new Float32Array(count * 3);
   const col = new Float32Array(count * 3);
@@ -600,21 +623,19 @@ export function buildStarCloudPoints(
     col[i * 3 + 2] = tmpC.b * bright;
   }
 
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-  geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
-  const mat = new THREE.PointsMaterial({
+  const maskNode = sparkTex ? texture(sparkTex, uv()).a.mul(0.95) : tslStarPsf(uv()).mul(0.95);
+  const { sprite, material } = createTslBillboardCloud({
+    count,
+    positions: pos,
+    colors: col,
     size: mode === 'globular' ? 3.2 : 4.2,
     sizeAttenuation: false,
-    vertexColors: true,
-    map: sparkTex ?? undefined,
+    opacityNode: maskNode,
     transparent: true,
-    opacity: 0.95,
     depthWrite: false,
     blending: THREE.AdditiveBlending,
   });
-  const pts = new THREE.Points(geo, mat);
-  pts.frustumCulled = false;
-  return pts;
+  material.alphaToCoverage = false;
+  return sprite;
 }
 

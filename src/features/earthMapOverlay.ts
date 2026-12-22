@@ -24,6 +24,26 @@
  *  - `nasa_pop`:  NASA GIBS / SEDAC GPW v4.11 Population Density (2020 · ~1 km Grid)
  */
 import * as THREE from 'three';
+import { MeshBasicNodeMaterial } from 'three/webgpu';
+import {
+  Discard,
+  dot,
+  float,
+  Fn,
+  If,
+  max,
+  mix,
+  normalize,
+  positionLocal,
+  pow,
+  smoothstep,
+  uniform,
+  uv,
+  varying,
+  vec3,
+  vec4,
+} from 'three/tsl';
+import { createTextureSlot } from '../materials/tsl/s2TerrainNodes';
 import { EARTH_SHELL_RADIUS, RENDER_ORDER } from '../core/renderLayers';
 import { config } from '../config';
 import type { S2Tileset } from '../core/tiles/S2Tileset';
@@ -231,76 +251,130 @@ export const EARTH_MAP_PROVIDERS: Record<Exclude<EarthMapOverlayMode, 'off'>, Ma
   },
 };
 
-const TILE_VERT = /* glsl */ `
-  #include <common>
-  #include <logdepthbuf_pars_vertex>
-  varying vec2 vUv;
-  varying vec3 vUnitPos;
-  void main() {
-    vUv = uv;
-    vUnitPos = normalize(position);
-    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-    #include <logdepthbuf_vertex>
-  }
-`;
+interface MapTileNodeMat extends MeshBasicNodeMaterial {
+  uniforms: {
+    uMap: { value: THREE.Texture | null };
+    uMapNext: { value: THREE.Texture | null };
+    uBlend: { value: number };
+    uOpacity: { value: number };
+    uCutawayEnabled: { value: number };
+    uUseLighting: { value: number };
+    uFadeNight: { value: number };
+    uAmbientIntensity: { value: number };
+    uSunDirLocal: { value: THREE.Vector3 };
+    uColorSat: { value: number };
+    uColorGamma: { value: number };
+    uFeatherEnabled: { value: number };
+    uFocusDirLocal: { value: THREE.Vector3 };
+    uFeatherInnerCos: { value: number };
+    uFeatherOuterCos: { value: number };
+  };
+}
 
-const TILE_FRAG = /* glsl */ `
-  #include <logdepthbuf_pars_fragment>
-  uniform sampler2D uMap;
-  uniform sampler2D uMapNext;
-  uniform float uBlend;
-  uniform float uOpacity;
-  uniform float uCutawayEnabled;
-  uniform float uUseLighting;
-  uniform float uFadeNight;
-  uniform float uAmbientIntensity;
-  uniform vec3 uSunDirLocal;
-  uniform float uColorSat;
-  uniform float uColorGamma;
-  uniform float uFeatherEnabled;
-  uniform vec3 uFocusDirLocal;
-  uniform float uFeatherInnerCos;
-  uniform float uFeatherOuterCos;
-  varying vec2 vUv;
-  varying vec3 vUnitPos;
-  void main() {
-    #include <logdepthbuf_fragment>
-    if (uCutawayEnabled > 0.5 && vUnitPos.x > 0.0 && vUnitPos.y > 0.0 && vUnitPos.z > 0.0) {
-      discard;
-    }
-    vec4 tex = texture2D(uMap, vUv);
-    if (uBlend > 0.001) {
-      vec4 texNext = texture2D(uMapNext, vUv);
-      tex = mix(tex, texNext, uBlend);
-    }
-    vec3 rgb = tex.rgb;
-    float a = tex.a * uOpacity;
-    if (uUseLighting > 0.5) {
-      vec3 n = normalize(vUnitPos);
-      float ndotl = dot(n, normalize(uSunDirLocal));
+function createMapTileMaterial(
+  tex: THREE.Texture,
+  drapeOnTerrain: boolean,
+  isAutoHd: boolean,
+  sunDirLocal: THREE.Vector3,
+  focusDirLocal: THREE.Vector3
+): MapTileNodeMat {
+  const mapSlot = createTextureSlot(tex, tex);
+  const mapNextSlot = createTextureSlot(tex, tex);
+  const uBlend = uniform(0.0);
+  const uOpacity = uniform(earthAtlasState.mapOpacity);
+  const uCutawayEnabled = uniform(config.earthCutaway ? 1.0 : 0.0);
+  const uUseLighting = uniform(drapeOnTerrain ? 1.0 : 0.0);
+  const uFadeNight = uniform(drapeOnTerrain ? 1.0 : 0.0);
+  const uAmbientIntensity = uniform(0.12);
+  const uSunDirLocal = uniform(sunDirLocal.clone());
+  const uColorSat = uniform(1.06);
+  const uColorGamma = uniform(1.06);
+  const uFeatherEnabled = uniform(isAutoHd ? 1.0 : 0.0);
+  const uFocusDirLocal = uniform(focusDirLocal.clone());
+  const uFeatherInnerCos = uniform(0.99);
+  const uFeatherOuterCos = uniform(0.98);
+
+  const vUv = varying(uv());
+  const vUnitPos = varying(normalize(positionLocal));
+
+  const mat = new MeshBasicNodeMaterial({
+    transparent: true,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -8,
+    polygonOffsetUnits: -8,
+  }) as MapTileNodeMat;
+
+  mat.colorNode = Fn(() => {
+    // Sample both texture slots in uniform control flow before any conditional Discard()
+    const tex0 = vec4(mapSlot.sample(vUv));
+    const tex1 = vec4(mapNextSlot.sample(vUv));
+
+    If(
+      uCutawayEnabled
+        .greaterThan(0.5)
+        .and(vUnitPos.x.greaterThan(0.0))
+        .and(vUnitPos.y.greaterThan(0.0))
+        .and(vUnitPos.z.greaterThan(0.0)),
+      () => {
+        Discard();
+      }
+    );
+
+    const blendedTex = uBlend.greaterThan(0.001).select(mix(tex0, tex1, uBlend), tex0);
+    const rgb = blendedTex.rgb.toVar();
+    const a = blendedTex.a.mul(uOpacity).toVar();
+
+    If(uUseLighting.greaterThan(0.5), () => {
+      const n = normalize(vUnitPos);
+      const ndotl = dot(n, normalize(uSunDirLocal));
       // Match S2HeightmapMaterial PBR Lambertian irradiance (sunIntensity=2.0 / PI ≈ 0.637)
       // so Sentinel-2 & Esri/Swisstopo tiles blend seamlessly in brightness with earth_z6!
-      float sunDiff = max(0.0, ndotl) * 0.65;
-      float amb = max(0.025, uAmbientIntensity * 0.55);
-      float luma = dot(rgb, vec3(0.2126, 0.7152, 0.0722));
-      vec3 graded = mix(vec3(luma), rgb, uColorSat);
-      rgb = pow(max(graded, vec3(0.0)), vec3(uColorGamma)) * (sunDiff + amb);
-      if (uFadeNight > 0.5) {
-        float dayMask = smoothstep(-0.12, 0.08, ndotl);
-        float ambOverride = smoothstep(0.32, 0.75, uAmbientIntensity);
-        a *= max(dayMask, ambOverride);
-      }
-    }
-    if (uFeatherEnabled > 0.5) {
-      float cosAng = dot(normalize(vUnitPos), normalize(uFocusDirLocal));
-      a *= smoothstep(uFeatherOuterCos, uFeatherInnerCos, cosAng);
-    }
-    if (a < 0.015) discard;
-    gl_FragColor = vec4(rgb, a);
-    #include <tonemapping_fragment>
-    #include <colorspace_fragment>
-  }
-`;
+      const sunDiff = max(float(0.0), ndotl).mul(0.65);
+      const amb = max(float(0.025), uAmbientIntensity.mul(0.55));
+      const luma = dot(rgb, vec3(0.2126, 0.7152, 0.0722));
+      const graded = mix(vec3(luma), rgb, uColorSat);
+      rgb.assign(pow(max(graded, vec3(0.0)), vec3(uColorGamma)).mul(sunDiff.add(amb)));
+
+      If(uFadeNight.greaterThan(0.5), () => {
+        const dayMask = smoothstep(-0.12, 0.08, ndotl);
+        const ambOverride = smoothstep(0.32, 0.75, uAmbientIntensity);
+        a.mulAssign(max(dayMask, ambOverride));
+      });
+    });
+
+    If(uFeatherEnabled.greaterThan(0.5), () => {
+      const cosAng = dot(normalize(vUnitPos), normalize(uFocusDirLocal));
+      const safeInner = max(uFeatherOuterCos.add(1e-5), uFeatherInnerCos);
+      a.mulAssign(smoothstep(uFeatherOuterCos, safeInner, cosAng));
+    });
+
+    If(a.lessThan(0.015), () => {
+      Discard();
+    });
+
+    return vec4(rgb, a);
+  })();
+
+  mat.uniforms = {
+    uMap: mapSlot.uniform,
+    uMapNext: mapNextSlot.uniform,
+    uBlend,
+    uOpacity,
+    uCutawayEnabled,
+    uUseLighting,
+    uFadeNight,
+    uAmbientIntensity,
+    uSunDirLocal,
+    uColorSat,
+    uColorGamma,
+    uFeatherEnabled,
+    uFocusDirLocal,
+    uFeatherInnerCos,
+    uFeatherOuterCos,
+  };
+  return mat;
+}
 
 function tileYToLatDeg(yNorm: number): number {
   const n = Math.PI * (1 - 2 * yNorm);
@@ -456,7 +530,7 @@ interface CachedMapTile {
   state: 'loading' | 'ready' | 'error';
   readyAtMs: number;
   mesh: THREE.Mesh | null;
-  material: THREE.ShaderMaterial | null;
+  material: MapTileNodeMat | null;
   texture: THREE.Texture | null;
   /** Per-epoch GPU texture cache for multi-epoch crossfade overlays (e.g. NASA GPW 2000..2020) */
   epochTextures?: Map<number, THREE.Texture>;
@@ -605,32 +679,13 @@ export class EarthMapOverlayController {
         s2Tileset,
         job.drapeOnTerrain
       );
-      const mat = new THREE.ShaderMaterial({
-        vertexShader: TILE_VERT,
-        fragmentShader: TILE_FRAG,
-        uniforms: {
-          uMap: { value: tex },
-          uMapNext: { value: tex },
-          uBlend: { value: 0.0 },
-          uOpacity: { value: earthAtlasState.mapOpacity },
-          uCutawayEnabled: { value: config.earthCutaway ? 1.0 : 0.0 },
-          uUseLighting: { value: job.drapeOnTerrain ? 1.0 : 0.0 },
-          uFadeNight: { value: job.drapeOnTerrain ? 1.0 : 0.0 },
-          uAmbientIntensity: { value: 0.12 },
-          uSunDirLocal: { value: tmpSunLocal.clone() },
-          uColorSat: { value: 1.06 },
-          uColorGamma: { value: 1.06 },
-          uFeatherEnabled: { value: job.isAutoHd ? 1.0 : 0.0 },
-          uFocusDirLocal: { value: tmpTargetDir.clone() },
-          uFeatherInnerCos: { value: 0.99 },
-          uFeatherOuterCos: { value: 0.98 },
-        },
-        transparent: true,
-        depthWrite: false,
-        polygonOffset: true,
-        polygonOffsetFactor: -8,
-        polygonOffsetUnits: -8,
-      });
+      const mat = createMapTileMaterial(
+        tex,
+        job.drapeOnTerrain,
+        job.isAutoHd,
+        tmpSunLocal,
+        tmpTargetDir
+      );
       const mesh = new THREE.Mesh(geo, mat);
       mesh.renderOrder = job.drapeOnTerrain
         ? RENDER_ORDER.AUTO_HD_TILE_BASE + job.z * 0.01

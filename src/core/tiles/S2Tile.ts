@@ -1631,6 +1631,7 @@ export class S2Tile {
             mat.polygonOffsetFactor = -2;
             mat.polygonOffsetUnits = -4;
           }
+          mat.needsUpdate = true;
         }
         const wantOrder = isFading ? 1 : 0;
         if (this.sceneObject.renderOrder !== wantOrder) {

@@ -14,11 +14,15 @@
  */
 
 import * as THREE from 'three';
+import type { PointsNodeMaterial } from 'three/webgpu';
+import { uniform } from 'three/tsl';
 import { config, PARSEC_TO_SCENE } from '../config';
 import { getDr4OctreeCellUrl, getDr4OctreeIndexUrl } from '../config/tilesetUrls';
+import { createInstancedPointsSprite, makeInstancedAttr } from '../materials/tsl/billboardPoints';
+import type { TslNode } from '../materials/tsl/commonNodes';
 import { Logger } from '../utils/logger';
 import { decodeStarBinary } from './starPhysics';
-import { STARS_CHANGED_EVENT } from './stars';
+import { type LinkedStarAttributes, STARS_CHANGED_EVENT } from './stars';
 import { computeStreamedStarVisual } from './starStreamingCodec';
 import type { FrameUpdateContext, ISimulationSubsystem } from './subsystem';
 
@@ -50,7 +54,8 @@ interface OctreeIndexManifest {
 
 interface LoadedOctreeCell {
   meta: OctreeCellMeta;
-  points: THREE.Points;
+  points: THREE.Sprite;
+  material: PointsNodeMaterial;
   /** Center in White Rabbit Equatorial scene coords (X=xEq, Y=zEq, Z=-yEq) */
   centerSceneX: number;
   centerSceneY: number;
@@ -80,9 +85,10 @@ const PC_TO_LY = 3.261563777;
 
 interface LinkedStarManager {
   createLinkedStarMaterial?: (opts?: {
-    exposureBoostUniform?: { value: number };
-    telescopeMagGainUniform?: { value: number };
-  }) => THREE.ShaderMaterial;
+    attributes?: LinkedStarAttributes;
+    exposureBoostUniform?: TslNode;
+    telescopeMagGainUniform?: TslNode;
+  }) => PointsNodeMaterial;
 }
 
 export class StarOctreeStreamer implements ISimulationSubsystem {
@@ -90,10 +96,8 @@ export class StarOctreeStreamer implements ISimulationSubsystem {
 
   private readonly group: THREE.Group;
   private readonly starsRef: { value: THREE.Group | null };
-  private neighborhoodMaterial: THREE.ShaderMaterial | null = null;
-  private clusterMaterial: THREE.ShaderMaterial | null = null;
-  private readonly neighborhoodExposureUniform = { value: 0.0 };
-  private readonly clusterExposureUniform = { value: 0.0 };
+  private readonly neighborhoodExposureUniform: TslNode & { value: number } = uniform(0.0);
+  private readonly clusterExposureUniform: TslNode & { value: number } = uniform(0.0);
 
   private indexManifest: OctreeIndexManifest | null = null;
   private indexFetchPromise: Promise<void> | null = null;
@@ -120,21 +124,9 @@ export class StarOctreeStreamer implements ISimulationSubsystem {
     backgroundScene.add(this.group);
   }
 
-  private ensureMaterials(): boolean {
-    if (this.neighborhoodMaterial && this.clusterMaterial) return true;
+  private getStarManager(): LinkedStarManager | null {
     const mgr = this.starsRef.value?.userData?.manager as LinkedStarManager | undefined;
-    if (!mgr?.createLinkedStarMaterial) return false;
-    if (!this.neighborhoodMaterial) {
-      this.neighborhoodMaterial = mgr.createLinkedStarMaterial({
-        exposureBoostUniform: this.neighborhoodExposureUniform,
-      });
-    }
-    if (!this.clusterMaterial) {
-      this.clusterMaterial = mgr.createLinkedStarMaterial({
-        exposureBoostUniform: this.clusterExposureUniform,
-      });
-    }
-    return true;
+    return mgr?.createLinkedStarMaterial ? mgr : null;
   }
 
   private ensureIndexLoaded(): void {
@@ -190,7 +182,7 @@ export class StarOctreeStreamer implements ISimulationSubsystem {
       return;
     }
 
-    if (!this.ensureMaterials()) return;
+    if (!this.getStarManager()) return;
 
     // Align parent group rotation with universeGroup (Ecliptic / Equatorial tilt)
     if (ctx.universeRotation) {
@@ -344,9 +336,8 @@ export class StarOctreeStreamer implements ISimulationSubsystem {
       })
       .then((buf) => {
         if (ac.signal.aborted) return;
-        if (!this.ensureMaterials()) return;
-        const mat = meta.kind === 'cluster' ? this.clusterMaterial : this.neighborhoodMaterial;
-        if (!mat) return;
+        const mgr = this.getStarManager();
+        if (!mgr?.createLinkedStarMaterial) return;
 
         const decoded = decodeStarBinary(buf);
         const count = decoded.count;
@@ -395,15 +386,25 @@ export class StarOctreeStreamer implements ISimulationSubsystem {
           sizes[i] = starPtSize;
         }
 
-        const geometry = new THREE.BufferGeometry();
-        geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-        geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
-        geometry.setAttribute('starSize', new THREE.Float32BufferAttribute(sizes, 1));
-        geometry.setAttribute('starMag', new THREE.Float32BufferAttribute(decoded.mags, 1));
+        const posAttr = makeInstancedAttr(positions, 3);
+        const colAttr = makeInstancedAttr(colors, 3);
+        const sizeAttr = makeInstancedAttr(sizes, 1);
+        const magAttr = makeInstancedAttr(decoded.mags, 1);
 
-        const points = new THREE.Points(geometry, mat);
-        points.name = `GaiaOctreeCell_${meta.id}`;
-        points.frustumCulled = false;
+        const mat = mgr.createLinkedStarMaterial({
+          attributes: {
+            position: posAttr,
+            color: colAttr,
+            starSize: sizeAttr,
+            starMag: magAttr,
+          },
+          exposureBoostUniform:
+            meta.kind === 'cluster'
+              ? this.clusterExposureUniform
+              : this.neighborhoodExposureUniform,
+        });
+
+        const points = createInstancedPointsSprite(mat, count, `GaiaOctreeCell_${meta.id}`);
 
         const centerSceneX = meta.centerPc[0] * PARSEC_TO_SCENE;
         const centerSceneY = meta.centerPc[2] * PARSEC_TO_SCENE;
@@ -418,6 +419,7 @@ export class StarOctreeStreamer implements ISimulationSubsystem {
         this.loadedCells.set(meta.id, {
           meta,
           points,
+          material: mat,
           centerSceneX,
           centerSceneY,
           centerSceneZ,
@@ -452,7 +454,7 @@ export class StarOctreeStreamer implements ISimulationSubsystem {
       const victim = this.loadedCells.get(oldestId);
       if (victim) {
         this.group.remove(victim.points);
-        victim.points.geometry.dispose();
+        victim.material.dispose();
       }
       this.loadedCells.delete(oldestId);
     }
@@ -496,13 +498,9 @@ export class StarOctreeStreamer implements ISimulationSubsystem {
     this.inFlight.clear();
     for (const c of this.loadedCells.values()) {
       this.group.remove(c.points);
-      c.points.geometry.dispose();
+      c.material.dispose();
     }
     this.loadedCells.clear();
-    this.neighborhoodMaterial?.dispose();
-    this.neighborhoodMaterial = null;
-    this.clusterMaterial?.dispose();
-    this.clusterMaterial = null;
     this.group.parent?.remove(this.group);
   }
 }

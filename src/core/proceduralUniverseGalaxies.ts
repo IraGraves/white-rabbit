@@ -18,8 +18,37 @@
  */
 
 import * as THREE from 'three';
+import { PointsNodeMaterial } from 'three/webgpu';
+import {
+  abs,
+  attribute,
+  clamp,
+  Discard,
+  dot,
+  exp,
+  float,
+  Fn,
+  If,
+  inversesqrt,
+  length,
+  max,
+  mix,
+  modelViewMatrix,
+  pow,
+  screenDPR,
+  select,
+  sign,
+  smoothstep,
+  sqrt,
+  uniform,
+  uv,
+  varying,
+  vec2,
+  vec3,
+  vec4,
+} from 'three/tsl';
 import { config, PARSEC_TO_SCENE } from '../config';
-import { STAR_SUBPIXEL_ERF_CHUNK } from '../materials/shaderChunks';
+import type { TslNode } from '../materials/tsl/commonNodes';
 import {
   galaxyMorphColorRGB,
   type NamedGalaxyRecord,
@@ -97,7 +126,7 @@ interface ProceduralGalaxySector {
   paDeg?: Float32Array;
   absMags?: Float32Array;
   hubbles?: string[];
-  points: THREE.Points;
+  points: THREE.Sprite;
   count: number;
   lastUsedFrame: number;
 }
@@ -111,119 +140,194 @@ export interface ProceduralUniverseTelemetry {
   galaxiesVisible: number;
 }
 
-const PROC_GAL_VERT = /* glsl */ `
-  #include <common>
-  #include <logdepthbuf_pars_vertex>
+const tslWrErf2 = Fn(([x_immutable]: [TslNode]) => {
+  const x = vec2(x_immutable);
+  const s = sign(x);
+  const a = abs(x);
+  const t = vec2(1.0).div(vec2(1.0).add(a.mul(0.3275911)));
+  const poly = t
+    .mul(1.061405429)
+    .sub(1.453152027)
+    .mul(t)
+    .add(1.421413741)
+    .mul(t)
+    .sub(0.284496736)
+    .mul(t)
+    .add(0.254829592)
+    .mul(t);
+  const y = vec2(1.0).sub(poly.mul(exp(a.mul(a).negate())));
+  return s.mul(y);
+});
 
-  attribute vec3 aColor;
-  attribute float aSizeKpc;
-  attribute float aMorph;
-  attribute float aLum;
+const tslWrErfBox2D = Fn(([pPx_immutable, sigmaPx_immutable]: [TslNode, TslNode]) => {
+  const pPx = vec2(pPx_immutable);
+  const sigmaPx = float(sigmaPx_immutable);
+  const inv = float(0.70710678).div(max(sigmaPx, 0.05));
+  const d = tslWrErf2(pPx.add(0.5).mul(inv)).sub(tslWrErf2(pPx.sub(0.5).mul(inv))).mul(0.5);
+  return max(float(0.0), d.x.mul(d.y));
+});
 
-  uniform float uPixelRatio;
-  uniform float uOpacity;
-  uniform float uFadeStartRender;
-  uniform float uFadeEndRender;
+function createSpriteQuadGeometry(): THREE.BufferGeometry {
+  const geo = new THREE.BufferGeometry();
+  const quadPos = new Float32Array([
+    -0.5, -0.5, 0,
+     0.5, -0.5, 0,
+     0.5,  0.5, 0,
+    -0.5,  0.5, 0,
+  ]);
+  const quadUv = new Float32Array([
+    0, 0,
+    1, 0,
+    1, 1,
+    0, 1,
+  ]);
+  geo.setIndex([0, 1, 2, 0, 2, 3]);
+  geo.setAttribute('position', new THREE.BufferAttribute(quadPos, 3));
+  geo.setAttribute('uv', new THREE.BufferAttribute(quadUv, 2));
+  return geo;
+}
 
-  varying vec3 vColor;
-  varying float vMorph;
-  varying float vAlpha;
-  varying float vDesiredPt;
-  varying float vRenderPt;
+type ProcGalMaterial = PointsNodeMaterial & {
+  uniforms: {
+    uOpacity: { value: number };
+    uFadeStartRender: { value: number };
+    uFadeEndRender: { value: number };
+  };
+};
 
-  void main() {
-    vColor = aColor;
-    vMorph = aMorph;
-    vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
-    gl_Position = projectionMatrix * mvPos;
-    #include <logdepthbuf_vertex>
+function createProceduralGalaxyMaterial(cfg: UniverseTierConfig): ProcGalMaterial {
+  const uOpacity = uniform(0.78);
+  const uFadeStartRender = uniform(cfg.fadeStartMpc * MPC_TO_RENDER);
+  const uFadeEndRender = uniform(cfg.fadeEndMpc * MPC_TO_RENDER);
 
-    float distRender = length(mvPos.xyz);
-    float horizonFade = 1.0 - smoothstep(uFadeStartRender, uFadeEndRender, distRender);
-    if (horizonFade < 0.005) {
-      gl_PointSize = 0.0;
-      vAlpha = 0.0;
-      vDesiredPt = 1.0;
-      vRenderPt = 5.2;
-      return;
-    }
+  const aPos = attribute('aPos', 'vec3');
+  const aColor = attribute('aColor', 'vec3');
+  const aSizeKpc = attribute('aSizeKpc', 'float');
+  const aMorph = attribute('aMorph', 'float');
+  const aLum = attribute('aLum', 'float');
 
-    float angularPx = (aSizeKpc * 500.0) / max(distRender, 0.4);
-    float baseMin = aMorph > 4.5 ? 2.0 : (1.45 + aLum * 0.9);
-    float desiredPt = clamp(max(baseMin, angularPx), 1.25, 17.5) * uPixelRatio;
-    float renderPt = max(desiredPt, 5.2);
-    vDesiredPt = desiredPt;
-    vRenderPt = renderPt;
-    gl_PointSize = renderPt;
-    vAlpha = uOpacity * horizonFade * (0.42 + 0.58 * aLum);
-  }
-`;
+  const calcVertexGal = Fn(() => {
+    const mvPos = modelViewMatrix.mul(vec4(aPos, 1.0));
+    const distRender = length(mvPos.xyz);
+    const horizonFade = float(1.0).sub(smoothstep(uFadeStartRender, uFadeEndRender, distRender));
 
-const PROC_GAL_FRAG = /* glsl */ `
-  #include <logdepthbuf_pars_fragment>
+    const outAlpha = float(0.0).toVar();
+    const outDesiredPt = float(1.0).toVar();
+    const outRenderPt = float(5.2).toVar();
 
-  varying vec3 vColor;
-  varying float vMorph;
-  varying float vAlpha;
-  varying float vDesiredPt;
-  varying float vRenderPt;
+    If(horizonFade.greaterThanEqual(0.005), () => {
+      const angularPx = aSizeKpc.mul(500.0).div(max(distRender, 0.4));
+      const baseMin = select(aMorph.greaterThan(4.5), float(2.0), float(1.45).add(aLum.mul(0.9)));
+      const desiredPt = clamp(max(baseMin, angularPx), 1.25, 17.5).mul(screenDPR);
+      const renderPt = max(desiredPt, 5.2);
+      outDesiredPt.assign(desiredPt);
+      outRenderPt.assign(renderPt);
+      outAlpha.assign(uOpacity.mul(horizonFade).mul(float(0.42).add(aLum.mul(0.58))));
+    });
 
-  ${STAR_SUBPIXEL_ERF_CHUNK}
+    return vec4(outAlpha, outDesiredPt, outRenderPt, horizonFade);
+  });
 
-  void main() {
-    #include <logdepthbuf_fragment>
-    if (vAlpha < 0.005) discard;
-    vec2 p = gl_PointCoord - vec2(0.5);
-    float r2Quad = dot(p, p);
-    if (r2Quad > 0.25) discard;
+  const vGal = varying(calcVertexGal(), 'vProcGalData');
 
-    float edgeFade = 1.0 - smoothstep(0.16, 0.25, r2Quad);
-    vec2 pPx = p * vRenderPt;
-    float optPt = max(vDesiredPt, 5.2);
-    float optGain = pow(clamp(vDesiredPt / optPt, 0.01, 1.0), 1.55);
-    vec2 pOpt = pPx / optPt;
-    float r2 = dot(pOpt, pOpt);
+  const sizeNode = Fn(() => {
+    const outSize = float(0.0).toVar();
+    If(vGal.w.greaterThanEqual(0.005), () => {
+      outSize.assign(vGal.z.div(max(screenDPR, 1.0)));
+    });
+    return outSize;
+  })();
 
-    float psf = 0.0;
-    vec3 col = vColor;
-    if (vMorph > 4.5) {
-      float sLin = (vDesiredPt * inversesqrt(112.0)) * 0.67419986;
-      float linCore = wrErfBox2D(pPx, max(sLin, 0.34)) * (6.2831853 * sLin * sLin);
-      float sHalo = (vDesiredPt * 0.175) * 0.67419986;
-      float linHalo = wrErfBox2D(pPx, max(sHalo, 0.72)) * (6.2831853 * sHalo * sHalo) * 0.148;
-      float core = pow(max(linCore, 0.0), 0.454545);
-      float sp = (exp(-abs(pOpt.y) * 26.0) * exp(-abs(pOpt.x) * 7.5) + exp(-abs(pOpt.x) * 26.0) * exp(-abs(pOpt.y) * 7.5)) * 0.26 * optGain;
-      psf = pow(max((linCore + linHalo) * edgeFade, 0.0), 0.454545) + sp * edgeFade;
-      col = mix(vColor, vec3(0.95, 0.99, 1.0), core * 0.7);
-    } else if (vMorph > 1.5 && vMorph < 3.5) {
-      float r = sqrt(r2);
-      float sLin = (vDesiredPt * inversesqrt(72.0)) * 0.67419986;
-      float linCore = wrErfBox2D(pPx, max(sLin, 0.36)) * (6.2831853 * sLin * sLin) * 0.24;
-      float linHalo = pow(max(exp(-r * 6.4) * 1.1 * optGain, 0.0), 2.2);
-      psf = pow(max((linCore + linHalo) * edgeFade, 0.0), 0.454545);
-      col = mix(vColor, vec3(1.0, 0.96, 0.86), exp(-r2 * 32.0) * 0.55);
-    } else {
-      vec2 ep = vec2(pOpt.x, pOpt.y * 1.36);
-      float er2 = dot(ep, ep);
-      float sLin = (vDesiredPt * inversesqrt(84.0)) * 0.67419986;
-      float linCore = wrErfBox2D(pPx, max(sLin, 0.36)) * (6.2831853 * sLin * sLin) * 0.83;
-      float linDisk = pow(max(exp(-er2 * 11.5) * 0.56 * optGain, 0.0), 2.2);
-      float core = pow(max(linCore, 0.0), 0.454545);
-      psf = pow(max((linCore + linDisk) * edgeFade, 0.0), 0.454545);
-      col = mix(vColor, vec3(1.0, 0.94, 0.82), core * 0.5);
-    }
+  const colorNode = Fn(() => {
+    const vAlpha = vGal.x;
+    const vDesiredPt = vGal.y;
+    const vRenderPt = vGal.z;
+    const vColor = aColor;
+    const vMorph = aMorph;
 
-    float a = clamp(psf * vAlpha, 0.0, 1.0);
-    if (a < 0.004) discard;
-    gl_FragColor = vec4(col * psf * vAlpha, a);
-  }
-`;
+    If(vAlpha.lessThan(0.005), () => {
+      Discard();
+    });
+
+    const p = uv().sub(vec2(0.5));
+    const r2Quad = dot(p, p);
+    If(r2Quad.greaterThan(0.25), () => {
+      Discard();
+    });
+
+    const edgeFade = float(1.0).sub(smoothstep(0.16, 0.25, r2Quad));
+    const pPx = p.mul(vRenderPt);
+    const optPt = max(vDesiredPt, 5.2);
+    const optGain = pow(clamp(vDesiredPt.div(optPt), 0.01, 1.0), 1.55);
+    const pOpt = pPx.div(optPt);
+    const r2 = dot(pOpt, pOpt);
+
+    const psf = float(0.0).toVar();
+    const col = vec3(vColor).toVar();
+
+    If(vMorph.greaterThan(4.5), () => {
+      const sLin = vDesiredPt.mul(inversesqrt(112.0)).mul(0.67419986);
+      const linCore = tslWrErfBox2D(pPx, max(sLin, 0.34)).mul(sLin.mul(sLin).mul(6.2831853));
+      const sHalo = vDesiredPt.mul(0.175).mul(0.67419986);
+      const linHalo = tslWrErfBox2D(pPx, max(sHalo, 0.72)).mul(sHalo.mul(sHalo).mul(6.2831853)).mul(0.148);
+      const core = pow(max(linCore, 0.0), 0.454545);
+      const sp = exp(abs(pOpt.y).mul(-26.0))
+        .mul(exp(abs(pOpt.x).mul(-7.5)))
+        .add(exp(abs(pOpt.x).mul(-26.0)).mul(exp(abs(pOpt.y).mul(-7.5))))
+        .mul(0.26)
+        .mul(optGain);
+      psf.assign(pow(max(linCore.add(linHalo).mul(edgeFade), 0.0), 0.454545).add(sp.mul(edgeFade)));
+      col.assign(mix(vColor, vec3(0.95, 0.99, 1.0), core.mul(0.7)));
+    })
+      .ElseIf(vMorph.greaterThan(1.5).and(vMorph.lessThan(3.5)), () => {
+        const r = sqrt(max(r2, 0.0));
+        const sLin = vDesiredPt.mul(inversesqrt(72.0)).mul(0.67419986);
+        const linCore = tslWrErfBox2D(pPx, max(sLin, 0.36)).mul(sLin.mul(sLin).mul(6.2831853)).mul(0.24);
+        const linHalo = pow(max(exp(r.mul(-6.4)).mul(1.1).mul(optGain), 0.0), 2.2);
+        psf.assign(pow(max(linCore.add(linHalo).mul(edgeFade), 0.0), 0.454545));
+        col.assign(mix(vColor, vec3(1.0, 0.96, 0.86), exp(r2.mul(-32.0)).mul(0.55)));
+      })
+      .Else(() => {
+        const ep = vec2(pOpt.x, pOpt.y.mul(1.36));
+        const er2 = dot(ep, ep);
+        const sLin = vDesiredPt.mul(inversesqrt(84.0)).mul(0.67419986);
+        const linCore = tslWrErfBox2D(pPx, max(sLin, 0.36)).mul(sLin.mul(sLin).mul(6.2831853)).mul(0.83);
+        const linDisk = pow(max(exp(er2.mul(-11.5)).mul(0.56).mul(optGain), 0.0), 2.2);
+        const core = pow(max(linCore, 0.0), 0.454545);
+        psf.assign(pow(max(linCore.add(linDisk).mul(edgeFade), 0.0), 0.454545));
+        col.assign(mix(vColor, vec3(1.0, 0.94, 0.82), core.mul(0.5)));
+      });
+
+    const a = clamp(psf.mul(vAlpha), 0.0, 1.0);
+    If(a.lessThan(0.004), () => {
+      Discard();
+    });
+    return vec4(col.mul(psf).mul(vAlpha), a);
+  })();
+
+  const mat = new PointsNodeMaterial({
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    sizeAttenuation: false,
+  }) as ProcGalMaterial;
+  mat.alphaToCoverage = false;
+  mat.positionNode = aPos;
+  mat.sizeNode = sizeNode;
+  mat.colorNode = colorNode;
+  mat.uniforms = {
+    uOpacity: uOpacity as unknown as { value: number },
+    uFadeStartRender: uFadeStartRender as unknown as { value: number },
+    uFadeEndRender: uFadeEndRender as unknown as { value: number },
+  };
+  return mat;
+}
 
 export class ProceduralUniverseGalaxiesController implements ISimulationSubsystem {
   readonly name = 'proceduralUniverseGalaxies';
 
   private readonly group: THREE.Group;
-  private readonly tierMaterials: [THREE.ShaderMaterial, THREE.ShaderMaterial];
+  private readonly tierMaterials: [ProcGalMaterial, ProcGalMaterial];
   private readonly tierCaches: [
     Map<string, ProceduralGalaxySector>,
     Map<string, ProceduralGalaxySector>,
@@ -244,23 +348,10 @@ export class ProceduralUniverseGalaxiesController implements ISimulationSubsyste
     this.group.visible = false;
     rootScene.add(this.group);
 
-    const dpr = typeof window !== 'undefined' ? Math.min(window.devicePixelRatio || 1, 2) : 1;
-    const makeMat = (cfg: UniverseTierConfig) =>
-      new THREE.ShaderMaterial({
-        uniforms: {
-          uPixelRatio: { value: dpr },
-          uOpacity: { value: 0.78 },
-          uFadeStartRender: { value: cfg.fadeStartMpc * MPC_TO_RENDER },
-          uFadeEndRender: { value: cfg.fadeEndMpc * MPC_TO_RENDER },
-        },
-        vertexShader: PROC_GAL_VERT,
-        fragmentShader: PROC_GAL_FRAG,
-        transparent: true,
-        depthWrite: false,
-        blending: THREE.AdditiveBlending,
-      });
-
-    this.tierMaterials = [makeMat(UNIVERSE_TIERS[0]), makeMat(UNIVERSE_TIERS[1])];
+    this.tierMaterials = [
+      createProceduralGalaxyMaterial(UNIVERSE_TIERS[0]),
+      createProceduralGalaxyMaterial(UNIVERSE_TIERS[1]),
+    ];
   }
 
   /** Immediately disposes and frees all cached procedural galaxy sectors when toggled OFF. */
@@ -422,7 +513,7 @@ export class ProceduralUniverseGalaxiesController implements ISimulationSubsyste
     iy: number,
     iz: number,
     key: string,
-    mat: THREE.ShaderMaterial,
+    mat: ProcGalMaterial,
     camMpcX: number,
     camMpcY: number,
     camMpcZ: number
@@ -513,14 +604,21 @@ export class ProceduralUniverseGalaxiesController implements ISimulationSubsyste
       actual++;
     }
 
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.Float32BufferAttribute(positions.subarray(0, actual * 3), 3));
-    geo.setAttribute('aColor', new THREE.Float32BufferAttribute(colors.subarray(0, actual * 3), 3));
-    geo.setAttribute('aSizeKpc', new THREE.Float32BufferAttribute(sizes.subarray(0, actual), 1));
-    geo.setAttribute('aMorph', new THREE.Float32BufferAttribute(morphs.subarray(0, actual), 1));
-    geo.setAttribute('aLum', new THREE.Float32BufferAttribute(lums.subarray(0, actual), 1));
+    const geo = createSpriteQuadGeometry();
+    const posBuf = actual > 0 ? positions.subarray(0, actual * 3) : new Float32Array(3);
+    const colBuf = actual > 0 ? colors.subarray(0, actual * 3) : new Float32Array(3);
+    const szBuf = actual > 0 ? sizes.subarray(0, actual) : new Float32Array(1);
+    const mpBuf = actual > 0 ? morphs.subarray(0, actual) : new Float32Array(1);
+    const lmBuf = actual > 0 ? lums.subarray(0, actual) : new Float32Array(1);
+    geo.setAttribute('aPos', new THREE.InstancedBufferAttribute(posBuf, 3));
+    geo.setAttribute('aColor', new THREE.InstancedBufferAttribute(colBuf, 3));
+    geo.setAttribute('aSizeKpc', new THREE.InstancedBufferAttribute(szBuf, 1));
+    geo.setAttribute('aMorph', new THREE.InstancedBufferAttribute(mpBuf, 1));
+    geo.setAttribute('aLum', new THREE.InstancedBufferAttribute(lmBuf, 1));
 
-    const points = new THREE.Points(geo, mat);
+    const points = new THREE.Sprite(mat as unknown as THREE.SpriteMaterial);
+    points.geometry = geo;
+    points.count = actual;
     points.name = `ProcUniverseSector_${key}`;
     points.frustumCulled = false;
     points.visible = actual > 0;

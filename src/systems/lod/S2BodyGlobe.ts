@@ -6,12 +6,13 @@ import { getS2TilesetUrl, type S2PlanetId } from '../../config/tilesetUrls';
 import { S2Tileset } from '../../core/tiles/S2Tileset';
 import { warmupS2Shaders } from '../../materials/S2ShaderCache';
 import { getS2AtmospherePreset, S2AtmosphereLayer } from './S2AtmosphereLayer';
+import type { AppRenderer } from '../../core/rendererTypes';
 
 export interface S2BodyGlobeOptions {
   planetId: S2PlanetId;
   parentMesh: THREE.Mesh;
   bodyRadius: number;
-  renderer: THREE.WebGLRenderer;
+  renderer: AppRenderer;
 }
 
 export interface PlanetShadingPreset {
@@ -371,7 +372,7 @@ export class S2BodyGlobe {
   public readonly bodyRadius: number;
   public readonly group: THREE.Group;
 
-  private readonly renderer: THREE.WebGLRenderer;
+  private readonly renderer: AppRenderer;
   private readonly preset: PlanetShadingPreset;
   private tileset: S2Tileset | null = null;
   private atmosphereLayer: S2AtmosphereLayer | null = null;

@@ -52,6 +52,11 @@ export default defineConfig({
         codeSplitting: {
           groups: [
             {
+              name: 'vendor-three-webgpu',
+              test: /node_modules[\\/]three[\\/]build[\\/]three\.(webgpu|tsl)/,
+              priority: 25,
+            },
+            {
               name: 'vendor-three-core',
               test: /node_modules[\\/]three[\\/]build[\\/]/,
               priority: 20,

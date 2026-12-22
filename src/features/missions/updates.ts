@@ -13,7 +13,7 @@ import * as Astronomy from 'astronomy-engine';
 import * as THREE from 'three';
 import type { Line2 } from 'three/examples/jsm/lines/Line2.js';
 import { LineGeometry } from 'three/examples/jsm/lines/LineGeometry.js';
-import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js';
+import { Line2MaterialCompat as LineMaterial } from '../../materials/tsl/line2Nodes';
 import type { SimulationControl } from '../../api/SimulationControl';
 import { AU_TO_SCENE, config } from '../../config';
 import { missionData } from '../../data/missions';

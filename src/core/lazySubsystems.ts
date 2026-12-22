@@ -18,9 +18,10 @@ import type { PlanetWrapper } from '../types';
 import { Logger } from '../utils/logger';
 import { appEvents } from './eventBus';
 import type { SubsystemRegistry } from './subsystem';
+import type { AppRenderer } from './rendererTypes';
 
 export interface LazySubsystemHubDeps {
-  renderer: THREE.WebGLRenderer;
+  renderer: AppRenderer;
   scene: THREE.Scene;
   composition: CompositionManager;
   camera: THREE.PerspectiveCamera;

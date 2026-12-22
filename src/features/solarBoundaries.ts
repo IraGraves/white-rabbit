@@ -1,60 +1,79 @@
 /**
  * @file solarBoundaries.ts
- * @description 3D Outer Solar System Boundaries bridging Pluto/Sedna into Interstellar Space:
- *  - Heliosphere / Heliopause (~120 AU nose facing the local interstellar wind, ~90 AU Termination
- *    Shock inner shell, and ~320 AU elongated heliotail — exact zone crossed by Voyager 1 & 2!)
- *  - Oort Cloud (~2,000–100,000 AU: 6,000 icy primordial planetesimals forming the inner Hills
- *    donut + outer spherical Oort Cloud shell reaching halfway to Alpha Centauri!)
- *
- * Lazy-built on first toggle (0 GPU/CPU overhead when disabled).
+ * @description 3D Outer Solar System Boundaries (WebGPU + TSL):
+ *  - Heliosphere / Heliopause (~120 AU nose, ~90 AU Termination Shock, ~320 AU heliotail)
+ *  - Oort Cloud (~2,000–100,000 AU: 6,000 icy primordial planetesimals via instanced TSL PointsNodeMaterial)
  */
 import * as THREE from 'three';
+import { MeshBasicNodeMaterial, PointsNodeMaterial } from 'three/webgpu';
+import {
+  abs,
+  clamp,
+  dot,
+  exp,
+  float,
+  Fn,
+  If,
+  instancedBufferAttribute,
+  length,
+  mix,
+  normalView,
+  normalize,
+  positionLocal,
+  positionViewDirection,
+  pow,
+  sin,
+  smoothstep,
+  uniform,
+  uv,
+  vec4,
+  Discard,
+} from 'three/tsl';
 import { AU_TO_SCENE, config } from '../config';
+import { createInstancedPointsSprite, makeInstancedAttr } from '../materials/tsl/billboardPoints';
 
-const HELIO_VERT = /* glsl */ `
-  #include <common>
-  #include <logdepthbuf_pars_vertex>
-  varying vec3 vNormalView;
-  varying vec3 vViewDir;
-  varying float vAlongTail;
-  void main() {
-    vNormalView = normalize(normalMatrix * normal);
-    vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
-    vViewDir = normalize(-mvPos.xyz);
-    // position.x ranges roughly from -320 AU (tail) to +120 AU (bow nose)
-    vAlongTail = clamp((position.x + 16000.0) / 22000.0, 0.0, 1.0);
-    gl_Position = projectionMatrix * mvPos;
-    #include <logdepthbuf_vertex>
-  }
-`;
+interface HelioNodeMat extends MeshBasicNodeMaterial {
+  uniforms: { uTime: { value: number } };
+}
 
-const HELIO_FRAG = /* glsl */ `
-  #include <logdepthbuf_pars_fragment>
-  uniform vec3 uNoseColor;
-  uniform vec3 uTailColor;
-  uniform float uOpacity;
-  uniform float uTime;
-  varying vec3 vNormalView;
-  varying vec3 vViewDir;
-  varying float vAlongTail;
-  void main() {
-    #include <logdepthbuf_fragment>
-    float ndotv = abs(dot(normalize(vNormalView), normalize(vViewDir)));
-    float rim = pow(1.0 - ndotv, 2.2);
-    float shimmer = 0.85 + 0.15 * sin(vAlongTail * 18.0 - uTime * 1.4);
-    float tailFade = smoothstep(0.0, 0.35, vAlongTail);
-    vec3 col = mix(uTailColor, uNoseColor, smoothstep(0.25, 0.85, vAlongTail));
-    float a = (rim * 0.85 + 0.06) * tailFade * shimmer * uOpacity;
-    if (a < 0.006) discard;
-    gl_FragColor = vec4(col, a);
-  }
-`;
+function createHelioMaterial(noseHex: number, tailHex: number, opacity: number): HelioNodeMat {
+  const uNoseColor = uniform(new THREE.Color(noseHex));
+  const uTailColor = uniform(new THREE.Color(tailHex));
+  const uOpacity = uniform(opacity);
+  const uTime = uniform(0.0);
+
+  const mat = new MeshBasicNodeMaterial({
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+  }) as HelioNodeMat;
+
+  mat.colorNode = Fn(() => {
+    const alongTail = clamp(positionLocal.x.add(16000.0).div(22000.0), 0.0, 1.0);
+    const ndotv = abs(dot(normalize(normalView), normalize(positionViewDirection)));
+    const rim = pow(float(1.0).sub(ndotv), 2.2);
+    const shimmer = float(0.85).add(sin(alongTail.mul(18.0).sub(uTime.mul(1.4))).mul(0.15));
+    const tailFade = smoothstep(0.0, 0.35, alongTail);
+    const col = mix(uTailColor, uNoseColor, smoothstep(0.25, 0.85, alongTail));
+    const a = rim.mul(0.85).add(0.06).mul(tailFade).mul(shimmer).mul(uOpacity);
+    If(a.lessThan(0.006), () => {
+      Discard();
+    });
+    return vec4(col, a);
+  })();
+
+  mat.uniforms = {
+    uTime: uTime as unknown as { value: number },
+  };
+  return mat;
+}
 
 export class SolarBoundariesController {
   private readonly root: THREE.Group;
   private heliosphereGroup: THREE.Group | null = null;
-  private helioMats: THREE.ShaderMaterial[] = [];
-  private oortPoints: THREE.Points | null = null;
+  private helioMats: HelioNodeMat[] = [];
+  private oortPoints: THREE.Sprite | null = null;
   private elapsed = 0;
 
   constructor(universeGroup: THREE.Group) {
@@ -90,12 +109,10 @@ export class SolarBoundariesController {
     const grp = new THREE.Group();
     grp.name = 'HeliosphereGroup';
 
-    // Align bow nose toward local interstellar wind apex (~255° ecliptic lon, +5° lat -> Voyager 1/2 nose)
     grp.rotation.order = 'YXZ';
     grp.rotation.y = THREE.MathUtils.degToRad(-255);
     grp.rotation.z = THREE.MathUtils.degToRad(5.2);
 
-    // 1. Outer Heliopause (~120 AU nose, ~320 AU elongated cometary heliotail)
     const hpGeo = new THREE.SphereGeometry(120 * AU_TO_SCENE, 48, 36);
     const hpPos = hpGeo.attributes.position as THREE.BufferAttribute;
     for (let i = 0; i < hpPos.count; i++) {
@@ -103,61 +120,31 @@ export class SolarBoundariesController {
       let y = hpPos.getY(i);
       let z = hpPos.getZ(i);
       if (x < 0) {
-        // Stretch smoothly into the interstellar heliotail (~2.7x nose radius)
         const t = Math.abs(x) / (120 * AU_TO_SCENE);
         x *= 1.0 + 1.65 * Math.pow(t, 0.85);
         const flare = 1.0 + 0.16 * Math.sin(t * Math.PI * 0.7);
         y *= flare;
         z *= flare;
       } else {
-        // Slight compression at the bow shock nose
         x *= 0.96;
       }
       hpPos.setXYZ(i, x, y, z);
     }
     hpGeo.computeVertexNormals();
 
-    const hpMat = new THREE.ShaderMaterial({
-      vertexShader: HELIO_VERT,
-      fragmentShader: HELIO_FRAG,
-      uniforms: {
-        uNoseColor: { value: new THREE.Color(0x4ee8ff) },
-        uTailColor: { value: new THREE.Color(0x3a62e8) },
-        uOpacity: { value: 0.42 },
-        uTime: { value: 0 },
-      },
-      transparent: true,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-      blending: THREE.AdditiveBlending,
-    });
+    const hpMat = createHelioMaterial(0x4ee8ff, 0x3a62e8, 0.42);
     const hpMesh = new THREE.Mesh(hpGeo, hpMat);
     hpMesh.frustumCulled = false;
     grp.add(hpMesh);
     this.helioMats.push(hpMat);
 
-    // 2. Inner Termination Shock (~90 AU where solar wind slows to subsonic speed)
     const tsGeo = new THREE.SphereGeometry(90 * AU_TO_SCENE, 36, 24);
-    const tsMat = new THREE.ShaderMaterial({
-      vertexShader: HELIO_VERT,
-      fragmentShader: HELIO_FRAG,
-      uniforms: {
-        uNoseColor: { value: new THREE.Color(0xffb858) },
-        uTailColor: { value: new THREE.Color(0xff6a3c) },
-        uOpacity: { value: 0.22 },
-        uTime: { value: 0 },
-      },
-      transparent: true,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-      blending: THREE.AdditiveBlending,
-    });
+    const tsMat = createHelioMaterial(0xffb858, 0xff6a3c, 0.22);
     const tsMesh = new THREE.Mesh(tsGeo, tsMat);
     tsMesh.frustumCulled = false;
     grp.add(tsMesh);
     this.helioMats.push(tsMat);
 
-    // 3. Subtle ecliptic reference ring at 120 AU Heliopause
     const ringPts: THREE.Vector3[] = [];
     for (let s = 0; s <= 96; s++) {
       const a = (s / 96) * Math.PI * 2;
@@ -201,13 +188,11 @@ export class SolarBoundariesController {
       let phi: number;
 
       if (isInnerHills) {
-        // Inner Hills Cloud (2,000 – 20,000 AU, gently flattened torus near ecliptic)
         rAu = 2000 * Math.pow(10, rand());
         phi = rand() * Math.PI * 2;
         const lat = (rand() - 0.5) * Math.PI * 0.42;
         theta = Math.PI * 0.5 - lat;
       } else {
-        // Outer spherical Oort Cloud (18,000 – 100,000 AU, isotropic primordial cometary halo)
         rAu = 18000 + Math.pow(rand(), 0.72) * 82000;
         phi = rand() * Math.PI * 2;
         theta = Math.acos(2 * rand() - 1);
@@ -226,45 +211,29 @@ export class SolarBoundariesController {
       sizes[i] = isInnerHills ? 2.4 + rand() * 1.4 : 1.9 + rand() * 1.3;
     }
 
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-    geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
-    geo.setAttribute('aSize', new THREE.BufferAttribute(sizes, 1));
+    const posAttr = makeInstancedAttr(pos, 3);
+    const colAttr = makeInstancedAttr(col, 3);
+    const sizeAttr = makeInstancedAttr(sizes, 1);
+    const colNode = instancedBufferAttribute<'vec3'>(colAttr);
 
-    const mat = new THREE.ShaderMaterial({
-      vertexShader: /* glsl */ `
-        #include <common>
-        #include <logdepthbuf_pars_vertex>
-        attribute vec3 color;
-        attribute float aSize;
-        varying vec3 vColor;
-        void main() {
-          vColor = color;
-          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-          gl_PointSize = aSize;
-          #include <logdepthbuf_vertex>
-        }
-      `,
-      fragmentShader: /* glsl */ `
-        #include <logdepthbuf_pars_fragment>
-        varying vec3 vColor;
-        void main() {
-          #include <logdepthbuf_fragment>
-          vec2 p = gl_PointCoord - vec2(0.5);
-          float r = length(p) * 2.0;
-          if (r > 1.0) discard;
-          float a = exp(-r * r * 4.5) * 0.58;
-          gl_FragColor = vec4(vColor, a);
-        }
-      `,
+    const mat = new PointsNodeMaterial({
       transparent: true,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
+      sizeAttenuation: false,
     });
+    mat.positionNode = instancedBufferAttribute<'vec3'>(posAttr);
+    mat.sizeNode = instancedBufferAttribute<'float'>(sizeAttr);
+    mat.colorNode = Fn(() => {
+      const r = length(uv().sub(0.5)).mul(2.0);
+      If(r.greaterThan(1.0), () => {
+        Discard();
+      });
+      const a = exp(r.mul(r).mul(-4.5)).mul(0.58);
+      return vec4(colNode, a);
+    })();
 
-    this.oortPoints = new THREE.Points(geo, mat);
-    this.oortPoints.name = 'OortCloudPoints';
-    this.oortPoints.frustumCulled = false;
+    this.oortPoints = createInstancedPointsSprite(mat, count, 'OortCloudPoints');
     this.root.add(this.oortPoints);
   }
 

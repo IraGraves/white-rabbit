@@ -26,6 +26,7 @@ import {
   getActiveDeepSpaceTarget,
 } from '../../features/extragalacticUniverse';
 import { getFocusedObject } from '../../features/focusMode';
+import type { AppRenderer } from '../../core/rendererTypes';
 import type { OriginAwareControls } from '../../types';
 import { UX_ICONS } from '../dockIcons';
 import { WINDOW_VISIBILITY_EVENT, windowManager } from '../WindowManager';
@@ -117,7 +118,7 @@ export function formatCosmicDistanceAndLightTime(distScene: number): {
 }
 
 export interface GaiaHudOptions {
-  renderer: THREE.WebGLRenderer;
+  renderer: AppRenderer;
   camera: THREE.Camera;
   controls: OriginAwareControls;
   sun: THREE.Mesh;

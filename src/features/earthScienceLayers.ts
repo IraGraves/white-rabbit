@@ -9,6 +9,33 @@
  * Zero startup cost: loads lazily only when the user enables any Science layer.
  */
 import * as THREE from 'three';
+import { LineBasicNodeMaterial, PointsNodeMaterial } from 'three/webgpu';
+import {
+  abs,
+  attribute,
+  clamp,
+  Discard,
+  exp,
+  float,
+  Fn,
+  fract,
+  If,
+  instancedBufferAttribute,
+  length,
+  max,
+  mix,
+  normalize,
+  positionLocal,
+  positionView,
+  screenDPR,
+  smoothstep,
+  uniform,
+  uv,
+  varying,
+  vec3,
+  vec4,
+} from 'three/tsl';
+import { createInstancedPointsSprite, makeInstancedAttr } from '../materials/tsl/billboardPoints';
 import { EARTH_SHELL_RADIUS, RENDER_ORDER } from '../core/renderLayers';
 import { config } from '../config';
 import type { OriginAwareControls, PlanetWrapper } from '../types';
@@ -68,101 +95,135 @@ function applyEarthEllipsoidPoint(unit: THREE.Vector3, radius: number, out: THRE
   );
 }
 
-function makeScienceLineMaterial(opacity: number): THREE.ShaderMaterial {
-  return new THREE.ShaderMaterial({
-    uniforms: {
-      uOpacity: { value: opacity },
-      uCutawayEnabled: { value: 0 },
-    },
-    vertexShader: /* glsl */ `
-      #include <common>
-      #include <logdepthbuf_pars_vertex>
-      attribute vec3 aColor;
-      varying vec3 vColor;
-      varying vec3 vUnitPos;
-      void main() {
-        vColor = aColor;
-        vUnitPos = normalize(position);
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-        #include <logdepthbuf_vertex>
-      }
-    `,
-    fragmentShader: /* glsl */ `
-      #include <logdepthbuf_pars_fragment>
-      uniform float uOpacity;
-      uniform float uCutawayEnabled;
-      varying vec3 vColor;
-      varying vec3 vUnitPos;
-      void main() {
-        #include <logdepthbuf_fragment>
-        if (uCutawayEnabled > 0.5 && vUnitPos.x > 0.0 && vUnitPos.y > 0.0 && vUnitPos.z > 0.0) {
-          discard;
-        }
-        gl_FragColor = vec4(vColor, uOpacity);
-      }
-    `,
-    transparent: true,
-    depthWrite: false,
-    blending: THREE.AdditiveBlending,
-  });
+interface ScienceLineNodeMat extends LineBasicNodeMaterial {
+  uniforms: {
+    uOpacity: { value: number };
+    uCutawayEnabled: { value: number };
+  };
 }
 
-function makePulsePointMaterial(): THREE.ShaderMaterial {
-  return new THREE.ShaderMaterial({
-    uniforms: {
-      uTime: { value: 0 },
-      uCutawayEnabled: { value: 0 },
-      uPixelRatio: { value: Math.min(window.devicePixelRatio || 1, 2) },
-    },
-    vertexShader: /* glsl */ `
-      #include <common>
-      #include <logdepthbuf_pars_vertex>
-      attribute vec3 aColor;
-      attribute float aSize;
-      attribute float aPhase;
-      uniform float uTime;
-      uniform float uPixelRatio;
-      varying vec3 vColor;
-      varying float vPhase;
-      varying vec3 vUnitPos;
-      void main() {
-        vColor = aColor;
-        vPhase = fract(uTime * 0.55 + aPhase);
-        vUnitPos = normalize(position);
-        vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
-        gl_Position = projectionMatrix * mvPos;
-        float dist = max(0.25, -mvPos.z);
-        gl_PointSize = clamp((aSize * 28.0 / dist) * uPixelRatio, 5.0, 44.0);
-        #include <logdepthbuf_vertex>
-      }
-    `,
-    fragmentShader: /* glsl */ `
-      #include <logdepthbuf_pars_fragment>
-      uniform float uCutawayEnabled;
-      varying vec3 vColor;
-      varying float vPhase;
-      varying vec3 vUnitPos;
-      void main() {
-        #include <logdepthbuf_fragment>
-        if (uCutawayEnabled > 0.5 && vUnitPos.x > 0.0 && vUnitPos.y > 0.0 && vUnitPos.z > 0.0) {
-          discard;
-        }
-        vec2 uv = gl_PointCoord * 2.0 - 1.0;
-        float r = length(uv);
-        if (r > 1.0) discard;
-        // Bright epicenter core + expanding seismic ripple ring
-        float core = exp(-r * r * 26.0);
-        float ringR = 0.22 + vPhase * 0.72;
-        float ring = smoothstep(0.11, 0.0, abs(r - ringR)) * (1.0 - vPhase);
-        float alpha = clamp(core * 0.95 + ring * 0.85, 0.0, 1.0);
-        vec3 col = mix(vColor, vec3(1.0, 0.98, 0.92), core * 0.65);
-        gl_FragColor = vec4(col, alpha);
-      }
-    `,
+interface PulsePointNodeMat extends PointsNodeMaterial {
+  uniforms: {
+    uTime: { value: number };
+    uCutawayEnabled: { value: number };
+    uPixelRatio: { value: number };
+  };
+}
+
+function makeScienceLineMaterial(opacity: number): ScienceLineNodeMat {
+  const uOpacity = uniform(opacity);
+  const uCutawayEnabled = uniform(0.0);
+  const vColor = varying(attribute('aColor', 'vec3'));
+  const vUnitPos = varying(normalize(positionLocal));
+
+  const mat = new LineBasicNodeMaterial({
     transparent: true,
     depthWrite: false,
     blending: THREE.AdditiveBlending,
-  });
+    toneMapped: false,
+  }) as ScienceLineNodeMat;
+
+  mat.colorNode = Fn(() => {
+    If(
+      uCutawayEnabled
+        .greaterThan(0.5)
+        .and(vUnitPos.x.greaterThan(0.0))
+        .and(vUnitPos.y.greaterThan(0.0))
+        .and(vUnitPos.z.greaterThan(0.0)),
+      () => {
+        Discard();
+      }
+    );
+    return vec4(vColor, uOpacity);
+  })();
+
+  mat.uniforms = {
+    uOpacity,
+    uCutawayEnabled,
+  };
+  return mat;
+}
+
+function createPulsePointsSprite(
+  pos: Float32Array,
+  col: Float32Array,
+  size: Float32Array,
+  phase: Float32Array,
+  count: number,
+  renderOrder: number,
+  visible: boolean
+): { points: THREE.Sprite; material: PulsePointNodeMat } {
+  const uTime = uniform(0.0);
+  const uCutawayEnabled = uniform(0.0);
+  const uPixelRatio = uniform(Math.min(window.devicePixelRatio || 1, 2));
+
+  const posAttr = makeInstancedAttr(pos, 3);
+  const colAttr = makeInstancedAttr(col, 3);
+  const sizeAttr = makeInstancedAttr(size, 1);
+  const phaseAttr = makeInstancedAttr(phase, 1);
+
+  const posNode = instancedBufferAttribute<'vec3'>(posAttr, 'vec3');
+  const colNode = instancedBufferAttribute<'vec3'>(colAttr, 'vec3');
+  const sizeAttrNode = instancedBufferAttribute<'float'>(sizeAttr, 'float');
+  const phaseAttrNode = instancedBufferAttribute<'float'>(phaseAttr, 'float');
+
+  const vColor = varying(colNode);
+  const vPhase = varying(fract(uTime.mul(0.55).add(phaseAttrNode)));
+  const vUnitPos = varying(normalize(posNode));
+
+  const mat = new PointsNodeMaterial({
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    sizeAttenuation: false,
+    toneMapped: false,
+  }) as PulsePointNodeMat;
+
+  mat.positionNode = posNode;
+  const dist = max(float(0.25), positionView.z.negate());
+  mat.sizeNode = clamp(
+    sizeAttrNode.mul(28.0).div(dist),
+    float(5.0).div(screenDPR),
+    float(44.0).div(screenDPR)
+  );
+
+  mat.colorNode = Fn(() => {
+    If(
+      uCutawayEnabled
+        .greaterThan(0.5)
+        .and(vUnitPos.x.greaterThan(0.0))
+        .and(vUnitPos.y.greaterThan(0.0))
+        .and(vUnitPos.z.greaterThan(0.0)),
+      () => {
+        Discard();
+      }
+    );
+    const p = uv().mul(2.0).sub(1.0);
+    const r = length(p);
+    If(r.greaterThan(1.0), () => {
+      Discard();
+    });
+    // Bright epicenter core + expanding seismic ripple ring
+    const core = exp(r.mul(r).mul(-26.0));
+    const ringR = float(0.22).add(vPhase.mul(0.72));
+    const ring = float(1.0)
+      .sub(smoothstep(0.0, 0.11, abs(r.sub(ringR))))
+      .mul(float(1.0).sub(vPhase));
+    const alpha = clamp(core.mul(0.95).add(ring.mul(0.85)), 0.0, 1.0);
+    const outCol = mix(vColor, vec3(1.0, 0.98, 0.92), core.mul(0.65));
+    return vec4(outCol, alpha);
+  })();
+
+  mat.uniforms = {
+    uTime,
+    uCutawayEnabled,
+    uPixelRatio,
+  };
+
+  const points = createInstancedPointsSprite(mat, count);
+  points.renderOrder = renderOrder;
+  points.visible = visible;
+  return { points, material: mat };
 }
 
 function buildLineSegmentsMesh(
@@ -171,7 +232,7 @@ function buildLineSegmentsMesh(
   defaultColor: THREE.Color,
   useEntryColor: boolean,
   opacity: number
-): { mesh: THREE.LineSegments; material: THREE.ShaderMaterial } {
+): { mesh: THREE.LineSegments; material: ScienceLineNodeMat } {
   const posArr: number[] = [];
   const colArr: number[] = [];
   const u0 = new THREE.Vector3();
@@ -298,15 +359,15 @@ export class EarthScienceLayersController {
   private camera: THREE.Camera | null = null;
 
   private rootGroup: THREE.Group;
-  private platesObj: { mesh: THREE.LineSegments; material: THREE.ShaderMaterial } | null = null;
-  private cablesObj: { mesh: THREE.LineSegments; material: THREE.ShaderMaterial } | null = null;
-  private volcanoesObj: { points: THREE.Points; material: THREE.ShaderMaterial } | null = null;
-  private quakesObj: { points: THREE.Points; material: THREE.ShaderMaterial } | null = null;
+  private platesObj: { mesh: THREE.LineSegments; material: ScienceLineNodeMat } | null = null;
+  private cablesObj: { mesh: THREE.LineSegments; material: ScienceLineNodeMat } | null = null;
+  private volcanoesObj: { points: THREE.Sprite; material: PulsePointNodeMat } | null = null;
+  private quakesObj: { points: THREE.Sprite; material: PulsePointNodeMat } | null = null;
   private cratersObj: {
     rings: THREE.LineSegments;
-    ringMat: THREE.ShaderMaterial;
-    points: THREE.Points;
-    pointMat: THREE.ShaderMaterial;
+    ringMat: ScienceLineNodeMat;
+    points: THREE.Sprite;
+    pointMat: PulsePointNodeMat;
   } | null = null;
 
   private scienceData: EarthScienceJson | null = null;
@@ -428,18 +489,17 @@ export class EarthScienceLayersController {
         size[i] = 0.85 + Math.min(1.0, vol.el / 6000) * 0.55;
         phase[i] = (i * 0.137) % 1;
       }
-      const geo = new THREE.BufferGeometry();
-      geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-      geo.setAttribute('aColor', new THREE.BufferAttribute(col, 3));
-      geo.setAttribute('aSize', new THREE.BufferAttribute(size, 1));
-      geo.setAttribute('aPhase', new THREE.BufferAttribute(phase, 1));
-      const material = makePulsePointMaterial();
-      const points = new THREE.Points(geo, material);
-      points.frustumCulled = false;
-      points.renderOrder = RENDER_ORDER.EARTH_VOLCANO_POINTS;
-      points.visible = earthAtlasState.showVolcanoes;
-      this.rootGroup.add(points);
-      this.volcanoesObj = { points, material };
+      const volObj = createPulsePointsSprite(
+        pos,
+        col,
+        size,
+        phase,
+        n,
+        RENDER_ORDER.EARTH_VOLCANO_POINTS,
+        earthAtlasState.showVolcanoes
+      );
+      this.rootGroup.add(volObj.points);
+      this.volcanoesObj = volObj;
     }
   }
 
@@ -495,7 +555,6 @@ export class EarthScienceLayersController {
   private buildQuakesMesh(quakes: LiveEarthquake[]): void {
     if (this.quakesObj) {
       this.rootGroup.remove(this.quakesObj.points);
-      this.quakesObj.points.geometry.dispose();
       this.quakesObj.material.dispose();
       this.quakesObj = null;
     }
@@ -526,18 +585,17 @@ export class EarthScienceLayersController {
       phase[i] = (i * 0.213) % 1;
     }
 
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-    geo.setAttribute('aColor', new THREE.BufferAttribute(col, 3));
-    geo.setAttribute('aSize', new THREE.BufferAttribute(size, 1));
-    geo.setAttribute('aPhase', new THREE.BufferAttribute(phase, 1));
-    const material = makePulsePointMaterial();
-    const points = new THREE.Points(geo, material);
-    points.frustumCulled = false;
-    points.renderOrder = RENDER_ORDER.EARTH_QUAKE_POINTS;
-    points.visible = earthAtlasState.showEarthquakes;
-    this.rootGroup.add(points);
-    this.quakesObj = { points, material };
+    const quakesObj = createPulsePointsSprite(
+      pos,
+      col,
+      size,
+      phase,
+      n,
+      RENDER_ORDER.EARTH_QUAKE_POINTS,
+      earthAtlasState.showEarthquakes
+    );
+    this.rootGroup.add(quakesObj.points);
+    this.quakesObj = quakesObj;
   }
 
   private ensureCratersBuilt(): void {
@@ -610,16 +668,15 @@ export class EarthScienceLayersController {
     rings.visible = earthAtlasState.showImpactCraters;
     this.rootGroup.add(rings);
 
-    const pGeo = new THREE.BufferGeometry();
-    pGeo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-    pGeo.setAttribute('aColor', new THREE.BufferAttribute(col, 3));
-    pGeo.setAttribute('aSize', new THREE.BufferAttribute(size, 1));
-    pGeo.setAttribute('aPhase', new THREE.BufferAttribute(phase, 1));
-    const pointMat = makePulsePointMaterial();
-    const points = new THREE.Points(pGeo, pointMat);
-    points.frustumCulled = false;
-    points.renderOrder = RENDER_ORDER.EARTH_QUAKE_POINTS;
-    points.visible = earthAtlasState.showImpactCraters;
+    const { points, material: pointMat } = createPulsePointsSprite(
+      pos,
+      col,
+      size,
+      phase,
+      n,
+      RENDER_ORDER.EARTH_QUAKE_POINTS,
+      earthAtlasState.showImpactCraters
+    );
     this.rootGroup.add(points);
 
     this.cratersObj = { rings, ringMat, points, pointMat };
@@ -686,13 +743,10 @@ export class EarthScienceLayersController {
     this.platesObj?.material.dispose();
     this.cablesObj?.mesh.geometry.dispose();
     this.cablesObj?.material.dispose();
-    this.volcanoesObj?.points.geometry.dispose();
     this.volcanoesObj?.material.dispose();
-    this.quakesObj?.points.geometry.dispose();
     this.quakesObj?.material.dispose();
     this.cratersObj?.rings.geometry.dispose();
     this.cratersObj?.ringMat.dispose();
-    this.cratersObj?.points.geometry.dispose();
     this.cratersObj?.pointMat.dispose();
   }
 }

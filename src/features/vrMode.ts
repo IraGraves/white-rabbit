@@ -22,10 +22,11 @@ import { missionData } from '../data/missions';
 import { exitFocusMode, focusOnObject, isFocusModeActive } from './focusMode';
 import { ensureProbeLoaded, getMissionState, getProbeForFocus, updateMissionProbes } from './missions';
 import { TrajectoryLoader } from '../services/TrajectoryLoader';
+import { isWebGPUBackendActive, type AppRenderer } from '../core/rendererTypes';
 import type { CelestialBodyData, CustomWindow, OriginAwareControls, PlanetWrapper } from '../types';
 
 export interface VRModeDeps {
-  renderer: THREE.WebGLRenderer;
+  renderer: AppRenderer;
   worldScene: THREE.Scene;
   camera: THREE.PerspectiveCamera;
   controls: OriginAwareControls;
@@ -209,10 +210,41 @@ export class VRModeController {
         return;
       }
 
+      const isWebGPU = isWebGPUBackendActive(this.deps.renderer);
+      const hasXrGpuBinding = typeof (globalThis as { XRGPUBinding?: unknown }).XRGPUBinding !== 'undefined';
+
+      // Hybrid WebGPU-VR Strategy (Alternative B):
+      // 1. Prefer native WebGPU WebXR (`XRGPUBinding` + 'webgpu' session feature) whenever available.
+      // 2. If running on WebGPUBackend and the headset browser doesn't yet support `XRGPUBinding`
+      //    (e.g. current Pico 4 Browser), seamlessly switch on-demand to the WebGL2-TSL backend
+      //    (`?backend=webgl&autovr=1`) where 100% of TSL shaders work identically in VR!
+      if (isWebGPU && !hasXrGpuBinding) {
+        const url = new URL(window.location.href);
+        url.searchParams.set('backend', 'webgl');
+        url.searchParams.set('autovr', '1');
+        this.showVRHint('Switching to WebGL2-TSL backend for WebXR headset compatibility…');
+        window.location.assign(url.toString());
+        return;
+      }
+
       const sessionInit: XRSessionInit = {
-        optionalFeatures: ['local-floor', 'bounded-floor', 'hand-tracking'],
+        optionalFeatures: isWebGPU
+          ? ['local-floor', 'bounded-floor', 'hand-tracking', 'webgpu']
+          : ['local-floor', 'bounded-floor', 'hand-tracking'],
       };
       const session = await navigator.xr.requestSession('immersive-vr', sessionInit);
+
+      // If WebGPUBackend is active but the browser declined the 'webgpu' XR feature, switch on-demand
+      const enabledFeatures = (session as XRSession & { enabledFeatures?: string[] }).enabledFeatures;
+      if (isWebGPU && (!enabledFeatures || !enabledFeatures.includes('webgpu'))) {
+        await session.end().catch(() => {});
+        const url = new URL(window.location.href);
+        url.searchParams.set('backend', 'webgl');
+        url.searchParams.set('autovr', '1');
+        this.showVRHint('Browser declined WebGPU-XR feature — switching to WebGL2-TSL for VR…');
+        window.location.assign(url.toString());
+        return;
+      }
       this.session = session;
       this.isPresenting = true;
       this.vrRig.visible = true;

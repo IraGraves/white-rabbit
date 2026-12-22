@@ -133,5 +133,7 @@ Gezielte Nutzung neuer Three.js-r187- und WebGL2-/WebGPU-Fähigkeiten für mehr 
   - Löst `ACESFilmicToneMapping` im gesamten SDR- und Extended-HDR-Pfad ab – originalgetreue Blender-4-/Three.js-r187-AgX-Kurve mit sauberem Farbton-Erhalt in hellen Sternen, Nebeln (z. B. M42), blauen Ozeanen, Orbits und Sonnen-Spitzlichtern.
 - [x] **3. `THREE.BatchedMesh` (WebGL2 Multi-Draw) für heterogene 3D-Meshes**
   - Bündelt die 28 einzigartig geformten 3D-Kleinkörper, Doppelasteroiden-Monde & SL9-Fragmente in `src/features/smallBodies.ts` in **einen einzigen Multi-Draw-Call** mit individueller Geometrie, Farbe, Frustum-Culling & Kepler-Animation.
-- [ ] **4. `WebGPURenderer` + TSL (Three Shading Language & GPU Compute Shaders)**
-  - Langfristiges Next-Gen-Upgrade: Migration der eigenen GLSL-Shader auf TSL + GPU-Compute-Shader für prozedurale Galaxien-Sterne, 100.000+ Wind-/Meeresströmungspartikel, Satelliten-Propagierung & Atmosphären-LUTs direkt auf der GPU (mit automatischem WebGL2-Backend-Fallback).
+- [x] **4. `WebGPURenderer` + TSL (Three Shading Language, Phasen 1–5)**
+  - Vollständige Migration von `WebGLRenderer` & 45+ Legacy-GLSL-Shadern (`ShaderMaterial`, `RawShaderMaterial`, `onBeforeCompile`, `LineMaterial`, `LineLoop`) auf **`THREE.WebGPURenderer` + TSL** (inkl. S2-Terrain, HDR/BloomNode-Pipeline, instanziierten `PointsNodeMaterial`-Sternen/Galaxien, Erd-Atlas, Sonnen-/Saturn-/Mond-Effekten, Mini-Orrery und VR Alternative B mit automatischem WebGL2-TSL-Fallback).
+- [ ] **5. WebGPU Compute Shaders (Phase 6 — Next-Gen GPU-Simulation)**
+  - GPU-Compute-Shader für prozedurale Galaxien-Sterne, 100.000+ Wind-/Meeresströmungspartikel, Satelliten-Propagierung & Atmosphären-LUTs direkt auf der GPU.

@@ -141,12 +141,13 @@ import { syncFullSceneFromConfig } from './sceneSync';
 import { simStore } from './simulationStore';
 import { type FrameUpdateContext, SubsystemRegistry } from './subsystem';
 import { CompositionManager } from '../managers/CompositionManager'; // Import CompositionManager
+import { readRenderPassInfo, type AppRenderer } from './rendererTypes';
 
 export class Simulation {
   scene: THREE.Scene | null;
   composition: CompositionManager | null; // Add CompositionManager
   camera: THREE.PerspectiveCamera | null;
-  renderer: THREE.WebGLRenderer | null;
+  renderer: AppRenderer | null;
 
   controls: OriginAwareArcballControls | null;
   universeGroup: THREE.Group | null;
@@ -464,7 +465,7 @@ export class Simulation {
         sunLight,
         shadowLight,
         ambientLight,
-      } = createScene();
+      } = await createScene();
 
       this.scene = scene;
       this.camera = camera;
@@ -1513,9 +1514,9 @@ export class Simulation {
       subsystemsMs: Record<string, number>;
     };
     const renderPasses = this.composition?.lastFrameStats ?? null;
-    const renderInfo = this.renderer?.info.render;
+    const renderInfo = this.renderer ? readRenderPassInfo(this.renderer) : null;
     const memInfo = this.renderer?.info.memory;
-    const programs = this.renderer?.info.programs?.length ?? 0;
+    const programs = (this.renderer?.info as unknown as { programs?: unknown[] })?.programs?.length ?? 0;
 
     const perfMem = (
       performance as Performance & {

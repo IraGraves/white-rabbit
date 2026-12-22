@@ -1,4 +1,24 @@
 import * as THREE from 'three';
+import { LineBasicNodeMaterial, MeshBasicNodeMaterial } from 'three/webgpu';
+import {
+  acos,
+  asin,
+  atan,
+  attribute,
+  cos,
+  float,
+  fract,
+  normalize,
+  positionLocal,
+  sin,
+  smoothstep,
+  uniform,
+  varying,
+  vec2,
+  vec3,
+  vec4,
+} from 'three/tsl';
+import { tslValueNoise2D, tslValueNoise3D } from '../materials/tsl/commonNodes';
 import { Logger } from '../utils/logger';
 
 /**
@@ -108,80 +128,21 @@ export function createSunMagneticFieldBasic(_sunMesh: THREE.Mesh) {
   // Store time offset for animation
   group.userData.timeOffset = Math.random() * 1000;
 
-  // Material with custom shader for differential rotation and wobble
-  const tubeMaterial = new THREE.MeshBasicMaterial({
+  // Material with TSL shader for differential rotation and boiling wobble
+  const uTime = uniform(0.0);
+  group.userData.shaderUniforms = { uTime };
+  const tubeMaterial = new MeshBasicNodeMaterial({
     color: 0xffffaa, // Yellow (Lighter)
     transparent: true,
     opacity: 0.9,
   });
-
-  // Inject shader for animation
-  tubeMaterial.onBeforeCompile = (shader) => {
-    shader.uniforms.uTime = { value: 0 };
-    // Store reference to update uniform later
-    group.userData.shaderUniforms = shader.uniforms;
-
-    shader.vertexShader = `
-      uniform float uTime;
-      
-      // Simplex 2D noise (Exact match to planets.ts)
-      vec3 permute(vec3 x) { return mod(((x*34.0)+1.0)*x, 289.0); }
-
-      float snoise(vec2 v){
-        const vec4 C = vec4(0.211324865405187, 0.366025403784439,
-                 -0.577350269189626, 0.024390243902439);
-        vec2 i  = floor(v + dot(v, C.yy) );
-        vec2 x0 = v -   i + dot(i, C.xx);
-        vec2 i1;
-        i1 = (x0.x > x0.y) ? vec2(1.0, 0.0) : vec2(0.0, 1.0);
-        vec4 x12 = x0.xyxy + C.xxzz;
-        x12.xy -= i1;
-        i = mod(i, 289.0);
-        vec3 p = permute( permute( i.y + vec3(0.0, i1.y, 1.0 ))
-        + i.x + vec3(0.0, i1.x, 1.0 ));
-        vec3 m = max(0.5 - vec3(dot(x0,x0), dot(x12.xy,x12.xy), dot(x12.zw,x12.zw)), 0.0);
-        m = m*m ;
-        m = m*m ;
-        vec3 x = 2.0 * fract(p * C.www) - 1.0;
-        vec3 h = abs(x) - 0.5;
-        vec3 ox = floor(x + 0.5);
-        vec3 a0 = x - ox;
-        m *= 1.79284291400159 - 0.85373472095314 * ( a0*a0 + h*h );
-        vec3 g;
-        g.x  = a0.x  * x0.x  + h.x  * x0.y;
-        g.yz = a0.yz * x12.xz + h.yz * x12.yw;
-        return 130.0 * dot(m, g);
-      }
-      
-      ${shader.vertexShader}
-    `.replace(
-      '#include <begin_vertex>',
-      `
-      #include <begin_vertex>
-      
-      // Calculate "Sphere UV" for this vertex position
-      vec3 sphereNormal = normalize(transformed);
-      
-      // Standard UV mapping
-      float u = 0.5 + atan(sphereNormal.z, sphereNormal.x) / (2.0 * 3.14159265);
-      float v = 0.5 + asin(sphereNormal.y) / 3.14159265;
-      
-      // Match Sun Shader Parameters
-      float timeScale = uTime * 0.15;
-      float noiseScale = 0.005; 
-      
-      // Use 2D Noise on UVs (Exact match to surface)
-      float n1 = snoise(vec2(u * 25.0 + timeScale, v * 25.0 + timeScale));
-      float n2 = snoise(vec2(u * 30.0 - timeScale * 0.5, v * 30.0 - timeScale * 0.5));
-      
-      // Apply displacement
-      vec3 displacement = vec3(n1, n2, n1 * n2) * 0.5; 
-      
-      // Small wiggle to match boiling
-      transformed += displacement * 0.1; 
-      `
-    );
-  };
+  const sphereNormal = normalize(positionLocal);
+  const uCoord = float(0.5).add(atan(sphereNormal.z, sphereNormal.x).div(6.2831853));
+  const vCoord = float(0.5).add(asin(sphereNormal.y).div(3.14159265));
+  const timeScale = uTime.mul(0.15);
+  const n1 = tslValueNoise2D(vec2(uCoord.mul(25.0).add(timeScale), vCoord.mul(25.0).add(timeScale))).mul(2.0).sub(1.0);
+  const n2 = tslValueNoise2D(vec2(uCoord.mul(30.0).sub(timeScale.mul(0.5)), vCoord.mul(30.0).sub(timeScale.mul(0.5)))).mul(2.0).sub(1.0);
+  tubeMaterial.positionNode = positionLocal.add(vec3(n1, n2, n1.mul(n2)).mul(0.05));
 
   // --- Texture-Based Generation ---
 
@@ -518,156 +479,42 @@ export function createSunMagneticField(_sunMesh: THREE.Mesh) {
   geometry.setAttribute('lineIndex', new THREE.BufferAttribute(lineIndices, 1));
   geometry.setAttribute('segmentRatio', new THREE.BufferAttribute(segmentRatios, 1));
 
-  // Custom Shader Material
-  const material = new THREE.ShaderMaterial({
-    uniforms: {
-      uTime: { value: 0 },
-      uColor: { value: new THREE.Color(0xffff00) }, // Yellow
-      uSunRadius: { value: 5.0 }, // Match Sun radius
-    },
-    vertexShader: `
-      uniform float uTime;
-      uniform float uSunRadius;
-      attribute float lineIndex;
-      attribute float segmentRatio;
-      varying float vOpacity;
+  // Custom TSL Node Material for Parker Spiral turbulent solar wind magnetic field lines
+  const uTime = uniform(0.0);
+  const uColor = uniform(new THREE.Color(0xffff00));
+  const uSunRadius = uniform(5.0);
+  const lineIndexAttr = attribute('lineIndex', 'float');
+  const segmentRatioAttr = attribute('segmentRatio', 'float');
 
-      // Simplex 3D Noise function (simplified)
-      vec3 mod289(vec3 x) { return x - floor(x * (1.0 / 289.0)) * 289.0; }
-      vec4 mod289(vec4 x) { return x - floor(x * (1.0 / 289.0)) * 289.0; }
-      vec4 permute(vec4 x) { return mod289(((x*34.0)+1.0)*x); }
-      vec4 taylorInvSqrt(vec4 r) { return 1.79284291400159 - 0.85373472095314 * r; }
+  const r = uSunRadius.add(segmentRatioAttr.mul(2000.0));
+  const phi0 = lineIndexAttr.mul(123.45);
+  const theta0 = lineIndexAttr.mul(67.89);
+  const phi = phi0.add(r.sub(uSunRadius).mul(0.1));
+  const theta = acos(fract(theta0.mul(0.1)).mul(2.0).sub(1.0));
+  const x = r.mul(sin(theta)).mul(cos(phi));
+  const y = r.mul(cos(theta));
+  const z = r.mul(sin(theta)).mul(sin(phi));
+  const noisePos = vec3(x.mul(0.05), y.mul(0.05), z.mul(0.05).add(uTime.mul(0.5)));
+  const nX = tslValueNoise3D(noisePos).mul(2.0).sub(1.0);
+  const nY = tslValueNoise3D(noisePos.add(vec3(100.0))).mul(2.0).sub(1.0);
+  const nZ = tslValueNoise3D(noisePos.add(vec3(200.0))).mul(2.0).sub(1.0);
+  const spiralPos = vec3(x, y, z).add(vec3(nX, nY, nZ).mul(r.mul(0.05)));
+  const fadeStart = smoothstep(0.0, 0.1, segmentRatioAttr);
+  const fadeEnd = float(1.0).sub(smoothstep(0.8, 1.0, segmentRatioAttr));
+  const vOpacity = varying(float(fadeStart.mul(fadeEnd).mul(0.03)));
 
-      float snoise(vec3 v) {
-        const vec2  C = vec2(1.0/6.0, 1.0/3.0) ;
-        const vec4  D = vec4(0.0, 0.5, 1.0, 2.0);
-
-        // First corner
-        vec3 i  = floor(v + dot(v, C.yyy) );
-        vec3 x0 = v - i + dot(i, C.xxx) ;
-
-        // Other corners
-        vec3 g = step(x0.yzx, x0.xyz);
-        vec3 l = 1.0 - g;
-        vec3 i1 = min( g.xyz, l.zxy );
-        vec3 i2 = max( g.xyz, l.zxy );
-
-        //   x0 = x0 - 0.0 + 0.0 * C.xxx;
-        //   x1 = x0 - i1  + 1.0 * C.xxx;
-        //   x2 = x0 - i2  + 2.0 * C.xxx;
-        //   x3 = x0 - 1.0 + 3.0 * C.xxx;
-        vec3 x1 = x0 - i1 + C.xxx;
-        vec3 x2 = x0 - i2 + C.yyy; // 2.0*C.x = 1/3 = C.y
-        vec3 x3 = x0 - D.yyy;      // -1.0+3.0*C.x = -0.5 = -D.y
-
-        // Permutations
-        i = mod289(i);
-        vec4 p = permute( permute( permute(
-                  i.z + vec4(0.0, i1.z, i2.z, 1.0 ))
-                + i.y + vec4(0.0, i1.y, i2.y, 1.0 ))
-                + i.x + vec4(0.0, i1.x, i2.x, 1.0 ));
-
-        // Gradients: 7x7 points over a square, mapped onto an octahedron.
-        // The ring size 17*17 = 289 is close to a multiple of 49 (49*6 = 294)
-        float n_ = 0.142857142857; // 1.0/7.0
-        vec3  ns = n_ * D.wyz - D.xzx;
-
-        vec4 j = p - 49.0 * floor(p * ns.z * ns.z);  //  mod(p,7*7)
-
-        vec4 x_ = floor(j * ns.z);
-        vec4 y_ = floor(j - 7.0 * x_ );    // mod(j,N)
-
-        vec4 x = x_ *ns.x + ns.yyyy;
-        vec4 y = y_ *ns.x + ns.yyyy;
-        vec4 h = 1.0 - abs(x) - abs(y);
-
-        vec4 b0 = vec4( x.xy, y.xy );
-        vec4 b1 = vec4( x.zw, y.zw );
-
-        //vec4 s0 = vec4(lessThan(b0,0.0))*2.0 - 1.0;
-        //vec4 s1 = vec4(lessThan(b1,0.0))*2.0 - 1.0;
-        vec4 s0 = floor(b0)*2.0 + 1.0;
-        vec4 s1 = floor(b1)*2.0 + 1.0;
-        vec4 sh = -step(h, vec4(0.0));
-
-        vec4 a0 = b0.xzyw + s0.xzyw*sh.xxyy ;
-        vec4 a1 = b1.xzyw + s1.xzyw*sh.zzww ;
-
-        vec3 p0 = vec3(a0.xy,h.x);
-        vec3 p1 = vec3(a0.zw,h.y);
-        vec3 p2 = vec3(a1.xy,h.z);
-        vec3 p3 = vec3(a1.zw,h.w);
-
-        //Normalise gradients
-        vec4 norm = taylorInvSqrt(vec4(dot(p0,p0), dot(p1,p1), dot(p2, p2), dot(p3,p3)));
-        p0 *= norm.x;
-        p1 *= norm.y;
-        p2 *= norm.z;
-        p3 *= norm.w;
-
-        // Mix final noise value
-        vec4 m = max(0.6 - vec4(dot(x0,x0), dot(x1,x1), dot(x2,x2), dot(x3,x3)), 0.0);
-        m = m * m;
-        return 42.0 * dot( m*m, vec4( dot(p0,x0), dot(p1,x1),
-                                      dot(p2,x2), dot(p3,x3) ) );
-      }
-
-      void main() {
-        // Basic Parker Spiral parameters
-        float r = uSunRadius + segmentRatio * 2000.0; // Extend to 2000 units (40 AU)
-        
-        // Randomize starting angles based on lineIndex
-        float phi0 = lineIndex * 123.45; 
-        float theta0 = lineIndex * 67.89;
-        
-        // Spiral equation: phi increases with radius
-        // Solar wind speed / rotation rate factor
-        float spiralFactor = 0.1; 
-        float phi = phi0 + (r - uSunRadius) * spiralFactor;
-        
-        // Convert spherical to cartesian
-        // Distribute lines roughly spherically using theta0
-        // We use a pseudo-random distribution for theta
-        float theta = acos(2.0 * fract(theta0 * 0.1) - 1.0); // -1 to 1 mapped to 0 to PI
-        
-        float x = r * sin(theta) * cos(phi);
-        float y = r * cos(theta); // Up axis
-        float z = r * sin(theta) * sin(phi);
-        
-        // Add chaotic noise (turbulence)
-        // Noise moves with time and varies by position
-        float noiseScale = 0.05 * r; // Turbulence increases with distance
-        float timeScale = uTime * 0.5;
-        
-        vec3 noisePos = vec3(x * 0.05, y * 0.05, z * 0.05 + timeScale);
-        float nX = snoise(noisePos);
-        float nY = snoise(noisePos + vec3(100.0));
-        float nZ = snoise(noisePos + vec3(200.0));
-        
-        vec3 pos = vec3(x, y, z) + vec3(nX, nY, nZ) * noiseScale;
-
-        // Pass opacity to fragment shader
-        // Fade out at the start (near sun surface) and at the end
-        float fadeStart = smoothstep(0.0, 0.1, segmentRatio);
-        float fadeEnd = 1.0 - smoothstep(0.8, 1.0, segmentRatio);
-        vOpacity = fadeStart * fadeEnd * 0.03; // Max opacity reduced to 0.03
-
-        vec4 mvPosition = modelViewMatrix * vec4(pos, 1.0);
-        gl_Position = projectionMatrix * mvPosition;
-      }
-    `,
-    fragmentShader: `
-      uniform vec3 uColor;
-      varying float vOpacity;
-
-      void main() {
-        gl_FragColor = vec4(uColor, vOpacity);
-      }
-    `,
+  const material = new LineBasicNodeMaterial({
     transparent: true,
     depthWrite: false,
     blending: THREE.AdditiveBlending,
-  });
+  }) as LineBasicNodeMaterial & { uniforms: Record<string, { value: unknown }> };
+  material.positionNode = spiralPos;
+  material.colorNode = vec4(uColor, vOpacity);
+  material.uniforms = {
+    uTime,
+    uColor,
+    uSunRadius,
+  };
 
   // Use LineSegments if we wanted disconnected segments, but here we want continuous lines.
   // However, BufferGeometry with 'position' attribute assumes a single continuous line strip
