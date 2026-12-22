@@ -142,20 +142,28 @@ export function setupGUI(
     if (!infoWin || infoWin.userMoved) return;
     const expOpen = Boolean(expWin && expWin.element.style.display !== 'none');
     if (expOpen && expWin && expWin.x < 340 && expWin.y < 140) {
-      const expWidth = expWin.element.offsetWidth || 460;
+      const expWidth = expWin.element.offsetWidth || 500;
       const expHeight = expWin.element.offsetHeight || 480;
       const infoWidth = infoWin.element.offsetWidth || 300;
-      const belowY = expWin.y + expHeight + 12;
-      const spaceBelow = window.innerHeight - belowY - bottomReserve;
-      if (spaceBelow >= 190) {
-        // Stack cleanly underneath Explorer along left edge (keeps screen center 100% open!)
-        windowManager.setWindowPosition('object-info', 20, belowY, 'left', 'none');
-        infoWin.element.style.maxHeight = `${Math.max(180, Math.floor(spaceBelow))}px`;
+      const sideX = expWin.x + expWidth + 14;
+      // On desktop/widescreen: dock Object Info neatly beside Explorer at the top so Explorer can
+      // grow freely downward without ever overlapping Object Info.
+      const fitsBesideExplorer = sideX + infoWidth <= window.innerWidth - 360;
+      if (fitsBesideExplorer) {
+        windowManager.setWindowPosition('object-info', sideX, expWin.y, 'none', 'top');
+        infoWin.element.style.maxHeight = `${Math.max(220, window.innerHeight - expWin.y - bottomReserve)}px`;
       } else {
-        // Wide-screen fallback: sit neatly right of Explorer only if clear of right-side panels
-        const targetX = Math.min(expWin.x + expWidth + 14, Math.max(20, window.innerWidth - infoWidth - 360));
-        windowManager.setWindowPosition('object-info', targetX, 20, 'none', 'top');
-        infoWin.element.style.maxHeight = `${Math.max(220, window.innerHeight - 20 - bottomReserve)}px`;
+        // Narrow-screen fallback: stack cleanly underneath Explorer along left edge
+        const belowY = expWin.y + expHeight + 12;
+        const spaceBelow = window.innerHeight - belowY - bottomReserve;
+        if (spaceBelow >= 180) {
+          windowManager.setWindowPosition('object-info', 20, belowY, 'left', 'none');
+          infoWin.element.style.maxHeight = `${Math.max(180, Math.floor(spaceBelow))}px`;
+        } else {
+          const clampedX = Math.max(20, Math.min(sideX, window.innerWidth - infoWidth - 20));
+          windowManager.setWindowPosition('object-info', clampedX, expWin.y, 'none', 'top');
+          infoWin.element.style.maxHeight = `${Math.max(220, window.innerHeight - expWin.y - bottomReserve)}px`;
+        }
       }
     } else {
       windowManager.setWindowPosition('object-info', 20, 20, 'left', 'top');
