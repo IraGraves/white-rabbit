@@ -664,6 +664,256 @@ function buildVostok3KA(mats: ReturnType<typeof createMaterials>): THREE.Group {
 }
 
 /**
+ * Builds NASA New Horizons (Pluto & Arrokoth flyby probe):
+ * iconic triangular gold-foil "grand piano" bus, large 2.1m white High-Gain Antenna dish on +Y,
+ * black finned GPHS-RTG power boom, LORRI telescope aperture, and SWAP/PEPSSI instruments.
+ */
+function buildNewHorizons(mats: ReturnType<typeof createMaterials>): THREE.Group {
+  const root = new THREE.Group();
+  root.name = 'NewHorizons';
+
+  // 1. Iconic triangular gold-foil Kapton "grand piano" spacecraft bus
+  const busShape = new THREE.Shape();
+  busShape.moveTo(0, 1.12);
+  busShape.lineTo(1.18, -0.78);
+  busShape.lineTo(-1.18, -0.78);
+  busShape.closePath();
+  const busGeo = new THREE.ExtrudeGeometry(busShape, {
+    depth: 0.68,
+    bevelEnabled: true,
+    bevelThickness: 0.06,
+    bevelSize: 0.06,
+    bevelSegments: 2,
+  });
+  const bus = new THREE.Mesh(busGeo, mats.goldFoil);
+  bus.rotation.x = -Math.PI / 2;
+  bus.position.y = -0.34;
+  root.add(bus);
+
+  // Structural silver side ribs & thermal louvers
+  const louver = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.34, 0.08), mats.silverMetal);
+  louver.position.set(0, 0, -0.82);
+  root.add(louver);
+
+  // 2. Massive 2.1m White High-Gain Antenna (HGA) parabolic dish on +Y (DoubleSide so visible from every angle!)
+  const dishMat = mats.whiteHull.clone();
+  dishMat.side = THREE.DoubleSide;
+  const dishPts = [
+    new THREE.Vector2(0.02, 0.0),
+    new THREE.Vector2(0.45, 0.06),
+    new THREE.Vector2(0.92, 0.22),
+    new THREE.Vector2(1.26, 0.44),
+  ];
+  const dish = new THREE.Mesh(new THREE.LatheGeometry(dishPts, 36), dishMat);
+  dish.position.y = 0.42;
+  root.add(dish);
+
+  // Dish collar & sub-reflector tripod feed horn
+  const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.36, 0.22, 20), mats.darkMetal);
+  collar.position.y = 0.38;
+  root.add(collar);
+
+  const feedHorn = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.09, 0.26, 16), mats.silverMetal);
+  feedHorn.position.y = 1.24;
+  root.add(feedHorn);
+
+  const lga = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.045, 0.32, 10), mats.whiteHull);
+  lga.position.y = 1.52;
+  root.add(lga);
+
+  for (let i = 0; i < 3; i++) {
+    const a = (i * Math.PI * 2) / 3;
+    const strut = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.96, 6), mats.silverMetal);
+    strut.position.set(Math.cos(a) * 0.44, 0.9, Math.sin(a) * 0.44);
+    strut.rotation.z = Math.cos(a) * 0.45;
+    strut.rotation.x = -Math.sin(a) * 0.45;
+    root.add(strut);
+  }
+
+  // 3. Signature black finned GPHS-RTG nuclear power cylinder projecting from the triangle apex
+  const rtgGroup = new THREE.Group();
+  rtgGroup.position.set(0, -0.05, 1.38);
+  rtgGroup.rotation.x = Math.PI / 2 - 0.14;
+  const rtgMount = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.22, 0.36, 12), mats.silverMetal);
+  rtgMount.position.y = -0.58;
+  rtgGroup.add(rtgMount);
+  const rtgBody = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 1.28, 16), mats.heatShield);
+  rtgBody.position.y = 0.2;
+  rtgGroup.add(rtgBody);
+  for (let i = 0; i < 8; i++) {
+    const a = (i * Math.PI) / 4;
+    const fin = new THREE.Mesh(new THREE.BoxGeometry(0.16, 1.18, 0.025), mats.darkMetal);
+    fin.position.set(Math.cos(a) * 0.27, 0.2, Math.sin(a) * 0.27);
+    fin.rotation.y = -a;
+    rtgGroup.add(fin);
+  }
+  root.add(rtgGroup);
+
+  // 4. LORRI long-range optical telescope + Ralph/Alice/SWAP science suite
+  const lorri = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.21, 0.52, 18), mats.darkMetal);
+  lorri.position.set(-0.68, 0.12, -0.45);
+  lorri.rotation.z = Math.PI / 2;
+  root.add(lorri);
+  const lorriLens = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 0.05, 16), mats.glassDark);
+  lorriLens.position.set(-0.95, 0.12, -0.45);
+  lorriLens.rotation.z = Math.PI / 2;
+  root.add(lorriLens);
+
+  const swap = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.24, 0.28), mats.silverMetal);
+  swap.position.set(0.74, 0.16, -0.48);
+  root.add(swap);
+
+  // Aft Star-48 adapter ring (-Y)
+  const aftRing = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.045, 10, 24), mats.silverMetal);
+  aftRing.position.y = -0.38;
+  aftRing.rotation.x = Math.PI / 2;
+  root.add(aftRing);
+
+  return root;
+}
+
+/**
+ * Builds NASA Project Mercury spacecraft (Friendship 7 / Mercury-Atlas 6):
+ * iconic matte-dark corrugated titanium conical capsule, recovery/antenna tower (+Y),
+ * strapped silver retropack across the blunt heat shield (-Y), and pilot viewport.
+ */
+function buildMercuryCapsule(mats: ReturnType<typeof createMaterials>): THREE.Group {
+  const root = new THREE.Group();
+  root.name = 'MercuryCapsule';
+
+  // Blunt fiberglass/resin ablative heat shield (-Y)
+  const shield = new THREE.Mesh(new THREE.CylinderGeometry(0.95, 0.88, 0.18, 28), mats.heatShield);
+  shield.position.y = -0.95;
+  root.add(shield);
+
+  // Strapped silver retropack + 3 titanium retaining straps
+  const retro = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.42, 0.28, 18), mats.silverMetal);
+  retro.position.y = -1.16;
+  root.add(retro);
+  for (let i = 0; i < 3; i++) {
+    const a = (i * Math.PI * 2) / 3;
+    const strap = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.04, 0.96), mats.silverMetal);
+    strap.position.set(Math.sin(a) * 0.46, -1.07, Math.cos(a) * 0.46);
+    strap.rotation.y = a;
+    strap.rotation.x = -0.18;
+    root.add(strap);
+  }
+
+  // Main René 41 dark corrugated titanium conical cabin
+  const cabin = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.95, 1.56, 28), mats.darkMetal);
+  cabin.position.y = -0.08;
+  root.add(cabin);
+
+  // Vertical metallic corrugation ribs around lower cone
+  for (let i = 0; i < 16; i++) {
+    const a = (i / 16) * Math.PI * 2;
+    const rib = new THREE.Mesh(new THREE.BoxGeometry(0.03, 1.48, 0.03), mats.silverMetal);
+    rib.position.set(Math.cos(a) * 0.66, -0.08, Math.sin(a) * 0.66);
+    rib.rotation.y = -a;
+    rib.rotation.z = 0.36;
+    root.add(rib);
+  }
+
+  // Pilot trapezoidal window & white "UNITED STATES" roll band
+  const win = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.22, 0.06), mats.glassDark);
+  win.position.set(0, 0.12, 0.63);
+  win.rotation.x = -0.36;
+  root.add(win);
+
+  const band = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.51, 0.16, 28), mats.whiteHull);
+  band.position.y = 0.42;
+  root.add(band);
+
+  // Upper recovery compartment + antenna canister (+Y)
+  const recovery = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.36, 0.62, 24), mats.darkMetal);
+  recovery.position.y = 0.98;
+  root.add(recovery);
+  const antCanister = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.32, 0.48, 20), mats.whiteHull);
+  antCanister.position.y = 1.52;
+  root.add(antCanister);
+  const beacon = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.06, 0.28, 12), mats.silverMetal);
+  beacon.position.y = 1.88;
+  root.add(beacon);
+
+  return root;
+}
+
+/**
+ * Builds CNSA Shenzhou 3-module crewed spacecraft (Shenzhou 5):
+ * forward cylindrical orbital module (+Y) with small solar wings, bell-shaped reentry module,
+ * and aft propulsion/service module (-Y) with dual large photovoltaic wings.
+ */
+function buildShenzhou(mats: ReturnType<typeof createMaterials>): THREE.Group {
+  const root = new THREE.Group();
+  root.name = 'ShenzhouSpacecraft';
+
+  // 1. Aft Propulsion / Service Module (-Y)
+  const service = new THREE.Mesh(new THREE.CylinderGeometry(0.76, 0.84, 1.38, 28), mats.darkMetal);
+  service.position.y = -1.25;
+  root.add(service);
+  const aftRing = new THREE.Mesh(new THREE.CylinderGeometry(0.86, 0.78, 0.24, 28), mats.whiteHull);
+  aftRing.position.y = -1.85;
+  root.add(aftRing);
+
+  // 4 main orbital maneuvering engine nozzles
+  for (let i = 0; i < 4; i++) {
+    const a = (i * Math.PI) / 2 + Math.PI / 4;
+    const bell = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.13, 0.24, 12), mats.engineBell);
+    bell.position.set(Math.cos(a) * 0.32, -2.06, Math.sin(a) * 0.32);
+    root.add(bell);
+  }
+
+  // Dual large main solar wings on Service Module
+  for (const sx of [-1, 1]) {
+    const strut = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.55, 8), mats.silverMetal);
+    strut.rotation.z = Math.PI / 2;
+    strut.position.set(sx * 1.05, -1.25, 0);
+    root.add(strut);
+    for (let s = 0; s < 3; s++) {
+      const panel = new THREE.Mesh(new THREE.BoxGeometry(0.88, 0.03, 0.82), mats.solarBlue);
+      panel.position.set(sx * (1.72 + s * 0.94), -1.25, 0);
+      root.add(panel);
+    }
+  }
+
+  // 2. Central Bell-Shaped Reentry Module
+  const reentryPts = [
+    new THREE.Vector2(0.78, 0.0),
+    new THREE.Vector2(0.76, 0.38),
+    new THREE.Vector2(0.64, 0.82),
+    new THREE.Vector2(0.46, 1.08),
+  ];
+  const reentry = new THREE.Mesh(new THREE.LatheGeometry(reentryPts, 28), mats.whiteHull);
+  reentry.position.y = -0.55;
+  root.add(reentry);
+
+  const viewport = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 0.05, 14), mats.glassDark);
+  viewport.position.set(0, -0.05, 0.72);
+  viewport.rotation.x = Math.PI / 2;
+  root.add(viewport);
+
+  // 3. Forward Cylindrical Orbital Module (+Y) + secondary solar wings
+  const orbital = new THREE.Mesh(new THREE.CylinderGeometry(0.66, 0.66, 1.18, 28), mats.whiteHull);
+  orbital.position.y = 1.15;
+  root.add(orbital);
+  const noseCap = new THREE.Mesh(new THREE.SphereGeometry(0.66, 24, 14, 0, Math.PI * 2, 0, Math.PI * 0.45), mats.silverMetal);
+  noseCap.position.y = 1.62;
+  root.add(noseCap);
+  const dockRing = new THREE.Mesh(new THREE.TorusGeometry(0.24, 0.04, 10, 20), mats.darkMetal);
+  dockRing.position.y = 2.24;
+  dockRing.rotation.x = Math.PI / 2;
+  root.add(dockRing);
+
+  for (const sx of [-1, 1]) {
+    const miniWing = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.025, 0.44), mats.solarBlue);
+    miniWing.position.set(sx * 1.28, 1.15, 0);
+    root.add(miniWing);
+  }
+
+  return root;
+}
+
+/**
  * Synchronously builds a named procedural 3D spacecraft Group for `'procedural:<id>'` paths.
  */
 export function buildProceduralSpacecraft(modelPath: string): THREE.Group | null {
@@ -693,6 +943,12 @@ export function buildProceduralSpacecraft(modelPath: string): THREE.Group | null
       return buildSpaceShuttle(mats);
     case 'vostok':
       return buildVostok3KA(mats);
+    case 'new_horizons':
+      return buildNewHorizons(mats);
+    case 'mercury_capsule':
+      return buildMercuryCapsule(mats);
+    case 'shenzhou':
+      return buildShenzhou(mats);
     default:
       return null;
   }

@@ -278,6 +278,7 @@ export const missionData: MissionData[] = [
     summary:
       'New Horizons performed the first flyby of Pluto in 2015 and the first flyby of a Kuiper Belt object (Arrokoth) in 2019.',
     image: 'assets/missions/new_horizons.jpg',
+    modelPath: 'procedural:new_horizons',
     wikiUrl: 'https://en.wikipedia.org/wiki/New_Horizons',
     exit: { ra: 19.9, dec: -20.0 }, // Sagittarius
     timeline: [
@@ -334,6 +335,7 @@ export const missionData: MissionData[] = [
     summary:
       "Juno is a NASA space probe orbiting the planet Jupiter. It was built by Lockheed Martin and is operated by NASA's Jet Propulsion Laboratory.",
     image: 'assets/missions/juno.jpg',
+    modelPath: 'assets/models/juno.glb',
     wikiUrl: 'https://en.wikipedia.org/wiki/Juno_(spacecraft)',
     timeline: [
       { date: '2011-08-05T17:19:13Z', label: 'Launch' },
@@ -361,7 +363,7 @@ export const missionData: MissionData[] = [
     summary:
       'Rosetta was a space probe built by the European Space Agency which performed a detailed study of comet 67P/Churyumov–Gerasimenko.',
     image: 'assets/missions/rosetta.jpg',
-    modelPath: 'assets/models/ibex.glb', // Using IBEX per request/plan
+    modelPath: 'assets/models/rosetta.glb',
     wikiUrl: 'https://en.wikipedia.org/wiki/Rosetta_(spacecraft)',
     timeline: [
       { date: '2004-03-02T09:27:00Z', label: 'Launch' },
@@ -739,7 +741,7 @@ export const missionData: MissionData[] = [
     summary:
       'First American orbital spaceflight. John Glenn completed three orbits around Earth in nearly 5 hours on February 20, 1962, flying manual attitude control during reentry.',
     image: 'assets/missions/voyager.jpg',
-    modelPath: 'assets/models/apollo_lm.glb',
+    modelPath: 'procedural:mercury_capsule',
     wikiUrl: 'https://en.wikipedia.org/wiki/Mercury-Atlas_6',
     timeline: [
       { date: '1962-02-20T14:47:39Z', label: 'Atlas Launch' },
@@ -980,7 +982,7 @@ export const missionData: MissionData[] = [
     summary:
       'China’s first crewed spaceflight, making China the third nation to independently launch a human into orbit. Yang Liwei completed 14 orbits over 21 hours in October 2003.',
     image: 'assets/missions/voyager.jpg',
-    modelPath: 'assets/models/iss.glb',
+    modelPath: 'procedural:shenzhou',
     wikiUrl: 'https://en.wikipedia.org/wiki/Shenzhou_5',
     timeline: [
       { date: '2003-10-15T01:00:03Z', label: 'Jiuquan Launch' },

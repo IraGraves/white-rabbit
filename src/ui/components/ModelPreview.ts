@@ -62,6 +62,14 @@ export class ModelPreview {
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     this.container.appendChild(this.renderer.domElement);
     void this.renderer.init().then(() => {
+      if (this.isDisposed) {
+        try {
+          this.renderer.dispose();
+        } catch {
+          // ignore cleanup on rapid unmount
+        }
+        return;
+      }
       this.rendererReady = true;
     });
 
@@ -76,9 +84,11 @@ export class ModelPreview {
     this.controls.autoRotateSpeed = 2.0;
     this.controls.enableZoom = true;
 
-    // Lighting - multiple lights for better coverage of PBR/metallic materials
-    const ambientLight = new THREE.AmbientLight(0xffffff, 2.0);
+    // Lighting - multiple lights + hemisphere fill so dark metallic PBR GLBs (Rosetta, ISS, Juno) read crisply
+    const ambientLight = new THREE.AmbientLight(0xffffff, 2.2);
     this.scene.add(ambientLight);
+    const hemiLight = new THREE.HemisphereLight(0xdceaff, 0x3b4860, 1.4);
+    this.scene.add(hemiLight);
 
     // Main light (front-right-top)
     const mainLight = new THREE.DirectionalLight(0xffffff, 2.5);
@@ -188,12 +198,16 @@ export class ModelPreview {
     const center = box.getCenter(new THREE.Vector3());
     const size = box.getSize(new THREE.Vector3());
     const maxDim = Math.max(size.x, size.y, size.z);
+    if (!Number.isFinite(maxDim) || maxDim <= 1e-9) {
+      this.scene.add(model);
+      return;
+    }
 
     const scale = 3.0 / maxDim; // Scale to fit in ~3 unit box
     model.scale.setScalar(scale);
 
-    // Recenter
-    model.position.sub(center.multiplyScalar(scale));
+    // Recenter around origin
+    model.position.set(-center.x * scale, -center.y * scale, -center.z * scale);
 
     this.scene.add(model);
   }
@@ -253,7 +267,9 @@ export class ModelPreview {
     this.intersectionObserver.disconnect();
     this.controls.dispose();
 
-    this.renderer.dispose();
+    if (this.rendererReady) {
+      this.renderer.dispose();
+    }
     if (this.container.contains(this.renderer.domElement)) {
       this.container.removeChild(this.renderer.domElement);
     }

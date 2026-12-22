@@ -1372,14 +1372,18 @@ export class Simulation {
       }
     }
 
-    // Update Mission Trajectories (re-calculate if coordinate system changed)
-    // Must happen AFTER controls update so we can compensate for universe movement correctly
-    if (this.config.coordinateSystem && (this.missionGroup?.children.length ?? 0) > 0) {
-      if (this.scene) {
+    // Update Mission Trajectories (re-calculate if coordinate system or planet scale changed)
+    // Must happen AFTER controls update so we can compensate for universe movement correctly.
+    // Note: orbit-only missions (e.g. Tesla Roadster) have no line inside missionGroup, so always
+    // run updateMissionProbes when either missionGroup has lines OR Tesla Roadster is enabled!
+    const hasActiveMissions =
+      (this.missionGroup?.children.length ?? 0) > 0 || Boolean(this.config.showMissions?.teslaRoadster);
+    if (this.config.coordinateSystem && hasActiveMissions) {
+      if (this.scene && (this.missionGroup?.children.length ?? 0) > 0) {
         updateMissionTrajectories(this.scene);
+        updateMissionVisuals(this.config.date.getTime(), this.camera || undefined);
       }
-      updateMissionVisuals(this.config.date.getTime(), this.camera || undefined);
-      updateMissionProbes(this.config.date); // Update probe positions
+      updateMissionProbes(this.config.date); // Update probe positions (including Tesla Roadster!)
     }
 
     // Sync Foreground Light with World Sun (cached reference + scratch vector, zero per-frame allocations)

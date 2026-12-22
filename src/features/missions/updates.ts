@@ -21,9 +21,17 @@ import { type Vector3Like, vSub } from '../../utils/vectorUtils';
 import { ensureVisibleMissionsLoaded } from './geometry';
 import { getProbeWorldState } from './probes';
 import { missionLines } from './state';
-import { buildSmoothNonBinaryTrajectory, getBodyPosition } from './trajectory';
+import {
+  buildLiveLeoOrbitWindow,
+  buildSmoothNonBinaryTrajectory,
+  evaluateLeoGeocentricOffsetAU,
+  getBodyPosition,
+  getMissionTimeBounds,
+  isLeoEarthMission,
+} from './trajectory';
 
 let lastCoordinateSystem: string | null = null;
+let lastPlanetScale: number | null = null;
 
 // Reusable scratch objects for zero-allocation per-frame mission trajectory updates
 const _resolutionVec = new THREE.Vector2();
@@ -38,7 +46,8 @@ const _probeProjVec = new THREE.Vector4();
 // to a probe. Keeps segments crossing the camera plane very short (preventing Float32 clipping
 // drift) while forming a buttery-smooth Hermite curve right through the spacecraft center.
 const CLOSE_SPLICE_OFFSETS = [
-  -0.25, -0.08, -0.02, -0.004, -0.0005, -0.00005, 0, 0.00005, 0.0005, 0.004, 0.02, 0.08, 0.25,
+  -0.75, -0.5, -0.25, -0.1, -0.025, -0.005, -0.0005, -0.00005, 0, 0.00005, 0.0005, 0.005, 0.025,
+  0.1, 0.25, 0.5, 0.75,
 ];
 
 /**
@@ -138,13 +147,17 @@ export function updateMissionTrajectories(_scene: THREE.Scene, forceUpdate: bool
   // 2. We only update if `forceUpdate` (Rebase) or Data Loaded.
   // 3. Changing `config.coordinateSystem` should NOT trigger geometry rebuild.
 
-  // Geometry is always Heliocentric; once initialized, coordinate-system switches never need a full rebuild.
-  if (!forceUpdate && lastCoordinateSystem !== null) {
+  // Geometry is always Heliocentric; rebuild when forced, on first init, or when planetScale
+  // changes (e.g. autoScale focusing a cislunar/LEO probe or toggling 1:1 Real scale).
+  const scaleChanged =
+    lastPlanetScale !== null && Math.abs(lastPlanetScale - config.planetScale) > 1e-6;
+  if (!forceUpdate && lastCoordinateSystem !== null && !scaleChanged) {
     lastCoordinateSystem = config.coordinateSystem;
     return;
   }
 
   lastCoordinateSystem = config.coordinateSystem;
+  lastPlanetScale = config.planetScale;
   // Proceed with 'Heliocentric' math.
 
   missionData.forEach((mission) => {
@@ -447,9 +460,17 @@ export function updateMissionVisuals(currentSimTime: number, camera?: THREE.Came
 
       if (!line.visible) return;
 
-      const trajData = line.userData.trajectoryData as { pos: Vector3Like; date: number }[];
+      const missionId = line.userData.id as string;
+      // For Earth-Orbital LEO crewed missions, generate a live 360-segment geocentric orbital
+      // ring around Earth(currentSimTime) so the path always wraps cleanly around Earth with
+      // zero heliocentric chord sag and disappears naturally behind Earth's limb.
+      const trajData = (
+        isLeoEarthMission(missionId)
+          ? buildLiveLeoOrbitWindow(missionId, currentSimTime, 360, 0.48) ??
+            line.userData.trajectoryData
+          : line.userData.trajectoryData
+      ) as { pos: Vector3Like; date: number }[];
       if (camera && trajData && trajData.length >= 2) {
-        const missionId = line.userData.id as string;
         const n = trajData.length;
 
         // Check if we should splice the exact live Hermite probe position (and local micro-curve
@@ -493,8 +514,12 @@ export function updateMissionVisuals(currentSimTime: number, camera?: THREE.Came
               const camDistSq = dxCam * dxCam + dyCam * dyCam + dzCam * dzCam;
 
               // When zoomed within ~2 scene units (~0.04 AU) of the probe, add a smooth local
-              // Hermite fan around currentSimTime so curved flybys bend smoothly right through the probe.
+              // micro-curve around currentSimTime so curved flybys & LEO arcs bend smoothly right through the probe.
               if (camDistSq < 4.0 && segDt > 1000) {
+                const isLeo = isLeoEarthMission(missionId);
+                const leoBounds = isLeo ? getMissionTimeBounds(missionId) : null;
+                const leoEarthAU = isLeo ? getBodyPosition('Earth', new Date(currentSimTime)) : null;
+
                 for (let s = 0; s < CLOSE_SPLICE_OFFSETS.length; s++) {
                   const frac = CLOSE_SPLICE_OFFSETS[s];
                   if (frac === 0) {
@@ -507,13 +532,30 @@ export function updateMissionVisuals(currentSimTime: number, camera?: THREE.Came
                   } else {
                     const sampleT = currentSimTime + frac * segDt;
                     if (sampleT > t0 && sampleT < t1) {
-                      const st = getProbeWorldState(missionId, sampleT);
-                      if (st) {
+                      if (isLeo && leoBounds && leoEarthAU) {
+                        const offAU = evaluateLeoGeocentricOffsetAU(
+                          missionId,
+                          sampleT,
+                          leoBounds.start,
+                          leoBounds.end
+                        );
+                        const lx = (leoEarthAU.x + offAU.x) * AU_TO_SCENE - corrX;
+                        const ly = (leoEarthAU.y + offAU.y) * AU_TO_SCENE - corrY;
+                        const lz = (leoEarthAU.z + offAU.z) * AU_TO_SCENE - corrZ;
                         splicePoints.push({
-                          x: st.position.x - virtualCameraX,
-                          y: st.position.y - virtualCameraY,
-                          z: st.position.z - virtualCameraZ,
+                          x: m00 * lx + m01 * ly + m02 * lz - virtualCameraX,
+                          y: m10 * lx + m11 * ly + m12 * lz - virtualCameraY,
+                          z: m20 * lx + m21 * ly + m22 * lz - virtualCameraZ,
                         });
+                      } else {
+                        const st = getProbeWorldState(missionId, sampleT);
+                        if (st) {
+                          splicePoints.push({
+                            x: st.position.x - virtualCameraX,
+                            y: st.position.y - virtualCameraY,
+                            z: st.position.z - virtualCameraZ,
+                          });
+                        }
                       }
                     }
                   }
@@ -626,190 +668,6 @@ export function updateMissionVisuals(currentSimTime: number, camera?: THREE.Came
             }
           } else {
             mat.uniforms.uProbeScreenPx.value.set(0, 0);
-          }
-        }
-      }
-
-      const startTime = line.userData.startTime;
-      const duration = line.userData.duration;
-
-      if (!line.userData.totalLength) {
-        let dist = 0;
-        const trajPts = line.userData.trajectoryData as { pos: Vector3Like }[];
-        for (let i = 1; i < trajPts.length; i++) {
-          const p1 = trajPts[i - 1].pos;
-          const p2 = trajPts[i].pos;
-          const dx = p2.x - p1.x,
-            dy = p2.y - p1.y,
-            dz = p2.z - p1.z;
-          dist += Math.sqrt(dx * dx + dy * dy + dz * dz);
-        }
-        line.userData.totalLength = dist;
-
-        if (mat.uniforms?.uTotalLength) {
-          mat.uniforms.uTotalLength.value = dist;
-        }
-      }
-
-      if (startTime !== undefined && duration > 0) {
-        let relativeTime = (currentSimTime - startTime) / duration;
-        relativeTime = Math.max(0, Math.min(1, relativeTime));
-
-        if (mat.uniforms?.uCurrentTime) {
-          // GEOMETRIC PROJECTION
-          // Find closest point on the line relative to the probe (which is at local 0,0,0 relative to camera,
-          // or at probe.position relative to camera).
-          // Line positions are rebased to (Pos - Camera).
-          // Camera World Pos is virtualCameraPos.
-          // Probe World Pos is probe.position + virtualCameraPos (conceptually, if probe is scene child).
-          // Wait, Probe is added to Scene. Probe.position IS relative to origin (camera).
-          // Line vertices are pushed as (Pos - Camera).
-          // So Line Vertex 0 = WorldPos0 - Camera.
-          // Probe Position = WorldProbePos - Camera.
-          // So both are in the same relative frame!
-          // We can compare probe.position directly to line vertices.
-
-          // Find the probe object
-          const probeGroup = window._mainMissionScene?.getObjectByName(`probe_${line.userData.id}`);
-          // The probe group contains the mesh. The group is positioned.
-
-          if (probeGroup && line.userData.cumulativeDistances) {
-            const probPos = probeGroup.position; // Local to scene (camera-relative)
-
-            // Accessing attributes from LineGeometry is tricky.
-            // Use userData.trajectoryData (which is original Helio).
-            // But we need Rebased positions to match Probe (which is Rebased).
-            // userData.trajectoryData is Helio.
-
-            // Let's use the same rebasing logic!
-            // Vertex[i] = trajData[i].pos - virtualCameraPos
-
-            // Optimization: Start search from expected time index?
-            // No, user wants geometric accuracy. Scale of trajectory is large.
-            // Brute force nearest vertex search is O(N). N=1000-2000. Cheap.
-
-            const trajData = line.userData.trajectoryData as { pos: Vector3Like }[];
-            // Camera position for rebasing
-            const simCtrl = window.SimulationControl;
-            const camPos = simCtrl?.controls?.getVirtualPosition?.() || new THREE.Vector3(0, 0, 0);
-            const cx = camPos.x;
-            const cy = camPos.y;
-            const cz = camPos.z;
-
-            let minDistSq = Infinity;
-            let closestIndex = 0;
-
-            const px = probPos.x;
-            const py = probPos.y;
-            const pz = probPos.z;
-
-            // Find closest vertex
-            for (let i = 0; i < trajData.length; i++) {
-              // Rebase vertex
-              const vx = trajData[i].pos.x - cx;
-              const vy = trajData[i].pos.y - cy;
-              const vz = trajData[i].pos.z - cz;
-
-              const dx = px - vx;
-              const dy = py - vy;
-              const dz = pz - vz;
-              const dsq = dx * dx + dy * dy + dz * dz;
-
-              if (dsq < minDistSq) {
-                minDistSq = dsq;
-                closestIndex = i;
-              }
-            }
-
-            // Now project onto adjacent segments to find exact spot
-            // Check k-1 and k (segment ending at k) vs k and k+1 (segment starting at k)
-            const idx = closestIndex;
-            const dists = line.userData.cumulativeDistances as number[];
-            let finalDist = dists[idx]; // Default to vertex
-
-            let minProjDist = minDistSq; // Initialize with vertex distance
-
-            // Check Previous Segment
-            if (idx > 0) {
-              const v1 = trajData[idx - 1].pos;
-              const v2 = trajData[idx].pos;
-              const x1 = v1.x - cx,
-                y1 = v1.y - cy,
-                z1 = v1.z - cz;
-              const x2 = v2.x - cx,
-                y2 = v2.y - cy,
-                z2 = v2.z - cz;
-              const abx = x2 - x1,
-                aby = y2 - y1,
-                abz = z2 - z1;
-              const apx = px - x1,
-                apy = py - y1,
-                apz = pz - z1;
-              const ab2 = abx * abx + aby * aby + abz * abz;
-              const t =
-                ab2 > 1e-12
-                  ? Math.max(0, Math.min(1, (apx * abx + apy * aby + apz * abz) / ab2))
-                  : 0;
-
-              // Projected point
-              const prx = x1 + t * abx,
-                pry = y1 + t * aby,
-                prz = z1 + t * abz;
-              const dx = px - prx,
-                dy = py - pry,
-                dz = pz - prz;
-              const distSq = dx * dx + dy * dy + dz * dz;
-
-              if (distSq < minProjDist) {
-                minProjDist = distSq;
-                finalDist = dists[idx - 1] + t * Math.sqrt(ab2);
-              }
-            }
-
-            // Check Next Segment
-            if (idx < trajData.length - 1) {
-              const v1 = trajData[idx].pos;
-              const v2 = trajData[idx + 1].pos;
-              const x1 = v1.x - cx,
-                y1 = v1.y - cy,
-                z1 = v1.z - cz;
-              const x2 = v2.x - cx,
-                y2 = v2.y - cy,
-                z2 = v2.z - cz;
-              const abx = x2 - x1,
-                aby = y2 - y1,
-                abz = z2 - z1;
-              const apx = px - x1,
-                apy = py - y1,
-                apz = pz - z1;
-              const ab2 = abx * abx + aby * aby + abz * abz;
-              const t =
-                ab2 > 1e-12
-                  ? Math.max(0, Math.min(1, (apx * abx + apy * aby + apz * abz) / ab2))
-                  : 0;
-
-              // Projected point
-              const prx = x1 + t * abx,
-                pry = y1 + t * aby,
-                prz = z1 + t * abz;
-              const dx = px - prx,
-                dy = py - pry,
-                dz = pz - prz;
-              const distSq = dx * dx + dy * dy + dz * dz;
-
-              if (distSq <= minProjDist) {
-                // <= preferentially picks next segment if equal (vertex)
-                minProjDist = distSq;
-                finalDist = dists[idx] + t * Math.sqrt(ab2);
-              }
-            }
-
-            if (line.userData.totalLength > 0) {
-              mat.uniforms.uCurrentTime.value = finalDist / line.userData.totalLength;
-            }
-          } else {
-            // Fallback to Time-Based
-            mat.uniforms.uCurrentTime.value = relativeTime;
           }
         }
       }

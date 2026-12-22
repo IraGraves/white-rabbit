@@ -15,7 +15,12 @@ import { customBodies } from '../../data/missions';
 import { calculateKeplerianPosition } from '../../physics/orbits';
 import { TrajectoryLoader } from '../../services/TrajectoryLoader';
 import { type Vector3Like, vClone, vec3, vMul, vNormalize, vSub } from '../../utils/vectorUtils';
-import { getBodyPosition, hermiteInterpolateState } from './trajectory';
+import {
+  getBodyPosition,
+  getLeoMissionHelioState,
+  hermiteInterpolateState,
+  isLeoEarthMission,
+} from './trajectory';
 
 // Missions that use Keplerian orbit instead of trajectory data
 const ORBIT_ONLY_MISSIONS: Record<string, string> = {
@@ -73,6 +78,22 @@ export function getMissionState(
 
       return { position: scenePos, direction: dir };
     }
+  }
+
+  // 0.5 Handle Earth-Orbital LEO crewed missions analytically so probe stays locked above Earth
+  //     at real orbital altitude with zero heliocentric chord sag (even across 141-day ISS flights!)
+  if (isLeoEarthMission(missionId)) {
+    const leo = getLeoMissionHelioState(missionId, time);
+    if (!leo) return null;
+    const currentSystemLeo = overrideSystem || config.coordinateSystem;
+    if (currentSystemLeo === 'Geocentric' || currentSystemLeo === 'Tychonic') {
+      const earthPos = getBodyPosition('Earth', new Date(time));
+      leo.position.sub(earthPos.multiplyScalar(AU_TO_SCENE));
+    } else if (currentSystemLeo === 'Barycentric') {
+      const ssb = Astronomy.HelioVector(Astronomy.Body.SSB, new Date(time));
+      leo.position.sub(new THREE.Vector3(ssb.x, ssb.z, -ssb.y).multiplyScalar(AU_TO_SCENE));
+    }
+    return leo;
   }
 
   // 1. Fallback: Try to use High-Precision Trajectory Data (Binary) - uncorrected
@@ -249,15 +270,19 @@ export function getMissionState(
         direction: new THREE.Vector3(dir.x, dir.y, dir.z),
       };
     } else {
-      // Linear Fallback
-      const pos = new THREE.Vector3().lerpVectors(
-        new THREE.Vector3(wp1Fallback.pos.x, wp1Fallback.pos.y, wp1Fallback.pos.z),
-        new THREE.Vector3(wp2Fallback.pos.x, wp2Fallback.pos.y, wp2Fallback.pos.z),
-        alphaFallback
-      );
+      // Linear Fallback with real geometric flight tangent direction
+      const pA = new THREE.Vector3(wp1Fallback.pos.x, wp1Fallback.pos.y, wp1Fallback.pos.z);
+      const pB = new THREE.Vector3(wp2Fallback.pos.x, wp2Fallback.pos.y, wp2Fallback.pos.z);
+      const pos = new THREE.Vector3().lerpVectors(pA, pB, alphaFallback);
+      const tangent = new THREE.Vector3().subVectors(pB, pA);
+      if (tangent.lengthSq() > 1e-24) {
+        tangent.normalize();
+      } else {
+        tangent.set(0, 0, 1);
+      }
       interpolatedState = {
         position: pos,
-        direction: new THREE.Vector3(0, 0, 1), // Unknown direction
+        direction: tangent,
       };
     }
   }

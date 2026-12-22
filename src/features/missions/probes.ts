@@ -65,17 +65,7 @@ const _qSpin = new THREE.Quaternion();
 const _tumbleEuler = new THREE.Euler();
 const _zAxis = new THREE.Vector3(0, 0, 1);
 
-const _teslaMeshWorldPos = new THREE.Vector3();
-const _teslaSearchLocal = new THREE.Vector3();
-const _teslaClosestLocal = new THREE.Vector3();
-const _teslaP1 = new THREE.Vector3();
-const _teslaP2 = new THREE.Vector3();
-const _teslaSegDir = new THREE.Vector3();
-const _teslaToProbe = new THREE.Vector3();
-const _teslaPointOnSeg = new THREE.Vector3();
-const _teslaResultWorld = new THREE.Vector3();
-
-type AttitudeTarget = 'earth' | 'sun' | 'tumble';
+type AttitudeTarget = 'earth' | 'sun' | 'tumble' | 'prograde';
 
 interface ProbeAttitudeProfile {
   /** What the spacecraft's primary axis physically points toward in space */
@@ -94,13 +84,15 @@ const ALIGN_POS_Y = new THREE.Quaternion().setFromUnitVectors(
 ); // +Y -> +Z (+90° around X)
 
 /**
- * Scientifically accurate spacecraft attitude profiles & verified GLB local feature axes:
+ * Scientifically accurate spacecraft attitude profiles & verified GLB local feature axes for all 36 missions:
  * - Deep-space HGA probes point their High-Gain Antenna dish toward Earth (DSN communications)
- * - Parker Solar Probe permanently keeps its TPS carbon heat shield aimed directly at the Sun
+ * - Solar-shielded spacecraft (Parker Solar Probe, Solar Orbiter, MESSENGER, BepiColombo) aim shield at Sun
  * - Spin-stabilized spacecraft (Pioneer 10/11, Galileo, Ulysses, Juno) rotate cleanly around their dish axis
+ * - Crewed orbital & cislunar spacecraft fly nose-forward along their velocity vector ('prograde')
  * - Tesla Roadster exhibits its measured ~4.75 min gentle multi-axis space tumble along its orbit
  */
 const PROBE_ATTITUDE_PROFILES: Record<string, ProbeAttitudeProfile> = {
+  // Deep-space & planetary unmanned missions
   voyager1: { target: 'earth', modelAlign: ALIGN_POS_Y, spinRpm: 0 },
   voyager2: { target: 'earth', modelAlign: ALIGN_POS_Y, spinRpm: 0 },
   cassini: { target: 'earth', modelAlign: ALIGN_POS_Y, spinRpm: 0 },
@@ -109,10 +101,36 @@ const PROBE_ATTITUDE_PROFILES: Record<string, ProbeAttitudeProfile> = {
   pioneer11: { target: 'earth', modelAlign: ALIGN_NEG_Z, spinRpm: 4.8 },
   galileo: { target: 'earth', modelAlign: ALIGN_POS_Z, spinRpm: 3.15 },
   parkerSolarProbe: { target: 'sun', modelAlign: ALIGN_NEG_Z, spinRpm: 0 },
-  rosetta: { target: 'sun', modelAlign: ALIGN_POS_Y, spinRpm: 0 },
+  solarOrbiter: { target: 'sun', modelAlign: ALIGN_NEG_Z, spinRpm: 0 },
+  rosetta: { target: 'sun', modelAlign: ALIGN_POS_Z, spinRpm: 0 },
   newHorizons: { target: 'earth', modelAlign: ALIGN_POS_Y, spinRpm: 0 },
   juno: { target: 'earth', modelAlign: ALIGN_POS_Y, spinRpm: 2.0 },
+  europaClipper: { target: 'earth', modelAlign: ALIGN_POS_Y, spinRpm: 0 },
+  juice: { target: 'earth', modelAlign: ALIGN_POS_Y, spinRpm: 0 },
+  lucy: { target: 'earth', modelAlign: ALIGN_POS_Y, spinRpm: 0 },
+  psyche: { target: 'earth', modelAlign: ALIGN_POS_Z, spinRpm: 0 },
+  dawn: { target: 'earth', modelAlign: ALIGN_POS_Z, spinRpm: 0 },
+  bepiColombo: { target: 'sun', modelAlign: ALIGN_POS_Z, spinRpm: 0 },
+  messenger: { target: 'sun', modelAlign: ALIGN_POS_Z, spinRpm: 0 },
+  osirisApex: { target: 'earth', modelAlign: ALIGN_POS_Y, spinRpm: 0 },
+  hera: { target: 'earth', modelAlign: ALIGN_POS_Y, spinRpm: 0 },
+  hayabusa2: { target: 'earth', modelAlign: ALIGN_POS_Y, spinRpm: 0 },
   teslaRoadster: { target: 'tumble', modelAlign: ALIGN_POS_Z, spinRpm: 0.21 },
+
+  // Crewed orbital & cislunar missions (nose-forward along flight vector)
+  apollo11: { target: 'prograde', modelAlign: ALIGN_POS_Y, spinRpm: 0 },
+  apollo8: { target: 'prograde', modelAlign: ALIGN_POS_Y, spinRpm: 0 },
+  apollo13: { target: 'prograde', modelAlign: ALIGN_POS_Y, spinRpm: 0 },
+  apollo17: { target: 'prograde', modelAlign: ALIGN_POS_Y, spinRpm: 0 },
+  artemis2: { target: 'prograde', modelAlign: ALIGN_POS_Y, spinRpm: 0 },
+  vostok1: { target: 'prograde', modelAlign: ALIGN_POS_Y, spinRpm: 0 },
+  vostok6: { target: 'prograde', modelAlign: ALIGN_POS_Y, spinRpm: 0 },
+  mercury6: { target: 'prograde', modelAlign: ALIGN_POS_Y, spinRpm: 0 },
+  sts1: { target: 'prograde', modelAlign: ALIGN_POS_Y, spinRpm: 0 },
+  sts31: { target: 'prograde', modelAlign: ALIGN_POS_Z, spinRpm: 0 },
+  issExp1: { target: 'prograde', modelAlign: ALIGN_POS_Z, spinRpm: 0 },
+  shenzhou5: { target: 'prograde', modelAlign: ALIGN_POS_Y, spinRpm: 0 },
+  crewDemo2: { target: 'prograde', modelAlign: ALIGN_POS_Y, spinRpm: 0 },
 };
 
 const DEFAULT_ATTITUDE_PROFILE: ProbeAttitudeProfile = {
@@ -418,72 +436,9 @@ export function updateMissionProbes(currentDate: Date): void {
         probe.position.copy(state.position);
       }
 
-      // Ensure no culling
+      // Ensure no culling (all probes including Tesla Roadster use exact unified `state.position`
+      // matching focusMode.ts to Float64 precision — never snap onto coarse 360-gon orbit chords!)
       probe.frustumCulled = false;
-
-      // Special handling for Tesla Roadster: snap to the orbit line
-      // The orbit line is a 360-sample polygon. We find the closest point ON the orbit segments.
-      if (missionId === 'teslaRoadster') {
-        const simCtrl = (
-          window as unknown as {
-            SimulationControl: MissionSimulationControl;
-          }
-        ).SimulationControl;
-        if (simCtrl?.planets) {
-          const teslaPlanet = simCtrl.planets.find(
-            (p: PlanetWrapper) => p.data.name === 'Tesla Roadster'
-          );
-          if (teslaPlanet?.orbitLine?.geometry) {
-            const geom = teslaPlanet.orbitLine.geometry;
-            const posAttr = geom.getAttribute('position');
-
-            if (posAttr && posAttr.count > 2) {
-              // Get the calculated Keplerian position from the mesh (already positioned by updatePlanets)
-              teslaPlanet.mesh.getWorldPosition(_teslaMeshWorldPos);
-
-              if (teslaPlanet.orbitLine.parent) {
-                teslaPlanet.orbitLine.parent.updateMatrixWorld(true);
-              }
-              teslaPlanet.orbitLine.updateMatrixWorld(true);
-
-              _teslaSearchLocal.copy(_teslaMeshWorldPos);
-              teslaPlanet.orbitLine.worldToLocal(_teslaSearchLocal);
-
-              // Find closest point ON the orbit line segments in Local Space (zero heap allocations)
-              let minDistSq = Infinity;
-
-              for (let i = 0; i < posAttr.count; i++) {
-                const nextIdx = (i + 1) % posAttr.count;
-                _teslaP1.set(posAttr.getX(i), posAttr.getY(i), posAttr.getZ(i));
-                _teslaP2.set(posAttr.getX(nextIdx), posAttr.getY(nextIdx), posAttr.getZ(nextIdx));
-
-                _teslaSegDir.subVectors(_teslaP2, _teslaP1);
-                const segLen = _teslaSegDir.length();
-                if (segLen < 1e-10) continue;
-                _teslaSegDir.divideScalar(segLen);
-
-                _teslaToProbe.subVectors(_teslaSearchLocal, _teslaP1);
-                const t = Math.max(0, Math.min(segLen, _teslaToProbe.dot(_teslaSegDir)));
-
-                _teslaPointOnSeg.copy(_teslaP1).addScaledVector(_teslaSegDir, t);
-                const distSq = _teslaSearchLocal.distanceToSquared(_teslaPointOnSeg);
-
-                if (distSq < minDistSq) {
-                  minDistSq = distSq;
-                  _teslaClosestLocal.copy(_teslaPointOnSeg);
-                }
-              }
-
-              _teslaResultWorld.copy(_teslaClosestLocal);
-              teslaPlanet.orbitLine.localToWorld(_teslaResultWorld);
-              if (probe.parent) {
-                probe.parent.worldToLocal(_teslaResultWorld);
-              }
-              probe.position.copy(_teslaResultWorld);
-            }
-          }
-        }
-      }
 
       // Scientifically accurate spacecraft attitude orientation:
       // - Deep-space probes aim their High-Gain Antenna dish directly at Earth (DSN link)
@@ -508,6 +463,17 @@ export function updateMissionProbes(currentDate: Date): void {
         _qSpin.setFromEuler(_tumbleEuler);
 
         probe.quaternion.copy(_qTarget).multiply(_qSpin).multiply(profile.modelAlign);
+      } else if (profile.target === 'prograde') {
+        // Align spacecraft nose cleanly along its orbital flight velocity vector
+        if (state.direction && state.direction.lengthSq() > 1e-12) {
+          _aimDir.copy(state.direction).normalize();
+        } else {
+          _aimDir.set(0, 0, 1);
+        }
+        const upVec = Math.abs(_aimDir.dot(_eclipticNorth)) > 0.99 ? _lookUpFallback : _eclipticNorth;
+        _attitudeMatrix.lookAt(_aimDir, _originZero, upVec);
+        _qTarget.setFromRotationMatrix(_attitudeMatrix);
+        probe.quaternion.copy(_qTarget).multiply(profile.modelAlign);
       } else {
         // Compute target world position (Earth or Sun) in the exact same rotated world frame as state.position
         if (profile.target === 'earth') {
