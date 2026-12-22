@@ -83,11 +83,14 @@ import {
 import { resizeMoons, updateAllMoonOrbitGradients } from '../systems/moons';
 import { getRegisteredS2Globes, getTourHeadlamp, updateAllS2Globes } from '../systems/lod/S2BodyGlobe';
 import {
-  computeEffectivePixelRatio,
+  computeDrsPixelRatio,
   computeIdlePixelRatio,
   detectHardwareQuality,
+  isDrsActive,
   isIdleSuperResEnabled,
   QUALITY_CHANGE_EVENT,
+  setRuntimeMotionState,
+  stepDrsController,
 } from './qualityProfile';
 import { getHdrRuntimeStatus } from './hdrPipeline';
 import {
@@ -230,6 +233,7 @@ export class Simulation {
   private currentAppliedDpr: number;
   private idleSuperResActive: boolean;
   private lastCameraMotionMs: number;
+  private lastDrsFrameTs: number;
   private pointerActiveOnCanvas: boolean;
   private readonly lastCamOffset: THREE.Vector3;
   private readonly lastCamQuat: THREE.Quaternion;
@@ -324,6 +328,7 @@ export class Simulation {
     this.currentAppliedDpr = 0;
     this.idleSuperResActive = false;
     this.lastCameraMotionMs = 0;
+    this.lastDrsFrameTs = 0;
     this.pointerActiveOnCanvas = false;
     this.lastCamOffset = new THREE.Vector3();
     this.lastCamQuat = new THREE.Quaternion();
@@ -334,14 +339,14 @@ export class Simulation {
     // Note: controls created later as OriginAwareArcballControls after universeGroup exists
   }
 
-  /** Applies active Graphics Quality pixel-ratio scaling to the WebGL framebuffer (CSS UI stays 100% crisp). */
+  /** Applies active Graphics Quality / DRS pixel-ratio scaling to the GPU framebuffer (CSS UI stays 100% crisp). */
   private applyRenderScale(useIdleSuperRes = false, force = false) {
     if (!this.renderer || !this.composition) return;
     const w = window.innerWidth;
     const h = window.innerHeight;
     const effDpr = useIdleSuperRes
       ? computeIdlePixelRatio(w, h)
-      : computeEffectivePixelRatio(w, h);
+      : computeDrsPixelRatio(w, h);
     if (
       !force &&
       Math.abs(effDpr - this.currentAppliedDpr) < 0.004 &&
@@ -369,26 +374,19 @@ export class Simulation {
   }
 
   /**
-   * Zero-jank Dynamic Idle Super-Resolution:
-   * Drops instantly to the smooth motion pixel budget while orbiting, panning, zooming, or flying,
-   * then upgrades seamlessly to crisp native resolution ~380 ms after the camera settles.
+   * Combined FPS-Driven Dynamic Resolution Scaling (DRS), Motion-Adaptive Shader LOD, and
+   * Zero-Jank Dynamic Idle Super-Resolution:
+   * - While moving: measures real frametime EMA and adapts render scale (50%..100%) to hold the
+   *   target FPS smoothly, while enabling lightweight Motion-LOD on heavy shaders.
+   * - ~380 ms after the camera settles: upgrades seamlessly to crisp native Idle Super-Resolution
+   *   and restores full shader fidelity.
    */
   private updateDynamicIdleResolution() {
     if (!this.camera || !this.renderer || !this.composition) return;
-    if (!isIdleSuperResEnabled()) {
-      if (this.idleSuperResActive) {
-        this.applyRenderScale(false);
-      }
-      return;
-    }
 
-    const w = window.innerWidth;
-    const h = window.innerHeight;
-    const motionDpr = computeEffectivePixelRatio(w, h);
-    const idleDpr = computeIdlePixelRatio(w, h);
-    if (idleDpr <= motionDpr + 0.02) {
-      return; // Already running at full target DPR (e.g. Ultra or manual 100%)
-    }
+    const now = performance.now();
+    const rawFrameDeltaMs = this.lastDrsFrameTs > 0 ? now - this.lastDrsFrameTs : 16.67;
+    this.lastDrsFrameTs = now;
 
     const vPos = this.controls?.getVirtualPosition?.();
     const vTarget = this.controls?.getVirtualTarget?.();
@@ -421,8 +419,28 @@ export class Simulation {
 
     if (moving) {
       this.markCameraMotion();
-    } else if (!this.idleSuperResActive && performance.now() - this.lastCameraMotionMs >= 380) {
+    }
+
+    const idleEnabled = isIdleSuperResEnabled();
+    const settled = !moving && now - this.lastCameraMotionMs >= 380;
+
+    // Advance FPS-driven DRS whenever we are NOT locked in stationary Idle Super-Resolution
+    if (!settled || !idleEnabled) {
+      stepDrsController(rawFrameDeltaMs, now, moving);
+    }
+
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    const motionDpr = computeDrsPixelRatio(w, h);
+    const idleDpr = computeIdlePixelRatio(w, h);
+    const useIdle = idleEnabled && settled && idleDpr > motionDpr + 0.015;
+
+    setRuntimeMotionState(moving || !settled, useIdle);
+
+    if (useIdle) {
       this.applyRenderScale(true);
+    } else if (this.idleSuperResActive || isDrsActive()) {
+      this.applyRenderScale(false);
     }
   }
 

@@ -7,11 +7,19 @@ import type { AppRenderer } from '../rendererTypes';
 import { CompositionManager } from '../../managers/CompositionManager';
 import {
   classifyGpuRenderer,
+  computeDrsPixelRatio,
   computeEffectivePixelRatio,
   computeIdlePixelRatio,
+  getDrsRuntimeState,
+  isDrsActive,
+  isMotionLodActive,
+  resetDrsRuntime,
+  setDrsTargetFps,
   setGraphicsQualityMode,
   setIdleSuperResEnabled,
   setResolutionScaleOverride,
+  setRuntimeMotionState,
+  stepDrsController,
 } from '../qualityProfile';
 import {
   getHdrRuntimeStatus,
@@ -111,6 +119,39 @@ describe('Performance & Resource Regression Guards', () => {
     expect(computeEffectivePixelRatio(3392, 1280, 1.0)).toBe(0.75);
     setResolutionScaleOverride(null);
     expect(computeEffectivePixelRatio(3392, 1280, 1.0)).toBe(perfDpr);
+
+    // FPS-driven Dynamic Resolution Scaling (DRS) + Motion-Adaptive Shader LOD
+    setGraphicsQualityMode('balanced');
+    setDrsTargetFps(60);
+    resetDrsRuntime(1.0);
+    expect(isDrsActive()).toBe(true);
+    // Simulate sustained heavy frames (~32 ms -> ~31 FPS, well below 60 FPS target)
+    let tNow = 1000;
+    for (let i = 0; i < 18; i++) {
+      tNow += 120;
+      stepDrsController(32, tNow, true);
+    }
+    const dropped = getDrsRuntimeState().currentScale;
+    expect(dropped).toBeLessThan(0.9);
+    expect(dropped).toBeGreaterThanOrEqual(0.5);
+    expect(computeDrsPixelRatio(3392, 1280, 1.0)).toBeCloseTo(dropped, 2);
+
+    // Motion-LOD activates while camera is moving on DRS/non-Ultra, and turns off immediately at rest
+    setRuntimeMotionState(true, false);
+    expect(isMotionLodActive()).toBe(true);
+    setRuntimeMotionState(false, true);
+    expect(isMotionLodActive()).toBe(false);
+
+    // Simulate sustained light frames (~10 ms -> 100 FPS) -> DRS climbs back up cleanly
+    for (let i = 0; i < 40; i++) {
+      tNow += 250;
+      stepDrsController(10, tNow, true);
+    }
+    expect(getDrsRuntimeState().currentScale).toBeGreaterThan(dropped);
+
+    // Clean reset
+    setDrsTargetFps(0);
+    resetDrsRuntime(1.0);
     setGraphicsQualityMode('auto');
   });
 

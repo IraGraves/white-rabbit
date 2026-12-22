@@ -9,7 +9,7 @@ import { RequestScheduler } from './RequestScheduler';
 import { gltfDirToS2FaceUv, sampleProceduralLandingHeightMeters } from './S2TerrainHeight';
 import { resetS2ShaderCache } from '../../materials/S2ShaderCache';
 import { textureManager } from '../../managers/TextureManager';
-import { getActiveQualitySettings } from '../qualityProfile';
+import { getActiveQualitySettings, isMotionLodActive } from '../qualityProfile';
 import { asThreeRenderer, type AppRenderer } from '../rendererTypes';
 
 interface SharedS2RendererPool {
@@ -802,11 +802,14 @@ export class S2Tileset {
 
     this.elapsedTime = performance.now() * 0.001;
 
-    // Live-sync S2 LOD, cache budget & bicubic smoothness with active Graphics Quality tier
+    // Live-sync S2 LOD, cache budget & bicubic smoothness with Graphics Quality + Motion-Adaptive LOD
     const qSettings = getActiveQualitySettings();
-    this.maxScreenSpaceError = qSettings.s2SseThreshold;
+    const motionLod = isMotionLodActive();
+    this.maxScreenSpaceError = motionLod
+      ? Math.round(qSettings.s2SseThreshold * 1.28)
+      : qSettings.s2SseThreshold;
     this.performance.maxCacheSize = qSettings.s2MaxCacheSize;
-    this.debug.colorSmoothness = qSettings.s2ColorSmoothness;
+    this.debug.colorSmoothness = motionLod ? 0.0 : qSettings.s2ColorSmoothness;
 
     // On-demand load Earth-only global KTX2 layers (8K clouds + 12-month seasons + optional live clouds & 8K night fallback)
     if (this.shading.surfaceMode === 1) {

@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { MeshBasicNodeMaterial } from 'three/webgpu';
 import {
   abs,
+  Break,
   clamp,
   cross,
   dot,
@@ -31,7 +32,7 @@ import {
   Discard,
   If,
 } from 'three/tsl';
-import { getActiveQualitySettings } from '../../core/qualityProfile';
+import { getActiveQualitySettings, isMotionLodActive } from '../../core/qualityProfile';
 import { RENDER_ORDER } from '../../core/renderLayers';
 import type { S2PlanetId } from '../../config/tilesetUrls';
 import { tslValueNoise3D } from '../../materials/tsl/commonNodes';
@@ -187,6 +188,7 @@ export class S2AtmosphereLayer {
 
   private readonly uAtmoIntensity = uniform(0.82);
   private readonly uCamLocalNorm = uniform(new THREE.Vector3(0, 0, 3));
+  private readonly uActiveSteps = uniform(12.0);
   private readonly uNightAirglow = uniform(0.0);
   private readonly isEarth: boolean;
 
@@ -444,7 +446,8 @@ export class S2AtmosphereLayer {
           .div(pow(denomM, 1.5)); // (1-g^2)/(4*pi*(1+g^2-2g*cos)^1.5)
 
         const STEPS = 12;
-        const dt = rayLen.div(float(STEPS));
+        const activeSteps = clamp(this.uActiveSteps, 6.0, 12.0);
+        const dt = rayLen.div(activeSteps);
         const optDepthR = float(0.0).toVar();
         const optDepthM = float(0.0).toVar();
         const optDepthO = float(0.0).toVar();
@@ -452,6 +455,9 @@ export class S2AtmosphereLayer {
         const scatterM = vec3(0.0).toVar();
 
         Loop(STEPS, ({ i }) => {
+          If(float(i).greaterThanEqual(activeSteps), () => {
+            Break();
+          });
           const t = tStart.add(float(i).add(0.5).mul(dt));
           const p = ro.add(rd.mul(t));
           const pLen = length(p);
@@ -609,11 +615,14 @@ export class S2AtmosphereLayer {
             : elapsedSeconds * this.cloudDriftSpeed;
         this.uDrift.value = ((rawDrift % 1.0) + 1.0) % 1.0;
         this.uCloseFade.value = closeFade;
-        this.uFastClouds.value = getActiveQualitySettings().fastEarthClouds ? 1.0 : 0.0;
+        this.uFastClouds.value =
+          getActiveQualitySettings().fastEarthClouds || isMotionLodActive() ? 1.0 : 0.0;
       }
     }
 
     const showAtmo = this.atmosphereEnabled && this.atmosphereIntensity > 0.005;
+    // Motion-Adaptive LOD: 7 raymarch steps during camera motion on iGPU/DRS, full 12 steps at rest
+    this.uActiveSteps.value = isMotionLodActive() ? 7.0 : 12.0;
     // Update normalized camera position in unit-ellipsoid frame (planet surface = 1.0, outer atmo = haloScale)
     this.uCamLocalNorm.value.set(
       this.localCamPos.x / Math.max(this.radii.x, 1),

@@ -586,6 +586,8 @@ const nl: Record<string, string> = {
   'Graphics Quality': 'Grafische kwaliteit',
   'Render Resolution': 'Renderresolutie',
   'Idle Super-Resolution': 'Rustscherpte (Auto-HD)',
+  'Dynamic Scaling (DRS)': 'Dynamische Schaling (DRS)',
+  Manual: 'Handmatig',
   'HDR Mode': 'HDR-modus',
   'HDR Peak Brightness': 'HDR-piekhelderheid',
   'HDR Bloom': 'HDR-bloom',

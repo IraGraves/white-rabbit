@@ -11,6 +11,17 @@ import { inspectRendererBackend, type AppRenderer } from './rendererTypes';
 
 export type GraphicsQualityMode = 'auto' | 'performance' | 'balanced' | 'ultra';
 export type ResolvedQualityTier = 'performance' | 'balanced' | 'ultra';
+export type DrsTargetFps = 0 | 30 | 45 | 60;
+
+export interface DrsRuntimeState {
+  enabled: boolean;
+  targetFps: DrsTargetFps;
+  currentScale: number;
+  motionLodActive: boolean;
+  cameraMoving: boolean;
+  idleSuperResActive: boolean;
+  smoothedFps: number;
+}
 
 export interface QualityTierSettings {
   tier: ResolvedQualityTier;
@@ -62,12 +73,33 @@ export const QUALITY_CHANGE_EVENT = 'whiterabbit:quality-changed';
 const STORAGE_KEY = 'whiterabbit_graphics_quality';
 const RES_SCALE_STORAGE_KEY = 'whiterabbit_resolution_scale';
 const IDLE_SUPERRES_STORAGE_KEY = 'whiterabbit_idle_superres';
+const DRS_TARGET_STORAGE_KEY = 'whiterabbit_drs_target_fps';
 
 let currentMode: GraphicsQualityMode = readStoredMode();
 let resolutionScaleOverride: number | null = readStoredResolutionScale();
 let idleSuperResEnabled: boolean = readStoredIdleSuperRes();
+let drsTargetFpsOverride: DrsTargetFps | null = readStoredDrsTargetFps();
+let drsAutoDefaultFps: DrsTargetFps = 0;
+let drsScale = 1.0;
+let drsSmoothedFrameMs = 16.67;
+let drsLastStepMs = 0;
+let runtimeCameraMoving = false;
+let runtimeIdleSuperResActive = false;
 let detectedTier: ResolvedQualityTier = 'ultra';
 let detectedGpuName = 'WebGL2';
+
+function readStoredDrsTargetFps(): DrsTargetFps | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(DRS_TARGET_STORAGE_KEY);
+    if (raw === null) return null;
+    const n = Number(raw);
+    if (n === 0 || n === 30 || n === 45 || n === 60) return n;
+  } catch {
+    // ignore storage errors
+  }
+  return null;
+}
 
 function readStoredResolutionScale(): number | null {
   if (typeof window === 'undefined') return null;
@@ -168,6 +200,8 @@ export function detectHardwareQuality(renderer: AppRenderer): ResolvedQualityTie
       ? (navigator as Navigator & { deviceMemory?: number }).deviceMemory
       : undefined;
   detectedTier = classifyGpuRenderer(gpu, vpPx, mem);
+  // Auto-enable 45 FPS Dynamic Resolution Scaling on integrated / low-power GPUs unless user chose otherwise
+  drsAutoDefaultFps = detectedTier === 'ultra' ? 0 : 45;
   return detectedTier;
 }
 
@@ -257,6 +291,137 @@ export function setIdleSuperResEnabled(enabled: boolean): void {
       })
     );
   }
+}
+
+export function getDrsTargetFps(): DrsTargetFps {
+  return drsTargetFpsOverride !== null ? drsTargetFpsOverride : drsAutoDefaultFps;
+}
+
+export function isDrsActive(): boolean {
+  return getDrsTargetFps() > 0 && resolutionScaleOverride === null;
+}
+
+export function setDrsTargetFps(target: DrsTargetFps): void {
+  drsTargetFpsOverride = target;
+  // Selecting an explicit DRS target clears any fixed manual resolution lock so DRS takes control immediately
+  if (target > 0 && resolutionScaleOverride !== null) {
+    resolutionScaleOverride = null;
+    if (typeof window !== 'undefined') {
+      try {
+        window.localStorage.removeItem(RES_SCALE_STORAGE_KEY);
+      } catch {
+        // ignore storage errors
+      }
+    }
+  }
+  if (target === 0) {
+    drsScale = 1.0;
+  }
+  drsLastStepMs = 0;
+  if (typeof window !== 'undefined') {
+    try {
+      window.localStorage.setItem(DRS_TARGET_STORAGE_KEY, String(target));
+    } catch {
+      // ignore storage errors
+    }
+    window.dispatchEvent(
+      new CustomEvent(QUALITY_CHANGE_EVENT, {
+        detail: { mode: currentMode, resolved: getResolvedQualityTier(), drsTargetFps: target },
+      })
+    );
+  }
+}
+
+export function resetDrsRuntime(initialScale = 1.0): void {
+  drsScale = Math.max(0.5, Math.min(1.0, Math.round(initialScale * 20) / 20));
+  drsSmoothedFrameMs = 16.67;
+  drsLastStepMs = 0;
+  runtimeCameraMoving = false;
+  runtimeIdleSuperResActive = false;
+}
+
+export function setRuntimeMotionState(moving: boolean, idleSuperResActive: boolean): void {
+  runtimeCameraMoving = moving;
+  runtimeIdleSuperResActive = idleSuperResActive;
+}
+
+/**
+ * Motion-Adaptive Shader LOD: true while the camera is actively moving on non-Ultra tiers or
+ * whenever DRS has stepped down below 85% — temporarily simplifies cloud relief, atmosphere
+ * raymarch steps, and S2 bicubic/SSE streaming, snapping right back to full quality at rest.
+ */
+export function isMotionLodActive(): boolean {
+  if (!runtimeCameraMoving || runtimeIdleSuperResActive) return false;
+  if (getResolvedQualityTier() !== 'ultra') return true;
+  return isDrsActive() && drsScale <= 0.85;
+}
+
+/**
+ * Advances the FPS-driven Dynamic Resolution Scaling (DRS) controller by one frame.
+ * Uses quantized 5% steps, asymmetric hysteresis (quick drop / patient rise), and cooldowns
+ * so WebGPU swapchain / HDR render targets never oscillate or reallocate rapidly.
+ */
+export function stepDrsController(
+  frameDeltaMs: number,
+  nowMs: number,
+  isMoving: boolean
+): number {
+  // Ignore tab-background or zero-delta spikes so EMA stays trustworthy
+  if (Number.isFinite(frameDeltaMs) && frameDeltaMs >= 2 && frameDeltaMs <= 250) {
+    const alpha = isMoving ? 0.14 : 0.08;
+    drsSmoothedFrameMs = drsSmoothedFrameMs * (1 - alpha) + frameDeltaMs * alpha;
+  }
+
+  if (!isDrsActive()) {
+    drsScale = 1.0;
+    return 1.0;
+  }
+
+  const targetMs = 1000 / getDrsTargetFps();
+  const elapsed = drsLastStepMs > 0 ? nowMs - drsLastStepMs : 10000;
+
+  // Responsive drop when frame time exceeds target + 12% hysteresis
+  if (drsSmoothedFrameMs > targetMs * 1.12 && drsScale > 0.5 && elapsed >= 350) {
+    const stepDown = drsSmoothedFrameMs > targetMs * 1.48 ? 0.1 : 0.05;
+    drsScale = Math.max(0.5, Number((Math.round((drsScale - stepDown) * 20) / 20).toFixed(2)));
+    drsLastStepMs = nowMs;
+  } else if (drsSmoothedFrameMs < targetMs * 0.82 && drsScale < 1.0 && elapsed >= 1200) {
+    // Patient step-up when GPU has comfortable headroom (>18% below target budget)
+    drsScale = Math.min(1.0, Number((Math.round((drsScale + 0.05) * 20) / 20).toFixed(2)));
+    drsLastStepMs = nowMs;
+  }
+
+  return drsScale;
+}
+
+export function getDrsRuntimeState(): DrsRuntimeState {
+  return {
+    enabled: isDrsActive(),
+    targetFps: getDrsTargetFps(),
+    currentScale: isDrsActive() ? drsScale : 1.0,
+    motionLodActive: isMotionLodActive(),
+    cameraMoving: runtimeCameraMoving,
+    idleSuperResActive: runtimeIdleSuperResActive,
+    smoothedFps: drsSmoothedFrameMs > 0.5 ? Math.round(1000 / drsSmoothedFrameMs) : 60,
+  };
+}
+
+/**
+ * Computes the active pixelRatio when FPS-driven DRS is enabled (scaling smoothly between
+ * 50% and 100% of native DPR cap), falling back to static preset pixel budgeting when DRS is off.
+ */
+export function computeDrsPixelRatio(
+  cssWidth: number,
+  cssHeight: number,
+  nativeDpr: number = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1
+): number {
+  if (!isDrsActive()) {
+    return computeEffectivePixelRatio(cssWidth, cssHeight, nativeDpr);
+  }
+  const settings = getActiveQualitySettings();
+  const clampedNative = Math.max(nativeDpr, 1);
+  const ceilingDpr = Math.min(clampedNative, Math.max(settings.maxDpr, 1.0));
+  return Math.max(0.5, Math.min(2.0, Number((ceilingDpr * drsScale).toFixed(3))));
 }
 
 /**

@@ -586,6 +586,8 @@ const ru: Record<string, string> = {
   'Graphics Quality': 'Качество графики',
   'Render Resolution': 'Разрешение рендера',
   'Idle Super-Resolution': 'Чёткость в покое (Auto-HD)',
+  'Dynamic Scaling (DRS)': 'Динамическое масштабирование (DRS)',
+  Manual: 'Вручную',
   'HDR Mode': 'Режим HDR',
   'HDR Peak Brightness': 'Пиковая яркость HDR',
   'HDR Bloom': 'Свечение HDR',

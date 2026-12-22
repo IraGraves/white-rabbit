@@ -586,6 +586,8 @@ const zh: Record<string, string> = {
   'Graphics Quality': '图形质量',
   'Render Resolution': '渲染分辨率',
   'Idle Super-Resolution': '静止超分辨率 (Auto-HD)',
+  'Dynamic Scaling (DRS)': '动态缩放 (DRS)',
+  Manual: '手动',
   'HDR Mode': 'HDR 模式',
   'HDR Peak Brightness': 'HDR 峰值亮度',
   'HDR Bloom': 'HDR 辉光',

@@ -25,16 +25,20 @@ import {
   setHdrPeakLuminance,
 } from '../../core/hdrPipeline';
 import {
-  computeEffectivePixelRatio,
+  computeDrsPixelRatio,
   getDetectedQualityTier,
+  getDrsRuntimeState,
+  getDrsTargetFps,
   getGraphicsQualityMode,
   getResolutionScaleOverride,
   getResolvedQualityTier,
   isIdleSuperResEnabled,
   QUALITY_CHANGE_EVENT,
+  setDrsTargetFps,
   setGraphicsQualityMode,
   setIdleSuperResEnabled,
   setResolutionScaleOverride,
+  type DrsTargetFps,
   type GraphicsQualityMode,
 } from '../../core/qualityProfile';
 import {
@@ -375,13 +379,13 @@ export function setupSettingsPopover(deps: SettingsPopoverDeps): void {
   const syncResUi = () => {
     const manual = getResolutionScaleOverride();
     const nativeDpr = Math.max(window.devicePixelRatio || 1, 1);
-    const effDpr = computeEffectivePixelRatio(window.innerWidth, window.innerHeight, nativeDpr);
+    const effDpr = computeDrsPixelRatio(window.innerWidth, window.innerHeight, nativeDpr);
     const pct = Math.round((manual !== null ? manual : Math.min(1, effDpr / nativeDpr)) * 100);
     resLbl.textContent = t('Render Resolution');
     resAutoBtn.textContent = t('Auto');
     resAutoBtn.classList.toggle('active', manual === null);
     resInput.value = String(manual !== null ? manual : Math.max(0.5, Math.min(1.0, Math.round((effDpr / nativeDpr) * 20) / 20)));
-    resValEl.textContent = manual === null ? `${pct}%` : `${pct}%`;
+    resValEl.textContent = `${pct}%`;
   };
   resInput.addEventListener('input', () => {
     setResolutionScaleOverride(parseFloat(resInput.value));
@@ -417,6 +421,68 @@ export function setupSettingsPopover(deps: SettingsPopoverDeps): void {
   window.addEventListener(QUALITY_CHANGE_EVENT, syncIdleUi);
   idleRow.append(idleLbl, idleSwitch);
   settingsPanel.appendChild(idleRow);
+
+  // FPS-Driven Dynamic Resolution Scaling (DRS) + Motion-Adaptive Shader LOD selector
+  const drsRow = document.createElement('div');
+  drsRow.className = 'settings-slider-row';
+  drsRow.title =
+    'Automatically scales render resolution (50%–100%) and motion shader LOD to hold your target FPS during interaction; Idle Super-Resolution still restores 100% sharpness at rest.';
+  const drsHead = document.createElement('div');
+  drsHead.className = 'settings-row-head';
+  const drsLbl = document.createElement('span');
+  drsLbl.textContent = 'Dynamic Scaling (DRS)';
+  const drsStatusEl = document.createElement('span');
+  drsStatusEl.className = 'settings-val';
+  drsStatusEl.setAttribute('data-i18n-skip', '1');
+  drsHead.append(drsLbl, drsStatusEl);
+
+  const drsSeg = document.createElement('div');
+  drsSeg.className = 'settings-seg-group';
+  const drsModes: Array<{ value: DrsTargetFps; labelKey: string; rawLabel?: string }> = [
+    { value: 0, labelKey: 'Off' },
+    { value: 30, labelKey: '30 FPS', rawLabel: '30' },
+    { value: 45, labelKey: '45 FPS', rawLabel: '45' },
+    { value: 60, labelKey: '60 FPS', rawLabel: '60' },
+  ];
+  const drsBtns: Array<{ value: DrsTargetFps; btn: HTMLButtonElement; labelKey: string; rawLabel?: string }> = [];
+
+  const syncDrsUi = () => {
+    const target = getDrsTargetFps();
+    const state = getDrsRuntimeState();
+    const manualLocked = getResolutionScaleOverride() !== null;
+    drsLbl.textContent = t('Dynamic Scaling (DRS)');
+    if (manualLocked) {
+      drsStatusEl.textContent = t('Manual');
+    } else if (target === 0) {
+      drsStatusEl.textContent = t('Off');
+    } else {
+      const pct = Math.round(state.currentScale * 100);
+      drsStatusEl.textContent = `${pct}% · ${target} FPS`;
+    }
+    for (const item of drsBtns) {
+      item.btn.textContent = item.rawLabel ? `${item.rawLabel} FPS` : t(item.labelKey);
+      item.btn.classList.toggle('active', !manualLocked && target === item.value);
+    }
+  };
+
+  for (const item of drsModes) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'settings-seg-btn';
+    btn.setAttribute('data-i18n-skip', '1');
+    btn.addEventListener('click', () => {
+      setDrsTargetFps(item.value);
+      syncDrsUi();
+      syncResUi();
+    });
+    drsBtns.push({ ...item, btn });
+    drsSeg.appendChild(btn);
+  }
+  syncDrsUi();
+  syncFns.push(syncDrsUi);
+  window.addEventListener(QUALITY_CHANGE_EVENT, syncDrsUi);
+  drsRow.append(drsHead, drsSeg);
+  settingsPanel.appendChild(drsRow);
 
   if (deps.ambientLight) {
     const light = deps.ambientLight;
@@ -801,6 +867,12 @@ export function setupSettingsPopover(deps: SettingsPopoverDeps): void {
     const depthMode = backendInfo.reversedDepthBuffer ? 'Rev-Z 32F' : 'Log-Z';
     const tmLabel = deps.renderer.toneMapping === 6 ? 'AgX' : 'ACES'; // THREE.AgXToneMapping === 6
     const backendLabel = backendInfo.backendName;
+    const drsState = getDrsRuntimeState();
+    const drsSummary = drsState.enabled
+      ? `DRS ${Math.round(drsState.currentScale * 100)}% (${drsState.targetFps} FPS${drsState.motionLodActive ? ' · Motion-LOD' : ''})`
+      : drsState.motionLodActive
+        ? 'DRS Off · Motion-LOD'
+        : 'DRS Off';
 
     liveMetricsContainer.innerHTML = `
       <div class="settings-sys-block settings-sys-perf-hero">
@@ -880,8 +952,8 @@ export function setupSettingsPopover(deps: SettingsPopoverDeps): void {
       <div class="settings-sys-block settings-sys-hw">
         <div class="settings-sys-label">${escapeHtml(t('Hardware'))} · ${escapeHtml(modeLabel)} · BUILD ${escapeHtml(snap.buildHash)}</div>
         <div class="settings-sys-gpu" title="${escapeHtml(hw.gpuRaw)}">${escapeHtml(hw.gpuShort)}</div>
-        <div class="settings-sys-subnote">${escapeHtml(hw.cores)} ${escapeHtml(t('cores'))} · ${renderW}×${renderH} (@${effDpr}× / ${dpr}×) · ${escapeHtml(t('Max Texture'))} ${escapeHtml(hw.maxTex)} · ${escapeHtml(hw.maxAniso)}</div>
-        <div class="settings-sys-subnote">${escapeHtml(t('Display'))}: ${snap.hdr.displaySupportsHdr ? 'HDR' : 'SDR'} · ${escapeHtml(snap.hdr.modeLabel)} · ${backendLabel} · ${depthMode} · ${tmLabel}</div>
+        <div class="settings-sys-subnote">${escapeHtml(hw.cores)} ${escapeHtml(t('cores'))} · ${renderW}×${renderH} (@${effDpr}× / ${dpr}×) · ${escapeHtml(drsSummary)}</div>
+        <div class="settings-sys-subnote">${escapeHtml(t('Display'))}: ${snap.hdr.displaySupportsHdr ? 'HDR' : 'SDR'} · ${escapeHtml(snap.hdr.modeLabel)} · ${backendLabel} · ${depthMode} · ${tmLabel} · ${escapeHtml(t('Max Texture'))} ${escapeHtml(hw.maxTex)}</div>
       </div>
     `;
   };
