@@ -18,9 +18,12 @@ import {
   atan,
   clamp,
   dot,
+  exp,
   float,
   floor,
   Fn,
+  fract,
+  fwidth,
   length,
   max,
   mix,
@@ -197,21 +200,34 @@ function createPlanetaryRingMaterial(
   const planetLocalPos = vec3(positionLocal.x, float(0.0), positionLocal.y);
   const r = length(vec2(planetLocalPos.x, planetLocalPos.z));
   const u = clamp(r.sub(uInnerRadius).div(max(uOuterRadius.sub(uInnerRadius), 0.0001)), 0.0, 1.0);
-  const tex = texture(ringTexture, vec2(u, float(0.5)));
+  // Screen-space 5-tap radial supersampling eliminates Moiré & staircasing on razor-thin Uranus/Neptune/Saturn ringlets
+  const du = clamp(fwidth(u), 0.0, 0.04);
+  const tM2 = texture(ringTexture, vec2(clamp(u.sub(du.mul(0.5)), 0.0, 1.0), float(0.5)));
+  const tM1 = texture(ringTexture, vec2(clamp(u.sub(du.mul(0.25)), 0.0, 1.0), float(0.5)));
+  const t0 = texture(ringTexture, vec2(u, float(0.5)));
+  const tP1 = texture(ringTexture, vec2(clamp(u.add(du.mul(0.25)), 0.0, 1.0), float(0.5)));
+  const tP2 = texture(ringTexture, vec2(clamp(u.add(du.mul(0.5)), 0.0, 1.0), float(0.5)));
+  const tex = tM2
+    .mul(0.12)
+    .add(tM1.mul(0.24))
+    .add(t0.mul(0.28))
+    .add(tP1.mul(0.24))
+    .add(tP2.mul(0.12));
   const baseAlpha = tex.a;
 
-  // Close-up procedural concentric micro-ringlets & Cassini spiral density waves
+  // Close-up procedural concentric micro-ringlets & Cassini spiral density waves (fwidth-damped to prevent Moiré)
+  const microAa = float(1.0).sub(smoothstep(0.0008, 0.0045, du));
   const fineWave1 = sin(u.mul(420.0).add(sin(u.mul(37.0)).mul(1.4))).mul(0.5).add(0.5);
   const fineWave2 = sin(u.mul(1180.0).sub(u.mul(19.0))).mul(0.5).add(0.5);
   const microMod = mix(
     float(1.0),
     float(0.84).add(fineWave1.mul(0.22)).add(fineWave2.mul(0.12)),
-    uCloseup.mul(smoothstep(0.05, 0.28, baseAlpha))
+    uCloseup.mul(microAa).mul(smoothstep(0.05, 0.28, baseAlpha))
   );
 
   const albedo = tex.rgb.mul(microMod);
   const alpha = clamp(
-    baseAlpha.mul(uOpacity).mul(mix(float(1.0), float(0.92).add(fineWave1.mul(0.14)), uCloseup)),
+    baseAlpha.mul(uOpacity).mul(mix(float(1.0), float(0.92).add(fineWave1.mul(0.14)), uCloseup.mul(microAa))),
     0.0,
     0.98
   );
@@ -244,12 +260,23 @@ function createPlanetaryRingMaterial(
     .mul(uForwardScatter)
     .mul(float(1.0).sub(baseAlpha.mul(0.42)));
 
-  // 3. Close-Up Ice-Crystal Sparkle
+  // 3. Close-Up Ice-Crystal Sparkle (sub-cell circular Gaussian pinpoints — zero rectangular blocks!)
   const angle = atan(planetLocalPos.z, planetLocalPos.x);
   const keplerRate = float(0.025).div(pow(max(r.div(max(uInnerRadius, 0.01)), 0.5), 1.5));
-  const sparkCell = floor(vec2(u.mul(950.0), angle.add(uTime.mul(keplerRate)).mul(2600.0)));
+  const sparkGrid = vec2(u.mul(2200.0), angle.add(uTime.mul(keplerRate)).mul(9000.0));
+  const sparkCell = floor(sparkGrid);
+  const sparkUv = fract(sparkGrid);
   const sparkRnd = tslHash21(sparkCell);
-  const sparkle = step(0.988, sparkRnd)
+  const jitter = vec2(
+    float(0.25).add(fract(sparkRnd.mul(17.31)).mul(0.5)),
+    float(0.25).add(fract(sparkRnd.mul(31.73)).mul(0.5))
+  );
+  const sparkDelta = sparkUv.sub(jitter);
+  const sparkDot = exp(dot(sparkDelta, sparkDelta).mul(-62.0));
+  const sparkAa = float(1.0).sub(smoothstep(0.0005, 0.0022, du));
+  const sparkle = step(0.955, sparkRnd)
+    .mul(sparkDot)
+    .mul(sparkAa)
     .mul(float(0.45).add(sin(sparkRnd.mul(140.0).add(uTime.mul(2.4))).mul(0.55)))
     .mul(uCloseup)
     .mul(shadowFactor)
@@ -436,8 +463,9 @@ function createSaturnRingTexture(): THREE.DataTexture {
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = THREE.ClampToEdgeWrapping;
   tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.generateMipmaps = true;
   tex.magFilter = THREE.LinearFilter;
-  tex.minFilter = THREE.LinearFilter;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
   tex.needsUpdate = true;
   return tex;
 }
@@ -486,8 +514,9 @@ function createUranusRingTexture(): THREE.DataTexture {
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = THREE.ClampToEdgeWrapping;
   tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.generateMipmaps = true;
   tex.magFilter = THREE.LinearFilter;
-  tex.minFilter = THREE.LinearFilter;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
   tex.needsUpdate = true;
   return tex;
 }
@@ -524,8 +553,9 @@ function createNeptuneRingTexture(): THREE.DataTexture {
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = THREE.ClampToEdgeWrapping;
   tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.generateMipmaps = true;
   tex.magFilter = THREE.LinearFilter;
-  tex.minFilter = THREE.LinearFilter;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
   tex.needsUpdate = true;
   return tex;
 }

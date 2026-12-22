@@ -28,6 +28,7 @@ import {
   length,
   Loop,
   max,
+  min,
   mix,
   modelWorldMatrixInverse,
   normalize,
@@ -719,11 +720,16 @@ function createGalaxyPhotoDiskMaterial(
     const outColor = vec4(0.0, 0.0, 0.0, 0.0).toVar();
 
     If(uHasMap.greaterThan(0.5), () => {
-      const a = tex.a.mul(edgeFade).mul(uOpacity);
+      // Smooth radial + UV-border feather so rectangular photo edges (e.g. M31 outer halo) never show a hard seam
+      const radialFeather = float(1.0).sub(smoothstep(0.64, 0.99, r));
+      const boxDist = min(min(vUv.x, float(1.0).sub(vUv.x)), min(vUv.y, float(1.0).sub(vUv.y)));
+      const boxFeather = smoothstep(0.0, 0.14, boxDist);
+      const photoFeather = radialFeather.mul(boxFeather);
+      const a = tex.a.mul(edgeFade).mul(uOpacity).mul(photoFeather);
       If(a.lessThan(0.004), () => {
         Discard();
       });
-      outColor.assign(vec4(tex.rgb.mul(float(0.95).add(uOpacity.mul(0.15))), a));
+      outColor.assign(vec4(tex.rgb.mul(float(0.95).add(uOpacity.mul(0.15))).mul(photoFeather), a));
     }).Else(() => {
       const radialEdge = float(1.0).sub(smoothstep(0.18, 0.98, r));
       const core = exp(r.mul(r).mul(-14.0)).mul(radialEdge);
@@ -1261,7 +1267,8 @@ export class ExtragalacticUniverseController {
 
   private buildUniverseGeometry(): void {
     const discGeo = new THREE.PlaneGeometry(1, 1);
-    const bulgeBoxGeo = new THREE.BoxGeometry(0.96, 0.96, 0.96);
+    // Box must span [-1, +1]^3 so the unit-sphere raymarcher (r <= 1.0) never clips against flat box faces!
+    const bulgeBoxGeo = new THREE.BoxGeometry(2.0, 2.0, 2.0);
 
     for (let i = 0; i < EXTRAGALACTIC_LANDMARKS.length; i++) {
       const lm = EXTRAGALACTIC_LANDMARKS[i];
@@ -1321,7 +1328,7 @@ export class ExtragalacticUniverseController {
             Boolean(lm.hasDustLane)
           );
           const bulgeMesh = new THREE.Mesh(bulgeBoxGeo, bulgeMat);
-          bulgeMesh.scale.setScalar(lm.kind === 'elliptical' ? 0.92 : 0.76);
+          bulgeMesh.scale.setScalar(lm.kind === 'elliptical' ? 0.56 : 0.48);
           bulgeMesh.frustumCulled = false;
           assembly.add(bulgeMesh);
         }
@@ -1336,7 +1343,7 @@ export class ExtragalacticUniverseController {
             const satMat = createGalaxyBulgeVolumeMaterial(col, true, false);
             const sat = new THREE.Mesh(bulgeBoxGeo, satMat);
             sat.position.set(pos[0], pos[1], pos[2]);
-            sat.scale.setScalar(scale);
+            sat.scale.setScalar(scale * 0.5);
             sat.frustumCulled = false;
             assembly.add(sat);
           };
