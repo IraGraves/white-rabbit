@@ -590,7 +590,10 @@ class StarManager {
           if (idx >= count) continue;
           const entry = chunkData[idx];
           const hrId = row[1] as number;
-          if (hrId) entry.id = hrId;
+          if (hrId) {
+            entry.id = hrId;
+            entry.hr = hrId;
+          }
           if (row[2]) entry.name = row[2] as string;
           if (row[3]) entry.bayer = row[3] as string;
           if (row[4]) entry.flamsteed = row[4] as string;
@@ -784,7 +787,9 @@ class StarManager {
           }
 
           chunkData[i] = {
-            id: chunkId * 1_000_000 + i,
+            // Offset synthetic IDs by +1,000,000 so chunk 0 indices (0..9194) NEVER collide with
+            // Yale Bright Star Catalog HR numbers (1..9110) used by asterisms_lines_all.json!
+            id: (chunkId + 1) * 1_000_000 + i,
             name: '',
             bayer: '',
             flamsteed: '',
@@ -1328,25 +1333,27 @@ export async function createAsterisms(
     const response = await fetch(`${import.meta.env.BASE_URL}assets/asterisms_lines_all.json`);
     const allAsterisms = await response.json();
 
-    // Map ID -> Position & 3D Proper Motion Velocity (scene units / year)
+    // Map Yale HR catalog ID -> Position & 3D Proper Motion Velocity (scene units / year)
     const starPositionMap = new Map<number, { pos: THREE.Vector3; vel: THREE.Vector3 }>();
 
     starsData.forEach((star: StarData) => {
+      const hrKey = star.hr ?? (star.id > 0 && star.id < 100_000 ? star.id : 0);
+      if (!hrKey || starPositionMap.has(hrKey)) return;
       const x = (star.x ?? 0) * PARSEC_TO_SCENE;
       const y = (star.z ?? 0) * PARSEC_TO_SCENE;
       const z = -(star.y ?? 0) * PARSEC_TO_SCENE;
       const vx = (star.vx ?? 0) * VEL_KM_S_TO_SCENE_PER_YR;
       const vy = (star.vz ?? 0) * VEL_KM_S_TO_SCENE_PER_YR;
       const vz = -(star.vy ?? 0) * VEL_KM_S_TO_SCENE_PER_YR;
-      starPositionMap.set(star.id, {
+      starPositionMap.set(hrKey, {
         pos: new THREE.Vector3(x, y, z),
         vel: new THREE.Vector3(vx, vy, vz),
       });
     });
 
     // Analytically anti-aliased LineSegments2 materials (crisp even with MSAA Off & 50% DRS!)
-    const zodiacMaterial = createAsterismLineMaterial(0x77aaee, 0.48);
-    const starMaterial = createAsterismLineMaterial(0xbbccee, 0.38);
+    const zodiacMaterial = createAsterismLineMaterial(0x78bcff, 0.58);
+    const starMaterial = createAsterismLineMaterial(0xaed4ff, 0.44);
 
     interface AsterismDynamicEntry {
       geometry: LineSegmentsGeometry;
@@ -1439,10 +1446,10 @@ export async function createConstellations(group: THREE.Group): Promise<void> {
     const json = await response.json();
 
     const material = new AlphaLine2NodeMaterial({
-      color: 0x556677, // Subtle slate blue/grey with analytical subpixel AA
-      linewidth: 1.15,
+      color: 0x4b607a, // Distinct, subtler slate-indigo so boundaries never clash with bright stick figures
+      linewidth: 0.95,
       transparent: true,
-      opacity: 0.44,
+      opacity: 0.28,
       blending: THREE.AdditiveBlending,
       depthWrite: false, // Don't block stars
     });
@@ -1498,7 +1505,22 @@ export async function createConstellations(group: THREE.Group): Promise<void> {
         for (let i = 0; i < pts.length - 1; i++) {
           const p0 = pts[i];
           const p1 = pts[i + 1];
-          allSegments.push(p0.x, p0.y, p0.z, p1.x, p1.y, p1.z);
+          // Subdivide long IAU boundary arcs (> 4 deg) onto the 100 pc sphere so they curve smoothly
+          const cosAng = Math.max(-1, Math.min(1, p0.dot(p1) / (RADIUS * RADIUS)));
+          const angDeg = Math.acos(cosAng) * (180 / Math.PI);
+          const steps = Math.max(1, Math.ceil(angDeg / 4));
+          if (steps === 1) {
+            allSegments.push(p0.x, p0.y, p0.z, p1.x, p1.y, p1.z);
+          } else {
+            const prev = p0.clone();
+            const curr = new THREE.Vector3();
+            for (let s = 1; s <= steps; s++) {
+              const t = s / steps;
+              curr.lerpVectors(p0, p1, t).normalize().multiplyScalar(RADIUS);
+              allSegments.push(prev.x, prev.y, prev.z, curr.x, curr.y, curr.z);
+              prev.copy(curr);
+            }
+          }
         }
       });
     });

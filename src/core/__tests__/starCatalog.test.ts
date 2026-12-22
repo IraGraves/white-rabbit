@@ -217,4 +217,41 @@ describe('Star Catalog v2 (AT-HYG v4.0 + HYG v4.4 + IAU WGSN)', () => {
     expect(STAR_FRAGMENT_SHADER).toContain('wrErfBox2D(pPx, sigmaHaloBox)');
     expect(STAR_FRAGMENT_SHADER).toContain('edgeFade = 1.0 - smoothstep(0.16, 0.25, r2Quad);');
   });
+
+  it('prevents synthetic chunk-0 star IDs from colliding with Yale HR IDs used by asterisms', async () => {
+    const meta = await readAssetJson<{
+      count: number;
+      named: Array<[number, number, ...unknown[]]>;
+    }>('stars_meta_0.json');
+    const asterisms = await readAssetJson<Record<string, number[][]>>('asterisms_lines_all.json');
+
+    const idMap = new Map<number, number>();
+    const syntheticIds = Array.from({ length: meta.count }, (_, i) => 1_000_000 + i);
+    const realHr = new Map<number, number>();
+    for (const row of meta.named) {
+      const [idx, hr] = row;
+      if (hr > 0) {
+        syntheticIds[idx] = hr;
+        realHr.set(hr, idx);
+      }
+    }
+    for (let i = 0; i < syntheticIds.length; i++) {
+      const key = syntheticIds[i];
+      if (key > 0 && key < 100_000 && !idMap.has(key)) {
+        idMap.set(key, i);
+      }
+    }
+
+    let mismatched = 0;
+    for (const strips of Object.values(asterisms)) {
+      for (const strip of strips) {
+        for (const hr of strip) {
+          if (realHr.has(hr) && idMap.get(hr) !== realHr.get(hr)) {
+            mismatched++;
+          }
+        }
+      }
+    }
+    expect(mismatched).toBe(0);
+  });
 });

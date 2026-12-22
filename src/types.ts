@@ -117,6 +117,7 @@ export interface MoonWrapper {
  */
 export interface StarData {
   id: number;
+  hr?: number;
   name?: string;
   ra?: number;
   dec?: number;
