@@ -63,16 +63,15 @@ const ATMOSPHERE_PRESETS: Partial<Record<S2PlanetId, S2AtmospherePreset>> = {
   earth: {
     dayColor: [0.055, 0.26, 1.0],
     sunsetColor: [0.09, 0.2, 0.56],
-    // True Earth Rayleigh lambda^-4 ratio tuned for pure azure-blue day limb + warm copper-amber sunset (zero magenta!)
-    betaRayleigh: [26.0, 78.0, 226.0],
-    betaMie: [15.0, 15.0, 15.0],
-    // Authentic subtle stratospheric ozone Chappuis absorption (vertical tau ~ 0.025 -> clean twilight blue, no purple cast)
-    betaOzone: [1.2, 1.9, 0.08],
+    // Crisp, saturated Earth Rayleigh azure-blue (minimal red/Mie wash -> vibrant oceans & clean indigo terminator)
+    betaRayleigh: [16.0, 68.0, 238.0],
+    betaMie: [7.0, 7.5, 9.0],
+    betaOzone: [0.6, 1.0, 0.05],
     scaleHeightR: 0.00165, // ~10.5 km visual Rayleigh scale height
-    scaleHeightM: 0.00034, // ~2.2 km tropospheric haze
-    mieG: 0.76,
-    intensity: 1.08,
-    haloScale: 1.018, // ~115 km top-of-atmosphere (Karman line + upper stratosphere)
+    scaleHeightM: 0.00032, // ~2.0 km tropospheric haze
+    mieG: 0.78,
+    intensity: 1.02,
+    haloScale: 1.0175, // ~111 km top-of-atmosphere
     hasClouds: true,
     cloudOpacity: 0.88,
     cloudAltitudeScale: 1.0032,
@@ -479,24 +478,28 @@ export class S2AtmosphereLayer {
           optDepthM.addAssign(dM.mul(dt));
           optDepthO.addAssign(dO.mul(dt));
 
-          // Analytical solar zenith & Earth-shadow penumbra (gives authentic lit upper twilight!)
+          // Analytical solar zenith & smooth Earth-shadow penumbra
           const muS = dot(up, sunDir);
           const sin2S = max(float(1.0).sub(muS.mul(muS)), 0.0);
           const rMinSun = pLen.mul(sqrt(sin2S));
-          const sunShadow = muS.lessThan(0.0).select(smoothstep(0.9965, 1.0015, rMinSun), float(1.0));
-
-          // Smooth Chapman airmass toward the Sun (1.0 overhead -> ~34 at sunset horizon)
-          const chR = min(float(1.0).div(max(muS.add(0.055), 0.026)), 36.0);
-          const chM = min(float(1.0).div(max(muS.add(0.045), 0.022)), 42.0);
+          const sunShadow = muS.lessThan(0.0).select(smoothstep(0.997, 1.0015, rMinSun), float(1.0));
+          // Smooth twilight falloff prevents artificial muddy brown-red terminator bands when viewed from orbit;
+          // authentic warm sunset glow still emerges naturally at true backlit forward-scatter angles (cosTheta > 0.6).
+          const forwardSun = smoothstep(0.55, 0.96, cosTheta);
+          const maxAirmassR = mix(float(7.5), float(26.0), forwardSun);
+          const maxAirmassM = mix(float(9.0), float(32.0), forwardSun);
+          const chR = min(float(1.0).div(max(muS.add(0.14), 0.032)), maxAirmassR);
+          const chM = min(float(1.0).div(max(muS.add(0.12), 0.028)), maxAirmassM);
           const sunOptR = dR.mul(hR).mul(chR);
           const sunOptM = dM.mul(hM).mul(chM);
-          const sunOptO = dO.mul(float(0.0035)).mul(chR);
+          const sunOptO = dO.mul(float(0.0032)).mul(chR);
 
           const totalTau = betaR
             .mul(midOptR.add(sunOptR))
-            .add(betaM.mul(1.12).mul(midOptM.add(sunOptM)))
+            .add(betaM.mul(1.08).mul(midOptM.add(sunOptM)))
             .add(betaO.mul(midOptO.add(sunOptO)));
-          const trans = exp(totalTau.negate()).mul(sunShadow);
+          const twilightFade = smoothstep(-0.06, 0.22, muS);
+          const trans = exp(totalTau.negate()).mul(sunShadow).mul(mix(twilightFade, float(1.0), forwardSun));
 
           scatterR.addAssign(trans.mul(dR).mul(dt));
           scatterM.addAssign(trans.mul(dM).mul(dt));
@@ -506,13 +509,14 @@ export class S2AtmosphereLayer {
         const inScatter = scatterR
           .mul(betaR)
           .mul(phaseR)
-          .add(scatterM.mul(betaM).mul(phaseM).mul(0.42))
+          .add(scatterM.mul(betaM).mul(phaseM).mul(0.32))
           .mul(sunScale);
 
-        // Keep center-of-disk aerial haze crisp & subtle so continents/clouds never wash out,
-        // while allowing full optical brilliance toward the curved horizon and outer limb!
+        // Zero milky veil in the center of the globe (preserves crisp, vibrant oceans & continents),
+        // smoothly rising into full Rayleigh aerial perspective as the view curves toward the horizon limb!
         const rMinRay = sqrt(max(perp2, 0.0));
-        const diskClarity = hitPlanet.select(mix(float(0.22), float(1.0), smoothstep(0.72, 0.996, rMinRay)), float(1.0));
+        const limbRamp = pow(smoothstep(0.76, 0.998, rMinRay), 2.1);
+        const diskClarity = hitPlanet.select(limbRamp, float(1.0));
         const outCol = inScatter.mul(diskClarity).toVar();
 
         // Whisper-faint ISS 557.7 nm oxygen airglow band (~92 km), strictly gated to close night-side LEO off-limb

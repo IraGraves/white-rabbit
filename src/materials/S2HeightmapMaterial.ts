@@ -1024,8 +1024,7 @@ export class S2HeightmapMaterial extends MeshBasicNodeMaterial {
 
       // 3c & 3d. EARTH OCEAN SUN GLINT + TERMINATOR HARMONY + BLACK MARBLE NIGHT LIGHTS
       if (isEarthOcean) {
-        const oceanSunElev = smoothstep(0.01, 0.36, geomNdotL);
-        const oceanTwilight = smoothstep(-0.04, 0.08, geomNdotL).mul(float(1.0).sub(smoothstep(0.08, 0.28, geomNdotL)));
+        const oceanSunElev = smoothstep(0.02, 0.38, geomNdotL);
         If(waterMask.greaterThan(0.001), () => {
           const halfVec = normalize(lightDir.add(viewDir));
           const NdotH = max(dot(normal, halfVec), 0.0);
@@ -1039,10 +1038,9 @@ export class S2HeightmapMaterial extends MeshBasicNodeMaterial {
             .mul(mix(float(0.12), float(1.0), cloudShadow))
             .mul(uSunIntensity);
           const waterFresnel = float(0.02).add(pow(float(1.0).sub(NdotV), 5.0).mul(0.98));
-          const skyTint = mix(vec3(0.1, 0.28, 0.72), vec3(0.45, 0.26, 0.16), oceanTwilight.mul(0.55));
-          const skyReflect = skyTint
+          const skyReflect = vec3(0.08, 0.3, 0.85)
             .mul(waterFresnel)
-            .mul(oceanSunElev.mul(0.075).mul(mix(float(0.22), float(1.0), eclipseFactor)).mul(mix(float(0.55), float(1.0), cloudShadow)).mul(uSunIntensity));
+            .mul(oceanSunElev.mul(0.11).mul(mix(float(0.22), float(1.0), eclipseFactor)).mul(mix(float(0.55), float(1.0), cloudShadow)).mul(uSunIntensity));
           litColor.addAssign(vec3(1.0, 0.96, 0.9).mul(glint).add(skyReflect).mul(waterMask));
         });
 
