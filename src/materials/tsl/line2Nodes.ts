@@ -5,7 +5,8 @@
  * without the extra `viewportOpaqueMipTexture()` copy pass.
  */
 import * as THREE from 'three';
-import { Line2NodeMaterial, type NodeBuilder } from 'three/webgpu';
+import { Line2NodeMaterial, NodeMaterial, type NodeBuilder } from 'three/webgpu';
+import { attribute, diffuseColor, If, positionGeometry, uv } from 'three/tsl';
 import type { LineMaterial as LegacyLineMaterial } from 'three/examples/jsm/lines/LineMaterial.js';
 
 export interface AlphaLine2Params {
@@ -51,14 +52,30 @@ export class AlphaLine2NodeMaterial extends Line2NodeMaterial {
   }
 
   /**
-   * Skips `Line2NodeMaterial`'s built-in `viewportOpaqueMipTexture()` copy path when transparent
-   * so orbits and trajectories use crisp, zero-copy hardware GPU `NormalBlending`.
+   * Preserves `this.transparent` so `NodeMaterial.setupDiffuseColor()` keeps `material.opacityNode`
+   * (instead of clobbering `diffuseColor.a = 1.0`), applies round Line2 endcaps & per-segment vertex
+   * colors, and skips `Line2NodeMaterial`'s `viewportOpaqueMipTexture()` copy pass for true single-pass
+   * hardware GPU `NormalBlending`.
    */
   override setupDiffuseColor(builder: NodeBuilder): void {
-    const wasTransparent = this.transparent;
-    this.transparent = false;
-    super.setupDiffuseColor(builder);
-    this.transparent = wasTransparent;
+    NodeMaterial.prototype.setupDiffuseColor.call(this, builder);
+
+    // Round endcaps matching Line2NodeMaterial's built-in SDF
+    const vUv = uv();
+    If(vUv.y.abs().greaterThan(1.0), () => {
+      const a = vUv.x;
+      const b = vUv.y.greaterThan(0.0).select(vUv.y.sub(1.0), vUv.y.add(1.0));
+      a.mul(a).add(b.mul(b)).greaterThan(1.0).discard();
+    });
+
+    if (this.vertexColors === true && builder.geometry.hasAttribute('instanceColorStart')) {
+      const instanceColorStart = attribute<'vec3'>('instanceColorStart', 'vec3');
+      const instanceColorEnd = attribute<'vec3'>('instanceColorEnd', 'vec3');
+      const instanceColor = positionGeometry.y
+        .lessThan(0.5)
+        .select(instanceColorStart, instanceColorEnd);
+      diffuseColor.rgb.mulAssign(instanceColor);
+    }
   }
 }
 

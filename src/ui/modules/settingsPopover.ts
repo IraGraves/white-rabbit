@@ -10,6 +10,11 @@
  */
 import type * as THREE from 'three';
 import { inspectRendererBackend, type AppRenderer } from '../../core/rendererTypes';
+import {
+  getPreferredBackend,
+  hasBrowserWebGPU,
+  setPreferredBackend,
+} from '../../core/rendererTypes';
 import { config } from '../../config';
 import {
   getHdrRuntimeStatus,
@@ -517,6 +522,46 @@ export function setupSettingsPopover(deps: SettingsPopoverDeps): void {
     }
   });
 
+  // WebGPU Renderer toggle (switches between native WebGPU and WebGL2 TSL fallback via clean reload)
+  const webgpuRow = document.createElement('label');
+  webgpuRow.className = 'settings-toggle-row';
+  const webgpuSupported = hasBrowserWebGPU();
+  webgpuRow.title = webgpuSupported
+    ? 'Wechselt zwischen WebGPU und WebGL2 (lädt die Seite kurz neu)'
+    : 'WebGPU wird von diesem Browser nicht unterstützt (WebGL2-Fallback aktiv)';
+  const webgpuLabelWrap = document.createElement('span');
+  webgpuLabelWrap.className = 'settings-hdr-label';
+  const webgpuLabelText = document.createElement('span');
+  webgpuLabelText.textContent = 'WebGPU';
+  webgpuLabelText.setAttribute('data-i18n-skip', '1');
+  const webgpuBadge = document.createElement('span');
+  webgpuBadge.className = 'settings-hdr-badge';
+  webgpuBadge.setAttribute('data-i18n-skip', '1');
+  webgpuLabelWrap.append(webgpuLabelText, webgpuBadge);
+  const webgpuSwitch = document.createElement('input');
+  webgpuSwitch.type = 'checkbox';
+  webgpuSwitch.className = 'settings-checkbox';
+  webgpuSwitch.disabled = !webgpuSupported;
+  webgpuRow.append(webgpuLabelWrap, webgpuSwitch);
+  settingsPanel.appendChild(webgpuRow);
+
+  const syncWebGpuUi = () => {
+    const wantsWebGpu = webgpuSupported && getPreferredBackend() === 'webgpu';
+    webgpuSwitch.checked = wantsWebGpu;
+    if (wantsWebGpu) {
+      webgpuBadge.textContent = 'WebGPU';
+      webgpuBadge.className = 'settings-hdr-badge active';
+    } else {
+      webgpuBadge.textContent = 'WebGL2';
+      webgpuBadge.className = 'settings-hdr-badge sdr';
+    }
+  };
+  webgpuSwitch.addEventListener('change', () => {
+    setPreferredBackend(webgpuSwitch.checked ? 'webgpu' : 'webgl');
+  });
+  syncWebGpuUi();
+  syncFns.push(syncWebGpuUi);
+
   syncFns.push(
     makeToggle(
       'HD Surface Tiles (S2)',
@@ -833,7 +878,7 @@ export function setupSettingsPopover(deps: SettingsPopoverDeps): void {
       </div>
 
       <div class="settings-sys-block settings-sys-hw">
-        <div class="settings-sys-label">${escapeHtml(t('Hardware'))} · ${escapeHtml(modeLabel)} · ${escapeHtml(snap.buildHash)}</div>
+        <div class="settings-sys-label">${escapeHtml(t('Hardware'))} · ${escapeHtml(modeLabel)} · BUILD ${escapeHtml(snap.buildHash)}</div>
         <div class="settings-sys-gpu" title="${escapeHtml(hw.gpuRaw)}">${escapeHtml(hw.gpuShort)}</div>
         <div class="settings-sys-subnote">${escapeHtml(hw.cores)} ${escapeHtml(t('cores'))} · ${renderW}×${renderH} (@${effDpr}× / ${dpr}×) · ${escapeHtml(t('Max Texture'))} ${escapeHtml(hw.maxTex)} · ${escapeHtml(hw.maxAniso)}</div>
         <div class="settings-sys-subnote">${escapeHtml(t('Display'))}: ${snap.hdr.displaySupportsHdr ? 'HDR' : 'SDR'} · ${escapeHtml(snap.hdr.modeLabel)} · ${backendLabel} · ${depthMode} · ${tmLabel}</div>

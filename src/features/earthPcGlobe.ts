@@ -570,11 +570,9 @@ export class EarthPcGlobeController {
         countryIds[baseVert + i] = cid;
 
         latLonToPlanetLocalUnit(latQ * INV_LAT_SCALE, lonQ * INV_LON_SCALE, vTmp);
-        const ellipMult = Math.hypot(vTmp.x * wgs84Rx, vTmp.y * wgs84Ry, vTmp.z * wgs84Rx);
-        vTmp.multiplyScalar(radius * ellipMult);
-        positions[pPtr++] = vTmp.x;
-        positions[pPtr++] = vTmp.y;
-        positions[pPtr++] = vTmp.z;
+        positions[pPtr++] = vTmp.x * radius * wgs84Rx;
+        positions[pPtr++] = vTmp.y * radius * wgs84Ry;
+        positions[pPtr++] = vTmp.z * radius * wgs84Rx;
       }
 
       const idxView = new Uint16Array(buffer, offset, indexCount);

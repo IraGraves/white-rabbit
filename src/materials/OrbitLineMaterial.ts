@@ -9,7 +9,6 @@ import {
   abs,
   attribute,
   clamp,
-  dot,
   exp,
   float,
   max,
@@ -126,14 +125,9 @@ export function createOrbitLineMaterial(params: OrbitLineParams): CompatLine2Mat
     .and(effDist.lessThanEqual(0.0))
     .select(clampedAlpha.mul(clearFade), clampedAlpha);
 
-  // Subtle HDR/AgX luminance & tail parity
-  const baseRgb = materialColor.add(vec3(0.5).mul(glow));
-  const lum = dot(baseRgb, vec3(0.2126, 0.7152, 0.0722));
-  const hdrRgb = mix(baseRgb, vec3(max(lum.mul(1.25), 0.28)), 0.36);
-  const finalRgb = hdrActiveNode.greaterThan(0.5).select(hdrRgb, baseRgb);
-  const finalAlpha = hdrActiveNode
-    .greaterThan(0.5)
-    .select(pow(clamp(clearedAlpha, 0.0, 1.0), 1.45), clearedAlpha);
+  // Under WebGPURenderer + TSL, SDR and HDR blend in identical linear space -> 1:1 parity!
+  const finalRgb = materialColor.add(vec3(0.5).mul(glow));
+  const finalAlpha = clamp(clearedAlpha, 0.0, 1.0);
 
   material.colorNode = finalRgb;
   material.opacityNode = finalAlpha;

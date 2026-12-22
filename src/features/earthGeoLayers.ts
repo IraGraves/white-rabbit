@@ -158,11 +158,9 @@ function buildLineSegmentsFromInt16(
     const lat = i16[base + i * 2] * invLatScale;
     const lon = i16[base + i * 2 + 1] * invLonScale;
     latLonToPlanetLocalUnit(lat, lon, v);
-    const ellipMult = Math.hypot(v.x * wgs84Rx, v.y * wgs84Ry, v.z * wgs84Rx);
-    v.multiplyScalar(radius * ellipMult);
-    positions[ptr++] = v.x;
-    positions[ptr++] = v.y;
-    positions[ptr++] = v.z;
+    positions[ptr++] = v.x * radius * wgs84Rx;
+    positions[ptr++] = v.y * radius * wgs84Ry;
+    positions[ptr++] = v.z * radius * wgs84Rx;
   }
 
   const geo = new THREE.BufferGeometry();

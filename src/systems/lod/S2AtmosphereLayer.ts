@@ -31,7 +31,6 @@ import {
   Discard,
   If,
 } from 'three/tsl';
-import { hdrActiveNode } from '../../core/hdrPipeline';
 import { getActiveQualitySettings } from '../../core/qualityProfile';
 import { RENDER_ORDER } from '../../core/renderLayers';
 import type { S2PlanetId } from '../../config/tilesetUrls';
@@ -49,10 +48,10 @@ export interface S2AtmospherePreset {
 
 const ATMOSPHERE_PRESETS: Partial<Record<S2PlanetId, S2AtmospherePreset>> = {
   earth: {
-    dayColor: [0.16, 0.4, 0.95], // Pure Rayleigh azure-blue
-    sunsetColor: [0.16, 0.26, 0.54], // Authentic deep twilight indigo along terminator
-    intensity: 0.44,
-    haloScale: 1.018, // Crisp Apollo/Himawari-8 thin blue horizon line
+    dayColor: [0.055, 0.26, 1.0], // Deep linear Rayleigh azure-blue (resists AgX white-wash!)
+    sunsetColor: [0.09, 0.2, 0.56], // Authentic deep twilight indigo along terminator
+    intensity: 0.58,
+    haloScale: 1.022, // Crisp Apollo/Himawari-8 thin blue horizon line
     hasClouds: true,
     cloudOpacity: 0.88,
     cloudAltitudeScale: 1.0032,
@@ -295,10 +294,8 @@ export class S2AtmosphereLayer {
         vec3(0.0)
       );
 
-      const baseEffAlpha = alpha.mul(mix(float(0.32), float(1.0), dayTerm));
-      const effAlpha = hdrActiveNode
-        .greaterThan(0.5)
-        .select(pow(clamp(baseEffAlpha, 0.0, 1.0), 1.85), baseEffAlpha);
+      // WebGPURenderer blends SDR and HDR in linear space -> identical cloud opacity without HDR pow() thinning
+      const effAlpha = clamp(alpha.mul(mix(float(0.32), float(1.0), dayTerm)), 0.0, 1.0);
 
       this.cloudMat = new MeshBasicNodeMaterial({
         transparent: true,
@@ -338,17 +335,15 @@ export class S2AtmosphereLayer {
 
     // 2. Inner Rayleigh Limb Scattering Shell (FrontSide)
     {
-      const rim = pow(float(1.0).sub(max(dot(nView, vDir), 0.0)), 4.8);
+      const rim = pow(float(1.0).sub(max(dot(nView, vDir), 0.0)), 3.6);
       const sunlit = smoothstep(-0.08, 0.3, NdotLAtmo);
       const twilight = smoothstep(-0.1, 0.04, NdotLAtmo).mul(float(1.0).sub(smoothstep(0.04, 0.28, NdotLAtmo)));
-      const col = mix(uDayColor, uSunsetColor, twilight.mul(0.45));
-      const hdrComp = mix(float(1.0), float(2.35), hdrActiveNode);
+      const col = mix(uDayColor, uSunsetColor, twilight.mul(0.42));
       const strength = rim
         .mul(sunlit)
         .mul(this.uAtmoIntensity)
         .mul(min(this.uSunIntensity, 2.2))
-        .mul(0.22)
-        .mul(hdrComp);
+        .mul(0.42);
 
       this.limbMat = new MeshBasicNodeMaterial({
         transparent: true,
@@ -381,19 +376,22 @@ export class S2AtmosphereLayer {
 
     // 3. Outer Atmospheric Horizon Halo (BackSide)
     {
-      // On BackSide, Three.js flips normalView automatically in some paths; use abs-safe dot(-nView, vDir) via local-to-view or front-facing
-      const edge = clamp(dot(nView, vDir).negate(), 0.0, 1.0);
-      const halo = pow(edge, 6.8).mul(smoothstep(0.0, 0.28, edge));
+      // Three.js r187 TSL normalView automatically negates normals on BackSide, so dot(nView, vDir) >= 0.
+      // Normalize by the exact horizon-tangent cosine so the outer halo peaks right at the planet's limb
+      // (r = 1.0) and decays smoothly to zero at the outer atmosphere shell (r = haloScale).
+      const edgeMax = Math.sqrt(Math.max(1e-4, 1.0 - 1.0 / (preset.haloScale * preset.haloScale)));
+      const edge = clamp(abs(dot(nView, vDir)), 0.0, 1.0);
+      const normEdge = clamp(edge.div(edgeMax), 0.0, 1.0);
+      const halo = pow(normEdge, 2.8).mul(smoothstep(0.0, 0.14, normEdge));
       const sunlit = smoothstep(-0.1, 0.28, NdotLAtmo);
       const twilight = smoothstep(-0.12, 0.04, NdotLAtmo).mul(float(1.0).sub(smoothstep(0.04, 0.28, NdotLAtmo)));
-      const col = mix(uDayColor, uSunsetColor, twilight.mul(0.4));
-      const hdrComp = mix(float(1.0), float(1.95), hdrActiveNode);
+      const col = mix(uDayColor, uSunsetColor, twilight.mul(0.38));
 
       const nightLimb = float(1.0).sub(smoothstep(-0.18, 0.04, NdotLAtmo));
-      const thinAirglow = pow(edge, 11.0).mul(smoothstep(0.0, 0.22, edge));
-      const airglowAdd = vec3(0.08, 0.28, 0.22).mul(thinAirglow.mul(nightLimb).mul(this.uNightAirglow).mul(0.09));
+      const thinAirglow = pow(normEdge, 4.8).mul(smoothstep(0.0, 0.12, normEdge));
+      const airglowAdd = vec3(0.06, 0.28, 0.22).mul(thinAirglow.mul(nightLimb).mul(this.uNightAirglow).mul(0.085));
       const outCol = col
-        .mul(halo.mul(sunlit).mul(this.uAtmoIntensity).mul(min(this.uSunIntensity, 2.2)).mul(0.46).mul(hdrComp))
+        .mul(halo.mul(sunlit).mul(this.uAtmoIntensity).mul(min(this.uSunIntensity, 2.2)).mul(0.52))
         .add(airglowAdd);
 
       this.haloMat = new MeshBasicNodeMaterial({

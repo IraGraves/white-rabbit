@@ -218,8 +218,8 @@ export class MiniOrrery {
     const coronaCol = uniform(new THREE.Color(0xffaa00));
     const coronaMat = new MeshBasicNodeMaterial({
       colorNode: Fn(() => {
-        const intensity = pow(max(0.0, float(0.6).sub(dot(normalize(normalView), vec3(0.0, 0.0, 1.0)))), 2.0);
-        return vec4(coronaCol, intensity.mul(0.5));
+        const intensity = pow(clamp(abs(dot(normalize(normalView), vec3(0.0, 0.0, 1.0))), 0.0, 1.0), 2.2);
+        return vec4(coronaCol, intensity.mul(0.45));
       })(),
       transparent: true,
       side: THREE.BackSide,
@@ -636,7 +636,8 @@ export class MiniOrrery {
     );
     const mvPos = modelViewMatrix.mul(vec4(pos, 1.0));
     const distEye = max(mvPos.z.negate(), 1.0);
-    const sizeNode = clamp(float(size).mul(float(200.0).div(distEye)), 1.0, 12.0);
+    // PointsNodeMaterial sizes are in CSS pixels (unlike raw WebGL physical gl_PointSize) -> keep dust specks fine
+    const sizeNode = clamp(float(size).mul(float(85.0).div(distEye)), 0.75, 4.5);
     const vPos = varying(vec3(aPos), 'vMiniBeltPos');
 
     const colorNode = Fn(() => {
@@ -647,8 +648,8 @@ export class MiniOrrery {
       const n = fract(
         sin(dot(vPos.add(this.uSharedTime.mul(noiseSpeed)), vec3(12.9898, 78.233, 45.123))).mul(43758.5453)
       );
-      const alpha = float(1.0)
-        .sub(dist.mul(2.0))
+      const radialSoft = pow(max(0.0, float(1.0).sub(dist.mul(2.0))), 1.75);
+      const alpha = radialSoft
         .mul(baseOpacity)
         .mul(float(noiseMin).add(n.mul(1.0 - noiseMin)));
       return vec4(colU, alpha);
@@ -1005,11 +1006,11 @@ export class MiniOrrery {
         positions[i * 3 + 1] = height;
         positions[i * 3 + 2] = Math.sin(angle) * radius;
       }
-      return this.createParticleBeltCloud(positions, color, 0.3, 1.2, 0.2, 0.25, 0.5, 0.05, 0.05, 0.05, 0.6);
+      return this.createParticleBeltCloud(positions, color, 0.11, 0.85, 0.2, 0.25, 0.5, 0.05, 0.05, 0.05, 0.55);
     };
 
-    // Vatira Belt: 0.3 - 0.718 AU
-    this.vatiraBelt = createBelt(0.3, 0.718, 4000, 0x997755);
+    // Vatira Belt: 0.3 - 0.718 AU (subtle inner dust hint so Sun/Mercury/Venus/Earth stand out cleanly)
+    this.vatiraBelt = createBelt(0.3, 0.718, 1400, 0x8f7458);
     this.vatiraBelt.userData = {
       type: 'heliosphere',
       name: 'Vatira Asteroids',
@@ -1018,7 +1019,7 @@ export class MiniOrrery {
     container.add(this.vatiraBelt);
 
     // Atira Belt: 0.718 - 0.983 AU
-    this.atiraBelt = createBelt(0.718, 0.983, 6000, 0x888888);
+    this.atiraBelt = createBelt(0.718, 0.983, 2000, 0x7c848c);
     this.atiraBelt.userData = {
       type: 'heliosphere',
       name: 'Atira Asteroids',
@@ -2577,8 +2578,8 @@ export class MiniOrrery {
         const haloColU = uniform(color.clone());
         const haloMat = new MeshBasicNodeMaterial({
           colorNode: Fn(() => {
-            const intensity = pow(max(0.0, float(0.5).sub(dot(normalize(normalView), vec3(0.0, 0.0, 1.0)))), 2.0);
-            return vec4(haloColU, intensity.mul(0.4));
+            const intensity = pow(clamp(abs(dot(normalize(normalView), vec3(0.0, 0.0, 1.0))), 0.0, 1.0), 2.4);
+            return vec4(haloColU, intensity.mul(0.38));
           })(),
           transparent: true,
           side: THREE.BackSide,

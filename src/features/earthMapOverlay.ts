@@ -426,8 +426,8 @@ function buildSphericalTileGeometry(
 ): THREE.BufferGeometry {
   const n = 1 << z;
   const isDraped = drapeOnTerrain || z >= 9;
-  // Dense 18x18 grid for draped terrain hugs steep Alpine ridges tightly so S2 peaks never poke through!
-  const segs = isDraped ? 18 : z <= 3 ? 24 : z <= 5 ? 14 : 10;
+  // Dense 24x24 grid for draped terrain hugs steep Alpine/Sayan ridges tightly so S2 peaks never poke through!
+  const segs = isDraped ? 24 : z <= 3 ? 24 : z <= 5 ? 14 : 10;
   const vertCount = (segs + 1) * (segs + 1);
   const positions = new Float32Array(vertCount * 3);
   const uvs = new Float32Array(vertCount * 2);
@@ -441,10 +441,9 @@ function buildSphericalTileGeometry(
   const ry = hasS2 && s2Tileset ? s2Tileset.ellipsoidRadii.y : 6356752.3;
   const rz = hasS2 && s2Tileset ? s2Tileset.ellipsoidRadii.z : 6378137;
 
-  // Tight tapered clearance above DEM (reduces oblique terrain parallax ~5x vs old 1.65 km offset
-  // while mid-cell peak envelope sampling guarantees mountain peaks never clip through!)
+  // Tapered clearance above DEM: keeps oblique terrain parallax tiny while ensuring sub-cell ridges stay covered
   const terrainClearanceMeters = isDraped
-    ? Math.max(35, 340 / Math.pow(1.42, Math.max(0, z - 8)))
+    ? Math.max(45, 460 / Math.pow(1.4, Math.max(0, z - 8)))
     : 0;
   const halfStep = 0.5 / segs;
 
@@ -459,11 +458,11 @@ function buildSphericalTileGeometry(
       const lonDeg = ((x + tx) / n) * 360 - 180;
       latLonToPlanetLocalUnit(latDeg, lonDeg, vTmp);
 
-      let rLocal: number;
+      // Exact component-wise WGS84 ellipsoid matching S2HeightmapMaterial (`spherePos * (uRadii + h)`):
+      // eliminates the ~10.7 km mid-latitude North-South shift that caused double-image crossfades!
       if (hasS2 && s2Tileset) {
-        const rEllip = Math.hypot(vTmp.x * rx, vTmp.y * ry, vTmp.z * rz);
         if (isDraped) {
-          // Sample exact vertex DEM plus half-cell ridge envelope so steep peaks between vertices never poke through
+          // Sample exact vertex DEM plus 8-neighbor half-cell peak envelope so steep ridges never poke through
           let demH = s2Tileset.sampleSurfaceHeightMeters(vTmp, 80000) ?? 0;
           if (z <= 13) {
             const subOffsets: ReadonlyArray<readonly [number, number]> = [
@@ -471,6 +470,10 @@ function buildSphericalTileGeometry(
               [halfStep, 0],
               [0, -halfStep],
               [0, halfStep],
+              [-halfStep, -halfStep],
+              [halfStep, -halfStep],
+              [-halfStep, halfStep],
+              [halfStep, halfStep],
             ];
             for (const [ox, oy] of subOffsets) {
               const sLat = tileYToLatDeg((y + Math.max(0, Math.min(1, ty + oy))) / n);
@@ -478,26 +481,32 @@ function buildSphericalTileGeometry(
               latLonToPlanetLocalUnit(sLat, sLon, vSub);
               const sh = s2Tileset.sampleSurfaceHeightMeters(vSub, 80000);
               if (sh !== null && sh > demH) {
-                demH = demH + (sh - demH) * 0.85;
+                demH = sh;
               }
             }
           }
-          rLocal = (rEllip + Math.max(0, demH) + terrainClearanceMeters) * scaleToLocal;
+          const hOffset = Math.max(0, demH) + terrainClearanceMeters;
+          positions[ptr++] = vTmp.x * (rx + hOffset) * scaleToLocal;
+          positions[ptr++] = vTmp.y * (ry + hOffset) * scaleToLocal;
+          positions[ptr++] = vTmp.z * (rz + hOffset) * scaleToLocal;
         } else {
           // Low-zoom global map overlay: float cleanly above S2 cloud deck yet below PC Globe
-          rLocal = (rEllip * EARTH_SHELL_RADIUS.GLOBAL_MAP_OVERLAY + z * 80) * scaleToLocal;
+          const shell = EARTH_SHELL_RADIUS.GLOBAL_MAP_OVERLAY;
+          const zLift = z * 80;
+          positions[ptr++] = vTmp.x * (rx * shell + zLift) * scaleToLocal;
+          positions[ptr++] = vTmp.y * (ry * shell + zLift) * scaleToLocal;
+          positions[ptr++] = vTmp.z * (rz * shell + zLift) * scaleToLocal;
         }
       } else {
         // Proxy sphere fallback when S2 is inactive (stays aligned with GLOBAL_MAP_OVERLAY shell)
-        rLocal =
+        const rLocal =
           drapeOnTerrain || z >= 9
             ? earthRadius * (1.0012 + Math.max(0, z - 9) * 0.00002)
             : earthRadius * (EARTH_SHELL_RADIUS.GLOBAL_MAP_OVERLAY + z * 0.00001);
+        positions[ptr++] = vTmp.x * rLocal;
+        positions[ptr++] = vTmp.y * rLocal;
+        positions[ptr++] = vTmp.z * rLocal;
       }
-
-      positions[ptr++] = vTmp.x * rLocal;
-      positions[ptr++] = vTmp.y * rLocal;
-      positions[ptr++] = vTmp.z * rLocal;
       uvs[uvPtr++] = tx;
       uvs[uvPtr++] = 1 - ty;
     }

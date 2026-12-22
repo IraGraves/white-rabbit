@@ -1046,7 +1046,7 @@ export class S2HeightmapMaterial extends MeshBasicNodeMaterial {
         });
 
         const limbSun = smoothstep(0.02, 0.36, geomNdotL);
-        litColor.addAssign(vec3(0.16, 0.38, 0.92).mul(fresnel.mul(0.045).mul(limbSun).mul(uSunIntensity)));
+        litColor.addAssign(vec3(0.055, 0.26, 1.0).mul(fresnel.mul(0.075).mul(limbSun).mul(uSunIntensity)));
 
         // Night lights (per-tile 500m Black Marble or 8K global KTX2 fallback)
         const hasTileNight = bHasAlbedo.node.greaterThan(0.5);

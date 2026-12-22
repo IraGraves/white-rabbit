@@ -18,21 +18,53 @@ export interface RendererBackendInfo {
   logarithmicDepthBuffer: boolean;
 }
 
+const BACKEND_STORAGE_KEY = 'whiterabbit_backend_v1';
+
+export type PreferredBackend = 'webgpu' | 'webgl';
+
 /**
- * Checks URL query parameters (?backend=webgl | ?backend=webgpu) to decide if
- * WebGL2 fallback should be forced on WebGPURenderer.
+ * Reads the persisted backend preference (`webgpu` default, or `webgl` fallback).
  */
-export function shouldForceWebGLBackend(): boolean {
-  if (typeof window === 'undefined') return false;
+export function getPreferredBackend(): PreferredBackend {
+  if (typeof window === 'undefined') return 'webgpu';
   try {
     const params = new URLSearchParams(window.location.search);
     const explicit = (params.get('backend') || '').toLowerCase();
-    if (explicit === 'webgl' || explicit === 'webgl2') return true;
-    if (explicit === 'webgpu') return false;
+    if (explicit === 'webgl' || explicit === 'webgl2') return 'webgl';
+    if (explicit === 'webgpu') return 'webgpu';
+    const stored = window.localStorage.getItem(BACKEND_STORAGE_KEY);
+    if (stored === 'webgl') return 'webgl';
   } catch {
-    // ignore URL parsing errors
+    // ignore storage/URL errors
   }
-  return false;
+  return 'webgpu';
+}
+
+/**
+ * Persists the user's backend choice and reloads the page to re-initialize the renderer canvas.
+ */
+export function setPreferredBackend(mode: PreferredBackend): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(BACKEND_STORAGE_KEY, mode);
+    const url = new URL(window.location.href);
+    if (url.searchParams.has('backend')) {
+      url.searchParams.delete('backend');
+      window.location.href = url.toString();
+      return;
+    }
+  } catch {
+    // ignore storage/URL errors
+  }
+  window.location.reload();
+}
+
+/**
+ * Checks URL query parameters (?backend=webgl | ?backend=webgpu) and localStorage preference
+ * to decide if WebGL2 fallback should be forced on WebGPURenderer.
+ */
+export function shouldForceWebGLBackend(): boolean {
+  return getPreferredBackend() === 'webgl';
 }
 
 /**
