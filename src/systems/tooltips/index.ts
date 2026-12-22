@@ -65,6 +65,8 @@ export function setupTooltipSystem(
   asterismsGroup: THREE.Group
 ): void {
   const tooltip = document.getElementById('tooltip');
+  let currentInfoObjectName = '';
+  let pinnedEarthSatActive = false;
 
   // Create Info Window via WindowManager
   const infoWindowObj = windowManager.createWindow('object-info', 'Object Info', {
@@ -88,8 +90,6 @@ export function setupTooltipSystem(
   windowManager.hideWindow('object-info');
 
   const infoWindow = infoWindowObj?.element; // Keep reference for existing logic checking .info-window class
-  let currentInfoObjectName = '';
-  let pinnedEarthSatActive = false;
 
   // Compact "Explorer ↗" shortcut in the Object Info header so users can jump straight from
   // quick telemetry into the rich Finder entry (photos, overview, moons, surface features).

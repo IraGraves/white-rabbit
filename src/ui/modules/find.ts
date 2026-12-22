@@ -2484,12 +2484,12 @@ export function setupFindControlsCustom(
   });
 
   // --- Register Single Authoritative Cosmic Search Provider (shared with Spotlight Ctrl+K) ---
-  const ensureExplorerAutoHeight = () => {
+  function ensureExplorerAutoHeight() {
     const expWin = windowManager.getWindow('explorer-window');
     if (expWin && expWin.defaultHeight === 'auto') {
       expWin.element.style.height = 'auto';
     }
-  };
+  }
 
   const openExplorerTab = () => {
     if (document.body.classList.contains('is-mobile')) {
