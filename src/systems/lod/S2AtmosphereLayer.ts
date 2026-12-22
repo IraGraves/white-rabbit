@@ -23,7 +23,6 @@ import {
   sin,
   smoothstep,
   sqrt,
-  texture,
   uniform,
   uv,
   vec2,
@@ -32,10 +31,11 @@ import {
   Discard,
   If,
 } from 'three/tsl';
-import { getActiveQualitySettings, isMotionLodActive } from '../../core/qualityProfile';
+import { isMotionLodActive } from '../../core/qualityProfile';
 import { RENDER_ORDER } from '../../core/renderLayers';
 import type { S2PlanetId } from '../../config/tilesetUrls';
 import { tslValueNoise3D } from '../../materials/tsl/commonNodes';
+import { createTextureSlot, type TextureUniformSlot } from '../../materials/tsl/s2TerrainNodes';
 
 export interface S2AtmospherePreset {
   dayColor: [number, number, number];
@@ -168,8 +168,8 @@ export class S2AtmosphereLayer {
   private sharedGeo: THREE.SphereGeometry;
 
   // Live TSL uniform nodes for zero-allocation per-frame updates
-  private cloudTexNode: ReturnType<typeof texture> | null = null;
-  private liveCloudTexNode: ReturnType<typeof texture> | null = null;
+  private cloudTexSlot: TextureUniformSlot | null = null;
+  private liveCloudTexSlot: TextureUniformSlot | null = null;
   private readonly uCloudIsKtx2 = uniform(0.0);
   private readonly uUseLiveClouds = uniform(0.0);
   private readonly uSunDirLocal = uniform(new THREE.Vector3(1, 0, 0));
@@ -217,39 +217,50 @@ export class S2AtmosphereLayer {
     // 1. Cloud Deck (Earth)
     if (preset.hasClouds) {
       const cloudTex = getSharedCloudTexture();
+      const cloudSlot = createTextureSlot(cloudTex, cloudTex);
+      const liveCloudSlot = createTextureSlot(cloudTex, cloudTex);
+      this.cloudTexSlot = cloudSlot;
+      this.liveCloudTexSlot = liveCloudSlot;
+
       const sp = normalize(positionLocal);
       const vUv = uv();
       const vCoord = mix(vUv.y, float(1.0).sub(vUv.y), this.uCloudIsKtx2);
       const cuv = vec2(vUv.x.add(this.uDrift), clamp(vCoord, 0.001, 0.999));
       const liveUv = vec2(vUv.x, clamp(vUv.y, 0.001, 0.999));
-
-      const cloudSample = texture(cloudTex, cuv);
-      const liveSample = texture(cloudTex, liveUv);
-      this.cloudTexNode = cloudSample;
-      this.liveCloudTexNode = liveSample;
-
-      // Convert live thermal-IR into natural visible-light cloud optical thickness
-      const normIr = clamp(liveSample.r.sub(0.3).div(0.7), 0.0, 1.0);
-      const liveCloud = pow(normIr, 3.0).mul(0.82);
       const polarBlend = smoothstep(0.82, 0.91, abs(sp.y));
-      const baseCloud = this.uUseLiveClouds
-        .greaterThan(0.5)
-        .and(polarBlend.lessThan(0.999))
-        .select(mix(liveCloud, cloudSample.r, polarBlend), cloudSample.r);
 
-      // Subtle 3D spherical wispy turbulence (skipped in Performance mode)
+      const evalCloudDensity = (
+        cuvSample: ReturnType<typeof vec2>,
+        liveUvSample: ReturnType<typeof vec2>
+      ) => {
+        const cSample = cloudSlot.sample(cuvSample);
+        const lSample = liveCloudSlot.sample(liveUvSample);
+        // Convert live thermal-IR into natural visible-light cloud optical thickness
+        const normIr = clamp(lSample.r.sub(0.3).div(0.7), 0.0, 1.0);
+        const liveDensity = pow(normIr, 2.85).mul(0.84);
+        return this.uUseLiveClouds
+          .greaterThan(0.5)
+          .and(polarBlend.lessThan(0.999))
+          .select(mix(liveDensity, cSample.r, polarBlend), cSample.r);
+      };
+
+      const baseCloud = evalCloudDensity(cuv, liveUv);
+
+      // 3-octave spherical wispy cumulus/cirrus micro-detail (skipped only during active motion LOD)
+      // Bridges the resolution gap between global 2K-8K cloud maps and high-res S2 mountain terrain below.
       const wispDrift = mix(this.uDrift, float(0.0), this.uUseLiveClouds);
-      const wisp = tslValueNoise3D(sp.mul(56.0).add(vec3(wispDrift.mul(14.0), wispDrift.mul(4.0), 0.0)))
-        .mul(0.62)
-        .add(tslValueNoise3D(sp.mul(132.0).sub(vec3(wispDrift.mul(26.0), 0.0, wispDrift.mul(6.0)))).mul(0.38));
-      const wispAmp = mix(float(0.22), float(0.13), this.uCloudIsKtx2);
-      const cloudWithWisp = clamp(
-        baseCloud.add(wisp.sub(0.5).mul(wispAmp).mul(smoothstep(0.06, 0.52, baseCloud))),
-        0.0,
-        1.0
+      const wisp1 = tslValueNoise3D(sp.mul(58.0).add(vec3(wispDrift.mul(14.0), wispDrift.mul(4.0), 0.0)));
+      const wisp2 = tslValueNoise3D(sp.mul(145.0).sub(vec3(wispDrift.mul(26.0), 0.0, wispDrift.mul(6.0))));
+      const wisp3 = tslValueNoise3D(sp.mul(320.0).add(vec3(wispDrift.mul(42.0), wispDrift.mul(11.0), wispDrift.mul(7.0))));
+      const wisp = wisp1.mul(0.48).add(wisp2.mul(0.32)).add(wisp3.mul(0.2));
+      const baseWispAmp = mix(float(0.24), float(0.18), this.uCloudIsKtx2);
+      const wispAmp = mix(baseWispAmp, float(0.26), this.uUseLiveClouds);
+      const edgeWeight = smoothstep(0.05, 0.44, baseCloud).mul(
+        float(1.0).sub(smoothstep(0.74, 0.98, baseCloud).mul(0.45))
       );
+      const cloudWithWisp = clamp(baseCloud.add(wisp.sub(0.5).mul(wispAmp).mul(edgeWeight)), 0.0, 1.0);
       const cloudRaw = this.uFastClouds.lessThan(0.5).select(cloudWithWisp, baseCloud);
-      const cloud = smoothstep(0.045, 0.92, cloudRaw);
+      const cloud = smoothstep(0.055, 0.89, cloudRaw);
       const alpha = cloud.mul(this.uCloudOpacity).mul(this.uCloseFade);
 
       const n = normalize(normalLocal);
@@ -258,7 +269,7 @@ export class S2AtmosphereLayer {
       const dayTerm = smoothstep(-0.2, 0.26, NdotL);
       const lit = max(NdotL, 0.0);
 
-      // 3D Cloud-Top Relief & Directional Self-Shadowing
+      // 3D Cloud-Top Relief & Directional Self-Shadowing (bound to active 8K KTX2 / Live cloud TextureSlots!)
       const eastRaw = vec3(sp.z, float(0.0), sp.x.negate());
       const cosLat = length(eastRaw);
       const tanEast = cosLat.greaterThan(1e-4).select(eastRaw.div(max(cosLat, 1e-4)), vec3(0.0, 0.0, -1.0));
@@ -268,22 +279,37 @@ export class S2AtmosphereLayer {
       const vSignNasa = mix(float(1.0), float(-1.0), this.uCloudIsKtx2);
       const uScale = float(0.5).div(max(cosLat, 0.3));
       const sunUvNasaRaw = vec2(sunE.mul(uScale), sunN.mul(vSignNasa));
-      const sunUvLen = max(length(sunUvNasaRaw), 0.01);
-      const sunUvNasa = sunUvNasaRaw.div(sunUvLen);
-      const stepBase = mix(float(0.0012), float(0.00058), this.uCloudIsKtx2);
+      const sunUvNasa = sunUvNasaRaw.div(max(length(sunUvNasaRaw), 0.01));
+      const sunUvLiveRaw = vec2(sunE.mul(uScale), sunN);
+      const sunUvLive = sunUvLiveRaw.div(max(length(sunUvLiveRaw), 0.01));
+      const stepBase = mix(mix(float(0.0011), float(0.00056), this.uCloudIsKtx2), float(0.00105), this.uUseLiveClouds);
 
-      const h0 = pow(max(baseCloud, 0.0), 0.82);
-      const h1 = pow(max(texture(cloudTex, cuv.add(sunUvNasa.mul(stepBase))).r, 0.0), 0.82);
-      const h2 = pow(max(texture(cloudTex, cuv.add(sunUvNasa.mul(stepBase.mul(2.5)))).r, 0.0), 0.82);
+      const d1 = evalCloudDensity(
+        vec2(cuv.x.add(sunUvNasa.x.mul(stepBase)), clamp(cuv.y.add(sunUvNasa.y.mul(stepBase)), 0.001, 0.999)),
+        vec2(liveUv.x.add(sunUvLive.x.mul(stepBase)), clamp(liveUv.y.add(sunUvLive.y.mul(stepBase)), 0.001, 0.999))
+      );
+      const d2 = evalCloudDensity(
+        vec2(
+          cuv.x.add(sunUvNasa.x.mul(stepBase.mul(2.4))),
+          clamp(cuv.y.add(sunUvNasa.y.mul(stepBase.mul(2.4))), 0.001, 0.999)
+        ),
+        vec2(
+          liveUv.x.add(sunUvLive.x.mul(stepBase.mul(2.4))),
+          clamp(liveUv.y.add(sunUvLive.y.mul(stepBase.mul(2.4))), 0.001, 0.999)
+        )
+      );
+      const h0 = pow(max(mix(baseCloud, cloudWithWisp, 0.35), 0.0), 0.82);
+      const h1 = pow(max(d1, 0.0), 0.82);
+      const h2 = pow(max(d2, 0.0), 0.82);
       const reliefFade = smoothstep(-0.08, 0.16, NdotL);
-      const lowSunRelief = mix(float(1.55), float(0.6), smoothstep(0.06, 0.72, lit)).mul(reliefFade);
+      const lowSunRelief = mix(float(1.65), float(0.68), smoothstep(0.06, 0.72, lit)).mul(reliefFade);
       const reliefEnabled = this.uFastClouds.lessThan(0.5).and(reliefFade.greaterThan(0.001));
       const selfOcc = reliefEnabled.select(
-        clamp(max(h1.sub(h0), 0.0).mul(1.1).add(max(h2.sub(h0), 0.0).mul(0.7)).mul(lowSunRelief), 0.0, 0.62),
+        clamp(max(h1.sub(h0), 0.0).mul(1.15).add(max(h2.sub(h0), 0.0).mul(0.75)).mul(lowSunRelief), 0.0, 0.64),
         float(0.0)
       );
       const sunwardBoost = reliefEnabled.select(
-        clamp(max(h0.sub(h1), 0.0).mul(0.62).mul(lowSunRelief), 0.0, 0.24),
+        clamp(max(h0.sub(h1), 0.0).mul(0.68).mul(lowSunRelief), 0.0, 0.28),
         float(0.0)
       );
 
@@ -558,19 +584,19 @@ export class S2AtmosphereLayer {
   }
 
   public setCloudTexture(tex: THREE.Texture | null, isKtx2: boolean = true): void {
-    if (!this.cloudTexNode) return;
+    if (!this.cloudTexSlot) return;
     const nextTex = tex ?? getSharedCloudTexture();
     const nextIsKtx2 = tex ? (isKtx2 ? 1.0 : 0.0) : 0.0;
-    if (this.cloudTexNode.value !== nextTex) {
-      this.cloudTexNode.value = nextTex;
+    if (this.cloudTexSlot.uniform.value !== nextTex) {
+      this.cloudTexSlot.uniform.value = nextTex;
     }
     this.uCloudIsKtx2.value = nextIsKtx2;
   }
 
   public setLiveCloudTexture(tex: THREE.Texture | null, enabled: boolean): void {
-    if (!this.liveCloudTexNode) return;
-    if (tex && this.liveCloudTexNode.value !== tex) {
-      this.liveCloudTexNode.value = tex;
+    if (!this.liveCloudTexSlot) return;
+    if (tex && this.liveCloudTexSlot.uniform.value !== tex) {
+      this.liveCloudTexSlot.uniform.value = tex;
     }
     this.uUseLiveClouds.value = enabled && tex ? 1.0 : 0.0;
   }
@@ -619,8 +645,9 @@ export class S2AtmosphereLayer {
             : elapsedSeconds * this.cloudDriftSpeed;
         this.uDrift.value = ((rawDrift % 1.0) + 1.0) % 1.0;
         this.uCloseFade.value = closeFade;
-        this.uFastClouds.value =
-          getActiveQualitySettings().fastEarthClouds || isMotionLodActive() ? 1.0 : 0.0;
+        // Enable fast clouds only while actively moving on iGPU/DRS; at rest, always render full
+        // 3-octave wispy detail + 3D cloud-top relief so clouds match the sharpness of S2 mountains.
+        this.uFastClouds.value = isMotionLodActive() ? 1.0 : 0.0;
       }
     }
 

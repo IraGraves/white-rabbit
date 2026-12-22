@@ -1031,6 +1031,15 @@ export class EarthMapOverlayController {
         this.rootGroup.visible = false;
         this.lastAutoTargetZ = -1;
         this.autoHdReadyFade = 0;
+        // Flush stale low-altitude decoded images so JS heap is freed immediately upon zooming out
+        if (this.pendingMeshBuilds.length > 0) {
+          for (const job of this.pendingMeshBuilds) {
+            if (job.entry.state === 'loading') {
+              this.tiles.delete(job.key);
+            }
+          }
+          this.pendingMeshBuilds.length = 0;
+        }
         return;
       }
       if (altRatio >= AUTO_HD_START_ALT_RATIO) {
