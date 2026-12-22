@@ -545,8 +545,9 @@ export class WindowManager {
           snapX = 'right';
         }
 
-        // Snap Top (preserve clearance under top-right language/settings pills)
-        const topTarget = snapX === 'right' ? TOP_RIGHT_CLEARANCE : SNAP_PADDING;
+        // Snap Top (preserve clearance under top-right language/settings pills so windows never cover DE/Settings)
+        const overlapsTopRightControls = newX + winWidth > screenWidth - 170;
+        const topTarget = snapX === 'right' || overlapsTopRightControls ? TOP_RIGHT_CLEARANCE : SNAP_PADDING;
         if (Math.abs(newY - topTarget) < SNAP_THRESHOLD) {
           newY = topTarget;
           snapY = 'top';
@@ -555,6 +556,10 @@ export class WindowManager {
         else if (Math.abs(newY - (screenHeight - winHeight - SNAP_PADDING)) < SNAP_THRESHOLD) {
           newY = screenHeight - winHeight - SNAP_PADDING;
           snapY = 'bottom';
+        }
+        // Keep top-right language/settings header always clickable
+        if (overlapsTopRightControls && newY < TOP_RIGHT_CLEARANCE) {
+          newY = TOP_RIGHT_CLEARANCE;
         }
 
         winObj.x = newX;

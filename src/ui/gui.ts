@@ -35,7 +35,11 @@ import { setupEventsControlsCustom } from './modules/events';
 import { setupFindControlsCustom } from './modules/find';
 import { setupMiniOrreryTab } from './modules/miniOrreryTab';
 import { setupMissionsTab, updateMissionTimeline } from './modules/missionsTab';
-import { setupSettingsPopover } from './modules/settingsPopover';
+import {
+  getSettingsPopoverState,
+  SETTINGS_POPOVER_STATE_EVENT,
+  setupSettingsPopover,
+} from './modules/settingsPopover';
 import { setupMusicWindow } from './modules/sound';
 import { setupStarsTab } from './modules/starsTab';
 import { setupSystemTab } from './modules/systemTab';
@@ -353,13 +357,17 @@ export function setupGUI(
   uiState.updateMiniOrrery = updateRadar;
 
   // Smart right-side layout: keep Visual Tools & Earth Atlas below top-right controls (y >= 54px),
-  // slide Earth Atlas cleanly left of Visual Tools when both are open (zero stacking overlap!),
-  // and dynamically cap both windows' maxHeight above Radar whenever Radar is open beneath them.
+  // slide cleanly beside an open/pinned Settings/System popover (and slide Earth Atlas left of Visual Tools)
+  // so top-right panels NEVER overlap each other or the language/settings header!
   const syncRightSideWindows = () => {
     const visualWin = windowManager.getWindow('visual-tools');
     const atlasWin = windowManager.getWindow('earth-atlas-window');
     const radarOpen = radarWindow.element.style.display !== 'none';
     const radarWidth = radarWindow.element.offsetWidth || currentRadarSize;
+    const popoverState = getSettingsPopoverState();
+    const rightAnchor = popoverState.open
+      ? Math.max(360, window.innerWidth - popoverState.rightOffset - popoverState.width - 14)
+      : window.innerWidth - 20;
 
     const applyTopRightHeightCap = (win: typeof visualWin) => {
       if (!win) return;
@@ -375,11 +383,12 @@ export function setupGUI(
       win.element.style.maxHeight = `${maxH}px`;
     };
 
-    if (visualWin && !visualWin.userMoved && visualWin.snapState.x === 'right' && visualWin.snapState.y === 'top') {
+    if (visualWin && !visualWin.userMoved) {
       const vw = visualWin.element.offsetWidth || 320;
-      const targetX = window.innerWidth - vw - 20;
-      if (visualWin.x !== targetX || visualWin.y !== 54) {
-        windowManager.setWindowPosition('visual-tools', targetX, 54, 'right', 'top');
+      const targetX = Math.max(20, rightAnchor - vw);
+      const snapX = popoverState.open ? 'none' : 'right';
+      if (visualWin.x !== targetX || visualWin.y !== 54 || visualWin.snapState.x !== snapX) {
+        windowManager.setWindowPosition('visual-tools', targetX, 54, snapX, 'top');
       }
     }
     applyTopRightHeightCap(visualWin);
@@ -387,21 +396,20 @@ export function setupGUI(
     if (atlasWin && !atlasWin.userMoved) {
       const visualOpen = Boolean(visualWin && visualWin.element.style.display !== 'none');
       const atlasW = atlasWin.element.offsetWidth || 328;
-      if (visualOpen && visualWin && visualWin.x > window.innerWidth * 0.5) {
+      if (visualOpen && visualWin && visualWin.x > window.innerWidth * 0.32) {
         const nextX = Math.max(20, visualWin.x - atlasW - 14);
         windowManager.setWindowPosition('earth-atlas-window', nextX, 54, 'none', 'top');
       } else {
-        windowManager.setWindowPosition(
-          'earth-atlas-window',
-          window.innerWidth - atlasW - 20,
-          54,
-          'right',
-          'top'
-        );
+        const nextX = Math.max(20, rightAnchor - atlasW);
+        const snapX = popoverState.open ? 'none' : 'right';
+        windowManager.setWindowPosition('earth-atlas-window', nextX, 54, snapX, 'top');
       }
     }
     applyTopRightHeightCap(atlasWin);
   };
+  window.addEventListener(SETTINGS_POPOVER_STATE_EVENT, () => {
+    requestAnimationFrame(() => syncRightSideWindows());
+  });
 
   // Top-left resize corner handle on Radar (keeps bottom-right corner anchored while scaling)
   const radarResizeHandle = document.createElement('div');

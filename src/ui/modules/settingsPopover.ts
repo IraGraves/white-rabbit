@@ -53,6 +53,26 @@ import { escapeHtml } from '../../utils/safeHtml';
 import { DISPLAY_SYNC_EVENT } from './visual';
 import { getUIPreferences, setUIPreference, UI_PREFS_CHANGE_EVENT } from './uiPreferences';
 
+export const SETTINGS_POPOVER_STATE_EVENT = 'whiterabbit:settings-popover-state';
+
+export interface SettingsPopoverLayoutState {
+  open: boolean;
+  pinned: boolean;
+  width: number;
+  rightOffset: number;
+}
+
+let activePopoverState: SettingsPopoverLayoutState = {
+  open: false,
+  pinned: false,
+  width: 296,
+  rightOffset: 16,
+};
+
+export function getSettingsPopoverState(): SettingsPopoverLayoutState {
+  return { ...activePopoverState };
+}
+
 interface SettingsPopoverDeps {
   renderer: AppRenderer;
   ambientLight: THREE.AmbientLight | null;
@@ -179,7 +199,19 @@ export function setupSettingsPopover(deps: SettingsPopoverDeps): void {
   const tabPanels = new Map<string, HTMLDivElement>();
 
   let currentTabId = 'settings';
+  let isPinned = false;
   let liveRefreshTimer: number | null = null;
+
+  const emitPopoverLayout = () => {
+    const isOpen = card.classList.contains('open');
+    const width = isOpen
+      ? Math.max(card.offsetWidth || 0, currentTabId === 'system' ? 326 : 296)
+      : 0;
+    const rect = isOpen ? card.getBoundingClientRect() : null;
+    const rightOffset = rect && rect.width > 0 ? Math.max(12, Math.round(window.innerWidth - rect.right)) : 16;
+    activePopoverState = { open: isOpen, pinned: isPinned, width, rightOffset };
+    window.dispatchEvent(new CustomEvent(SETTINGS_POPOVER_STATE_EVENT, { detail: activePopoverState }));
+  };
 
   const stopSystemMonitor = () => {
     if (liveRefreshTimer !== null) {
@@ -208,6 +240,9 @@ export function setupSettingsPopover(deps: SettingsPopoverDeps): void {
     for (const [id, p] of tabPanels) p.style.display = id === tabId ? 'flex' : 'none';
     card.classList.toggle('system-wide', tabId === 'system');
     syncSystemMonitorTimer();
+    if (card.classList.contains('open')) {
+      requestAnimationFrame(emitPopoverLayout);
+    }
   };
 
   for (const t of tabs) {
@@ -219,6 +254,30 @@ export function setupSettingsPopover(deps: SettingsPopoverDeps): void {
     tabBar.appendChild(b);
     tabBtns.set(t.id, b);
   }
+
+  // Pin toggle button so System / Settings stays open while orbiting, zooming, and testing
+  const pinBtn = document.createElement('button');
+  pinBtn.type = 'button';
+  pinBtn.className = 'settings-pin-btn';
+  pinBtn.setAttribute('aria-pressed', 'false');
+  pinBtn.setAttribute('data-i18n-skip', '1');
+  pinBtn.innerHTML = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg>`;
+  const syncPinUi = () => {
+    pinBtn.classList.toggle('active', isPinned);
+    card.classList.toggle('pinned', isPinned);
+    pinBtn.setAttribute('aria-pressed', String(isPinned));
+    pinBtn.title = isPinned
+      ? 'Angepinnt (bleibt bei Interaktion offen) – Klicken zum Lösen'
+      : 'Fenster anpinnen (bleibt beim Fliegen/Drehen offen)';
+  };
+  pinBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    isPinned = !isPinned;
+    syncPinUi();
+    emitPopoverLayout();
+  });
+  syncPinUi();
+  tabBar.appendChild(pinBtn);
 
   // --- Tab 1: Pure System Settings ---
   const settingsPanel = document.createElement('div');
@@ -1038,12 +1097,18 @@ export function setupSettingsPopover(deps: SettingsPopoverDeps): void {
   card.append(tabBar, settingsPanel, uiPanel, systemPanel, aboutPanel);
   setActiveTab('settings');
 
-  const closePopover = () => {
+  const closePopover = (force = false) => {
+    if (!force && isPinned) return;
     if (card.classList.contains('open')) {
       card.classList.remove('open');
       triggerBtn.classList.remove('active');
       triggerBtn.setAttribute('aria-expanded', 'false');
+      if (force) {
+        isPinned = false;
+        syncPinUi();
+      }
       stopSystemMonitor();
+      emitPopoverLayout();
     }
   };
 
@@ -1055,15 +1120,20 @@ export function setupSettingsPopover(deps: SettingsPopoverDeps): void {
     if (isOpen) {
       for (const fn of syncFns) fn();
       syncSystemMonitorTimer();
+      requestAnimationFrame(emitPopoverLayout);
     } else {
+      isPinned = false;
+      syncPinUi();
       stopSystemMonitor();
+      emitPopoverLayout();
     }
   });
 
   card.addEventListener('click', (e) => e.stopPropagation());
-  document.addEventListener('click', closePopover);
+  card.addEventListener('wheel', (e) => e.stopPropagation(), { passive: true });
+  document.addEventListener('click', () => closePopover(false));
   window.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') closePopover();
+    if (e.key === 'Escape') closePopover(true);
   });
   window.addEventListener(DISPLAY_SYNC_EVENT, () => {
     for (const fn of syncFns) fn();

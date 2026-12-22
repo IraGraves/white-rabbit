@@ -71,6 +71,11 @@ body.cinema-mode .settings-popover-root {
   width: 326px;
 }
 
+.settings-popover-card.pinned {
+  border-color: rgba(0, 210, 255, 0.42);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(0, 210, 255, 0.16);
+}
+
 .settings-tab-bar {
   display: flex;
   gap: 3px;
@@ -104,6 +109,35 @@ body.cinema-mode .settings-popover-root {
   background: rgba(0, 210, 255, 0.18);
   color: #ffffff;
   font-weight: 600;
+}
+
+.settings-pin-btn {
+  appearance: none;
+  flex: 0 0 26px;
+  width: 26px;
+  height: 24px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: rgba(180, 215, 245, 0.65);
+  cursor: pointer;
+  transition: color 0.15s ease, background 0.15s ease, border-color 0.15s ease, transform 0.15s ease;
+}
+
+.settings-pin-btn:hover {
+  color: #ffffff;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.settings-pin-btn.active {
+  color: #5eead4;
+  background: rgba(0, 210, 255, 0.22);
+  border-color: rgba(0, 210, 255, 0.45);
+  transform: rotate(-28deg);
 }
 
 .settings-panel {
