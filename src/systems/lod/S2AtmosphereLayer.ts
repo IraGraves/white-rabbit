@@ -5,18 +5,18 @@ import {
   clamp,
   cross,
   dot,
+  exp,
   float,
   Fn,
   fract,
   length,
+  Loop,
   max,
   min,
   mix,
   normalLocal,
-  normalView,
   normalize,
   positionLocal,
-  positionViewDirection,
   pow,
   screenCoordinate,
   sin,
@@ -39,6 +39,18 @@ import { tslValueNoise3D } from '../../materials/tsl/commonNodes';
 export interface S2AtmospherePreset {
   dayColor: [number, number, number];
   sunsetColor: [number, number, number];
+  /** Physical Rayleigh scattering coefficients beta_R (in units of 1 / planetRadius) */
+  betaRayleigh: [number, number, number];
+  /** Physical Mie aerosol scattering coefficient beta_M (in units of 1 / planetRadius) */
+  betaMie: [number, number, number];
+  /** Stratospheric ozone Chappuis absorption (deepens Earth's twilight cobalt/indigo) */
+  betaOzone: [number, number, number];
+  /** Rayleigh exponential scale height normalized to planet radius (Earth: ~8.5 km / 6371 km) */
+  scaleHeightR: number;
+  /** Mie aerosol exponential scale height normalized to planet radius (Earth: ~1.8 km / 6371 km) */
+  scaleHeightM: number;
+  /** Mie Henyey-Greenstein forward-scattering asymmetry g (0..0.95) */
+  mieG: number;
   intensity: number;
   haloScale: number;
   hasClouds: boolean;
@@ -48,19 +60,34 @@ export interface S2AtmospherePreset {
 
 const ATMOSPHERE_PRESETS: Partial<Record<S2PlanetId, S2AtmospherePreset>> = {
   earth: {
-    dayColor: [0.055, 0.26, 1.0], // Deep linear Rayleigh azure-blue (resists AgX white-wash!)
-    sunsetColor: [0.09, 0.2, 0.56], // Authentic deep twilight indigo along terminator
-    intensity: 0.58,
-    haloScale: 1.022, // Crisp Apollo/Himawari-8 thin blue horizon line
+    dayColor: [0.055, 0.26, 1.0],
+    sunsetColor: [0.09, 0.2, 0.56],
+    // True Earth Rayleigh lambda^-4 ratio tuned for pure azure-blue day limb + warm copper-amber sunset (zero magenta!)
+    betaRayleigh: [26.0, 78.0, 226.0],
+    betaMie: [15.0, 15.0, 15.0],
+    // Authentic subtle stratospheric ozone Chappuis absorption (vertical tau ~ 0.025 -> clean twilight blue, no purple cast)
+    betaOzone: [1.2, 1.9, 0.08],
+    scaleHeightR: 0.00165, // ~10.5 km visual Rayleigh scale height
+    scaleHeightM: 0.00034, // ~2.2 km tropospheric haze
+    mieG: 0.76,
+    intensity: 1.08,
+    haloScale: 1.018, // ~115 km top-of-atmosphere (Karman line + upper stratosphere)
     hasClouds: true,
     cloudOpacity: 0.88,
     cloudAltitudeScale: 1.0032,
   },
   mars: {
     dayColor: [0.88, 0.56, 0.36],
-    sunsetColor: [0.44, 0.56, 0.82], // Authentic Martian dusty-blue twilight scatter
-    intensity: 0.42,
-    haloScale: 1.028,
+    sunsetColor: [0.44, 0.56, 0.82],
+    // Martian iron-oxide dust Mie + subtle blue Rayleigh twilight
+    betaRayleigh: [18.0, 24.0, 34.0],
+    betaMie: [42.0, 24.0, 14.0],
+    betaOzone: [0.0, 0.0, 0.0],
+    scaleHeightR: 0.0026,
+    scaleHeightM: 0.0018,
+    mieG: 0.68,
+    intensity: 0.58,
+    haloScale: 1.022,
     hasClouds: false,
     cloudOpacity: 0.0,
     cloudAltitudeScale: 1.004,
@@ -68,8 +95,14 @@ const ATMOSPHERE_PRESETS: Partial<Record<S2PlanetId, S2AtmospherePreset>> = {
   venus: {
     dayColor: [0.96, 0.84, 0.58],
     sunsetColor: [0.92, 0.56, 0.24],
-    intensity: 0.55,
-    haloScale: 1.032,
+    betaRayleigh: [44.0, 48.0, 46.0],
+    betaMie: [52.0, 40.0, 20.0],
+    betaOzone: [0.0, 0.0, 0.0],
+    scaleHeightR: 0.0032,
+    scaleHeightM: 0.0022,
+    mieG: 0.62,
+    intensity: 0.68,
+    haloScale: 1.026,
     hasClouds: false,
     cloudOpacity: 0.0,
     cloudAltitudeScale: 1.006,
@@ -77,8 +110,14 @@ const ATMOSPHERE_PRESETS: Partial<Record<S2PlanetId, S2AtmospherePreset>> = {
   titan: {
     dayColor: [0.92, 0.66, 0.24], // Cassini golden-amber tholin & nitrogen haze
     sunsetColor: [0.76, 0.36, 0.12],
-    intensity: 0.62,
-    haloScale: 1.045,
+    betaRayleigh: [28.0, 38.0, 62.0],
+    betaMie: [78.0, 46.0, 12.0],
+    betaOzone: [0.0, 0.0, 0.0],
+    scaleHeightR: 0.0055,
+    scaleHeightM: 0.0048,
+    mieG: 0.72,
+    intensity: 0.78,
+    haloScale: 1.038,
     hasClouds: false,
     cloudOpacity: 0.0,
     cloudAltitudeScale: 1.01,
@@ -126,8 +165,6 @@ export class S2AtmosphereLayer {
   private cloudMat: MeshBasicNodeMaterial | null = null;
   private haloMesh: THREE.Mesh;
   private haloMat: MeshBasicNodeMaterial;
-  private limbMesh: THREE.Mesh;
-  private limbMat: MeshBasicNodeMaterial;
   private sharedGeo: THREE.SphereGeometry;
 
   // Live TSL uniform nodes for zero-allocation per-frame updates
@@ -148,7 +185,8 @@ export class S2AtmosphereLayer {
   private readonly uCutawayEnabled = uniform(0.0);
   private readonly uFastClouds = uniform(0.0);
 
-  private readonly uAtmoIntensity = uniform(0.44);
+  private readonly uAtmoIntensity = uniform(0.82);
+  private readonly uCamLocalNorm = uniform(new THREE.Vector3(0, 0, 3));
   private readonly uNightAirglow = uniform(0.0);
   private readonly isEarth: boolean;
 
@@ -327,94 +365,161 @@ export class S2AtmosphereLayer {
       this.group.add(this.cloudMesh);
     }
 
-    const uDayColor = uniform(new THREE.Color(...preset.dayColor));
-    const uSunsetColor = uniform(new THREE.Color(...preset.sunsetColor));
-    const nLocal = normalize(normalLocal);
-    const nView = normalize(normalView);
-    const vDir = normalize(positionViewDirection);
-    const sunDirAtmo = normalize(this.uSunDirLocal);
-    const NdotLAtmo = dot(nLocal, sunDirAtmo);
-
-    // 2. Inner Rayleigh Limb Scattering Shell (FrontSide)
+    // 2. Unified 1-Pass Physical Rayleigh + Mie + Ozone Atmospheric Raymarcher (FrontSide)
+    // Eliminates the old 2-shell "onion-skin" seam completely: smoothly integrates aerial perspective
+    // across the planet disk AND the exponentially decaying outer horizon glow + physical sunset terminator!
     {
-      const rim = pow(float(1.0).sub(max(dot(nView, vDir), 0.0)), 3.6);
-      const sunlit = smoothstep(-0.08, 0.3, NdotLAtmo);
-      const twilight = smoothstep(-0.1, 0.04, NdotLAtmo).mul(float(1.0).sub(smoothstep(0.04, 0.28, NdotLAtmo)));
-      const col = mix(uDayColor, uSunsetColor, twilight.mul(0.42));
-      const strength = rim
-        .mul(sunlit)
-        .mul(this.uAtmoIntensity)
-        .mul(min(this.uSunIntensity, 2.2))
-        .mul(0.42);
-
-      this.limbMat = new MeshBasicNodeMaterial({
-        transparent: true,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-        side: THREE.FrontSide,
-      });
-      this.limbMat.colorNode = Fn(() => {
-        If(
-          this.uCutawayEnabled
-            .greaterThan(0.5)
-            .and(nLocal.x.greaterThan(0.0))
-            .and(nLocal.y.greaterThan(0.0))
-            .and(nLocal.z.greaterThan(0.0)),
-          () => {
-            Discard();
-          }
-        );
-        If(strength.lessThan(0.002), () => {
-          Discard();
-        });
-        return vec4(col.mul(strength), 1.0);
-      })();
-
-      this.limbMesh = new THREE.Mesh(this.sharedGeo, this.limbMat);
-      this.limbMesh.renderOrder = RENDER_ORDER.S2_ATMOSPHERE_LIMB;
-      this.limbMesh.frustumCulled = false;
-      this.group.add(this.limbMesh);
-    }
-
-    // 3. Outer Atmospheric Horizon Halo (BackSide)
-    {
-      // Three.js r187 TSL normalView automatically negates normals on BackSide, so dot(nView, vDir) >= 0.
-      // Normalize by the exact horizon-tangent cosine so the outer halo peaks right at the planet's limb
-      // (r = 1.0) and decays smoothly to zero at the outer atmosphere shell (r = haloScale).
-      const edgeMax = Math.sqrt(Math.max(1e-4, 1.0 - 1.0 / (preset.haloScale * preset.haloScale)));
-      const edge = clamp(abs(dot(nView, vDir)), 0.0, 1.0);
-      const normEdge = clamp(edge.div(edgeMax), 0.0, 1.0);
-      const halo = pow(normEdge, 2.8).mul(smoothstep(0.0, 0.14, normEdge));
-      const sunlit = smoothstep(-0.1, 0.28, NdotLAtmo);
-      const twilight = smoothstep(-0.12, 0.04, NdotLAtmo).mul(float(1.0).sub(smoothstep(0.04, 0.28, NdotLAtmo)));
-      const col = mix(uDayColor, uSunsetColor, twilight.mul(0.38));
-
-      // Whisper-faint ISS 557.7 nm oxygen airglow band (~95 km), strictly gated to close night-side LEO
-      const nightLimb = float(1.0).sub(smoothstep(-0.18, 0.02, NdotLAtmo));
-      const airglowBand = smoothstep(0.06, 0.46, normEdge).mul(float(1.0).sub(smoothstep(0.68, 0.98, normEdge)));
-      const airglowAdd = vec3(0.05, 0.28, 0.19).mul(airglowBand.mul(nightLimb).mul(this.uNightAirglow).mul(0.028));
-      const outCol = col
-        .mul(halo.mul(sunlit).mul(this.uAtmoIntensity).mul(min(this.uSunIntensity, 2.2)).mul(0.52))
-        .add(airglowAdd);
+      const rAtmo = float(preset.haloScale);
+      const rAtmo2 = float(preset.haloScale * preset.haloScale);
+      const rPlanet2 = float(0.9996 * 0.9996);
+      const hR = float(preset.scaleHeightR);
+      const hM = float(preset.scaleHeightM);
+      const betaR = vec3(...preset.betaRayleigh);
+      const betaM = vec3(...preset.betaMie);
+      const betaO = vec3(...preset.betaOzone);
+      const gMie = float(preset.mieG);
+      const gMie2 = float(preset.mieG * preset.mieG);
 
       this.haloMat = new MeshBasicNodeMaterial({
         transparent: true,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
-        side: THREE.BackSide,
+        side: THREE.FrontSide,
       });
+
       this.haloMat.colorNode = Fn(() => {
+        // Project interpolated vertex position onto exact analytical outer sphere (zero polygonal faceting at LEO!)
+        const unitP = normalize(positionLocal);
+        const ro = this.uCamLocalNorm;
+        const entryPt = unitP.mul(rAtmo);
+        const rd = normalize(entryPt.sub(ro));
+        const sunDir = normalize(this.uSunDirLocal);
+
+        // Numerically stable closest-approach ray-sphere intersection (full Float32 precision up to 1e6 km!)
+        const b = dot(ro, rd);
+        const perp = ro.sub(rd.mul(b));
+        const perp2 = dot(perp, perp);
+
+        const discA = rAtmo2.sub(perp2);
+        If(discA.lessThanEqual(0.0), () => {
+          Discard();
+        });
+        const sqA = sqrt(max(discA, 0.0));
+        const tStart = max(float(0.0), b.negate().sub(sqA));
+        const tAtmoEnd = b.negate().add(sqA);
+        If(tAtmoEnd.lessThanEqual(tStart), () => {
+          Discard();
+        });
+
+        // Intersect with solid planet surface: on-disk rays stop at ground, off-limb rays traverse full chord
+        const discP = rPlanet2.sub(perp2);
+        const hitPlanet = discP.greaterThan(0.0).and(b.lessThan(0.0));
+        const tSurf = b.negate().sub(sqrt(max(discP, 0.0)));
+        const tEnd = hitPlanet.select(min(tAtmoEnd, max(tStart, tSurf)), tAtmoEnd);
+
+        // Cutaway check at the dominant scattering anchor (ground hit or tangent midpoint)
+        const cutAnchor = normalize(ro.add(rd.mul(hitPlanet.select(tEnd, tStart.add(tEnd).mul(0.5)))));
         If(
           this.uCutawayEnabled
             .greaterThan(0.5)
-            .and(nLocal.x.greaterThan(0.0))
-            .and(nLocal.y.greaterThan(0.0))
-            .and(nLocal.z.greaterThan(0.0)),
+            .and(cutAnchor.x.greaterThan(0.0))
+            .and(cutAnchor.y.greaterThan(0.0))
+            .and(cutAnchor.z.greaterThan(0.0)),
           () => {
             Discard();
           }
         );
-        If(max(outCol.r, max(outCol.g, outCol.b)).lessThan(0.0018), () => {
+
+        const rayLen = max(tEnd.sub(tStart), 0.0);
+        If(rayLen.lessThan(1e-5), () => {
+          Discard();
+        });
+
+        // Physical Rayleigh + Henyey-Greenstein Mie phase functions
+        const cosTheta = dot(rd, sunDir);
+        const phaseR = float(0.0596831).mul(float(1.0).add(cosTheta.mul(cosTheta))); // 3/(16*pi)*(1+cos^2)
+        const denomM = max(float(1.0).add(gMie2).sub(gMie.mul(2.0).mul(cosTheta)), 0.02);
+        const phaseM = float(0.0795775)
+          .mul(float(1.0).sub(gMie2))
+          .div(pow(denomM, 1.5)); // (1-g^2)/(4*pi*(1+g^2-2g*cos)^1.5)
+
+        const STEPS = 12;
+        const dt = rayLen.div(float(STEPS));
+        const optDepthR = float(0.0).toVar();
+        const optDepthM = float(0.0).toVar();
+        const optDepthO = float(0.0).toVar();
+        const scatterR = vec3(0.0).toVar();
+        const scatterM = vec3(0.0).toVar();
+
+        Loop(STEPS, ({ i }) => {
+          const t = tStart.add(float(i).add(0.5).mul(dt));
+          const p = ro.add(rd.mul(t));
+          const pLen = length(p);
+          const h = max(pLen.sub(1.0), 0.0);
+          const up = p.div(max(pLen, 1e-4));
+
+          const dR = exp(h.negate().div(hR));
+          const dM = exp(h.negate().div(hM));
+          // Ozone Chappuis layer peaking around ~25 km (h ≈ 0.0039)
+          const oArg = h.sub(0.0039).div(0.0024);
+          const dO = exp(oArg.mul(oArg).negate());
+
+          // Accumulate view-ray optical depth (midpoint rule)
+          const halfDt = dt.mul(0.5);
+          const midOptR = optDepthR.add(dR.mul(halfDt));
+          const midOptM = optDepthM.add(dM.mul(halfDt));
+          const midOptO = optDepthO.add(dO.mul(halfDt));
+          optDepthR.addAssign(dR.mul(dt));
+          optDepthM.addAssign(dM.mul(dt));
+          optDepthO.addAssign(dO.mul(dt));
+
+          // Analytical solar zenith & Earth-shadow penumbra (gives authentic lit upper twilight!)
+          const muS = dot(up, sunDir);
+          const sin2S = max(float(1.0).sub(muS.mul(muS)), 0.0);
+          const rMinSun = pLen.mul(sqrt(sin2S));
+          const sunShadow = muS.lessThan(0.0).select(smoothstep(0.9965, 1.0015, rMinSun), float(1.0));
+
+          // Smooth Chapman airmass toward the Sun (1.0 overhead -> ~34 at sunset horizon)
+          const chR = min(float(1.0).div(max(muS.add(0.055), 0.026)), 36.0);
+          const chM = min(float(1.0).div(max(muS.add(0.045), 0.022)), 42.0);
+          const sunOptR = dR.mul(hR).mul(chR);
+          const sunOptM = dM.mul(hM).mul(chM);
+          const sunOptO = dO.mul(float(0.0035)).mul(chR);
+
+          const totalTau = betaR
+            .mul(midOptR.add(sunOptR))
+            .add(betaM.mul(1.12).mul(midOptM.add(sunOptM)))
+            .add(betaO.mul(midOptO.add(sunOptO)));
+          const trans = exp(totalTau.negate()).mul(sunShadow);
+
+          scatterR.addAssign(trans.mul(dR).mul(dt));
+          scatterM.addAssign(trans.mul(dM).mul(dt));
+        });
+
+        const sunScale = min(this.uSunIntensity, 2.2).mul(this.uAtmoIntensity).mul(3.15);
+        const inScatter = scatterR
+          .mul(betaR)
+          .mul(phaseR)
+          .add(scatterM.mul(betaM).mul(phaseM).mul(0.42))
+          .mul(sunScale);
+
+        // Keep center-of-disk aerial haze crisp & subtle so continents/clouds never wash out,
+        // while allowing full optical brilliance toward the curved horizon and outer limb!
+        const rMinRay = sqrt(max(perp2, 0.0));
+        const diskClarity = hitPlanet.select(mix(float(0.22), float(1.0), smoothstep(0.72, 0.996, rMinRay)), float(1.0));
+        const outCol = inScatter.mul(diskClarity).toVar();
+
+        // Whisper-faint ISS 557.7 nm oxygen airglow band (~92 km), strictly gated to close night-side LEO off-limb
+        If(this.uNightAirglow.greaterThan(0.001).and(hitPlanet.not()), () => {
+          const midPt = normalize(ro.add(rd.mul(tStart.add(tEnd).mul(0.5))));
+          const nightMask = float(1.0).sub(smoothstep(-0.14, 0.02, dot(midPt, sunDir)));
+          const hMin = max(rMinRay.sub(1.0), 0.0);
+          const agArg = hMin.sub(0.0142).div(0.0017);
+          const agBand = exp(agArg.mul(agArg).negate());
+          outCol.addAssign(vec3(0.05, 0.28, 0.19).mul(agBand.mul(nightMask).mul(this.uNightAirglow).mul(0.026)));
+        });
+
+        If(max(outCol.r, max(outCol.g, outCol.b)).lessThan(0.0012), () => {
           Discard();
         });
         return vec4(outCol, 1.0);
@@ -439,7 +544,6 @@ export class S2AtmosphereLayer {
       this.cloudMesh.scale.copy(radii).multiplyScalar(this.preset.cloudAltitudeScale);
       this.uCloudRadii.value.copy(radii).multiplyScalar(this.preset.cloudAltitudeScale);
     }
-    this.limbMesh.scale.copy(radii).multiplyScalar(1.0026);
     this.haloMesh.scale.copy(radii).multiplyScalar(this.preset.haloScale);
   }
 
@@ -510,14 +614,25 @@ export class S2AtmosphereLayer {
     }
 
     const showAtmo = this.atmosphereEnabled && this.atmosphereIntensity > 0.005;
-    this.limbMesh.visible = showAtmo;
-    this.haloMesh.visible = showAtmo;
-    if (showAtmo) {
-      const altFade = THREE.MathUtils.smoothstep(camAlt, meanR * 0.004, meanR * 0.04);
+    // Update normalized camera position in unit-ellipsoid frame (planet surface = 1.0, outer atmo = haloScale)
+    this.uCamLocalNorm.value.set(
+      this.localCamPos.x / Math.max(this.radii.x, 1),
+      this.localCamPos.y / Math.max(this.radii.y, 1),
+      this.localCamPos.z / Math.max(this.radii.z, 1)
+    );
+    const camNormR = this.uCamLocalNorm.value.length();
+    // Fade smoothly to 0 just before the camera enters the FrontSide outer shell so it never clips
+    const shellMargin = this.preset.haloScale - 1.0;
+    const altFade = THREE.MathUtils.smoothstep(
+      camNormR - 1.0,
+      shellMargin + 0.0018,
+      shellMargin + 0.022
+    );
+    this.haloMesh.visible = showAtmo && altFade > 0.002;
+    if (this.haloMesh.visible) {
       this.uAtmoIntensity.value = this.atmosphereIntensity * altFade * this.revealFade;
       if (this.isEarth) {
-        const camLen = this.localCamPos.length();
-        const camSunDot = camLen > 1e-6 ? this.localCamPos.dot(this.localSunDir) / camLen : 1.0;
+        const camSunDot = camNormR > 1e-6 ? this.uCamLocalNorm.value.dot(this.localSunDir) / camNormR : 1.0;
         const nightCamFactor = 1.0 - THREE.MathUtils.smoothstep(camSunDot, -0.25, 0.08);
         const leoProxFactor = 1.0 - THREE.MathUtils.smoothstep(camAlt, meanR * 0.14, meanR * 0.42);
         this.uNightAirglow.value = nightCamFactor * leoProxFactor * altFade * this.revealFade;
@@ -533,7 +648,6 @@ export class S2AtmosphereLayer {
     }
     this.sharedGeo.dispose();
     this.cloudMat?.dispose();
-    this.limbMat.dispose();
     this.haloMat.dispose();
   }
 }

@@ -1022,10 +1022,10 @@ export class S2HeightmapMaterial extends MeshBasicNodeMaterial {
         litColor.addAssign(shadedBaseColor.mul(vec3(0.11, 0.022, 0.006)).mul(bloodMoonGlow.mul(NdotL).mul(terminatorMask).mul(uSunIntensity)));
       });
 
-      // 3c & 3d. EARTH OCEAN SUN GLINT + RAYLEIGH LIMB + BLACK MARBLE NIGHT LIGHTS
+      // 3c & 3d. EARTH OCEAN SUN GLINT + TERMINATOR HARMONY + BLACK MARBLE NIGHT LIGHTS
       if (isEarthOcean) {
-        const sunlit = smoothstep(-0.06, 0.2, geomNdotL);
-        const fresnel = pow(float(1.0).sub(clamp(dot(rHat, viewDir), 0.0, 1.0)), 4.8);
+        const oceanSunElev = smoothstep(0.01, 0.36, geomNdotL);
+        const oceanTwilight = smoothstep(-0.04, 0.08, geomNdotL).mul(float(1.0).sub(smoothstep(0.08, 0.28, geomNdotL)));
         If(waterMask.greaterThan(0.001), () => {
           const halfVec = normalize(lightDir.add(viewDir));
           const NdotH = max(dot(normal, halfVec), 0.0);
@@ -1039,14 +1039,12 @@ export class S2HeightmapMaterial extends MeshBasicNodeMaterial {
             .mul(mix(float(0.12), float(1.0), cloudShadow))
             .mul(uSunIntensity);
           const waterFresnel = float(0.02).add(pow(float(1.0).sub(NdotV), 5.0).mul(0.98));
-          const skyReflect = vec3(0.14, 0.34, 0.76)
+          const skyTint = mix(vec3(0.1, 0.28, 0.72), vec3(0.45, 0.26, 0.16), oceanTwilight.mul(0.55));
+          const skyReflect = skyTint
             .mul(waterFresnel)
-            .mul(sunlit.mul(0.14).mul(mix(float(0.22), float(1.0), eclipseFactor)).mul(mix(float(0.55), float(1.0), cloudShadow)).mul(uSunIntensity));
+            .mul(oceanSunElev.mul(0.075).mul(mix(float(0.22), float(1.0), eclipseFactor)).mul(mix(float(0.55), float(1.0), cloudShadow)).mul(uSunIntensity));
           litColor.addAssign(vec3(1.0, 0.96, 0.9).mul(glint).add(skyReflect).mul(waterMask));
         });
-
-        const limbSun = smoothstep(0.02, 0.36, geomNdotL);
-        litColor.addAssign(vec3(0.055, 0.26, 1.0).mul(fresnel.mul(0.075).mul(limbSun).mul(uSunIntensity)));
 
         // Night lights (per-tile 500m Black Marble or 8K global KTX2 fallback)
         const hasTileNight = bHasAlbedo.node.greaterThan(0.5);
@@ -1078,8 +1076,8 @@ export class S2HeightmapMaterial extends MeshBasicNodeMaterial {
           const eyeAdapt = mix(float(1.0), float(1.45), smoothstep(2600000.0, 650000.0, vLocalDist));
           const surfaceNightFade = smoothstep(3500.0, 35000.0, vLocalDist);
           const amberCol = mix(vec3(1.0, 0.38, 0.08), vec3(1.0, 0.66, 0.24), smoothstep(0.05, 0.78, cityCore));
-          const horizonAtten = mix(float(0.5), float(1.0), smoothstep(0.0, 0.42, NdotV));
-          const horizonTint = mix(vec3(1.0, 0.72, 0.48), vec3(1.0), smoothstep(0.0, 0.36, NdotV));
+          const horizonAtten = mix(float(0.06), float(1.0), smoothstep(0.03, 0.45, NdotV));
+          const horizonTint = mix(vec3(1.0, 0.56, 0.28), vec3(1.0), smoothstep(0.02, 0.42, NdotV));
 
           const cityEmit = amberCol
             .mul(cityCore.mul(0.28).mul(fullNight))
