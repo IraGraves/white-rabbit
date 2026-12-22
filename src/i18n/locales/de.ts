@@ -618,6 +618,10 @@ const de: Record<string, string> = {
   Crew: 'Crew',
   Vehicle: 'Raumfahrzeug',
   'Launch Site': 'Startplatz',
+  Astronauts: 'Astronauten',
+  Astronaut: 'Astronaut',
+  Role: 'Rolle',
+  'First Flight': 'Erstflug',
   ...deContent,
 };
 

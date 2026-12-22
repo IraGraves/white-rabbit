@@ -616,6 +616,10 @@ const nl: Record<string, string> = {
   Crew: 'Bemanning',
   Vehicle: 'Ruimtevaartuig',
   'Launch Site': 'Lanceerplaats',
+  Astronauts: 'Astronauten',
+  Astronaut: 'Astronaut',
+  Role: 'Rol',
+  'First Flight': 'Eerste vlucht',
   ...nlContent,
 };
 

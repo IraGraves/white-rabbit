@@ -616,6 +616,10 @@ const ru: Record<string, string> = {
   Crew: 'Экипаж',
   Vehicle: 'Корабль',
   'Launch Site': 'Космодром',
+  Astronauts: 'Астронавты',
+  Astronaut: 'Астронавт',
+  Role: 'Роль',
+  'First Flight': 'Первый полёт',
   ...ruContent,
 };
 

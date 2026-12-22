@@ -12,6 +12,7 @@ import {
 import { TrajectoryLoader } from '../../services/TrajectoryLoader';
 import type { Config, CustomWindow, MissionData, OriginAwareControls } from '../../types';
 import { ModelPreview } from '../components/ModelPreview';
+import { getCosmicSearchProvider } from './cosmicSearch';
 
 interface MissionSimulationControl {
   camera: THREE.Camera;
@@ -314,6 +315,26 @@ const SHARED_STYLES = `
     border-radius: 7px;
     background: rgba(255, 255, 255, 0.035);
     border: 1px solid rgba(255, 255, 255, 0.07);
+    cursor: pointer;
+    text-align: left;
+    font-family: var(--font-family);
+    transition: background 0.14s ease, border-color 0.14s ease;
+  }
+
+  .mission-crew-member:hover {
+    background: rgba(0, 225, 255, 0.12);
+    border-color: rgba(0, 225, 255, 0.42);
+  }
+
+  .mission-crew-jump {
+    margin-left: auto;
+    font-size: 10px;
+    color: rgba(130, 220, 255, 0.55);
+    flex-shrink: 0;
+  }
+
+  .mission-crew-member:hover .mission-crew-jump {
+    color: #9df4ff;
   }
 
   .mission-crew-flag {
@@ -1033,8 +1054,10 @@ export function setupMissionsTab(container: HTMLElement, config: Config): void {
       const crewGrid = document.createElement('div');
       crewGrid.className = 'mission-crew-grid';
       for (const member of mission.crew) {
-        const item = document.createElement('div');
+        const item = document.createElement('button');
+        item.type = 'button';
         item.className = 'mission-crew-member';
+        item.title = `${member.name} — Open in Finder`;
 
         const flag = document.createElement('span');
         flag.className = 'mission-crew-flag';
@@ -1051,8 +1074,15 @@ export function setupMissionsTab(container: HTMLElement, config: Config): void {
         roleEl.className = 'mission-crew-role';
         roleEl.textContent = member.role;
 
+        const jumpEl = document.createElement('span');
+        jumpEl.className = 'mission-crew-jump';
+        jumpEl.textContent = '↗';
+
         textWrap.append(nameEl, roleEl);
-        item.append(flag, textWrap);
+        item.append(flag, textWrap, jumpEl);
+        item.onclick = () => {
+          getCosmicSearchProvider()?.openObjectInExplorer(member.name);
+        };
         crewGrid.appendChild(item);
       }
       crewCard.appendChild(crewGrid);

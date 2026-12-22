@@ -20,6 +20,7 @@ import {
   loadGaiaDr4Binaries,
 } from '../../features/binaryStarOrbits';
 import { CONSTELLATION_NAMES } from '../../data/constellationNames';
+import { getAstronautCatalog, type AstronautProfile } from '../../data/astronauts';
 import { sunData } from '../../data/sun';
 import { applyScalePreset, getScalePreset } from '../../features/autoScale';
 import {
@@ -149,7 +150,7 @@ import {
 } from './cosmicSearch';
 import { DISPLAY_SYNC_EVENT, emitDisplaySyncEvent, updateEarthDisplay } from './visual';
 
-type FinderCategory = 'all' | 'planets' | 'moons' | 'stars' | 'dso' | 'satellites';
+type FinderCategory = 'all' | 'planets' | 'moons' | 'stars' | 'dso' | 'satellites' | 'astronauts';
 type FinderKind = 'sun' | 'planet' | 'dwarf' | 'moon' | 'star' | 'dso';
 
 interface FindSelectedObject {
@@ -179,6 +180,10 @@ interface FinderEntry {
   planetWrapper?: PlanetWrapper;
   moonData?: MoonData;
   launchpadId?: string;
+  isPortrait?: boolean;
+  portraitFlag?: string;
+  primaryActionLabel?: string;
+  secondaryActionLabel?: string;
   customGoTo?: () => void;
   customLookAt?: () => void;
 }
@@ -412,6 +417,7 @@ export function setupFindControlsCustom(
       <button type="button" class="finder-pill" data-cat="stars">Stars</button>
       <button type="button" class="finder-pill" data-cat="dso">Deep Sky</button>
       <button type="button" class="finder-pill" data-cat="satellites">Satellites</button>
+      <button type="button" class="finder-pill" data-cat="astronauts">Astronauts</button>
     </div>
     <div class="finder-sat-groups" style="display:none;" role="group" aria-label="Satellite constellations">
       <button type="button" class="finder-sat-pill active" data-sat-group="all">All</button>
@@ -546,6 +552,63 @@ export function setupFindControlsCustom(
           controls.update();
         }
       },
+    };
+  }
+
+  function openMissionInExplorer(missionId: string): void {
+    if (document.body.classList.contains('is-mobile')) {
+      window.dispatchEvent(new CustomEvent('whiterabbit:mobile-open-explore'));
+    } else {
+      ensureExplorerAutoHeight();
+      windowManager.showWindow('explorer-window');
+    }
+    const missionsTab = document.querySelector<HTMLButtonElement>(
+      '#explorer-window [data-tab="missions"], #explorer-window .tab-button:nth-child(2)'
+    );
+    if (missionsTab && !missionsTab.classList.contains('active')) {
+      missionsTab.click();
+    }
+    window.dispatchEvent(
+      new CustomEvent('mission-selected', { detail: { missionId } })
+    );
+  }
+
+  function buildAstronautEntry(a: AstronautProfile): FinderEntry {
+    const primaryMissionId = a.missionIds[0];
+    const secondaryMissionId = a.missionIds[1];
+    return {
+      id: `astronaut:${a.id}`,
+      name: a.name,
+      wikiName: a.wikiName,
+      kind: 'dso',
+      badge: `${a.flag} ${t('Astronaut')}`,
+      subtitle: `${a.missionNames.join(', ')} · ${a.roles[0] ?? t('Crew')}`,
+      color: '#ffd080',
+      fallbackSummary: a.summary,
+      object: {
+        mesh: sun,
+        data: { name: a.name, radius: 1 },
+        type: 'star',
+      },
+      isPortrait: true,
+      portraitFlag: a.flag,
+      primaryActionLabel: `🚀 ${a.missionNames[0]}`,
+      secondaryActionLabel: secondaryMissionId ? `🚀 ${a.missionNames[1]}` : undefined,
+      getFacts: () => [
+        { label: t('Country'), value: `${a.flag} ${a.country}` },
+        { label: t('Role'), value: a.roles.join(' / ') },
+        { label: t('Missions'), value: a.missionNames.join(', ') },
+        { label: t('Agency'), value: a.agencies.join(' / ') },
+        { label: t('First Flight'), value: String(a.firstFlightYear) },
+      ],
+      customGoTo: () => {
+        if (primaryMissionId) openMissionInExplorer(primaryMissionId);
+      },
+      customLookAt: secondaryMissionId
+        ? () => {
+            openMissionInExplorer(secondaryMissionId);
+          }
+        : undefined,
     };
   }
 
@@ -1120,6 +1183,34 @@ export function setupFindControlsCustom(
       }
     }
 
+    // 5d. Astronauts & Cosmonauts (all crewed mission crews with NASA/Wikimedia portraits & bios)
+    if (category === 'astronauts' || (category === 'all' && query)) {
+      const astronauts = getAstronautCatalog();
+      for (const a of astronauts) {
+        if (!query) {
+          matches.push({
+            entry: buildAstronautEntry(a),
+            rank: 85 - Math.min(30, Math.max(0, a.firstFlightYear - 1960) * 0.35),
+          });
+        } else {
+          const sc = Math.max(
+            scoreText(a.name),
+            ...a.missionNames.map((mn) => scoreText(mn) * 0.88),
+            scoreText(a.country) * 0.78,
+            ...a.roles.map((r) => scoreText(r) * 0.72),
+            ...a.agencies.map((ag) => scoreText(ag) * 0.76),
+            scoreText('astronaut astronauts cosmonaut taikonaut crew astronauten kosmonaut') * 0.65
+          );
+          if (sc >= 32) {
+            matches.push({
+              entry: buildAstronautEntry(a),
+              rank: sc + (category === 'astronauts' ? 28 : 20),
+            });
+          }
+        }
+      }
+    }
+
     if (query) {
       // 6. Spacecraft, Telescopes, Orbiters, Landers, Spaceports & DSN
       if (category === 'all') {
@@ -1631,6 +1722,13 @@ export function setupFindControlsCustom(
   }
 
   function buildFallbackVisualHtml(entry: FinderEntry): string {
+    if (entry.isPortrait) {
+      return `
+        <div class="finder-portrait-fallback">
+          <span class="finder-portrait-emoji" aria-hidden="true">👨‍🚀</span>
+          ${entry.portraitFlag ? `<span class="finder-portrait-flag">${escapeHtml(entry.portraitFlag)}</span>` : ''}
+        </div>`;
+    }
     if (
       entry.kind === 'sun' ||
       entry.kind === 'planet' ||
@@ -2202,6 +2300,13 @@ export function setupFindControlsCustom(
       ? `<div class="finder-actions finder-actions-secondary">${stationaryBtnHtml}${surfaceBtnHtml}${skyViewBtnHtml}</div>`
       : '';
 
+    const primaryBtnLabel = entry.primaryActionLabel ?? '🚀 Go To';
+    const lookAtBtnHtml = entry.isPortrait
+      ? entry.secondaryActionLabel
+        ? `<button type="button" id="btn-look-at" class="finder-btn">${escapeHtml(entry.secondaryActionLabel)}</button>`
+        : ''
+      : '<button type="button" id="btn-look-at" class="finder-btn">👁 Look At</button>';
+
     detailEl.innerHTML = `
       <div class="finder-detail-topbar">
         <button type="button" class="finder-back-btn">← Browse</button>
@@ -2210,7 +2315,7 @@ export function setupFindControlsCustom(
       <div class="finder-hero">
         <div class="finder-media-box">
           ${buildFallbackVisualHtml(entry)}
-          <img class="finder-photo" alt="${escapeHtml(entry.name)}" referrerpolicy="no-referrer" />
+          <img class="finder-photo${entry.isPortrait ? ' is-portrait' : ''}" alt="${escapeHtml(entry.name)}" referrerpolicy="no-referrer" />
           <a class="finder-wiki-link" target="_blank" rel="noopener noreferrer" title="Open on Wikipedia" style="display:none;">↗</a>
         </div>
         <div class="finder-hero-info">
@@ -2220,8 +2325,8 @@ export function setupFindControlsCustom(
       </div>
       <div class="finder-actions-stack">
         <div class="finder-actions finder-actions-primary">
-          <button type="button" id="btn-go-to" class="finder-btn finder-btn-primary">🚀 Go To</button>
-          <button type="button" id="btn-look-at" class="finder-btn">👁 Look At</button>
+          <button type="button" id="btn-go-to" class="finder-btn finder-btn-primary">${escapeHtml(primaryBtnLabel)}</button>
+          ${lookAtBtnHtml}
         </div>
         ${secondaryActionsHtml}
       </div>
@@ -2418,7 +2523,7 @@ export function setupFindControlsCustom(
         : null;
 
     const backBtn = detailEl.querySelector('.finder-back-btn') as HTMLButtonElement;
-    const lookBtn = detailEl.querySelector('#btn-look-at') as HTMLButtonElement;
+    const lookBtn = detailEl.querySelector('#btn-look-at') as HTMLButtonElement | null;
     const goBtn = detailEl.querySelector('#btn-go-to') as HTMLButtonElement;
     const photoImg = detailEl.querySelector('.finder-photo') as HTMLImageElement;
     const descEl = detailEl.querySelector('.finder-hero-desc') as HTMLDivElement;
@@ -2432,10 +2537,12 @@ export function setupFindControlsCustom(
       renderResultsList();
       searchInput.focus();
     };
-    lookBtn.onclick = () => {
-      if (entry.customLookAt) entry.customLookAt();
-      else performLookAt(entry);
-    };
+    if (lookBtn) {
+      lookBtn.onclick = () => {
+        if (entry.customLookAt) entry.customLookAt();
+        else performLookAt(entry);
+      };
+    }
     goBtn.onclick = () => {
       if (entry.customGoTo) entry.customGoTo();
       else performGoTo(entry);
@@ -2484,7 +2591,8 @@ export function setupFindControlsCustom(
     }
     if (selectedEntry) {
       if (e.key === 'Enter') {
-        performGoTo(selectedEntry);
+        if (selectedEntry.customGoTo) selectedEntry.customGoTo();
+        else performGoTo(selectedEntry);
       }
       return;
     }
@@ -2956,6 +3064,7 @@ export function setupFindControlsCustom(
       const starData = starsRef.value?.userData.starData as StarData[] | undefined;
       if (starData) total += starData.length;
       total += getSpacecraftFleetEntries().length;
+      total += getAstronautCatalog().length;
       total += cachedDr4Binaries ? cachedDr4Binaries.length : 120;
       total += cachedNamedGalaxies ? cachedNamedGalaxies.length : 6500;
       total += cachedExoSystems

@@ -616,6 +616,10 @@ const ar: Record<string, string> = {
   Crew: 'الطاقم',
   Vehicle: 'المركبة',
   'Launch Site': 'موقع الإطلاق',
+  Astronauts: 'رواد الفضاء',
+  Astronaut: 'رائد فضاء',
+  Role: 'الدور',
+  'First Flight': 'أول رحلة',
   ...arContent,
 };
 

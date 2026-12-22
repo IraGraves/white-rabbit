@@ -616,6 +616,10 @@ const ja: Record<string, string> = {
   Crew: 'クルー',
   Vehicle: '宇宙船',
   'Launch Site': '射場',
+  Astronauts: '宇宙飛行士',
+  Astronaut: '宇宙飛行士',
+  Role: '役割',
+  'First Flight': '初飛行',
   ...jaContent,
 };
 

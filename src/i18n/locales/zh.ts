@@ -616,6 +616,10 @@ const zh: Record<string, string> = {
   Crew: '乘组',
   Vehicle: '飞船',
   'Launch Site': '发射场',
+  Astronauts: '宇航员',
+  Astronaut: '宇航员',
+  Role: '职责',
+  'First Flight': '首飞',
   ...zhContent,
 };
 

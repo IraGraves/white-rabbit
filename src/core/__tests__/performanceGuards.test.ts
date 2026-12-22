@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import { config } from '../../config';
+import { getAstronautCatalog } from '../../data/astronauts';
 import { missionData } from '../../data/missions';
 import { ensureMissionLoaded, initializeMissions } from '../../features/missions/geometry';
 import { missionLines } from '../../features/missions/state';
@@ -304,6 +305,23 @@ describe('Performance & Resource Regression Guards', () => {
     expect(apollo11?.crew?.map((c) => c.name)).toContain('Neil Armstrong');
     const artemis2 = crewed.find((m) => m.id === 'artemis2');
     expect(artemis2?.crew?.map((c) => c.name)).toContain('Christina Koch');
+  });
+
+  it('builds a deduplicated astronaut catalog with disambiguated Wikipedia portrait titles', () => {
+    const catalog = getAstronautCatalog();
+    expect(catalog.length).toBeGreaterThanOrEqual(30);
+
+    const lovell = catalog.find((a) => a.name === 'Jim Lovell');
+    expect(lovell).toBeDefined();
+    expect(lovell?.missionIds).toContain('apollo8');
+    expect(lovell?.missionIds).toContain('apollo13');
+    expect(lovell?.firstFlightYear).toBe(1968);
+
+    const collins = catalog.find((a) => a.name === 'Michael Collins');
+    expect(collins?.wikiName).toBe('Michael Collins (astronaut)');
+
+    const young = catalog.find((a) => a.name === 'John Young');
+    expect(young?.wikiName).toBe('John Young (astronaut)');
   });
 
   it('keeps src/ 100% free of legacy WebGLRenderer, GLSL ShaderMaterial, onBeforeCompile, and LineMaterial', () => {
