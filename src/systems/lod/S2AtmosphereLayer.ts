@@ -150,6 +150,7 @@ export class S2AtmosphereLayer {
 
   private readonly uAtmoIntensity = uniform(0.44);
   private readonly uNightAirglow = uniform(0.0);
+  private readonly isEarth: boolean;
 
   private radii: THREE.Vector3 = new THREE.Vector3(6378137, 6356752, 6378137);
   private invWorldMatrix: THREE.Matrix4 = new THREE.Matrix4();
@@ -167,7 +168,8 @@ export class S2AtmosphereLayer {
     this.atmosphereIntensity = preset.intensity;
     this.uCloudOpacity.value = preset.cloudOpacity;
     this.uAtmoIntensity.value = preset.intensity;
-    this.uNightAirglow.value = planetId === 'earth' ? 1.0 : 0.0;
+    this.isEarth = planetId === 'earth';
+    this.uNightAirglow.value = 0.0;
 
     this.group = new THREE.Group();
     this.group.name = `s2-atmosphere-${planetId}`;
@@ -387,9 +389,10 @@ export class S2AtmosphereLayer {
       const twilight = smoothstep(-0.12, 0.04, NdotLAtmo).mul(float(1.0).sub(smoothstep(0.04, 0.28, NdotLAtmo)));
       const col = mix(uDayColor, uSunsetColor, twilight.mul(0.38));
 
-      const nightLimb = float(1.0).sub(smoothstep(-0.18, 0.04, NdotLAtmo));
-      const thinAirglow = pow(normEdge, 4.8).mul(smoothstep(0.0, 0.12, normEdge));
-      const airglowAdd = vec3(0.06, 0.28, 0.22).mul(thinAirglow.mul(nightLimb).mul(this.uNightAirglow).mul(0.085));
+      // Whisper-faint ISS 557.7 nm oxygen airglow band (~95 km), strictly gated to close night-side LEO
+      const nightLimb = float(1.0).sub(smoothstep(-0.18, 0.02, NdotLAtmo));
+      const airglowBand = smoothstep(0.06, 0.46, normEdge).mul(float(1.0).sub(smoothstep(0.68, 0.98, normEdge)));
+      const airglowAdd = vec3(0.05, 0.28, 0.19).mul(airglowBand.mul(nightLimb).mul(this.uNightAirglow).mul(0.028));
       const outCol = col
         .mul(halo.mul(sunlit).mul(this.uAtmoIntensity).mul(min(this.uSunIntensity, 2.2)).mul(0.52))
         .add(airglowAdd);
@@ -512,6 +515,15 @@ export class S2AtmosphereLayer {
     if (showAtmo) {
       const altFade = THREE.MathUtils.smoothstep(camAlt, meanR * 0.004, meanR * 0.04);
       this.uAtmoIntensity.value = this.atmosphereIntensity * altFade * this.revealFade;
+      if (this.isEarth) {
+        const camLen = this.localCamPos.length();
+        const camSunDot = camLen > 1e-6 ? this.localCamPos.dot(this.localSunDir) / camLen : 1.0;
+        const nightCamFactor = 1.0 - THREE.MathUtils.smoothstep(camSunDot, -0.25, 0.08);
+        const leoProxFactor = 1.0 - THREE.MathUtils.smoothstep(camAlt, meanR * 0.14, meanR * 0.42);
+        this.uNightAirglow.value = nightCamFactor * leoProxFactor * altFade * this.revealFade;
+      } else {
+        this.uNightAirglow.value = 0.0;
+      }
     }
   }
 
