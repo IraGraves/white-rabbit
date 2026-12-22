@@ -9,15 +9,20 @@
  * on demand when approached or visited via Finder "Go To".
  */
 import * as THREE from 'three';
-import { MeshBasicNodeMaterial } from 'three/webgpu';
+import { Line2 } from 'three/examples/jsm/lines/Line2.js';
+import { LineGeometry } from 'three/examples/jsm/lines/LineGeometry.js';
+import { MeshBasicNodeMaterial, SpriteNodeMaterial } from 'three/webgpu';
+import { AlphaLine2NodeMaterial, asLine2Material } from '../materials/tsl/line2Nodes';
 import {
   abs,
   clamp,
   Discard,
   dot,
+  exp,
   float,
   Fn,
   If,
+  length,
   mix,
   normalize,
   normalView,
@@ -451,23 +456,25 @@ export class GalacticDeepSky3DController {
           const speed = 0.35 + rand() * 0.85;
           const phase = rand() * Math.PI * 2;
 
-          const pts: THREE.Vector3[] = [];
+          const flatPts: number[] = [];
           const qTilt = new THREE.Quaternion().setFromEuler(new THREE.Euler(tiltX, 0, tiltZ));
-          for (let s = 0; s <= 48; s++) {
-            const th = (s / 48) * Math.PI * 2;
-            pts.push(new THREE.Vector3(Math.cos(th) * a, 0, Math.sin(th) * b).applyQuaternion(qTilt));
+          const tmpV = new THREE.Vector3();
+          for (let s = 0; s <= 128; s++) {
+            const th = (s / 128) * Math.PI * 2;
+            tmpV.set(Math.cos(th) * a, 0, Math.sin(th) * b).applyQuaternion(qTilt);
+            flatPts.push(tmpV.x, tmpV.y, tmpV.z);
           }
-          const orbitGeo = new THREE.BufferGeometry().setFromPoints(pts);
-          const orbitLine = new THREE.Line(
-            orbitGeo,
-            new THREE.LineBasicMaterial({
-              color: i === 0 ? 0x99d8ff : 0x5588bb,
-              transparent: true,
-              opacity: i === 0 ? 0.35 : 0.14,
-              depthWrite: false,
-              blending: THREE.AdditiveBlending,
-            })
-          );
+          const orbitGeo = new LineGeometry();
+          orbitGeo.setPositions(flatPts);
+          const orbitMat = new AlphaLine2NodeMaterial({
+            color: i === 0 ? 0x99d8ff : 0x5588bb,
+            linewidth: i === 0 ? 1.35 : 1.1,
+            transparent: true,
+            opacity: i === 0 ? 0.38 : 0.16,
+            depthWrite: false,
+            blending: THREE.AdditiveBlending,
+          });
+          const orbitLine = new Line2(orbitGeo, asLine2Material(orbitMat));
           group.add(orbitLine);
 
           const starSpr = new THREE.Sprite(
@@ -591,30 +598,29 @@ export class GalacticDeepSky3DController {
       const loopCount = spec.id === 'sgr_1806_20' ? 16 : 10;
       for (let i = 0; i < loopCount; i++) {
         const az = (i / loopCount) * Math.PI * 2;
-        const pts: THREE.Vector3[] = [];
+        const flatPts: number[] = [];
         const rMax = spec.id === 'sgr_1806_20' ? 0.95 : 0.78;
-        for (let s = 0; s <= 40; s++) {
-          const theta = (s / 40) * Math.PI;
+        for (let s = 0; s <= 64; s++) {
+          const theta = (s / 64) * Math.PI;
           const r = rMax * Math.sin(theta) * Math.sin(theta);
           const twist = spec.id === 'sgr_1806_20' ? Math.cos(theta) * 0.65 : 0;
-          pts.push(
-            new THREE.Vector3(
-              r * Math.sin(theta) * Math.cos(az + twist),
-              r * Math.cos(theta),
-              r * Math.sin(theta) * Math.sin(az + twist)
-            )
+          flatPts.push(
+            r * Math.sin(theta) * Math.cos(az + twist),
+            r * Math.cos(theta),
+            r * Math.sin(theta) * Math.sin(az + twist)
           );
         }
-        const loopLine = new THREE.Line(
-          new THREE.BufferGeometry().setFromPoints(pts),
-          new THREE.LineBasicMaterial({
-            color: i % 2 === 0 ? spec.secondaryColor : spec.primaryColor,
-            transparent: true,
-            opacity: spec.id === 'sgr_1806_20' ? 0.62 : 0.38,
-            depthWrite: false,
-            blending: THREE.AdditiveBlending,
-          })
-        );
+        const loopGeo = new LineGeometry();
+        loopGeo.setPositions(flatPts);
+        const loopMat = new AlphaLine2NodeMaterial({
+          color: i % 2 === 0 ? spec.secondaryColor : spec.primaryColor,
+          linewidth: 1.2,
+          transparent: true,
+          opacity: spec.id === 'sgr_1806_20' ? 0.62 : 0.38,
+          depthWrite: false,
+          blending: THREE.AdditiveBlending,
+        });
+        const loopLine = new Line2(loopGeo, asLine2Material(loopMat));
         magGroup.add(loopLine);
       }
 
@@ -651,41 +657,53 @@ export class GalacticDeepSky3DController {
         })();
         timeUniforms.push(uTime as unknown as { value: number });
         const m = new THREE.Mesh(new THREE.SphereGeometry(r, 32, 32), starMat);
-        if (this.softGlowTex) {
-          const spr = new THREE.Sprite(
-            new THREE.SpriteMaterial({
-              map: this.softGlowTex,
-              color: colHex,
-              transparent: true,
-              opacity: 0.78,
-              depthWrite: false,
-              blending: THREE.AdditiveBlending,
-            })
-          );
-          spr.scale.setScalar(r * glowScale);
-          m.add(spr);
-        }
+        // Pure Float32 WebGPU TSL corona halo: single continuous astrophysical PSF falloff
+        // (zero inner/outer step rings, zero 8-bit banding, seamless fade to 0 at boundary)
+        const uHaloCol = uniform(new THREE.Color(colHex));
+        const uHaloCore = uniform(new THREE.Color(colHex).lerp(new THREE.Color(0xffffff), 0.38));
+        const haloMat = new SpriteNodeMaterial({
+          transparent: true,
+          depthWrite: false,
+          blending: THREE.AdditiveBlending,
+        });
+        haloMat.colorNode = Fn(() => {
+          const rad = length(uv().sub(0.5)).mul(2.0);
+          If(rad.greaterThan(1.0), () => {
+            Discard();
+          });
+          const edgeFade = float(1.0).sub(smoothstep(0.52, 1.0, rad));
+          const psf = exp(pow(rad.max(0.0001), 1.42).mul(-3.65)).mul(edgeFade).mul(edgeFade);
+          const coreMix = float(1.0).sub(smoothstep(0.0, 0.55, rad)).mul(0.55);
+          const col = mix(uHaloCol, uHaloCore, coreMix);
+          const a = psf.mul(0.82);
+          return vec4(col.mul(a), a);
+        })();
+        const spr = new THREE.Sprite(haloMat as unknown as THREE.SpriteMaterial);
+        spr.scale.setScalar(r * glowScale * 1.18);
+        m.add(spr);
         return m;
       };
       const addOrbitTrace = (a: number, b: number, colHex: number, tiltX = 0, tiltZ = 0) => {
-        const pts: THREE.Vector3[] = [];
+        const flatPts: number[] = [];
         const qTilt = new THREE.Quaternion().setFromEuler(new THREE.Euler(tiltX, 0, tiltZ));
-        for (let s = 0; s <= 96; s++) {
-          const th = (s / 96) * Math.PI * 2;
-          pts.push(new THREE.Vector3(Math.cos(th) * a, 0, Math.sin(th) * b).applyQuaternion(qTilt));
+        const tmpV = new THREE.Vector3();
+        const segs = 192;
+        for (let s = 0; s <= segs; s++) {
+          const th = (s / segs) * Math.PI * 2;
+          tmpV.set(Math.cos(th) * a, 0, Math.sin(th) * b).applyQuaternion(qTilt);
+          flatPts.push(tmpV.x, tmpV.y, tmpV.z);
         }
-        group.add(
-          new THREE.Line(
-            new THREE.BufferGeometry().setFromPoints(pts),
-            new THREE.LineBasicMaterial({
-              color: colHex,
-              transparent: true,
-              opacity: 0.32,
-              depthWrite: false,
-              blending: THREE.AdditiveBlending,
-            })
-          )
-        );
+        const orbitGeo = new LineGeometry();
+        orbitGeo.setPositions(flatPts);
+        const orbitMat = new AlphaLine2NodeMaterial({
+          color: colHex,
+          linewidth: 1.4,
+          transparent: true,
+          opacity: 0.42,
+          depthWrite: false,
+          blending: THREE.AdditiveBlending,
+        });
+        group.add(new Line2(orbitGeo, asLine2Material(orbitMat)));
       };
 
       const starA = makeStar(spec.id === 'sirius_ab' ? 0.24 : 0.2, spec.primaryColor, 5.2, 1.7);

@@ -83,6 +83,7 @@ let drsAutoDefaultFps: DrsTargetFps = 0;
 let drsScale = 1.0;
 let drsSmoothedFrameMs = 16.67;
 let drsLastStepMs = 0;
+let drsLastDropMs = 0;
 let runtimeCameraMoving = false;
 let runtimeIdleSuperResActive = false;
 let detectedTier: ResolvedQualityTier = 'ultra';
@@ -343,6 +344,7 @@ export function setDrsTargetFps(target: DrsTargetFps): void {
     drsScale = 1.0;
   }
   drsLastStepMs = 0;
+  drsLastDropMs = 0;
   if (typeof window !== 'undefined') {
     try {
       window.localStorage.setItem(DRS_TARGET_STORAGE_KEY, String(target));
@@ -361,6 +363,7 @@ export function resetDrsRuntime(initialScale = 1.0): void {
   drsScale = Math.max(0.5, Math.min(1.0, Math.round(initialScale * 20) / 20));
   drsSmoothedFrameMs = 16.67;
   drsLastStepMs = 0;
+  drsLastDropMs = 0;
   runtimeCameraMoving = false;
   runtimeIdleSuperResActive = false;
 }
@@ -404,14 +407,26 @@ export function stepDrsController(
 
   const targetMs = 1000 / getDrsTargetFps();
   const elapsed = drsLastStepMs > 0 ? nowMs - drsLastStepMs : 10000;
+  const sinceDrop = drsLastDropMs > 0 ? nowMs - drsLastDropMs : 10000;
 
   // Responsive drop when frame time exceeds target + 12% hysteresis
   if (drsSmoothedFrameMs > targetMs * 1.12 && drsScale > 0.5 && elapsed >= 350) {
     const stepDown = drsSmoothedFrameMs > targetMs * 1.48 ? 0.1 : 0.05;
     drsScale = Math.max(0.5, Number((Math.round((drsScale - stepDown) * 20) / 20).toFixed(2)));
     drsLastStepMs = nowMs;
-  } else if (drsSmoothedFrameMs < targetMs * 0.82 && drsScale < 1.0 && elapsed >= 1200) {
-    // Patient step-up when GPU has comfortable headroom (>18% below target budget)
+    drsLastDropMs = nowMs;
+  } else if (drsSmoothedFrameMs <= targetMs * 0.8 && drsScale < 1.0 && elapsed >= 450) {
+    // Fast step-up (+10% / 450ms) when GPU has abundant headroom (e.g. 60 Hz VSync at 45 FPS DRS,
+    // or flying from a heavy planet surface into a lightweight star system -> 50% to 100% in ~2.2s)
+    drsScale = Math.min(1.0, Number((Math.round((drsScale + 0.1) * 20) / 20).toFixed(2)));
+    drsLastStepMs = nowMs;
+  } else if (
+    drsSmoothedFrameMs <= targetMs * 1.03 &&
+    drsScale < 1.0 &&
+    elapsed >= (sinceDrop < 4500 ? 2200 : 850)
+  ) {
+    // VSync-ceiling step-up: on 60 Hz monitors with 60 FPS DRS, frametime floors at 16.67 ms
+    // (= 1.00 * targetMs) even with ample GPU headroom; probe smoothly upward with post-drop backoff
     drsScale = Math.min(1.0, Number((Math.round((drsScale + 0.05) * 20) / 20).toFixed(2)));
     drsLastStepMs = nowMs;
   }

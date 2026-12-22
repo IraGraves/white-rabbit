@@ -15,7 +15,10 @@
  */
 
 import * as THREE from 'three';
+import { Line2 } from 'three/examples/jsm/lines/Line2.js';
+import { LineGeometry } from 'three/examples/jsm/lines/LineGeometry.js';
 import { MeshBasicNodeMaterial, SpriteNodeMaterial } from 'three/webgpu';
+import { AlphaLine2NodeMaterial } from '../materials/tsl/line2Nodes';
 import {
   atan,
   clamp,
@@ -253,9 +256,9 @@ function createStarMeshPair(name: string): {
     If(r.greaterThan(1.0), () => {
       Discard();
     });
-    const g = exp(r.mul(r).mul(-10.0))
-      .mul(0.65)
-      .add(exp(r.mul(-3.6)).mul(float(1.0).sub(smoothstep(0.65, 1.0, r))).mul(0.35));
+    // Single continuous C-infinity corona PSF (no two-zone inner/outer halo step)
+    const edgeFade = float(1.0).sub(smoothstep(0.52, 1.0, r));
+    const g = exp(pow(r.max(0.0001), 1.42).mul(-3.65)).mul(edgeFade).mul(edgeFade);
     const a = g.mul(uHaloOpacity);
     return vec4(uHaloColor.mul(a), a);
   })();
@@ -306,8 +309,10 @@ export class BinaryStarOrbitsController implements ISimulationSubsystem {
   private readonly bhBillboard: THREE.Sprite;
   private readonly bhTimeNode = uniform(0.0);
   private readonly bhUniforms: { uTime: { value: number } };
-  private readonly orbitLine1: THREE.Line;
-  private readonly orbitLine2: THREE.Line;
+  private readonly orbitLine1: Line2;
+  private readonly orbitLine2: Line2;
+  private readonly orbitMat1: AlphaLine2NodeMaterial;
+  private readonly orbitMat2: AlphaLine2NodeMaterial;
 
   private activeSystem: BinaryStarSystemRecord | null = null;
   private hasBeenApproached = false;
@@ -375,21 +380,26 @@ export class BinaryStarOrbitsController implements ISimulationSubsystem {
     this.group.add(this.bhBillboard);
 
     const makeOrbitLine = (color: number) => {
-      const geo = new THREE.BufferGeometry();
-      geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(129 * 3), 3));
-      const mat = new THREE.LineBasicMaterial({
+      const geo = new LineGeometry();
+      geo.setPositions(new Array(257 * 3).fill(0));
+      const mat = new AlphaLine2NodeMaterial({
         color,
+        linewidth: 1.45,
         transparent: true,
-        opacity: 0.42,
+        opacity: 0.56,
         depthWrite: false,
       });
-      const line = new THREE.Line(geo, mat);
+      const line = new Line2(geo, mat as unknown as Line2['material']);
       line.frustumCulled = false;
-      return line;
+      return { line, mat };
     };
 
-    this.orbitLine1 = makeOrbitLine(0x7cc8ff);
-    this.orbitLine2 = makeOrbitLine(0xffb86c);
+    const o1 = makeOrbitLine(0x7cc8ff);
+    const o2 = makeOrbitLine(0xffb86c);
+    this.orbitLine1 = o1.line;
+    this.orbitLine2 = o2.line;
+    this.orbitMat1 = o1.mat;
+    this.orbitMat2 = o2.mat;
     this.group.add(this.orbitLine1);
     this.group.add(this.orbitLine2);
   }
@@ -442,8 +452,8 @@ export class BinaryStarOrbitsController implements ISimulationSubsystem {
         visualSemiMajorScene * 0.22
       );
       this.bhBillboard.scale.setScalar(this.secondarySceneRadius);
-      (this.orbitLine1.material as THREE.LineBasicMaterial).color.setHex(0x8cd0ff);
-      (this.orbitLine2.material as THREE.LineBasicMaterial).color.setHex(0xb48cff);
+      this.orbitMat1.color.setHex(0x8cd0ff);
+      this.orbitMat2.color.setHex(0xb48cff);
     } else {
       this.bhBillboard.visible = false;
       this.secondaryPair.group.visible = true;
@@ -460,8 +470,8 @@ export class BinaryStarOrbitsController implements ISimulationSubsystem {
         Math.max(visualSemiMajorScene * 0.032, r2Raw)
       );
       this.secondaryPair.group.scale.setScalar(this.secondarySceneRadius);
-      (this.orbitLine1.material as THREE.LineBasicMaterial).color.setHex(0x7cc8ff);
-      (this.orbitLine2.material as THREE.LineBasicMaterial).color.setHex(0xffb86c);
+      this.orbitMat1.color.setHex(0x7cc8ff);
+      this.orbitMat2.color.setHex(0xffb86c);
     }
 
     this.rebuildOrbitEllipses(sys);
@@ -507,23 +517,27 @@ export class BinaryStarOrbitsController implements ISimulationSubsystem {
     const f1 = m2 / mTot; // Primary distance fraction from barycenter
     const f2 = m1 / mTot; // Secondary distance fraction from barycenter
 
-    const pos1 = this.orbitLine1.geometry.getAttribute('position') as THREE.BufferAttribute;
-    const pos2 = this.orbitLine2.geometry.getAttribute('position') as THREE.BufferAttribute;
-    const n = pos1.count;
+    const segs = 256;
+    const pts1 = new Float32Array((segs + 1) * 3);
+    const pts2 = new Float32Array((segs + 1) * 3);
     const tmp = new THREE.Vector3();
 
-    const segs = Math.max(1, n - 1);
-    for (let i = 0; i < n; i++) {
+    for (let i = 0; i <= segs; i++) {
       const M = (i / segs) * Math.PI * 2;
       solveKepler3D(M, sys.semiMajorAxisAU, sys.ecc, sys.incDeg, sys.omegaDeg, sys.OmegaDeg, tmp);
       const sx = tmp.x * this.orbitVisualScale;
       const sy = tmp.y * this.orbitVisualScale;
       const sz = tmp.z * this.orbitVisualScale;
-      pos1.setXYZ(i, -sx * f1, -sy * f1, -sz * f1);
-      pos2.setXYZ(i, sx * f2, sy * f2, sz * f2);
+      const o = i * 3;
+      pts1[o] = -sx * f1;
+      pts1[o + 1] = -sy * f1;
+      pts1[o + 2] = -sz * f1;
+      pts2[o] = sx * f2;
+      pts2[o + 1] = sy * f2;
+      pts2[o + 2] = sz * f2;
     }
-    pos1.needsUpdate = true;
-    pos2.needsUpdate = true;
+    this.orbitLine1.geometry.setPositions(pts1);
+    this.orbitLine2.geometry.setPositions(pts2);
   }
 
   update(ctx: FrameUpdateContext): void {

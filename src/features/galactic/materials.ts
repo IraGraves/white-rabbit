@@ -44,22 +44,55 @@ import {
 import { createTslBillboardCloud } from '../../materials/tsl/billboardPoints';
 import { tslFbm2D, tslFbm3D, tslStarPsf } from '../../materials/tsl/commonNodes';
 
-export function createRadialGlowTexture(innerRgba: string, midRgba: string): THREE.CanvasTexture | null {
+export function createRadialGlowTexture(_innerRgba?: string, _midRgba?: string): THREE.CanvasTexture | null {
   if (typeof document === 'undefined') return null;
-  const size = 128;
+  const size = 256;
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
   const ctx = canvas.getContext('2d');
   if (!ctx) return null;
-  const c = size / 2;
-  const g = ctx.createRadialGradient(c, c, 0, c, c, c);
-  g.addColorStop(0.0, innerRgba);
-  g.addColorStop(0.24, midRgba);
-  g.addColorStop(0.62, 'rgba(120, 180, 255, 0.08)');
-  g.addColorStop(1.0, 'rgba(0, 0, 0, 0.0)');
-  ctx.fillStyle = g;
-  ctx.fillRect(0, 0, size, size);
+
+  // Single continuous C-infinity astrophysical corona / PSF falloff (zero Canvas2D stop kinks,
+  // zero inner/outer Mach-band rings, and tiny triangular dithering to eliminate 8-bit banding).
+  const img = ctx.createImageData(size, size);
+  const data = img.data;
+  const half = size * 0.5;
+  const invHalf = 1 / half;
+  const smoothstep01 = (e0: number, e1: number, x: number): number => {
+    const t = Math.max(0, Math.min(1, (x - e0) / (e1 - e0)));
+    return t * t * (3 - 2 * t);
+  };
+
+  for (let y = 0; y < size; y++) {
+    const dy = (y + 0.5 - half) * invHalf;
+    for (let x = 0; x < size; x++) {
+      const dx = (x + 0.5 - half) * invHalf;
+      const r = Math.hypot(dx, dy);
+      const idx = (y * size + x) * 4;
+      if (r >= 1.0) {
+        data[idx] = 0;
+        data[idx + 1] = 0;
+        data[idx + 2] = 0;
+        data[idx + 3] = 0;
+        continue;
+      }
+      // Smooth monotonic optical PSF + C2 zero-slope outer fade to 0 at r = 1.0
+      const edgeFade = 1.0 - smoothstep01(0.52, 1.0, r);
+      const intensity = Math.exp(-3.45 * Math.pow(r, 1.42)) * edgeFade * edgeFade;
+      // Deterministic hash-based triangular dither (+/- 0.5 LSB) eliminates concentric 8-bit steps
+      const h1 = Math.sin(x * 12.9898 + y * 78.233) * 43758.5453;
+      const h2 = Math.sin(x * 39.346 + y * 11.135) * 24634.6345;
+      const dither = ((h1 - Math.floor(h1)) + (h2 - Math.floor(h2)) - 1.0) * 0.5;
+      const alpha = Math.max(0, Math.min(255, Math.round(intensity * 255 + dither)));
+      // Pure white RGB so SpriteMaterial.color tints each star's exact spectral hue cleanly
+      data[idx] = 255;
+      data[idx + 1] = 255;
+      data[idx + 2] = 255;
+      data[idx + 3] = alpha;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
   const tex = new THREE.CanvasTexture(canvas);
   tex.needsUpdate = true;
   return tex;
@@ -67,20 +100,45 @@ export function createRadialGlowTexture(innerRgba: string, midRgba: string): THR
 
 export function createStarSparkTexture(): THREE.CanvasTexture | null {
   if (typeof document === 'undefined') return null;
-  const size = 64;
+  const size = 128;
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
   const ctx = canvas.getContext('2d');
   if (!ctx) return null;
-  const c = size / 2;
-  const g = ctx.createRadialGradient(c, c, 0, c, c, c);
-  g.addColorStop(0.0, 'rgba(255,255,255,1.0)');
-  g.addColorStop(0.14, 'rgba(255,255,255,0.92)');
-  g.addColorStop(0.38, 'rgba(210,235,255,0.30)');
-  g.addColorStop(1.0, 'rgba(0,0,0,0.0)');
-  ctx.fillStyle = g;
-  ctx.fillRect(0, 0, size, size);
+
+  const img = ctx.createImageData(size, size);
+  const data = img.data;
+  const half = size * 0.5;
+  const invHalf = 1 / half;
+  const smoothstep01 = (e0: number, e1: number, x: number): number => {
+    const t = Math.max(0, Math.min(1, (x - e0) / (e1 - e0)));
+    return t * t * (3 - 2 * t);
+  };
+
+  for (let y = 0; y < size; y++) {
+    const dy = (y + 0.5 - half) * invHalf;
+    for (let x = 0; x < size; x++) {
+      const dx = (x + 0.5 - half) * invHalf;
+      const r = Math.hypot(dx, dy);
+      const idx = (y * size + x) * 4;
+      if (r >= 1.0) {
+        data[idx] = 0;
+        data[idx + 1] = 0;
+        data[idx + 2] = 0;
+        data[idx + 3] = 0;
+        continue;
+      }
+      const edgeFade = 1.0 - smoothstep01(0.55, 1.0, r);
+      const intensity = Math.exp(-4.6 * Math.pow(r, 1.35)) * edgeFade * edgeFade;
+      const alpha = Math.max(0, Math.min(255, Math.round(intensity * 255)));
+      data[idx] = 255;
+      data[idx + 1] = 255;
+      data[idx + 2] = 255;
+      data[idx + 3] = alpha;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
   const tex = new THREE.CanvasTexture(canvas);
   tex.needsUpdate = true;
   return tex;

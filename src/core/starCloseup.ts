@@ -454,9 +454,9 @@ export function createStarCloseup(rootScene: THREE.Scene): StarCloseupController
         .mul(cos(angle2.mul(5.0).sub(coronaUniforms.uTime.mul(0.25))))
         .mul(0.16)
     );
-    const glow = pow(ndotv, 3.2).mul(streamers);
+    const glow = pow(ndotv, 4.0).mul(smoothstep(0.0, 0.35, ndotv)).mul(streamers);
     const col = mix(coronaUniforms.uCoronaColor, coronaUniforms.uCoreColor, pow(ndotv, 5.0).mul(0.55));
-    return vec4(col.mul(glow).mul(1.15), glow.mul(coronaUniforms.uOpacity));
+    return vec4(col.mul(glow).mul(0.95), glow.mul(coronaUniforms.uOpacity));
   })();
   coronaMat.uniforms = coronaUniforms;
 
@@ -484,10 +484,12 @@ export function createStarCloseup(rootScene: THREE.Scene): StarCloseupController
     If(r.greaterThan(1.0), () => {
       Discard();
     });
-    const inner = exp(r.mul(r).mul(-14.0));
-    const outer = exp(r.mul(-3.8)).mul(float(1.0).sub(smoothstep(0.65, 1.0, r)));
-    const col = mix(haloUniforms.uCoronaColor, haloUniforms.uCoreColor, inner.mul(0.7));
-    const alpha = inner.mul(0.55).add(outer.mul(0.42)).mul(haloUniforms.uOpacity);
+    // Single seamless monotonic optical PSF falloff (eliminates inner/outer double-halo step)
+    const edgeFade = float(1.0).sub(smoothstep(0.52, 1.0, r));
+    const psf = exp(pow(r.max(0.0001), 1.42).mul(-3.65)).mul(edgeFade).mul(edgeFade);
+    const coreMix = float(1.0).sub(smoothstep(0.0, 0.55, r)).mul(0.55);
+    const col = mix(haloUniforms.uCoronaColor, haloUniforms.uCoreColor, coreMix);
+    const alpha = psf.mul(haloUniforms.uOpacity);
     return vec4(col.mul(alpha), alpha);
   })();
   haloMat.uniforms = haloUniforms;

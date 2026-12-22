@@ -177,6 +177,26 @@ describe('Performance & Resource Regression Guards', () => {
     }
     expect(getDrsRuntimeState().currentScale).toBeGreaterThan(dropped);
 
+    // 60 Hz VSync ceiling regression guard: at 16.67 ms/frame with 60 FPS DRS (or 45 FPS DRS),
+    // DRS must recover from 50% back to 100% rather than remaining trapped at 50% forever!
+    setDrsTargetFps(45);
+    resetDrsRuntime(0.5);
+    let tVsync = 1000;
+    for (let i = 0; i < 16; i++) {
+      tVsync += 250;
+      stepDrsController(16.67, tVsync, false);
+    }
+    expect(getDrsRuntimeState().currentScale).toBe(1.0);
+
+    setDrsTargetFps(60);
+    resetDrsRuntime(0.5);
+    tVsync = 1000;
+    for (let i = 0; i < 50; i++) {
+      tVsync += 250;
+      stepDrsController(16.67, tVsync, false);
+    }
+    expect(getDrsRuntimeState().currentScale).toBe(1.0);
+
     // Clean reset
     setDrsTargetFps(0);
     resetDrsRuntime(1.0);
