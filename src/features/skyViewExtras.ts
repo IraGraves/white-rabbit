@@ -182,6 +182,12 @@ export class MeteorShowerSystem {
 
     this.group.position.copy(cameraPos);
 
+    // When simulation time is paused (dt <= 0), freeze any in-flight meteors and spawn zero new ones!
+    const safeDt = Math.max(0, dt);
+    if (safeDt <= 0) {
+      return;
+    }
+
     // Compute realistic + lively spawn rate (sporadics + active IAU showers)
     const activeShowers = getActiveMeteorShowers(date);
     let weightedZhr = 10; // Sporadic background baseline
@@ -194,7 +200,7 @@ export class MeteorShowerSystem {
 
     // Visual rate: gentle & natural at 1x (~0.25/s sporadic up to ~2.8/s during Perseids/Geminids peak)
     const spawnPerSec = Math.min(5.0, (weightedZhr / 42) * zhrBoost * skyDarkness);
-    this.spawnAccum += dt * spawnPerSec;
+    this.spawnAccum += safeDt * spawnPerSec;
 
     while (this.spawnAccum >= 1.0) {
       this.spawnAccum -= 1.0;

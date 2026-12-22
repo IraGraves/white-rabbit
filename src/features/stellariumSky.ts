@@ -1376,6 +1376,11 @@ export class StellariumSkyController {
     }
     if (typeof preset.simSpeed === 'number') {
       config.simulationSpeed = preset.simSpeed;
+      config.stop = preset.simSpeed === 0;
+    } else if (config.stop || Math.abs(config.simulationSpeed) > 60) {
+      // Reset runaway timelapse speeds (e.g. after watching an eclipse) back to calm real-time night sky
+      config.simulationSpeed = 1;
+      config.stop = false;
     }
 
     if (preset.pointAtBody) {
@@ -1938,14 +1943,20 @@ export class StellariumSkyController {
       el.style.transform = `translate3d(${((proj.x * 0.5 + 0.5) * w).toFixed(1)}px, ${((-proj.y * 0.5 + 0.5) * h).toFixed(1)}px, 0) translate(-50%, -50%)`;
     }
 
-    // 4d) Seasonal 3D Meteor Showers (on Earth at dark night / twilight)
+    // 4d) Seasonal 3D Meteor Showers (on Earth at dark night / twilight — paused cleanly when time is stopped!)
+    const timePaused = config.stop || Math.abs(config.simulationSpeed) < 1e-6;
+    const meteorDt = timePaused ? 0 : deltaSec;
+    const speedBoost = timePaused
+      ? 1.0
+      : Math.min(3.2, 1.0 + Math.log10(Math.max(1, Math.abs(config.simulationSpeed))) * 0.5);
     this.meteorSystem.update(
-      deltaSec,
+      meteorDt,
       this.showMeteors && atmoType === 1.0,
       this.deps.camera.position,
       this.tmpNormal,
       config.date,
-      skyDarkness
+      skyDarkness,
+      speedBoost
     );
 
     // 4e) Angular Distance Ruler geodesic arc & badge
