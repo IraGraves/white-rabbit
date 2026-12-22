@@ -1,6 +1,7 @@
 import type * as THREE from 'three';
 import { config } from '../../../config';
 import { clearSurfaceLabelOverrides } from '../../../features/planetaryNomenclature';
+import { clearGraticuleOverrides } from '../../../features/planetaryGraticule';
 import { setOrbitTrailLength } from '../../../materials/OrbitLineMaterial';
 import type { Config, PlanetWrapper } from '../../../types';
 import {
@@ -539,6 +540,12 @@ export function setupGuidesControlsCustom(
       label: 'Surface Labels (IAU)',
       icon: '🏷️',
       updateFn: () => clearSurfaceLabelOverrides(),
+    },
+    {
+      configKey: 'showLatLonGrid',
+      label: 'Lat/Lon Grid',
+      icon: '🌐',
+      updateFn: () => clearGraticuleOverrides(),
     },
     {
       configKey: 'showSpacecraftFleets',

@@ -1,4 +1,5 @@
 import * as Astronomy from 'astronomy-engine';
+import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import { Line2NodeMaterial } from 'three/webgpu';
 import { getS2TilesetUrl, resolveS2PlanetId, S2_PLANETS } from '../../config/tilesetUrls';
@@ -27,6 +28,13 @@ import {
 import { EARTH_MAP_PROVIDERS, HD_SATELLITE_SOURCE_IDS } from '../../features/earthMapOverlay';
 import { ICONIC_SMALL_BODY_CATALOG, getSmallBodiesComputeStats } from '../../features/smallBodies';
 import { getWindComputeStats } from '../../features/earthAtmosphereFlow';
+import {
+  clearGraticuleOverrides,
+  isGraticuleVisibleForBody,
+  PlanetaryGraticuleController,
+  setGraticuleVisibleForBody,
+} from '../../features/planetaryGraticule';
+import { config } from '../../config';
 import { hdrActiveNode, setHdrEnabled } from '../hdrPipeline';
 import { resolveWikiTitle } from '../../ui/modules/finderMedia';
 import de from '../../i18n/locales/de';
@@ -261,5 +269,49 @@ describe('QA Audit Regression Suite (S2, Small Bodies, Missions, Earth Atlas & i
     expect(typeof windStats.active).toBe('boolean');
     expect(windStats.particleCount).toBeGreaterThanOrEqual(0);
     expect(windStats.dispatches).toBeGreaterThanOrEqual(0);
+  });
+
+  it('toggles universal planetary lat/lon coordinate graticule per body and globally with clean disposal', () => {
+    const prevGlobal = config.showLatLonGrid;
+    config.showLatLonGrid = false;
+    clearGraticuleOverrides();
+
+    expect(isGraticuleVisibleForBody('Earth')).toBe(false);
+    expect(isGraticuleVisibleForBody('Mars')).toBe(false);
+    expect(isGraticuleVisibleForBody('Sun')).toBe(false);
+
+    // Per-body override enables Mars only
+    setGraticuleVisibleForBody('Mars', true);
+    expect(isGraticuleVisibleForBody('Mars')).toBe(true);
+    expect(isGraticuleVisibleForBody('Earth')).toBe(false);
+
+    // Global toggle + override clear enables all bodies
+    config.showLatLonGrid = true;
+    clearGraticuleOverrides();
+    expect(isGraticuleVisibleForBody('Earth')).toBe(true);
+    expect(isGraticuleVisibleForBody('Sun')).toBe(true);
+
+    // Instantiate controller against mock Sun + planet + moon and verify lazy shell creation
+    const sun = new THREE.Mesh();
+    const earthMesh = new THREE.Mesh();
+    const moonMesh = new THREE.Mesh();
+    const cam = new THREE.PerspectiveCamera(60, 16 / 9, 0.1, 1000);
+    cam.position.set(0, 0, 15);
+    const ctrl = new PlanetaryGraticuleController(sun, [
+      {
+        mesh: earthMesh,
+        data: { name: 'Earth', radius: 1 },
+        moons: [{ mesh: moonMesh, data: { name: 'Moon', radius: 0.27 } }],
+      } as unknown as import('../../types').PlanetWrapper,
+    ]);
+    ctrl.update(cam);
+    expect(earthMesh.children.some((c) => c.name === 'PlanetaryGraticule_Earth')).toBe(true);
+    expect(moonMesh.children.some((c) => c.name === 'PlanetaryGraticule_Moon')).toBe(true);
+    expect(sun.children.some((c) => c.name === 'PlanetaryGraticule_Sun')).toBe(true);
+
+    ctrl.dispose();
+    expect(earthMesh.children.length).toBe(0);
+    config.showLatLonGrid = prevGlobal;
+    clearGraticuleOverrides();
   });
 });

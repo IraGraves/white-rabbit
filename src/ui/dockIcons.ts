@@ -18,6 +18,9 @@ export const DOCK_ICONS = {
   objects: svg(
     '<circle cx="12" cy="12" r="9"/><line x1="12" y1="16" x2="12" y2="11"/><circle cx="12" cy="8" r="0.8" fill="currentColor" stroke="none"/>'
   ),
+  gazette: svg(
+    '<path d="M4 5.5A1.5 1.5 0 0 1 5.5 4h11A1.5 1.5 0 0 1 18 5.5V18a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5.5z"/><path d="M18 8h2v10a2 2 0 0 1-2 2"/><line x1="7.5" y1="8" x2="14.5" y2="8"/><line x1="7.5" y1="11.5" x2="14.5" y2="11.5"/><line x1="7.5" y1="15" x2="12" y2="15"/>'
+  ),
 
   // Control group
   time: svg(
@@ -28,6 +31,9 @@ export const DOCK_ICONS = {
   ),
   navigation: svg(
     '<polygon points="12 3 19.5 20 12 16.2 4.5 20 12 3"/><line x1="12" y1="3" x2="12" y2="16.2" opacity="0.5"/>'
+  ),
+  cockpit: svg(
+    '<path d="M4 15.5C4 9.5 7.5 5 12 5s8 4.5 8 10.5"/><path d="M3 16.5h18l-1.6 3H4.6L3 16.5z"/><circle cx="12" cy="12" r="2" opacity="0.75"/><line x1="7.5" y1="16.5" x2="9" y2="13.5" opacity="0.6"/><line x1="16.5" y1="16.5" x2="15" y2="13.5" opacity="0.6"/>'
   ),
 
   // View & Audio group
@@ -61,6 +67,14 @@ export const UX_ICONS = {
   ),
   surface: svg(
     '<path d="M3 18.5c3-2.2 6-3.2 9-3.2s6 1 9 3.2"/><path d="M12 4v8"/><polyline points="8.5 8.5 12 12 15.5 8.5"/>',
+    14
+  ),
+  cockpit: svg(
+    '<path d="M4 15.5C4 9.5 7.5 5 12 5s8 4.5 8 10.5"/><path d="M3 16.5h18l-1.6 3H4.6L3 16.5z"/><circle cx="12" cy="12" r="1.9"/>',
+    14
+  ),
+  gazette: svg(
+    '<path d="M4 5.5A1.5 1.5 0 0 1 5.5 4h11A1.5 1.5 0 0 1 18 5.5V18a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5.5z"/><path d="M18 8h2v10a2 2 0 0 1-2 2"/><line x1="7.5" y1="8" x2="14.5" y2="8"/><line x1="7.5" y1="11.5" x2="14.5" y2="11.5"/>',
     14
   ),
   atlas: svg(
@@ -113,6 +127,10 @@ export const UX_ICONS = {
   pause: svg(
     '<rect x="6" y="4" width="4" height="16" rx="1" fill="currentColor" stroke="none"/><rect x="14" y="4" width="4" height="16" rx="1" fill="currentColor" stroke="none"/>',
     11
+  ),
+  grid: svg(
+    '<circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4.2" ry="9"/><line x1="3" y1="12" x2="21" y2="12"/><path d="M4.6 7.5h14.8M4.6 16.5h14.8"/>',
+    14
   ),
 } as const;
 

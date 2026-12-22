@@ -84,6 +84,7 @@ export const config: Config = {
   earthCutaway: false,
   eclipseShadowMode: 'realistic' as 'realistic' | 'highlight' | 'off',
   showNomenclature: false,
+  showLatLonGrid: false,
   showSmallBodies: false,
   showEarthConstellations: false,
   showExoplanets: false,

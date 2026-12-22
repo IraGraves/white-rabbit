@@ -58,6 +58,11 @@ import {
   isSurfaceLabelsVisibleForBody,
   setSurfaceLabelsVisibleForBody,
 } from '../../features/planetaryNomenclature';
+import {
+  hasGraticuleForBody,
+  isGraticuleVisibleForBody,
+  setGraticuleVisibleForBody,
+} from '../../features/planetaryGraticule';
 import { getActiveTourState, startBuiltinTour } from '../../features/tourEngine';
 import type { FocusableObject, OriginAwareControls, PlanetWrapper } from '../../types';
 import { escapeHtml } from '../../utils/safeHtml';
@@ -805,6 +810,8 @@ export function setupDiscoveryUX(opts: DiscoveryUXOptions): void {
   welcomeStrip.className = 'wr-welcome-strip';
   welcomeStrip.innerHTML = `
     <span class="wr-welcome-label">Explore</span>
+    <button type="button" class="wr-welcome-chip" data-w="cockpit">${UX_ICONS.cockpit}<span>Board ALICE</span></button>
+    <button type="button" class="wr-welcome-chip" data-w="gazette">${UX_ICONS.gazette}<span>Cosmic Gazette</span></button>
     <button type="button" class="wr-welcome-chip" data-w="sun">${UX_ICONS.sun}<span>Sun Flares</span></button>
     <button type="button" class="wr-welcome-chip" data-w="saturn">${UX_ICONS.saturn}<span>Saturn's Rings</span></button>
     <button type="button" class="wr-welcome-chip" data-w="earth_land">${UX_ICONS.surface}<span>Land on Earth</span></button>
@@ -830,7 +837,11 @@ export function setupDiscoveryUX(opts: DiscoveryUXOptions): void {
       e.stopPropagation();
       dismissWelcome();
       const action = btn.dataset.w;
-      if (action === 'sun') {
+      if (action === 'cockpit') {
+        window.dispatchEvent(new CustomEvent('whiterabbit:toggle-cockpit'));
+      } else if (action === 'gazette') {
+        window.dispatchEvent(new CustomEvent('whiterabbit:open-space-news'));
+      } else if (action === 'sun') {
         const m = COSMIC_MILESTONES.find((x) => x.id === 'sun');
         if (m) triggerMilestone(m, true);
       } else if (action === 'saturn') {
@@ -994,6 +1005,8 @@ export function setupDiscoveryUX(opts: DiscoveryUXOptions): void {
     const isEarth = lower === 'earth';
     const hasLabels = hasSurfaceLabelsForBody(bodyName);
     const labelsActive = hasLabels && isSurfaceLabelsVisibleForBody(bodyName);
+    const canGrid = hasGraticuleForBody(bodyName);
+    const gridActive = canGrid && isGraticuleVisibleForBody(bodyName);
     const atlasOpen = isEarth && isWinVisible('earth-atlas-window');
     const visualWin = isEarth ? windowManager.getWindow('visual-tools') : undefined;
     const earthVisualOpen = Boolean(
@@ -1026,6 +1039,11 @@ export function setupDiscoveryUX(opts: DiscoveryUXOptions): void {
     if (hasLabels) {
       buttons.push(
         `<button type="button" class="wr-ctx-btn${labelsActive ? ' active' : ''}" data-ctx="labels">${UX_ICONS.labels}<span>Labels</span></button>`
+      );
+    }
+    if (canGrid) {
+      buttons.push(
+        `<button type="button" class="wr-ctx-btn${gridActive ? ' active' : ''}" data-ctx="grid">${UX_ICONS.grid}<span>Grid</span></button>`
       );
     }
     const measureActive = isPlanetaryMeasureActive();
@@ -1104,6 +1122,9 @@ export function setupDiscoveryUX(opts: DiscoveryUXOptions): void {
           syncContextBar();
         } else if (act === 'labels') {
           setSurfaceLabelsVisibleForBody(bodyName, !isSurfaceLabelsVisibleForBody(bodyName));
+          syncContextBar();
+        } else if (act === 'grid') {
+          setGraticuleVisibleForBody(bodyName, !isGraticuleVisibleForBody(bodyName));
           syncContextBar();
         } else if (act === 'measure') {
           togglePlanetaryMeasureMode();

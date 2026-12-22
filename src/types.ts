@@ -384,6 +384,7 @@ export interface Config {
   earthCutaway: boolean;
   eclipseShadowMode: 'realistic' | 'highlight' | 'off';
   showNomenclature: boolean;
+  showLatLonGrid: boolean;
   showSmallBodies: boolean;
   showEarthConstellations: boolean;
   showExoplanets: boolean;

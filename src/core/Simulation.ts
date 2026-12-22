@@ -58,6 +58,7 @@ import {
   updateFocusMode,
 } from '../features/focusMode';
 import { PlanetaryNomenclatureController } from '../features/planetaryNomenclature';
+import { PlanetaryGraticuleController } from '../features/planetaryGraticule';
 import { SmallBodiesController } from '../features/smallBodies';
 import { SolarBoundariesController } from '../features/solarBoundaries';
 import { SpacecraftFleetsController } from '../features/spacecraftFleets';
@@ -175,6 +176,7 @@ export class Simulation {
   rabbit: RabbitSystem | null;
   cameraNavigation: CameraNavigationController | null;
   nomenclature: PlanetaryNomenclatureController | null;
+  graticule: PlanetaryGraticuleController | null;
   smallBodies: SmallBodiesController | null;
   solarBoundaries: SolarBoundariesController | null;
   earthConstellations: EarthConstellationsController | null;
@@ -270,6 +272,7 @@ export class Simulation {
     this.rabbit = null;
     this.cameraNavigation = null;
     this.nomenclature = null;
+    this.graticule = null;
     this.smallBodies = null;
     this.solarBoundaries = null;
     this.earthConstellations = null;
@@ -692,6 +695,12 @@ export class Simulation {
         this.subsystems.register({
           name: 'nomenclature',
           update: (ctx) => this.nomenclature?.update(ctx.camera),
+        });
+        this.graticule = new PlanetaryGraticuleController(sun, planets);
+        this.subsystems.register({
+          name: 'graticule',
+          update: (ctx) => this.graticule?.update(ctx.camera),
+          dispose: () => this.graticule?.dispose(),
         });
         if (this.universeGroup) {
           this.smallBodies = new SmallBodiesController(this.universeGroup);

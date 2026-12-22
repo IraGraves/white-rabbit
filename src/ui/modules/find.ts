@@ -96,6 +96,10 @@ import {
   setSurfaceLabelsVisibleForBody,
 } from '../../features/planetaryNomenclature';
 import {
+  isGraticuleVisibleForBody,
+  setGraticuleVisibleForBody,
+} from '../../features/planetaryGraticule';
+import {
   type FleetObjectEntry,
   focusSpacecraftFleetEntry,
   formatFleetCategoryLabel,
@@ -2041,6 +2045,16 @@ export function setupFindControlsCustom(
           },
         });
       }
+      toggles.push({
+        id: 'sun-grid',
+        icon: '🌐',
+        label: 'Lat/Lon Grid',
+        title: 'Toggle heliographic latitude/longitude grid on Sun',
+        isActive: () => isGraticuleVisibleForBody('Sun'),
+        toggle: () => {
+          setGraticuleVisibleForBody('Sun', !isGraticuleVisibleForBody('Sun'));
+        },
+      });
     }
 
     // 3. Per-body Magnetic Field, Rings, Orbit & Axis for Planets, Dwarf Planets & Moons
@@ -2111,6 +2125,17 @@ export function setupFindControlsCustom(
           },
         });
       }
+
+      toggles.push({
+        id: 'body-grid',
+        icon: '🌐',
+        label: 'Lat/Lon Grid',
+        title: `Toggle latitude/longitude coordinate grid on ${entry.name}`,
+        isActive: () => isGraticuleVisibleForBody(entry.name),
+        toggle: () => {
+          setGraticuleVisibleForBody(entry.name, !isGraticuleVisibleForBody(entry.name));
+        },
+      });
 
       if (hasSurfaceLabelsForBody(entry.name)) {
         toggles.push({
