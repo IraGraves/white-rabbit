@@ -634,9 +634,9 @@ export class S2Tile {
         uRoughness: { value: this.tileset.shading.roughness },
         uRegolithFactor: { value: this.tileset.shading.regolithFactor },
         uReliefStrength: { value: this.tileset.shading.reliefStrength },
-        uNormalSharpness: { value: this.tileset.shading.normalSharpness },
+        uNormalSharpness: { value: this.tileset.effectiveNormalSharpness },
         uMicroBumpStrength: { value: this.tileset.shading.microBumpStrength },
-        uSelfShadowStrength: { value: this.tileset.shading.selfShadowStrength },
+        uSelfShadowStrength: { value: this.tileset.effectiveSelfShadowStrength },
         uDetailMap: { value: this.tileset.detailMap },
         uHasDetailMap: { value: !!this.tileset.detailMap },
         uDetailStrength: { value: this.tileset.shading.detailStrength },
@@ -661,9 +661,7 @@ export class S2Tile {
         uCutawayEnabled: { value: this.tileset.cutawayEnabled ? 1.0 : 0.0 },
         uSourceUvRect: { value: new THREE.Vector4(subOffX, subOffY, invSub, src.zoom) },
         uProceduralStrength: {
-          value: this.tileset.virtualLanding.enabled
-            ? this.tileset.virtualLanding.displacementStrength
-            : 0.0,
+          value: this.tileset.effectiveProceduralStrength,
         },
         uRadii: { value: this.tileset.ellipsoidRadii.clone() },
         uTileParams: { value: new THREE.Vector4(this.face, this.zoom, this.x, this.y) },
@@ -932,9 +930,9 @@ export class S2Tile {
         uRoughness: { value: this.tileset.shading.roughness },
         uRegolithFactor: { value: this.tileset.shading.regolithFactor },
         uReliefStrength: { value: this.tileset.shading.reliefStrength },
-        uNormalSharpness: { value: this.tileset.shading.normalSharpness },
+        uNormalSharpness: { value: this.tileset.effectiveNormalSharpness },
         uMicroBumpStrength: { value: this.tileset.shading.microBumpStrength },
-        uSelfShadowStrength: { value: this.tileset.shading.selfShadowStrength },
+        uSelfShadowStrength: { value: this.tileset.effectiveSelfShadowStrength },
         uDetailMap: { value: this.tileset.detailMap },
         uHasDetailMap: { value: !!this.tileset.detailMap },
         uDetailStrength: { value: this.tileset.shading.detailStrength },
@@ -959,9 +957,7 @@ export class S2Tile {
         uCutawayEnabled: { value: this.tileset.cutawayEnabled ? 1.0 : 0.0 },
         uSourceUvRect: { value: new THREE.Vector4(0.0, 0.0, 1.0, this.zoom) },
         uProceduralStrength: {
-          value: this.tileset.virtualLanding.enabled
-            ? this.tileset.virtualLanding.displacementStrength
-            : 0.0,
+          value: this.tileset.effectiveProceduralStrength,
         },
         uRadii: { value: this.tileset.ellipsoidRadii.clone() },
         uTileParams: { value: new THREE.Vector4(this.face, this.zoom, this.x, this.y) },
@@ -1659,13 +1655,13 @@ export class S2Tile {
           mat.uniforms.uReliefStrength.value = this.tileset.shading.reliefStrength;
         }
         if (mat.uniforms.uNormalSharpness) {
-          mat.uniforms.uNormalSharpness.value = this.tileset.shading.normalSharpness;
+          mat.uniforms.uNormalSharpness.value = this.tileset.effectiveNormalSharpness;
         }
         if (mat.uniforms.uMicroBumpStrength) {
           mat.uniforms.uMicroBumpStrength.value = this.tileset.shading.microBumpStrength;
         }
         if (mat.uniforms.uSelfShadowStrength) {
-          mat.uniforms.uSelfShadowStrength.value = this.tileset.shading.selfShadowStrength;
+          mat.uniforms.uSelfShadowStrength.value = this.tileset.effectiveSelfShadowStrength;
         }
         if (mat.uniforms.uDetailMap && mat.uniforms.uDetailMap.value !== this.tileset.detailMap) {
           mat.uniforms.uDetailMap.value = this.tileset.detailMap;
@@ -1746,9 +1742,7 @@ export class S2Tile {
           mat.uniforms.uEclipseParams.value.copy(this.tileset.eclipseParams);
         }
         if (mat.uniforms.uProceduralStrength) {
-          mat.uniforms.uProceduralStrength.value = this.tileset.virtualLanding.enabled
-            ? this.tileset.virtualLanding.displacementStrength
-            : 0.0;
+          mat.uniforms.uProceduralStrength.value = this.tileset.effectiveProceduralStrength;
         }
         if (mat.uniforms.uHeightEncoding) {
           // Check userData from GLTF extras

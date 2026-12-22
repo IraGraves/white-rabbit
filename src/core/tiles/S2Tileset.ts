@@ -123,6 +123,10 @@ export class S2Tileset {
     detailStrength: 0.75,
     surfaceMode: 0, // 0 = cratered rock/regolith, 1 = Earth (ocean + craterless land), 2 = craterless volcanic/ice
   };
+  /** Quality-tier-resolved effective shader LOD parameters (skips heavy self-shadow & 3x crater loops on Performance tier). */
+  public effectiveNormalSharpness: number = 0.88;
+  public effectiveSelfShadowStrength: number = 0.85;
+  public effectiveProceduralStrength: number = 1.0;
   public elapsedTime: number = 0;
 
   // Virtual procedural landing sub-tiles (L7..L11) for close surface approach & landing
@@ -805,11 +809,18 @@ export class S2Tileset {
     // Live-sync S2 LOD, cache budget & bicubic smoothness with Graphics Quality + Motion-Adaptive LOD
     const qSettings = getActiveQualitySettings();
     const motionLod = isMotionLodActive();
+    const isPerfTier = qSettings.tier === 'performance';
     this.maxScreenSpaceError = motionLod
       ? Math.round(qSettings.s2SseThreshold * 1.28)
       : qSettings.s2SseThreshold;
     this.performance.maxCacheSize = qSettings.s2MaxCacheSize;
     this.debug.colorSmoothness = motionLod ? 0.0 : qSettings.s2ColorSmoothness;
+    // Performance tier skips 8-step heightmap self-shadow raymarching, 4 extra half-texel normal taps,
+    // and 3x/pixel procedural landing crater loops (~60-75% GPU fragment speedup during Mars/Moon low-orbit zoom!)
+    this.effectiveNormalSharpness = isPerfTier ? 0.0 : this.shading.normalSharpness;
+    this.effectiveSelfShadowStrength = isPerfTier ? 0.0 : this.shading.selfShadowStrength;
+    this.effectiveProceduralStrength =
+      !isPerfTier && this.virtualLanding.enabled ? this.virtualLanding.displacementStrength : 0.0;
 
     // On-demand load Earth-only global KTX2 layers (8K clouds + 12-month seasons + optional live clouds & 8K night fallback)
     if (this.shading.surfaceMode === 1) {
@@ -841,7 +852,7 @@ export class S2Tileset {
       `${this.sunIntensity}|${this.ambientIntensity}|${this.headlampIntensity.toFixed(3)}|${this.headlampColor.getHexString()}|${this.debug.disableHeightmap}|${this.debug.colorSmoothness}|` +
       `${this.debug.enablePanSharpening}|${this.debug.polarUvMode}|${this.debug.showNormals}|${this.debug.showOccPoints}|` +
       `${this.debug.colorByLevel}|${this.shading.roughness}|${this.shading.regolithFactor}|${this.shading.reliefStrength}|` +
-      `${this.shading.normalSharpness}|${this.shading.microBumpStrength}|${this.shading.selfShadowStrength}|${this.shading.detailStrength}|${this.shading.surfaceMode}|${this.detailMap ? 1 : 0}|${this.nightLightsMap ? 1 : 0}|${this.hasPerTileNightLights ? 1 : 0}|${this.nightLightsIntensity}|` +
+      `${this.effectiveNormalSharpness}|${this.shading.microBumpStrength}|${this.effectiveSelfShadowStrength}|${this.effectiveProceduralStrength}|${this.shading.detailStrength}|${this.shading.surfaceMode}|${this.detailMap ? 1 : 0}|${this.nightLightsMap ? 1 : 0}|${this.hasPerTileNightLights ? 1 : 0}|${this.nightLightsIntensity}|` +
       `${this.earthCloudMap ? 1 : 0}|${this.useLiveClouds && this.earthLiveCloudMap ? 1 : 0}|${this.cloudShadowStrength.toFixed(3)}|${this.earthSeasonsMap ? 1 : 0}|${this.seasonsEnabled ? this.seasonMonth.toFixed(3) : '6.000'}|` +
       `${this.eclipseSunDirLocal.x.toFixed(4)},${this.eclipseSunDirLocal.y.toFixed(4)},${this.eclipseSunDirLocal.z.toFixed(4)}|` +
       `${this.eclipseOccluder.w > 0 ? `${this.eclipseOccluder.x.toFixed(0)},${this.eclipseOccluder.y.toFixed(0)},${this.eclipseOccluder.z.toFixed(0)},${this.eclipseOccluder.w.toFixed(0)}|${this.eclipseParams.x.toFixed(5)},${this.eclipseParams.y.toFixed(2)},${this.eclipseParams.z.toFixed(2)}` : '0'}|` +

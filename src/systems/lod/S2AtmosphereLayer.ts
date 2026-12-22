@@ -79,19 +79,20 @@ const ATMOSPHERE_PRESETS: Partial<Record<S2PlanetId, S2AtmospherePreset>> = {
     cloudAltitudeScale: 1.0032,
   },
   mars: {
-    dayColor: [0.9, 0.58, 0.36],
-    sunsetColor: [0.42, 0.62, 0.94],
-    // Martian high-altitude CO2 Rayleigh (subtle cool blue upper limb) + warm butterscotch iron-oxide dust Mie
-    // + iconic NASA Curiosity/MRO forward-scattered ice-blue Martian sunset/twilight along the terminator!
-    betaRayleigh: [16.0, 26.0, 48.0],
-    betaMie: [52.0, 27.0, 13.0],
-    betaMieForward: [22.0, 36.0, 62.0],
+    dayColor: [0.88, 0.62, 0.44],
+    sunsetColor: [0.46, 0.6, 0.84],
+    // Realistic thin ~6 mbar Martian CO2 atmosphere (~0.6% Earth surface pressure):
+    // warm butterscotch/apricot iron-oxide dust along the lower limb with only a whisper-thin
+    // pale-blue upper Rayleigh shimmer and subtle cool-blue Mie forward scattering at the terminator.
+    betaRayleigh: [13.0, 19.0, 30.0],
+    betaMie: [56.0, 34.0, 20.0],
+    betaMieForward: [18.0, 28.0, 44.0],
     betaOzone: [0.0, 0.0, 0.0],
-    scaleHeightR: 0.0033,
-    scaleHeightM: 0.0019,
+    scaleHeightR: 0.0023,
+    scaleHeightM: 0.0016,
     mieG: 0.72,
-    intensity: 0.68,
-    haloScale: 1.024,
+    intensity: 0.32,
+    haloScale: 1.015,
     hasClouds: false,
     cloudOpacity: 0.0,
     cloudAltitudeScale: 1.004,

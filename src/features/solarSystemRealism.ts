@@ -586,6 +586,8 @@ export class SolarSystemRealismController implements ISimulationSubsystem {
   } | null = null;
 
   private elapsedRealTime = 0;
+  private ringSimSec = 0;
+  private lastSimDateMs = Number.NaN;
   private activeMoonEffects: string[] = [];
 
   // Reusable scratch objects (0 GC per frame!)
@@ -1285,8 +1287,11 @@ export class SolarSystemRealismController implements ISimulationSubsystem {
       const yOff = (rng() - 0.5) * 0.085;
       const size = 1.6 + rng() ** 2.6 * 4.8;
       const bright = 0.68 + rng() * 0.35;
-      // Differential Keplerian angular speed (inner boulders orbit faster than outer ones!)
-      const omega = 0.065 / (r / innerR) ** 1.5;
+      // Physical NASA/Cassini Keplerian angular velocity of Saturn's rings:
+      // GM_Saturn = 3.7931187e16 m^3/s^2, R_eq = 60,268 km -> omega(r) = 0.000419 / (r / R_S)^1.5 rad/s
+      // (Inner C-ring: ~5.75 h/orbit; B-ring: ~9.65 h; outer A-ring: ~14.2 h — calm & authentic at 1x real time!)
+      const rRatio = Math.max(1.15, r / Math.max(1e-4, this.saturnRadius));
+      const omega = 0.000419 / rRatio ** 1.5;
 
       const i3 = i * 3;
       aOrbit[i3] = r;
@@ -1830,6 +1835,23 @@ export class SolarSystemRealismController implements ISimulationSubsystem {
     const dt = Math.min(ctx.delta, 0.1);
     this.elapsedRealTime += dt;
 
+    // Advance planetary ring orbital phase strictly in physical simulation seconds (freezes when paused,
+    // orbits at exact 6-14h Keplerian periods at 1x real time, and accelerates smoothly in timelapse!)
+    const simMs = ctx.date.getTime();
+    if (Number.isFinite(this.lastSimDateMs)) {
+      const deltaSimSec = (simMs - this.lastSimDateMs) * 0.001;
+      if (Math.abs(deltaSimSec) > 86400 * 30) {
+        // Large date jump: wrap cleanly to keep float32 shader precision sharp
+        this.ringSimSec = (this.ringSimSec + (deltaSimSec % 3600000)) % 3600000;
+      } else {
+        this.ringSimSec += deltaSimSec;
+        if (Math.abs(this.ringSimSec) > 3600000) {
+          this.ringSimSec = this.ringSimSec % 3600000;
+        }
+      }
+    }
+    this.lastSimDateMs = simMs;
+
     ctx.camera.getWorldPosition(this.tmpCamWorld);
     this.sun.getWorldPosition(this.tmpSunWorld);
 
@@ -1991,7 +2013,7 @@ export class SolarSystemRealismController implements ISimulationSubsystem {
       const closeup = THREE.MathUtils.clamp(1 - (camDistRadii - 3.2) / 11.0, 0, 1);
       r.uniforms.uCloseup.value = closeup;
       r.uniforms.uAmbient.value = ambient;
-      r.uniforms.uTime.value = this.elapsedRealTime;
+      r.uniforms.uTime.value = this.ringSimSec;
 
       if (r.name === 'Saturn') {
         this.saturnCloseupFactor = closeup;
@@ -2014,7 +2036,7 @@ export class SolarSystemRealismController implements ISimulationSubsystem {
           const showBoulders = boulderFade > 0.01 && config.showPlanets;
           this.saturnBouldersPoints.visible = showBoulders;
           if (showBoulders) {
-            this.saturnBouldersUniforms.uTime.value = this.elapsedRealTime;
+            this.saturnBouldersUniforms.uTime.value = this.ringSimSec;
             this.saturnBouldersUniforms.uFade.value = boulderFade;
             this.saturnBouldersUniforms.uSunDirLocal.value.copy(this.tmpVec);
             this.saturnBouldersUniforms.uCamPosLocal.value.copy(this.tmpVec2);

@@ -350,11 +350,12 @@ export class S2HeightmapMaterial extends MeshBasicNodeMaterial {
       }
 
       if (landingDetail) {
+        const procMaxDistV = realSourceZoom.greaterThan(6.5).select(float(55000.0), float(115000.0));
         If(
           bDisableHeightmap.node
             .lessThan(0.5)
             .and(uProceduralStrength.greaterThan(0.001))
-            .and(bLocalDist.lessThan(radScale.mul(115000.0)))
+            .and(bLocalDist.lessThan(radScale.mul(procMaxDistV)))
             .and(wm.lessThan(0.99)),
           () => {
             const procRoiGate = bHasAlbedo.node
@@ -513,7 +514,9 @@ export class S2HeightmapMaterial extends MeshBasicNodeMaterial {
 
         if (landingDetail) {
           const fragRadiusScale = max(uRadii.x.add(uRadii.y).add(uRadii.z).div(3.0).div(1737400.0), 1e-4);
-          If(uProceduralStrength.greaterThan(0.001).and(vLocalDist.lessThan(fragRadiusScale.mul(115000.0))), () => {
+          // Z7 worlds (like Mars 200m DEM) have zero octave-13 contribution; skip 3x procedural loops above ~107 km!
+          const procMaxDistF = fRealSourceZoom.greaterThan(6.5).select(float(55000.0), float(115000.0));
+          If(uProceduralStrength.greaterThan(0.001).and(vLocalDist.lessThan(fragRadiusScale.mul(procMaxDistF))), () => {
             const radialLen = max(length(vRadialDir), 1e-12);
             const texelMetersU = max(length(vTangentU).div(radialLen), fragRadiusScale.mul(0.01));
             const texelMetersV = max(length(vTangentV).div(radialLen), fragRadiusScale.mul(0.01));

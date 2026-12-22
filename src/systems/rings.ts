@@ -279,8 +279,9 @@ function createPlanetaryRingMaterial(
     .mul(float(0.28).add(dustyThinWeight.mul(0.95)).add(fRingDustBoost));
 
   // 3. Close-Up Ice-Crystal Sparkle (sub-cell circular Gaussian pinpoints — zero rectangular blocks!)
+  // Physical Keplerian angular velocity at inner C-ring (~1.24 R_S): ~0.000303 rad/s (~5.75 h/orbit)
   const angle = atan(planetLocalPos.z, planetLocalPos.x);
-  const keplerRate = float(0.025).div(pow(max(r.div(max(uInnerRadius, 0.01)), 0.5), 1.5));
+  const keplerRate = float(0.000303).div(pow(max(r.div(max(uInnerRadius, 0.01)), 0.5), 1.5));
   const sparkGrid = vec2(u.mul(2200.0), angle.add(uTime.mul(keplerRate)).mul(9000.0));
   const sparkCell = floor(sparkGrid);
   const sparkUv = fract(sparkGrid);
@@ -295,7 +296,7 @@ function createPlanetaryRingMaterial(
   const sparkle = step(0.955, sparkRnd)
     .mul(sparkDot)
     .mul(sparkAa)
-    .mul(float(0.45).add(sin(sparkRnd.mul(140.0).add(uTime.mul(2.4))).mul(0.55)))
+    .mul(float(0.45).add(sin(sparkRnd.mul(140.0).add(uTime.mul(0.025))).mul(0.55)))
     .mul(uCloseup)
     .mul(shadowFactor)
     .mul(smoothstep(0.12, 0.55, baseAlpha));
