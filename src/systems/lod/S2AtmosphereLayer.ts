@@ -44,6 +44,8 @@ export interface S2AtmospherePreset {
   betaRayleigh: [number, number, number];
   /** Physical Mie aerosol scattering coefficient beta_M (in units of 1 / planetRadius) */
   betaMie: [number, number, number];
+  /** Optional chromatic forward-scatter Mie tint (e.g. Mars fine iron-oxide dust scatters blue light forward at sunset!) */
+  betaMieForward?: [number, number, number];
   /** Stratospheric ozone Chappuis absorption (deepens Earth's twilight cobalt/indigo) */
   betaOzone: [number, number, number];
   /** Rayleigh exponential scale height normalized to planet radius (Earth: ~8.5 km / 6371 km) */
@@ -77,17 +79,19 @@ const ATMOSPHERE_PRESETS: Partial<Record<S2PlanetId, S2AtmospherePreset>> = {
     cloudAltitudeScale: 1.0032,
   },
   mars: {
-    dayColor: [0.88, 0.56, 0.36],
-    sunsetColor: [0.44, 0.56, 0.82],
-    // Martian iron-oxide dust Mie + subtle blue Rayleigh twilight
-    betaRayleigh: [18.0, 24.0, 34.0],
-    betaMie: [42.0, 24.0, 14.0],
+    dayColor: [0.9, 0.58, 0.36],
+    sunsetColor: [0.42, 0.62, 0.94],
+    // Martian high-altitude CO2 Rayleigh (subtle cool blue upper limb) + warm butterscotch iron-oxide dust Mie
+    // + iconic NASA Curiosity/MRO forward-scattered ice-blue Martian sunset/twilight along the terminator!
+    betaRayleigh: [16.0, 26.0, 48.0],
+    betaMie: [52.0, 27.0, 13.0],
+    betaMieForward: [22.0, 36.0, 62.0],
     betaOzone: [0.0, 0.0, 0.0],
-    scaleHeightR: 0.0026,
-    scaleHeightM: 0.0018,
-    mieG: 0.68,
-    intensity: 0.58,
-    haloScale: 1.022,
+    scaleHeightR: 0.0033,
+    scaleHeightM: 0.0019,
+    mieG: 0.72,
+    intensity: 0.68,
+    haloScale: 1.024,
     hasClouds: false,
     cloudOpacity: 0.0,
     cloudAltitudeScale: 1.004,
@@ -403,6 +407,7 @@ export class S2AtmosphereLayer {
       const hM = float(preset.scaleHeightM);
       const betaR = vec3(...preset.betaRayleigh);
       const betaM = vec3(...preset.betaMie);
+      const betaMForward = vec3(...(preset.betaMieForward ?? preset.betaMie));
       const betaO = vec3(...preset.betaOzone);
       const gMie = float(preset.mieG);
       const gMie2 = float(preset.mieG * preset.mieG);
@@ -532,10 +537,11 @@ export class S2AtmosphereLayer {
         });
 
         const sunScale = min(this.uSunIntensity, 2.2).mul(this.uAtmoIntensity).mul(3.15);
+        const effBetaM = mix(betaM, betaMForward, smoothstep(0.42, 0.92, cosTheta));
         const inScatter = scatterR
           .mul(betaR)
           .mul(phaseR)
-          .add(scatterM.mul(betaM).mul(phaseM).mul(0.32))
+          .add(scatterM.mul(effBetaM).mul(phaseM).mul(0.32))
           .mul(sunScale);
 
         // Zero milky veil in the center of the globe (preserves crisp, vibrant oceans & continents),

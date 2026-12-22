@@ -64,6 +64,8 @@ import {
   type GalacticDensitySample,
   hashSectorSeed,
   sampleProceduralStar,
+  SUN_EXCLUSION_INNER_LY,
+  SUN_EXCLUSION_OUTER_LY,
 } from './proceduralGalaxyModel';
 import { bvToRGB } from './starPhysics';
 import { STARS_CHANGED_EVENT } from './stars';
@@ -99,13 +101,13 @@ const TIERS: readonly TierConfig[] = [
   },
   {
     tier: 1,
-    cellSizeLy: 1100,
+    cellSizeLy: 1800,
     gridRadius: 1,
-    maxStarsPerCell: 3600,
-    baseStarsAtUnitDensity: 1650,
+    maxStarsPerCell: 4200,
+    baseStarsAtUnitDensity: 2150,
     brightGiantsOnly: true,
-    fadeStartLy: 1050,
-    fadeEndLy: 1850,
+    fadeStartLy: 1550,
+    fadeEndLy: 2950,
     maxLruCells: 32,
   },
 ];
@@ -404,8 +406,8 @@ export class ProceduralGalaxyStarsController implements ISimulationSubsystem {
         max(col, vec3(1.0).mul(uBrightness).mul(0.72)),
         core.mul(0.5).mul(brightFactor)
       );
-      const alpha = uOpacity.mul(clamp(psf.mul(vDistFade), 0.0, 1.0));
-      return vec4(finalRgb.mul(psf).mul(vDistFade), alpha);
+      // AdditiveBlending multiplies RGB by alpha; keep alpha=1.0 to avoid squaring psf*vDistFade
+      return vec4(finalRgb.mul(psf).mul(vDistFade).mul(uOpacity).mul(0.84), 1.0);
     })();
 
     const mat = new PointsNodeMaterial({
@@ -686,11 +688,16 @@ export class ProceduralGalaxyStarsController implements ISimulationSubsystem {
       const sGcY = cellGcY + oy;
       const sGcZ = cellGcZ + oz;
 
-      // Enforce exact real-Gaia-DR4 exclusion zone per star inside boundary cells!
+      // Smooth stochastic handoff across the real-Gaia-DR4 exclusion zone (540..1050 ly)
+      // so there is ZERO empty moat or hard spherical boundary around the Solar Neighborhood!
       const dSun = Math.hypot(sGcX + GC_DIST_LY, sGcY, sGcZ - SUN_Z_OFFSET_LY);
-      if (dSun <= 700) {
-        // Consume same PRNG calls? Not needed since rejection is deterministic per cell seed
+      if (dSun <= SUN_EXCLUSION_INNER_LY) {
         continue;
+      }
+      if (dSun < SUN_EXCLUSION_OUTER_LY) {
+        const tEx = (dSun - SUN_EXCLUSION_INNER_LY) / (SUN_EXCLUSION_OUTER_LY - SUN_EXCLUSION_INNER_LY);
+        const keepProb = tEx * tEx * (3 - 2 * tEx);
+        if (rng() > keepProb) continue;
       }
 
       const spec = sampleProceduralStar(rng, pop, cfg.brightGiantsOnly);

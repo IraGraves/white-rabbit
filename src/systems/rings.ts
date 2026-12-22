@@ -232,33 +232,51 @@ function createPlanetaryRingMaterial(
     0.98
   );
 
-  // 1. Exact Real-Time Analytic Oblate Planet Shadow on Ring Plane
+  // 1. Exact Real-Time Analytic Oblate Planet Shadow on Ring Plane (Cassini-sharp penumbra + subtle limb refraction)
   const sunDir = normalize(uSunDirLocal);
   const pEllip = vec3(planetLocalPos.x, planetLocalPos.y.div(uOblateness), planetLocalPos.z);
   const sEllip = normalize(vec3(sunDir.x, sunDir.y.div(uOblateness), sunDir.z));
   const proj = dot(pEllip, sEllip);
   const closest = pEllip.sub(sEllip.mul(proj));
   const perpDist = length(closest);
-  const penumbra = smoothstep(uPlanetRadius.mul(0.972), uPlanetRadius.mul(1.024), perpDist);
+  // At 9.5 AU the Sun's angular radius is only 0.028° -> crisp Cassini shadow edge with subtle limb penumbra
+  const penumbra = smoothstep(uPlanetRadius.mul(0.988), uPlanetRadius.mul(1.012), perpDist);
   const shadowFactor = proj.lessThan(0.0).select(penumbra, float(1.0));
+  const refractionBand = proj
+    .lessThan(0.0)
+    .select(penumbra.mul(float(1.0).sub(penumbra)).mul(4.0), float(0.0));
 
-  // 2. View / Phase Geometry (Opposition Surge + Backlit Mie Forward Scatter)
+  // 2. View / Phase Geometry (Two-Term Seeliger Opposition Surge + Physical Henyey-Greenstein Mie Forward Scatter)
   const toCam = normalize(uCamPosLocal.sub(planetLocalPos));
   const cosPhase = dot(toCam, sunDir);
   const sunSide = sunDir.y;
   const camSide = toCam.y;
   const sameSide = smoothstep(-0.08, 0.08, sunSide.mul(camSide));
 
-  const transmission = mix(float(0.32), float(0.86), float(1.0).sub(clamp(baseAlpha, 0.0, 1.0))).mul(
-    float(0.48).add(uForwardScatter.mul(0.52))
+  // Optical depth proxy tau from ring alpha: dense B-ring is optically thick, C-ring & F-ring are tenuous & dusty
+  const tau = clamp(baseAlpha, 0.0, 0.97);
+  const transmission = mix(float(0.24), float(0.88), float(1.0).sub(tau)).mul(
+    float(0.46).add(uForwardScatter.mul(0.54))
   );
   const faceLight = mix(transmission, float(1.0), sameSide);
   const sunElev = float(0.58).add(smoothstep(0.0, 0.32, abs(sunSide)).mul(0.42));
 
-  const oppositionSurge = float(1.0).add(pow(max(cosPhase, 0.0), 6.0).mul(0.34).mul(sameSide));
-  const forwardGlow = pow(max(cosPhase.negate(), 0.0), 4.0)
+  // Cassini two-term Seeliger opposition surge: narrow coherent-backscatter spike (< ~4°) + broad shadow-hiding rise
+  const backCos = max(cosPhase, 0.0);
+  const oppositionSurge = float(1.0).add(
+    pow(backCos, 5.0).mul(0.26).add(pow(backCos, 38.0).mul(0.24)).mul(sameSide)
+  );
+  // Physical Henyey-Greenstein Mie forward scattering (g = 0.64) — optically thin dusty rings (C, Cassini, Encke, F)
+  // blaze luminous silver-gold when backlit while dense icy B-ring cores remain dramatically silhouetted!
+  const gFwd = float(0.64);
+  const fwdCos = clamp(cosPhase.negate(), -1.0, 1.0);
+  const hgDenom = max(float(1.0).add(gFwd.mul(gFwd)).sub(gFwd.mul(2.0).mul(fwdCos)), 0.06);
+  const hgPhase = float(1.0).sub(gFwd.mul(gFwd)).div(pow(hgDenom, 1.5)).mul(0.26);
+  const dustyThinWeight = exp(tau.mul(-1.55)).mul(smoothstep(0.008, 0.14, tau));
+  const fRingDustBoost = smoothstep(0.91, 0.96, u).mul(0.85);
+  const forwardGlow = clamp(hgPhase.sub(0.18), 0.0, 2.2)
     .mul(uForwardScatter)
-    .mul(float(1.0).sub(baseAlpha.mul(0.42)));
+    .mul(float(0.28).add(dustyThinWeight.mul(0.95)).add(fRingDustBoost));
 
   // 3. Close-Up Ice-Crystal Sparkle (sub-cell circular Gaussian pinpoints — zero rectangular blocks!)
   const angle = atan(planetLocalPos.z, planetLocalPos.x);
@@ -283,14 +301,20 @@ function createPlanetaryRingMaterial(
     .mul(smoothstep(0.12, 0.55, baseAlpha));
 
   const directLit = shadowFactor.mul(faceLight).mul(sunElev).mul(oppositionSurge);
-  const planetShine = vec3(0.11, 0.09, 0.07)
-    .mul(float(1.0).sub(shadowFactor))
-    .mul(smoothstep(uOuterRadius, uInnerRadius, r))
-    .mul(0.45);
+  // Warm golden Saturnshine reflected from the planet's sunlit hemisphere onto nearby inner rings
+  const ringDirFromPlanet = normalize(vec3(planetLocalPos.x, float(0.0), planetLocalPos.z));
+  const saturnDayFace = smoothstep(-0.35, 0.55, dot(ringDirFromPlanet, sunDir));
+  const radialProx = smoothstep(uOuterRadius, uInnerRadius, r);
+  const planetShine = vec3(0.14, 0.11, 0.075)
+    .mul(radialProx)
+    .mul(float(0.28).add(saturnDayFace.mul(0.72)))
+    .mul(mix(float(0.65), float(0.22), shadowFactor));
+  const refractTint = vec3(0.26, 0.12, 0.04).mul(refractionBand).mul(0.24);
   const litColor = albedo
     .mul(directLit.mul(1.38).add(uAmbient).add(forwardGlow.mul(shadowFactor).mul(0.95)))
     .add(vec3(1.0, 0.96, 0.88).mul(sparkle).mul(0.62))
-    .add(planetShine.mul(albedo));
+    .add(planetShine.mul(albedo))
+    .add(refractTint.mul(albedo));
 
   const material = new MeshBasicNodeMaterial({
     transparent: true,

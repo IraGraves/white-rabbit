@@ -166,12 +166,13 @@ function createRealGalaxyMaterial(initialOpacity: number): RealGalaxyMaterial {
   const calcVertexGal = Fn(() => {
     const mvPos = modelViewMatrix.mul(vec4(aPos, 1.0));
     const distRender = max(mvPos.z.negate(), 0.5);
-    const angularPx = aSizeKpc.mul(520.0).div(distRender);
-    const baseMin = select(aMorph.greaterThan(4.5), float(2.1), float(1.55).add(aLum.mul(0.95)));
-    const desiredPt = clamp(max(baseMin, angularPx.mul(uDistBoost)), 1.3, 18.0).mul(screenDPR);
-    const renderPt = max(desiredPt, 5.2);
-    const nearBoost = clamp(float(180000.0).div(distRender.add(35000.0)), 0.38, 1.35);
-    const alpha = uOpacity.mul(float(0.42).add(aLum.mul(0.58))).mul(nearBoost);
+    const angularPx = aSizeKpc.mul(440.0).div(distRender);
+    const lumPow = pow(clamp(aLum, 0.0, 1.0), 1.55);
+    const baseMin = select(aMorph.greaterThan(4.5), float(1.55), float(0.85).add(lumPow.mul(1.15)));
+    const desiredPt = clamp(max(baseMin, angularPx.mul(uDistBoost)), 0.78, 14.0).mul(screenDPR);
+    const renderPt = max(desiredPt, 4.4);
+    const nearBoost = clamp(float(140000.0).div(distRender.add(45000.0)), 0.24, 1.15);
+    const alpha = uOpacity.mul(float(0.14).add(lumPow.mul(0.86))).mul(nearBoost);
     return vec3(alpha, desiredPt, renderPt);
   });
 
@@ -238,8 +239,9 @@ function createRealGalaxyMaterial(initialOpacity: number): RealGalaxyMaterial {
     If(a.lessThan(0.004), () => {
       Discard();
     });
-    // AdditiveBlending multiplies RGB by alpha; keep alpha=1.0 to prevent quadratic dimming of real survey galaxies
-    return vec4(col.mul(psf).mul(vAlpha).mul(0.62), 1.0);
+    // AdditiveBlending multiplies RGB by alpha; keep alpha=1.0 and scale flux delicately so
+    // 594k real survey galaxies form silky cosmic-web filaments without over-bright gravel or harsh SDSS Stripe 82 bars.
+    return vec4(col.mul(psf).mul(vAlpha).mul(0.30), 1.0);
   })();
 
   const mat = new PointsNodeMaterial({
@@ -473,7 +475,10 @@ export class RealGalaxyCatalogController implements ISimulationSubsystem {
       if (this.manifest) {
         for (const meta of this.manifest.chunks) {
           const isQso = Boolean(meta.isQuasar);
-          const wanted = (!isQso || showQso) && this.lastCamDistMly >= meta.minCamMly;
+          // Delay SDSS deep spectroscopic pencil-beams until >= 85 Mly so 45 Mly Local Supercluster views
+          // show clean full-sky Cosmicflows-4 + GLADE+ structure without the narrow SDSS Stripe 82 bar!
+          const effectiveMinMly = meta.id === 'sdss_deep' ? Math.max(meta.minCamMly, 85.0) : meta.minCamMly;
+          const wanted = (!isQso || showQso) && this.lastCamDistMly >= effectiveMinMly;
           const loaded = this.loadedChunks.get(meta.id);
           if (loaded) {
             loaded.points.visible = wanted;

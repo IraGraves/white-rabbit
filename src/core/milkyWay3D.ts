@@ -875,8 +875,8 @@ export function createMilkyWay3D(deepSpace3DGroup: THREE.Object3D): MilkyWay3DCo
 
   stMat.positionNode = stPosNode;
   const stDist = max(positionView.z.negate(), 1.0);
-  // Smoothly attenuate macro galactic stars right on top of the camera (< ~2,000 ly)
-  const stNearFade = tslSmoothstep(6.0e8, 6.5e9, stDist);
+  // Smoothly attenuate macro galactic stars right on top of the camera (< ~1,200 ly)
+  const stNearFade = tslSmoothstep(4.5e8, 3.8e9, stDist);
   const vStAlpha: TslNode = varying(
     stAlphaNode
       .mul(stUniforms.uFade)
@@ -930,9 +930,10 @@ export function createMilkyWay3D(deepSpace3DGroup: THREE.Object3D): MilkyWay3DCo
       gcCamPosLy?: { gx: number; gy: number; gz: number } | null,
       galacticCloseupActive = false
     ) {
-      // Smooth crossfade IN as camera rises out of the Orion Spur (800 ly -> 11,000 ly)
-      const starFadeIn = smoothstep(800, 11000, cameraDistLy);
-      const hazeFadeIn = smoothstep(5000, 24000, cameraDistLy);
+      // Smooth crossfade IN as camera rises out of the Orion Spur (550 ly -> 6,200 ly for crisp 3D star cloud,
+      // while keeping unresolved haze suppressed until 4,500 -> 22,000 ly so mid-range views stay razor-sharp)
+      const starFadeIn = smoothstep(550, 6200, cameraDistLy);
+      const hazeFadeIn = smoothstep(4500, 22000, cameraDistLy);
       // Physical surface-brightness conservation at Local Group / Supercluster distances (> 320 kly -> 18 Mly)
       // so 135k additive stars don't stack into a clipped white blob when viewed beside Andromeda at 4 Mly!
       const farRatio = Math.max(0, cameraDistLy - 300_000) / 850_000;

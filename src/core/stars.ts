@@ -366,6 +366,7 @@ class StarManager {
   skyTimeUniform: FloatUniformNode;
   telescopeMagGainUniform: FloatUniformNode;
   exposureBoostUniform: FloatUniformNode;
+  galacticFadeUniform: FloatUniformNode;
   private lastFov: number = 60;
   private lastEpochMs: number = Number.NaN;
   private lastProperMotionEnabled: boolean = true;
@@ -408,6 +409,7 @@ class StarManager {
     this.skyTimeUniform = uniform(0.0);
     this.telescopeMagGainUniform = uniform(0.0);
     this.exposureBoostUniform = uniform(1.0);
+    this.galacticFadeUniform = uniform(1.0);
 
     this.applyBrightness(this.currentBrightness);
     this.setEpoch(config.date);
@@ -458,6 +460,15 @@ class StarManager {
     this.skyAtmoStrengthUniform.value = Math.max(0, Math.min(1, atmoStrength));
     this.skyBortleUniform.value = Math.max(1, Math.min(9, bortle));
     this.skyTimeUniform.value = timeSec;
+  }
+
+  /**
+   * Smoothly dissolves the local Solar-Neighborhood star catalog as the camera pulls
+   * out from 1 kly -> 10+ kly into the procedural Orion Spur & 3D Milky Way so the
+   * local catalog never reads as an isolated spherical star ball in empty space.
+   */
+  setGalacticDistanceFade(fade: number): void {
+    this.galacticFadeUniform.value = Math.max(0, Math.min(1, fade));
   }
 
   /**
@@ -803,6 +814,7 @@ class StarManager {
           starMag: magAttr,
           velocity: velAttr,
         },
+        applyGalacticFade: true,
       });
 
       const points = createInstancedPointsSprite(material, starCount, `StarChunk_${chunkId}`);
@@ -848,6 +860,7 @@ class StarManager {
     attributes?: LinkedStarAttributes;
     exposureBoostUniform?: FloatUniformNode | { value: number };
     telescopeMagGainUniform?: FloatUniformNode | { value: number };
+    applyGalacticFade?: boolean;
   }): PointsNodeMaterial {
     const uBrightness = this.brightnessUniform;
     const uOpacity = this.opacityUniform;
@@ -859,6 +872,7 @@ class StarManager {
     const uSkyAtmoStrength = this.skyAtmoStrengthUniform;
     const uSkyBortle = this.skyBortleUniform;
     const uSkyTime = this.skyTimeUniform;
+    const uGalacticFade = options?.applyGalacticFade ? this.galacticFadeUniform : null;
 
     const rawExposure = options?.exposureBoostUniform;
     const uExposureBoost: FloatUniformNode = rawExposure
@@ -1060,6 +1074,13 @@ class StarManager {
       });
 
       const attenPsf = psf.mul(atmoAtten);
+      if (uGalacticFade) {
+        // Let luminous supergiants linger softly inside the Orion Spur while faint local catalog stars
+        // dissolve cleanly into the surrounding procedural galaxy & 3D Milky Way star cloud.
+        const galFade = mix(uGalacticFade, pow(max(uGalacticFade, 0.0), 0.58), brightFactor.mul(0.65));
+        const effAtten = attenPsf.mul(galFade);
+        return vec4(finalRgb.mul(effAtten), uOpacity.mul(clamp(effAtten, 0.0, 1.0)));
+      }
       return vec4(finalRgb.mul(attenPsf), uOpacity.mul(clamp(attenPsf, 0.0, 1.0)));
     })();
 

@@ -13,6 +13,7 @@
 5. [Raumschiff „Alice“, Cockpit-, Flug- & VR-Modus (Pico 4)](#5-raumschiff-alice-cockpit--flug---vr-modus-pico-4)
 6. [Wartung, Git & Speicherplatz-Aufräumen](#6-wartung-git--speicherplatz-aufräumen)
 7. [Moderne Three.js-Engine & Rendering-Upgrades (r187+)](#7-moderne-threejs-engine--rendering-upgrades-r187)
+8. [Nächste Ausbaustufen (Aktives Tracking)](#8-nächste-ausbaustufen-aktives-tracking)
 
 ---
 
@@ -137,3 +138,30 @@ Gezielte Nutzung neuer Three.js-r187- und WebGL2-/WebGPU-Fähigkeiten für mehr 
   - Vollständige Migration von `WebGLRenderer` & 45+ Legacy-GLSL-Shadern (`ShaderMaterial`, `RawShaderMaterial`, `onBeforeCompile`, `LineMaterial`, `LineLoop`) auf **`THREE.WebGPURenderer` + TSL** (inkl. S2-Terrain, HDR/BloomNode-Pipeline, instanziierten `PointsNodeMaterial`-Sternen/Galaxien, Erd-Atlas, Sonnen-/Saturn-/Mond-Effekten, Mini-Orrery und VR Alternative B mit automatischem WebGL2-TSL-Fallback).
 - [ ] **5. WebGPU Compute Shaders (Phase 6 — Next-Gen GPU-Simulation)**
   - GPU-Compute-Shader für prozedurale Galaxien-Sterne, 100.000+ Wind-/Meeresströmungspartikel, Satelliten-Propagierung & Atmosphären-LUTs direkt auf der GPU.
+
+---
+
+## 8. Nächste Ausbaustufen (Aktives Tracking)
+
+### Kürzlich abgeschlossen (Dezember 2026)
+- [x] **Klickbare Erd-Satelliten (260 TLE), Länder-/Funktions-Metadaten & Konstellations-Filter** (`earthSatelliteMetadata.ts`, `earthConstellations.ts`, Finder-Tab *Satelliten*, Erd-Atlas-Hervorhebung, angedockte Quickinfo).
+- [x] **Weltraumbahnhöfe mit Live- & historischen Startlisten** (`spaceportLaunches.ts`, Launch Library 2 API + kuratierte Meilensteine + Zeitsprung `🕒`).
+- [x] **Bemannte Raumfahrt-Missionen (13 Missionen) & 31 Astronauten-Profile mit Porträts** (`data/missions.ts`, `data/astronauts.ts`, Finder-Tab *Astronauten*, Wikipedia-Porträts & bidirektionale Crew-Verknüpfung).
+- [x] **Erd-Atlas 1-km-Bevölkerungsdichte-Veränderung (`2000 → 2020`)** (TSL-Diff-Shader + Legende) & **Planeten-Monde** in Objektinfo & Finder.
+- [x] **Fotorealistische 3D-Sternwolken-Milchstraße, dunkle Staubfilamente & 3D-Kosmisches Netz** (`milkyWay3D.ts`: 140k feine 3D-Sterne + 3.400 Dust Lanes + faseriger Sternenstaub; `proceduralUniverseGalaxies.ts` / `realGalaxyCatalog.ts`: Double-Premultiplication-Fix & Filament-Kontrast; `extragalacticUniverse.ts`: Skalen-Fenster & dezenter CMB-Horizont).
+
+### Aktiv in Arbeit & Geplant
+- [x] **8.1 Nahtloser Übergang 1 kly → 10 kly & R2-Katalog-Check (1,28 Mio. Gaia-Octree-Sterne + 594k echte Galaxien)**
+  - Cloudflare-R2-Streaming live verifiziert (`octree_index.json` mit 1,28 Mio. 3D-Gaia-DR4-Sternen + `galaxies_manifest.json` mit 594.066 echten Galaxien & Quasaren über CF4, GLADE+, SDSS DR18 & Gaia DR4 QSO; CORS auf `whiterabbit.vision` & `localhost:5173` aktiv).
+  - Double-Premultiplication-Fix in `proceduralGalaxyStars.ts`, nahtloser stochastischer Übergang über `540–1.050 ly`, größerer Tier-1-Horizont (`2,95 kly`), früheres Einblenden der 3D-Milchstraßen-Sternwolke (`550–6.200 ly`), sanftes Ausblenden des lokalen Sonnenkatalogs (`stars.ts` / `Simulation.ts`, 0 Rest-Sternball bei `6,4 kly`) sowie feinere Leuchtkraft-Hierarchie & SDSS-Stripe-82-Gating (`>= 85 Mly`) in `realGalaxyCatalog.ts`.
+- [x] **8.2 Planeten- & Ring-Realismus auf Erd-Niveau (Jupiter, Saturn, Mond, Mars)**
+  - **Jupiter (`solarSystemRealism.ts`):** Echte physikalische **Galileische Mond-Schatten-Transits** (`JupiterGalileanShadowOverlay` in TSL für Io, Europa, Ganymed, Callisto mit scharfer Umbra & solarer Penumbra + Telemetrie `activeJupiterTransits`, live verifiziert am Europa-Transit `2026-12-22 08:45 UTC`) + verfeinerte Rayleigh-/Mie-Randstreuung.
+  - **Saturn (`rings.ts`, `solarSystemRealism.ts`):** Scharfe Cassini-Penumbra + warme atmosphärische Refraktionskante im Planetenschatten, 2-stufiger Seeliger-Oppositionseffekt, physikalische Henyey-Greenstein-Mie-Vorwärtsstreuung für dünne/staubige Ringe (C-/F-Ring & Cassini-Teilung) im Gegenlicht, goldener Saturnshine sowie 3-Tap-Penumbra-gefilterter Ringschatten auf Saturns Wolkenbändern.
+  - **Mond (`S2HeightmapMaterial.ts`, `S2BodyGlobe.ts`):** Physikalische **Lommel-Seeliger- + Hapke-Regolith-Streuung** (`regolithFactor: 0.62`, Merkur `0.54`) mit Oppositionseffekt und messerscharfem luftlosem Terminator.
+  - **Mars (`S2AtmosphereLayer.ts`):** Verfeinerte zweischichtige **Rayleigh/Mie-Atmosphäre** mit warmem Butterscotch-Eisenoxid-Taghorizont und authentischer kühler blauer Mie-Vorwärtsstreuung am Mars-Terminator.
+- [ ] **8.3 Raumfahrt-Erlebnis vertiefen (ISS-Live-Fußabdruck, Start-Verknüpfungen & 3D-Kapseln)**
+  - Echter Sichtbarkeits-Fußabdruck (Horizontkreis) für ISS / Tiangong / Hubble auf der 3D-Erde, direkte Verknüpfung von Weltraumbahnhof-Starts zu den Missionen & weitere 3D-Raumschiffmodelle (Apollo CSM/LM, Orion, Crew Dragon).
+- [ ] **8.4 Interaktive Himmelsereignisse & Zeitraffer-Highlights**
+  - Ausbau des Ereignisse-Tabs um Mondfinsternisse (Blutmond), Planetenkonjunktionen, Venustransits und Kometen-Perihele (z. B. Halley 2061).
+- [ ] **8.5 HDR-Feinschliff (Galaxie & Kosmisches Netz) & WebGPU Compute Shaders**
+  - Gezielte HDR-Kalibrierung der neuen Sternwolken-Milchstraße & des Kosmischen Netzes sowie Umstellung von Asteroidengürtel / Globalen Winden auf WebGPU Compute Shaders.

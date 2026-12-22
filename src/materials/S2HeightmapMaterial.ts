@@ -861,10 +861,25 @@ export class S2HeightmapMaterial extends MeshBasicNodeMaterial {
       const sinAlpha = sqrt(max(0.0, float(1.0).sub(minDot.mul(minDot))));
       const tanBeta = sqrt(max(0.0, float(1.0).sub(maxDot.mul(maxDot)))).div(max(maxDot, 0.001));
       const orenNayar = NdotL.mul(A.add(B.mul(cosPhi).mul(sinAlpha).mul(tanBeta)));
-      const lommelSeeliger = NdotL.greaterThan(0.0).select(NdotL.mul(2.0).div(max(NdotL.add(NdotV), 0.08)), float(0.0));
+      // Physical Lommel-Seeliger + Hapke shadow-hiding opposition surge for porous airless regolith (Moon, Mercury)
+      const phaseCos = clamp(dot(lightDir, viewDir), -0.999, 0.999);
+      const halfTanPhase = sqrt(max(float(1.0).sub(phaseCos), 0.0).div(max(float(1.0).add(phaseCos), 0.002)));
+      const hapkeSurge = float(1.0).div(float(1.0).add(halfTanPhase.div(0.16)));
+      const lommelSeeliger = NdotL.greaterThan(0.0).select(
+        NdotL
+          .mul(1.86)
+          .div(max(NdotL.add(NdotV), 0.085))
+          .mul(float(0.90).add(hapkeSurge.mul(0.28))),
+        float(0.0)
+      );
 
       const geomNdotL = dot(rHat, lightDir);
-      const terminatorMask = smoothstep(-0.08, 0.04, geomNdotL);
+      // Airless regolith worlds (Moon, Mercury) get a knife-sharp ~1.8° solar-disc terminator,
+      // while atmospheric worlds (Earth, Mars, Venus) keep a soft Rayleigh/Mie twilight wrap.
+      const airlessT = smoothstep(0.22, 0.52, uRegolithFactor);
+      const termLo = mix(float(-0.08), float(-0.015), airlessT);
+      const termHi = mix(float(0.04), float(0.018), airlessT);
+      const terminatorMask = smoothstep(termLo, termHi, geomNdotL);
 
       // 3b. 8-STEP TANGENT-SPACE HEIGHTMAP CRATER SELF-SHADOWING
       const selfShadow = float(1.0).toVar();

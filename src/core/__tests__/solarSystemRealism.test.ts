@@ -14,6 +14,7 @@ import {
   SolarSystemRealismController,
 } from '../../features/solarSystemRealism';
 import { createSunMaterial } from '../../materials/SunMaterial';
+import { getS2AtmospherePreset } from '../../systems/lod/S2AtmosphereLayer';
 import { createRing, type PlanetaryRingUniforms } from '../../systems/rings';
 import type { PlanetWrapper } from '../../types';
 
@@ -242,5 +243,72 @@ describe('Solar System Celestial Realism (Sun, Rings, Atmospheres, Moons)', () =
     expect(scale.stepKm).toBe(100);
     expect(scale.barPx).toBeGreaterThanOrEqual(74);
     expect(scale.barPx).toBeLessThanOrEqual(176);
+  });
+
+  it('activates Jupiter Galilean moon-shadow transit overlay when Io crosses between Sun and Jupiter', () => {
+    const sun = new THREE.Mesh(new THREE.SphereGeometry(4.65, 8, 8));
+    sun.position.set(0, 0, 0);
+
+    const jupData = planetData.find((b) => b.name === 'Jupiter')!;
+    const ioData = jupData.moons!.find((m) => m.name === 'Io')!;
+    const jupMesh = new THREE.Mesh(new THREE.SphereGeometry(jupData.radius!, 12, 8));
+    jupMesh.position.set(500, 0, 0);
+    const ioMesh = new THREE.Mesh(new THREE.SphereGeometry(ioData.radius, 8, 8));
+    // Place Io directly between Sun (0,0,0) and Jupiter (500,0,0) -> transit shadow must activate!
+    ioMesh.position.set(470, 0, 0);
+
+    const jupGroup = new THREE.Group();
+    jupGroup.add(jupMesh);
+    jupGroup.add(ioMesh);
+
+    const ctrl = new SolarSystemRealismController(sun, [
+      {
+        group: jupGroup,
+        mesh: jupMesh,
+        data: jupData,
+        moons: [{ mesh: ioMesh, data: ioData }],
+      },
+    ]);
+    const cam = new THREE.PerspectiveCamera(45, 1.6, 0.1, 1e6);
+    cam.position.set(460, 5, 35);
+    cam.updateMatrixWorld();
+    sun.updateMatrixWorld();
+    jupMesh.updateMatrixWorld();
+    ioMesh.updateMatrixWorld();
+
+    ctrl.update({
+      delta: 0.016,
+      date: new Date(),
+      camera: cam,
+      sun,
+      ambientLight: null,
+      virtualCamPos: null,
+      universeRotation: null,
+    });
+    expect(ctrl.getTelemetry().activeJupiterTransits).toContain('Io');
+
+    // Move Io behind Jupiter (eclipse, NOT transit) -> shadow overlay must deactivate cleanly!
+    ioMesh.position.set(530, 0, 0);
+    ioMesh.updateMatrixWorld();
+    ctrl.update({
+      delta: 0.016,
+      date: new Date(),
+      camera: cam,
+      sun,
+      ambientLight: null,
+      virtualCamPos: null,
+      universeRotation: null,
+    });
+    expect(ctrl.getTelemetry().activeJupiterTransits).toEqual([]);
+
+    // Verify Mars atmosphere preset includes chromatic blue Mie forward twilight scattering
+    const marsAtmo = getS2AtmospherePreset('mars');
+    expect(marsAtmo?.betaMieForward).toBeDefined();
+    expect(marsAtmo!.betaMieForward![2]).toBeGreaterThan(marsAtmo!.betaMieForward![0]);
+
+    ctrl.dispose();
+    jupMesh.geometry.dispose();
+    ioMesh.geometry.dispose();
+    sun.geometry.dispose();
   });
 });

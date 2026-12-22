@@ -1274,6 +1274,19 @@ export class Simulation {
         const skyFade = 1.0 - t * t * (3 - 2 * t);
         this.milkyWay.setDistanceFade(skyFade);
       }
+      const starMgr = this.starsRef.value?.userData?.manager as
+        | { setGalacticDistanceFade?: (fade: number) => void }
+        | undefined;
+      if (starMgr?.setGalacticDistanceFade) {
+        // Dissolve the local HYG/Gaia catalog sphere smoothly across 800 ly -> 5,200 ly -> 9,500 ly
+        // so it merges organically into the procedural Orion Spur & 3D Milky Way star cloud with zero leftover knot.
+        const tMid = Math.max(0, Math.min(1, (camDistLy - 800) / (5200 - 800)));
+        const sMid = tMid * tMid * (3 - 2 * tMid);
+        const tFar = Math.max(0, Math.min(1, (camDistLy - 5000) / (9500 - 5000)));
+        const sFar = tFar * tFar * (3 - 2 * tFar);
+        const localCatalogFade = (1.0 - sMid * 0.96) * (1.0 - sFar);
+        starMgr.setGalacticDistanceFade(localCatalogFade);
+      }
       if (this.milkyWay3D) {
         const gcCamPosLy =
           camDistLy > 750 && this.universeGroup

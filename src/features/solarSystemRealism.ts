@@ -81,6 +81,7 @@ export interface SolarSystemRealismTelemetry {
   saturnCloseupFactor: number;
   saturnRingBouldersVisible: boolean;
   activeRingUniformCount: number;
+  activeJupiterTransits: string[];
   activeAtmospheres: string[];
   activeAuroras: string[];
   activeMoonEffects: string[];
@@ -435,22 +436,22 @@ const ATMOSPHERE_SPECS: Array<{
   },
   {
     name: 'Jupiter',
-    scale: 1.024,
-    dayColor: 0xdcc49e,
-    twilightColor: 0x7ba4d8,
-    intensity: 0.44,
-    rimPower: 3.4,
-    backlitBoost: 0.22,
+    scale: 1.022,
+    dayColor: 0xe2c8a2,
+    twilightColor: 0x6ba0e0,
+    intensity: 0.46,
+    rimPower: 3.3,
+    backlitBoost: 0.28,
     skipWhenS2Revealed: false,
   },
   {
     name: 'Saturn',
-    scale: 1.026,
-    dayColor: 0xeed9a8,
-    twilightColor: 0x8fb4d4,
-    intensity: 0.42,
-    rimPower: 3.5,
-    backlitBoost: 0.25,
+    scale: 1.025,
+    dayColor: 0xf0dba6,
+    twilightColor: 0x7eb2da,
+    intensity: 0.44,
+    rimPower: 3.4,
+    backlitBoost: 0.28,
     skipWhenS2Revealed: false,
   },
   {
@@ -535,6 +536,19 @@ export class SolarSystemRealismController implements ISimulationSubsystem {
     uCamPosLocal: { value: THREE.Vector3 };
   } | null = null;
   private saturnCloseupFactor = 0;
+
+  // --- Jupiter Galilean Moon-Shadow Transits (Io, Europa, Ganymede, Callisto) ---
+  private jupiterMesh: THREE.Mesh | null = null;
+  private jupiterRadius = 11.0;
+  private galileanMoons: Array<{ name: string; mesh: THREE.Mesh; radius: number }> = [];
+  private jupiterMoonShadowMesh: THREE.Mesh | null = null;
+  private jupiterMoonShadowMat: MeshBasicNodeMaterial | null = null;
+  private jupiterMoonShadowUniforms: {
+    uSunDirLocal: { value: THREE.Vector3 };
+    uCutawayEnabled: { value: number };
+    uMoons: Array<{ value: THREE.Vector4 }>;
+  } | null = null;
+  private activeJupiterTransits: string[] = [];
 
   // --- Gas/Ice Giant & Pluto Atmospheres + Auroras ---
   private atmospheres: AtmosphereEntry[] = [];
@@ -1006,6 +1020,24 @@ export class SolarSystemRealismController implements ISimulationSubsystem {
         });
       }
 
+      // Jupiter Galilean moon-shadow transits (Io, Europa, Ganymede, Callisto)
+      if (name === 'Jupiter' && p.moons && p.moons.length > 0) {
+        const galileanNames = new Set(['Io', 'Europa', 'Ganymede', 'Callisto']);
+        this.jupiterMesh = p.mesh;
+        this.jupiterRadius = radius;
+        this.galileanMoons = p.moons
+          .filter((m) => galileanNames.has(m.data.name))
+          .slice(0, 4)
+          .map((m) => ({
+            name: m.data.name,
+            mesh: m.mesh,
+            radius: m.data.radius || 0.25,
+          }));
+        if (this.galileanMoons.length > 0) {
+          this.initJupiterMoonShadows(p.mesh, radius);
+        }
+      }
+
       // Saturn bespoke ring shadow cast onto Saturn's cloud bands + 3D orbiting ring-ice boulders
       if (name === 'Saturn' && p.data.ring && ringMesh?.userData.ringUniforms) {
         this.saturnRadius = radius;
@@ -1090,12 +1122,18 @@ export class SolarSystemRealismController implements ISimulationSubsystem {
       });
 
       const uCoord = hitR.sub(innerF).div(spanF);
-      const ringOpticalDepth = texture(ringTex, vec2(uCoord, 0.5)).level(float(0)).a;
-      const shadowAlpha = clamp(ringOpticalDepth.mul(0.72).mul(dayMask), 0.0, 0.74);
+      // 3-tap solar-disc penumbra filter scaled by ray distance t so outer A-ring shadows soften naturally
+      // while keeping the Cassini Division sunlight slit crisp & alias-free across Saturn's cloud bands.
+      const penHalfU = clamp(t.mul(0.00052).div(spanF), 0.0006, 0.0045);
+      const tauC = texture(ringTex, vec2(uCoord, 0.5)).level(float(0)).a;
+      const tauL = texture(ringTex, vec2(clamp(uCoord.sub(penHalfU), 0.0, 1.0), 0.5)).level(float(0)).a;
+      const tauR = texture(ringTex, vec2(clamp(uCoord.add(penHalfU), 0.0, 1.0), 0.5)).level(float(0)).a;
+      const ringOpticalDepth = tauC.mul(0.52).add(tauL.mul(0.24)).add(tauR.mul(0.24));
+      const shadowAlpha = clamp(ringOpticalDepth.mul(0.84).mul(dayMask), 0.0, 0.85);
       If(shadowAlpha.lessThan(0.01), () => {
         Discard();
       });
-      return vec4(0.015, 0.015, 0.022, shadowAlpha);
+      return vec4(0.01, 0.012, 0.018, shadowAlpha);
     })();
 
     this.saturnRingShadowMat = new MeshBasicNodeMaterial({
@@ -1110,6 +1148,101 @@ export class SolarSystemRealismController implements ISimulationSubsystem {
     this.saturnRingShadowMesh.name = 'SaturnRingShadowOverlay';
     this.saturnRingShadowMesh.raycast = () => {};
     saturnMesh.add(this.saturnRingShadowMesh);
+  }
+
+  /**
+   * Analytical real-time Galilean moon-shadow transits (Io, Europa, Ganymede, Callisto) projected
+   * across Jupiter's 3D cloud deck with physically sharp umbra & solar-disc penumbra.
+   */
+  private initJupiterMoonShadows(jupiterMesh: THREE.Mesh, radius: number): void {
+    const geo = new THREE.SphereGeometry(radius * 1.0028, 64, 48);
+    const uSunDirLocal = uniform(new THREE.Vector3(1, 0, 0));
+    const uCutawayEnabled = uniform(0.0);
+    const uMoon0 = uniform(new THREE.Vector4(0, 0, 0, 0));
+    const uMoon1 = uniform(new THREE.Vector4(0, 0, 0, 0));
+    const uMoon2 = uniform(new THREE.Vector4(0, 0, 0, 0));
+    const uMoon3 = uniform(new THREE.Vector4(0, 0, 0, 0));
+    const moonUniforms = [uMoon0, uMoon1, uMoon2, uMoon3];
+    this.jupiterMoonShadowUniforms = {
+      uSunDirLocal,
+      uCutawayEnabled,
+      uMoons: moonUniforms,
+    };
+
+    const vLocalPos = varying(vec3(positionLocal), 'vJupShLocalPos');
+    const vLocalNormal = varying(vec3(normalize(normalLocal)), 'vJupShLocalNorm');
+
+    const evalMoonShadow = (
+      surfPos: TslNode,
+      sunDir: TslNode,
+      moonVec: TslNode
+    ): TslNode => {
+      const mRad = moonVec.w;
+      const toMoon = moonVec.xyz.sub(surfPos);
+      const tProj = dot(toMoon, sunDir);
+      const perp2 = max(dot(toMoon, toMoon).sub(tProj.mul(tProj)), 0.0);
+      const perp = sqrt(perp2);
+      // Solar angular radius at Jupiter (5.2 AU) is ~0.000895 rad; scale penumbra cleanly with distance
+      // while keeping Io/Europa transits crisp ink-dark umbrae with thin physical penumbra halos.
+      const penHalf = max(mRad.mul(0.09), min(tProj.mul(0.00095), mRad.mul(0.32)));
+      const umbraR = max(mRad.sub(penHalf), 0.0);
+      const outerR = mRad.add(penHalf);
+      const penT = clamp(perp.sub(umbraR).div(max(outerR.sub(umbraR), 1e-5)), 0.0, 1.0);
+      const penSmooth = penT.mul(penT).mul(float(3.0).sub(penT.mul(2.0)));
+      const shadowVis = mRad
+        .greaterThan(0.0001)
+        .and(tProj.greaterThan(0.0))
+        .and(perp.lessThan(outerR))
+        .select(penSmooth, float(1.0));
+      return shadowVis;
+    };
+
+    const jupiterShadowColor = Fn(() => {
+      const sp = normalize(vLocalPos);
+      If(
+        uCutawayEnabled
+          .greaterThan(0.5)
+          .and(sp.x.greaterThan(0.0))
+          .and(sp.y.greaterThan(0.0))
+          .and(sp.z.greaterThan(0.0)),
+        () => {
+          Discard();
+        }
+      );
+
+      const sunDir = normalize(uSunDirLocal);
+      const ndotl = dot(normalize(vLocalNormal), sunDir);
+      const dayMask = smoothstep(-0.04, 0.14, ndotl);
+      If(dayMask.lessThan(0.005), () => {
+        Discard();
+      });
+
+      const vis0 = evalMoonShadow(vLocalPos, sunDir, uMoon0);
+      const vis1 = evalMoonShadow(vLocalPos, sunDir, uMoon1);
+      const vis2 = evalMoonShadow(vLocalPos, sunDir, uMoon2);
+      const vis3 = evalMoonShadow(vLocalPos, sunDir, uMoon3);
+      const combinedVis = vis0.mul(vis1).mul(vis2).mul(vis3);
+      const darkness = float(1.0).sub(combinedVis);
+      const shadowAlpha = clamp(darkness.mul(0.92).mul(dayMask), 0.0, 0.92);
+      If(shadowAlpha.lessThan(0.008), () => {
+        Discard();
+      });
+      return vec4(0.006, 0.007, 0.012, shadowAlpha);
+    })();
+
+    this.jupiterMoonShadowMat = new MeshBasicNodeMaterial({
+      colorNode: jupiterShadowColor,
+      transparent: true,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+    });
+
+    this.jupiterMoonShadowMesh = new THREE.Mesh(geo, this.jupiterMoonShadowMat);
+    this.jupiterMoonShadowMesh.name = 'JupiterGalileanShadowOverlay';
+    this.jupiterMoonShadowMesh.raycast = () => {};
+    this.jupiterMoonShadowMesh.visible = false;
+    jupiterMesh.add(this.jupiterMoonShadowMesh);
   }
 
   /**
@@ -1669,6 +1802,9 @@ export class SolarSystemRealismController implements ISimulationSubsystem {
     // 2. Update Physical Planetary Rings (Saturn, Uranus, Neptune) & Saturn Close-Up
     this.updateRingsAndSaturn(ctx.ambientLight?.intensity ?? 0.2);
 
+    // 2b. Update Jupiter Galilean Moon-Shadow Transits
+    this.updateJupiterMoonShadows();
+
     // 3. Update Gas/Ice Giant & Pluto Atmospheres + Polar Auroras
     this.updateAtmospheresAndAuroras();
 
@@ -1851,6 +1987,69 @@ export class SolarSystemRealismController implements ISimulationSubsystem {
     }
   }
 
+  private updateJupiterMoonShadows(): void {
+    this.activeJupiterTransits.length = 0;
+    if (!this.jupiterMesh || !this.jupiterMoonShadowMesh || !this.jupiterMoonShadowUniforms) {
+      return;
+    }
+    if (!this.jupiterMesh.visible || !config.showPlanets) {
+      this.jupiterMoonShadowMesh.visible = false;
+      return;
+    }
+
+    this.jupiterMesh.getWorldPosition(this.tmpBodyWorld);
+    this.jupiterMesh.getWorldScale(this.tmpWorldScale);
+    const jupScale = Math.max(1e-6, this.tmpWorldScale.x);
+    const jupWorldR = this.jupiterRadius * jupScale;
+    const camDistRadii = this.tmpCamWorld.distanceTo(this.tmpBodyWorld) / Math.max(1e-6, jupWorldR);
+    if (camDistRadii > 180) {
+      this.jupiterMoonShadowMesh.visible = false;
+      return;
+    }
+
+    this.jupiterMesh.getWorldQuaternion(this.tmpWorldQuat);
+    this.tmpInvQuat.copy(this.tmpWorldQuat).invert();
+    // Sun direction in Jupiter-local space
+    this.tmpVec.copy(this.tmpSunWorld).sub(this.tmpBodyWorld).normalize().applyQuaternion(this.tmpInvQuat);
+    this.jupiterMoonShadowUniforms.uSunDirLocal.value.copy(this.tmpVec);
+    this.jupiterMoonShadowUniforms.uCutawayEnabled.value = isCutawayActiveForBody('jupiter') ? 1.0 : 0.0;
+
+    let anyTransitPossible = false;
+    const maxImpactR = this.jupiterRadius * 1.18;
+
+    for (let i = 0; i < 4; i++) {
+      const m = this.galileanMoons[i];
+      const uSlot = this.jupiterMoonShadowUniforms.uMoons[i].value;
+      if (!m || !m.mesh.visible) {
+        uSlot.set(0, 0, 0, 0);
+        continue;
+      }
+      m.mesh.getWorldPosition(this.tmpVec2);
+      m.mesh.getWorldScale(this.tmpWorldScale);
+      const moonLocalR = (m.radius * Math.max(1e-6, this.tmpWorldScale.x)) / jupScale;
+
+      // Convert moon position into Jupiter-local frame
+      this.tmpVec2.sub(this.tmpBodyWorld).divideScalar(jupScale).applyQuaternion(this.tmpInvQuat);
+      const projOnSun = this.tmpVec2.dot(this.tmpVec);
+      if (projOnSun > 0) {
+        // Perpendicular distance from Jupiter center to sun-moon shadow axis
+        const perpSq = Math.max(0, this.tmpVec2.lengthSq() - projOnSun * projOnSun);
+        const perpDist = Math.sqrt(perpSq);
+        if (perpDist <= maxImpactR + moonLocalR * 1.5) {
+          uSlot.set(this.tmpVec2.x, this.tmpVec2.y, this.tmpVec2.z, moonLocalR);
+          anyTransitPossible = true;
+          if (perpDist <= this.jupiterRadius + moonLocalR) {
+            this.activeJupiterTransits.push(m.name);
+          }
+          continue;
+        }
+      }
+      uSlot.set(0, 0, 0, 0);
+    }
+
+    this.jupiterMoonShadowMesh.visible = anyTransitPossible;
+  }
+
   private updateAtmospheresAndAuroras(): void {
     for (const a of this.atmospheres) {
       if (!a.parentMesh.visible || !config.showPlanets) {
@@ -1987,6 +2186,7 @@ export class SolarSystemRealismController implements ISimulationSubsystem {
       saturnCloseupFactor: Number(this.saturnCloseupFactor.toFixed(3)),
       saturnRingBouldersVisible: Boolean(this.saturnBouldersPoints?.visible),
       activeRingUniformCount: this.ringEntries.length,
+      activeJupiterTransits: [...this.activeJupiterTransits],
       activeAtmospheres: this.atmospheres.filter((a) => a.mesh.visible).map((a) => a.name),
       activeAuroras: this.auroras.filter((a) => a.mesh.visible).map((a) => a.name),
       activeMoonEffects: [...this.activeMoonEffects],
@@ -2009,6 +2209,10 @@ export class SolarSystemRealismController implements ISimulationSubsystem {
     this.saturnRingShadowMesh?.geometry.dispose();
     this.saturnRingShadowMat?.dispose();
     this.saturnRingShadowMesh?.parent?.remove(this.saturnRingShadowMesh);
+
+    this.jupiterMoonShadowMesh?.geometry.dispose();
+    this.jupiterMoonShadowMat?.dispose();
+    this.jupiterMoonShadowMesh?.parent?.remove(this.jupiterMoonShadowMesh);
 
     this.saturnBouldersMat?.dispose();
     this.saturnBouldersPoints?.parent?.remove(this.saturnBouldersPoints);

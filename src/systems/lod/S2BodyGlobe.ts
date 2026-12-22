@@ -30,11 +30,11 @@ const SHADING_PRESETS: Record<S2PlanetId, PlanetShadingPreset> = {
   moon: {
     defaultMeanRadiusMeters: 1737400,
     roughness: 0.95,
-    regolithFactor: 0.35,
+    regolithFactor: 0.62,
     reliefStrength: 1.0,
     microBumpStrength: 0.34,
     detailStrength: 0.75,
-    sunIntensity: 2.2,
+    sunIntensity: 2.15,
     surfaceMode: 0,
   },
   mars: {
@@ -50,11 +50,11 @@ const SHADING_PRESETS: Record<S2PlanetId, PlanetShadingPreset> = {
   mercury: {
     defaultMeanRadiusMeters: 2439700,
     roughness: 0.96,
-    regolithFactor: 0.34,
+    regolithFactor: 0.54,
     reliefStrength: 1.0,
     microBumpStrength: 0.3,
     detailStrength: 0.72,
-    sunIntensity: 2.2,
+    sunIntensity: 2.15,
     surfaceMode: 0,
   },
   venus: {
