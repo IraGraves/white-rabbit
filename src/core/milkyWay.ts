@@ -22,6 +22,7 @@ import {
   Fn,
   fract,
   max,
+  mix,
   normalize,
   positionLocal,
   pow,
@@ -40,6 +41,7 @@ export interface MilkyWayController {
   setVisible: (visible: boolean) => void;
   setBrightness: (val: number) => void;
   setDistanceFade: (fade: number) => void;
+  setParallaxSoften?: (soften: number) => void;
 }
 
 export function createMilkyWayBackdrop(backgroundScene: THREE.Object3D): MilkyWayController {
@@ -53,6 +55,7 @@ export function createMilkyWayBackdrop(backgroundScene: THREE.Object3D): MilkyWa
   const mapTexNode = texture(dummyTex);
   const uBrightness = uniform(config.milkyWayBrightness);
   const uDistanceFade = uniform(1.0);
+  const uParallaxSoften = uniform(0.0);
 
   const material = new MeshBasicNodeMaterial({
     side: THREE.BackSide,
@@ -66,6 +69,7 @@ export function createMilkyWayBackdrop(backgroundScene: THREE.Object3D): MilkyWa
       uMap: typeof mapTexNode;
       uBrightness: typeof uBrightness;
       uDistanceFade: typeof uDistanceFade;
+      uParallaxSoften: typeof uParallaxSoften;
     };
   };
 
@@ -103,7 +107,10 @@ export function createMilkyWayBackdrop(backgroundScene: THREE.Object3D): MilkyWa
     const ddx = abs(ddxA.x).lessThan(abs(ddxB.x)).select(ddxA, ddxB);
     const ddy = abs(ddyA.x).lessThan(abs(ddyB.x)).select(ddyA, ddyB);
 
-    const tex = mapTexNode.sample(uvMain).grad(ddx, ddy).rgb;
+    // Once camera leaves the Solar System (> 3 ly) and 3D star parallax begins, gently widen
+    // mipmap sampling so even faint unresolved background speckles melt into pure diffuse glow
+    const gradScale = mix(float(1.0), float(2.4), uParallaxSoften);
+    const tex = mapTexNode.sample(uvMain).grad(ddx.mul(gradScale), ddy.mul(gradScale)).rgb;
 
     // Fade out equirectangular backdrop near North/South Galactic Poles (|b| > 49°..64°):
     // preserves 100% of the Milky Way, M31 (-21.6°), LMC (-32.9°) & SMC (-44.3°) while completely
@@ -122,6 +129,7 @@ export function createMilkyWayBackdrop(backgroundScene: THREE.Object3D): MilkyWa
     uMap: mapTexNode,
     uBrightness,
     uDistanceFade,
+    uParallaxSoften,
   };
 
   const mesh = new THREE.Mesh(geometry, material);
@@ -179,6 +187,9 @@ export function createMilkyWayBackdrop(backgroundScene: THREE.Object3D): MilkyWa
       distanceFade = Math.max(0, Math.min(1, fade));
       uDistanceFade.value = distanceFade;
       syncVisibility();
+    },
+    setParallaxSoften(soften: number) {
+      uParallaxSoften.value = Math.max(0, Math.min(1, soften));
     },
   };
 }

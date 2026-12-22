@@ -170,7 +170,7 @@ PLANET_SPECS: List[Dict[str, object]] = [
         "folder": "Venus",
         "color": "Venus_Magellan_C3-MDIR_Colorized_Global_Mosaic_4641m.tif",
         "dem": "Venus_Magellan_Topography_Global_4641m_gapfilled_v02.tif",
-        "max_zoom": 4,
+        "max_zoom": 6,
     },
     {
         "id": "earth",
@@ -384,6 +384,7 @@ def build_body(
     root_dir: Path,
     force: bool = False,
     enhance: bool = False,
+    reuse_enhanced: bool = False,
     threads: Optional[int] = None,
 ) -> None:
     body_id = str(spec["id"])
@@ -405,7 +406,17 @@ def build_body(
     color_src = folder / str(spec["color"])
     dem_src = (folder / str(spec["dem"])) if spec["dem"] else None
 
-    if enhance:
+    if reuse_enhanced:
+        work_check = work_body_dir(folder_name, root_override=root_dir)
+        ec = work_check / f"{body_id}_enhanced_color.tif"
+        ed = work_check / f"{body_id}_enhanced_dem.tif"
+        if ec.exists():
+            color_src = ec
+            print(f"  [{body_id}] Reusing pre-built enhanced color: {ec}", flush=True)
+        if ed.exists():
+            dem_src = ed
+            print(f"  [{body_id}] Reusing pre-built enhanced DEM: {ed}", flush=True)
+    elif enhance:
         from enhance_planets import ENHANCERS
         if body_id in ENHANCERS:
             enh_color, enh_dem = ENHANCERS[body_id]()
@@ -558,6 +569,7 @@ def main() -> None:
     parser.add_argument("--only", nargs="*", help="Optional subset of body IDs to build")
     parser.add_argument("--force", action="store_true", help="Rebuild even if tileset.json exists")
     parser.add_argument("--enhance", action="store_true", help="Run smart texture/DEM enhancement before tiling")
+    parser.add_argument("--reuse-enhanced", action="store_true", help="Reuse pre-built <work>/<Body>/<id>_enhanced_*.tif")
     parser.add_argument("--threads", type=int, default=None, help="Limit planet_tiler worker processes (e.g. 8-10)")
     args = parser.parse_args()
 
@@ -571,7 +583,14 @@ def main() -> None:
     t_all = time.time()
     for spec in targets:
         try:
-            build_body(spec, root_dir, force=args.force, enhance=args.enhance, threads=args.threads)
+            build_body(
+                spec,
+                root_dir,
+                force=args.force,
+                enhance=args.enhance,
+                reuse_enhanced=args.reuse_enhanced,
+                threads=args.threads,
+            )
             ok.append(str(spec["id"]))
         except Exception as exc:
             print(f"[ERROR] {spec['id']} failed: {exc}", flush=True)

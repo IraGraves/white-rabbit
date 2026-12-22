@@ -1274,6 +1274,8 @@ export class Simulation {
         const t = Math.max(0, Math.min(1, (camDistLy - 1500) / (14000 - 1500)));
         const skyFade = 1.0 - t * t * (3 - 2 * t);
         this.milkyWay.setDistanceFade(skyFade);
+        const tp = Math.max(0, Math.min(1, (camDistLy - 3.0) / (120.0 - 3.0)));
+        this.milkyWay.setParallaxSoften?.(tp * tp * (3 - 2 * tp));
       }
       const starMgr = this.starsRef.value?.userData?.manager as
         | { setGalacticDistanceFade?: (fade: number) => void }

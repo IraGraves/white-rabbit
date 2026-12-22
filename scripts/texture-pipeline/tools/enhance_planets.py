@@ -553,37 +553,159 @@ def _fft_destripe_channel(
     return rec[pad_y : pad_y + hh, :]
 
 
+def _local_swath_destripe(
+    arr: np.ndarray,
+    sigma_y: float = 55.0,
+    sigma_x: float = 16.0,
+    strength: float = 0.72,
+    max_delta: Optional[float] = None,
+) -> np.ndarray:
+    """Removes short- and medium-length vertical orbit-swath ribbons while preserving
+    isotropic craters, volcanoes, coronae, and broad east-west geology.
+
+    Computes a vertically elongated column average (sigma_y along latitude), extracts its
+    horizontal high-pass against sigma_x along longitude, and subtracts the strictly
+    meridian-aligned swath residual.
+    """
+    src = arr.astype(np.float32, copy=False)
+    h, w = src.shape
+
+    # Fast separable 1D blur along Y (downsampled when sigma_y is large)
+    def blur_1d_y(img: np.ndarray, sig: float) -> np.ndarray:
+        if sig <= 0.2:
+            return img
+        if sig > 4.0 and h >= 64:
+            f = min(8, max(2, int(sig / 2.2)))
+            sh = max(8, h // f)
+            lo = np.asarray(Image.fromarray(img, mode="F").resize((w, sh), Image.Resampling.BILINEAR), dtype=np.float32)
+            r = max(1, int(math.ceil((sig / f) * 2.5)))
+            x = np.arange(-r, r + 1, dtype=np.float32)
+            k = np.exp(-0.5 * (x / (sig / f)) ** 2)
+            k /= k.sum()
+            lo = _convolve_1d_axis(lo, k, axis=0, wrap=False)
+            return np.asarray(Image.fromarray(lo, mode="F").resize((w, h), Image.Resampling.BICUBIC), dtype=np.float32)
+        r = max(1, int(math.ceil(sig * 2.5)))
+        x = np.arange(-r, r + 1, dtype=np.float32)
+        k = np.exp(-0.5 * (x / sig) ** 2)
+        k /= k.sum()
+        return _convolve_1d_axis(img, k, axis=0, wrap=False)
+
+    def blur_1d_x(img: np.ndarray, sig: float) -> np.ndarray:
+        if sig <= 0.2:
+            return img
+        if sig > 4.0 and w >= 64:
+            f = min(8, max(2, int(sig / 2.2)))
+            sw = max(16, w // f)
+            lo = np.asarray(Image.fromarray(img, mode="F").resize((sw, h), Image.Resampling.BILINEAR), dtype=np.float32)
+            r = max(1, int(math.ceil((sig / f) * 2.5)))
+            x = np.arange(-r, r + 1, dtype=np.float32)
+            k = np.exp(-0.5 * (x / (sig / f)) ** 2)
+            k /= k.sum()
+            lo = _convolve_1d_axis(lo, k, axis=1, wrap=True)
+            return np.asarray(Image.fromarray(lo, mode="F").resize((w, h), Image.Resampling.BICUBIC), dtype=np.float32)
+        r = max(1, int(math.ceil(sig * 2.5)))
+        x = np.arange(-r, r + 1, dtype=np.float32)
+        k = np.exp(-0.5 * (x / sig) ** 2)
+        k /= k.sum()
+        return _convolve_1d_axis(img, k, axis=1, wrap=True)
+
+    col_band = blur_1d_y(src, sigma_y)
+    swath_err = col_band - blur_1d_x(col_band, sigma_x)
+    if max_delta is not None:
+        swath_err = np.clip(swath_err, -max_delta, max_delta)
+    return src - swath_err * float(strength)
+
+
 def enhance_venus() -> Tuple[Path, Optional[Path]]:
     base = raw_body_dir("Venus")
     work = work_body_dir("Venus")
     work.mkdir(parents=True, exist_ok=True)
     out_color = work / "venus_enhanced_color.tif"
+    out_dem = work / "venus_enhanced_dem.tif"
 
-    print("  [venus] Applying surgical Magellan orbit-swath FFT destriping & gap-patch repair...", flush=True)
+    print("  [venus] Step 1/4: Destriping & despeckling Magellan 4641m Topography DEM...", flush=True)
+    dem_path = base / "Venus_Magellan_Topography_Global_4641m_gapfilled_v02.tif"
+    dem_w, dem_h = 8192, 4096
+    if dem_path.exists():
+        dem_raw = load_gray_resized(dem_path, dem_w, dem_h)
+        # 1a. Despeckle isolated non-physical radar altimetry spikes (up to +-8.5 km glitches!)
+        dem_loc = gauss_blur_2d(dem_raw, 1.6)
+        spike_w = np.clip((np.abs(dem_raw - dem_loc) - 900.0) / 700.0, 0.0, 1.0)
+        dem = dem_raw * (1.0 - spike_w) + dem_loc * spike_w
+        del dem_raw, dem_loc, spike_w
+
+        # 1b. Gentle two-stage directional destriping on DEM high-pass (eliminates N-S altimetry trenches
+        #     with zero 45-deg FFT ringing!)
+        dem_lp = gauss_blur_2d(dem, 36.0)
+        dem_hp = dem - dem_lp
+        dem_hp = _local_swath_destripe(dem_hp, sigma_y=56.0, sigma_x=18.0, strength=0.62, max_delta=850.0)
+        dem_hp = _fft_destripe_channel(
+            dem_hp,
+            max_slope=0.14,
+            slope_soft=0.08,
+            kx_min=0.0020,
+            ky_sigma=0.032,
+            attenuation=0.82,
+        )
+        dem = dem_lp + dem_hp
+        del dem_lp
+
+        # 1c. Soften razor-sharp vertical N-S orbital trench walls (high |gx|, low |gy|)
+        gx = np.abs(np.diff(dem, axis=1, prepend=dem[:, -1:]))
+        gy = np.abs(np.diff(dem, axis=0, prepend=dem[:1, :]))
+        trench_wall = (gx > 420.0) & (gx > gy * 2.2)
+        if np.any(trench_wall):
+            tw = np.clip(gauss_blur_2d(trench_wall.astype(np.float32), 2.5) * 1.4, 0.0, 1.0)
+            dem = dem * (1.0 - tw) + gauss_blur_2d(dem, 3.0) * tw
+            del tw
+        del gx, gy, trench_wall
+
+        # 1d. Add gentle organic micro-relief in flat southern Pioneer-Venus gap-fill wedges
+        dem_rough = gauss_blur_2d(np.abs(dem - gauss_blur_2d(dem, 2.0)), 6.0)
+        lat_y_d = np.arange(dem_h, dtype=np.float32)[:, None]
+        flat_dem = (dem_rough < 8.5) & (lat_y_d > dem_h * 0.62) & (lat_y_d < dem_h * 0.98)
+        if np.any(flat_dem):
+            fw = np.clip(gauss_blur_2d(flat_dem.astype(np.float32), 8.0) * 1.2, 0.0, 1.0)
+            dem = dem + multi_scale_grain(dem_h, dem_w, seed=79) * 110.0 * fw
+            del fw
+        del dem_rough, flat_dem
+
+        write_geotiff_f32(out_dem, dem.astype(np.float32))
+        dem_hp_norm = np.clip(dem_hp / (float(np.percentile(np.abs(dem_hp), 98)) + 1e-3), -1.4, 1.4)
+        del dem, dem_hp
+    else:
+        out_dem = None
+        dem_hp_norm = np.zeros((dem_h, dem_w), dtype=np.float32)
+
+    print("  [venus] Step 2/4: Repairing C3-MDIR color base (2-stage destripe + contrast-matched gaps)...", flush=True)
     rgb = load_rgb_resized(base / "Venus_Magellan_C3-MDIR_Colorized_Global_Mosaic_4641m.tif", max_w=8192)
     h, w, _ = rgb.shape
     lum = 0.2126 * rgb[:, :, 0] + 0.7152 * rgb[:, :, 1] + 0.1142 * rgb[:, :, 2]
-    valid = lum > 3.0
+    valid = lum > 4.0
     if not np.all(valid):
         rgb = fill_nodata_rgb(rgb, valid, max_dist=200, smooth_iters=2)
 
-    # Load gap-filled Magellan topography to organically guide texture in repaired data-gap patches
-    dem_path = base / "Venus_Magellan_Topography_Global_4641m_gapfilled_v02.tif"
-    if dem_path.exists():
-        dem = load_gray_resized(dem_path, w, h)
-        dem_hp = dem - gauss_blur_2d(dem, 18.0)
-        dem_hp = np.clip(dem_hp / (float(np.percentile(np.abs(dem_hp), 98)) + 1e-3), -1.4, 1.4)
-    else:
-        dem_hp = np.zeros((h, w), dtype=np.float32)
-
     out = rgb.copy()
+    del rgb
     lum = 0.2126 * out[:, :, 0] + 0.7152 * out[:, :, 1] + 0.1142 * out[:, :, 2]
+
+    # Despeckle isolated dark radar dropouts (black dots near poles / terminator)
+    loc_lum = gauss_blur_2d(lum, 2.2)
+    dark_speck = (lum < loc_lum * 0.48) & (loc_lum > 32.0)
+    if np.any(dark_speck):
+        ds_w = np.clip(gauss_blur_2d(dark_speck.astype(np.float32), 1.0) * 1.6, 0.0, 1.0)
+        loc_rgb = gauss_blur_rgb(out, 2.2)
+        out = out * (1.0 - ds_w[:, :, None]) + loc_rgb * ds_w[:, :, None]
+        del ds_w, loc_rgb
+        lum = 0.2126 * out[:, :, 0] + 0.7152 * out[:, :, 1] + 0.1142 * out[:, :, 2]
+    del loc_lum, dark_speck
+
     reg_lum = gauss_blur_2d(lum, 95.0)
     yy, xx = np.mgrid[0:h, 0:w]
     sx = w / 8192.0
     sy = h / 4096.0
 
-    # 1. Re-tone the 3 bright miscalibrated Magellan Cycle-2/3 bars in northern mid/high latitudes
+    # 2a. Re-tone the 3 bright miscalibrated Magellan Cycle-2/3 bars in northern mid/high latitudes
     north_bar_roi = (yy <= int(920 * sy)) & (xx >= int(4720 * sx)) & (xx <= int(5520 * sx))
     bar_bright = north_bar_roi & (lum > reg_lum + 22.0)
     if np.any(bar_bright):
@@ -594,14 +716,15 @@ def enhance_venus() -> Tuple[Path, Optional[Path]]:
         hi_detail = lum - gauss_blur_2d(lum, 10.0)
         retoned = np.clip(clean_bg_smooth + hi_detail[:, :, None] * 0.50, 0.0, 255.0)
         out = out * (1.0 - bar_w[:, :, None]) + retoned * bar_w[:, :, None]
+        del bar_dil, bar_w, clean_bg, clean_bg_smooth, hi_detail, retoned
 
-    # 2. Repair flat zero-texture gap-fill rectangles, dark maroon southern gap wedges & flat south polar cap
+    # 2b. Repair flat zero-texture gap-fill strips, dark maroon southern gap wedges & flat south polar cap
     lum = 0.2126 * out[:, :, 0] + 0.7152 * out[:, :, 1] + 0.1142 * out[:, :, 2]
     local_tex = gauss_blur_2d(np.abs(lum - gauss_blur_2d(lum, 2.0)), 8.0)
     lat_y = np.arange(h, dtype=np.float32)[:, None]
     south_cap = lat_y > h * 0.954
     flat_boxes = (
-        ((local_tex < 1.85) & (lat_y > h * 0.04) & (lat_y < h * 0.96))
+        ((local_tex < 2.25) & (lat_y > h * 0.03) & (lat_y < h * 0.96))
         | (north_bar_roi & (yy >= int(720 * sy)) & (yy <= int(875 * sy)) & (local_tex < 5.2))
     )
     south_gap_roi = (
@@ -612,54 +735,230 @@ def enhance_venus() -> Tuple[Path, Optional[Path]]:
     if np.any(dark_gap):
         dark_gap = gauss_blur_2d(dark_gap.astype(np.float32), 4.0) > 0.06
     if np.any(flat_boxes):
-        flat_boxes = gauss_blur_2d(flat_boxes.astype(np.float32), 3.0) > 0.15
+        flat_boxes = gauss_blur_2d(flat_boxes.astype(np.float32), 3.0) > 0.14
 
     inpaint_mask = south_cap | flat_boxes | dark_gap
     if np.any(inpaint_mask):
         print(f"  [venus] Repairing {inpaint_mask.mean()*100:.2f}% Magellan gap/flat patch pixels...", flush=True)
-        filled = fill_nodata_rgb(out, ~inpaint_mask, max_dist=320, smooth_iters=3)
+        filled = fill_nodata_rgb(out, ~inpaint_mask, max_dist=360, smooth_iters=3)
         soft_patch = gauss_blur_2d((flat_boxes | dark_gap).astype(np.float32), 7.0)
         soft_cap = gauss_blur_2d(south_cap.astype(np.float32), 18.0)
         soft_m = np.clip(np.maximum(soft_patch * 1.25, soft_cap * 1.15), 0.0, 1.0)
         out = out * (1.0 - soft_m[:, :, None]) + filled * soft_m[:, :, None]
+        del filled, soft_patch, soft_cap
     else:
         soft_m = np.zeros((h, w), dtype=np.float32)
 
-    # Fix tiny bright green/cyan compression glitches strictly near north pole (never dark crimson plains!)
+    # Fix tiny bright green/cyan compression glitches strictly near north pole
     gl = (yy < int(700 * sy)) & (out[:, :, 1] > out[:, :, 0] * 0.98) & (out[:, :, 1] > 45.0)
     if np.any(gl):
         gl_w = np.clip(gauss_blur_2d(gl.astype(np.float32), 1.5) * 2.0, 0.0, 1.0)
         l_gl = 0.2126 * out[:, :, 0] + 0.7152 * out[:, :, 1] + 0.1142 * out[:, :, 2]
         warm = np.stack([l_gl * 1.38, l_gl * 0.86, l_gl * 0.30], axis=-1)
         out = out * (1.0 - gl_w[:, :, None]) + np.clip(warm, 0.0, 255.0) * gl_w[:, :, None]
+        del gl_w, l_gl, warm
+    del yy, xx, reg_lum, local_tex, north_bar_roi, bar_bright, south_cap, flat_boxes, south_gap_roi, dark_gap, gl
 
-    # 3. Hue-preserving 2D FFT directional bowtie destriping on luminance only:
-    #    Magellan Venus is a single-channel SAR backscatter mosaic mapped through a warm ochre LUT,
-    #    so scaling RGB strictly by (y_clean / y_orig) removes every straight +-9 deg orbit streak
-    #    while mathematically preserving authentic deep crimson-brown & golden hues (zero olive/green shift!).
-    r, g, b = out[:, :, 0], out[:, :, 1], out[:, :, 2]
-    y_ch = 0.2126 * r + 0.7152 * g + 0.1142 * b
+    # 2c. Hue-preserving 2-Stage Destriping on luminance:
+    #     (i) Local moving-window vertical swath removal (kills short/medium Cycle 1/2/3 bands!)
+    #     (ii) Wider 2D FFT directional bowtie notch (kills long & slightly tilted +-12 deg swaths!)
+    y_ch = 0.2126 * out[:, :, 0] + 0.7152 * out[:, :, 1] + 0.1142 * out[:, :, 2]
+    y_step1 = _local_swath_destripe(y_ch, sigma_y=55.0, sigma_x=16.0, strength=0.72, max_delta=32.0)
     y_clean = np.clip(
-        _fft_destripe_channel(y_ch, max_slope=0.145, slope_soft=0.065, kx_min=0.0025, ky_sigma=0.026, attenuation=0.95),
+        _fft_destripe_channel(
+            y_step1,
+            max_slope=0.22,
+            slope_soft=0.075,
+            kx_min=0.0018,
+            ky_sigma=0.052,
+            attenuation=0.96,
+        ),
         2.0,
         254.0,
     )
     lum_ratio = np.clip(y_clean / np.maximum(y_ch, 6.0), 0.45, 2.15)
     out = np.clip(out * lum_ratio[:, :, None], 0.0, 255.0)
 
-    # 4. Inject organic DEM-guided Magellan radar surface grain AFTER FFT (so zero X-hatching!)
+    # 2d. Inject local-contrast-matched DEM-guided radar grain into repaired gap patches (eliminates blurry smears!)
     if np.any(soft_m > 0.01):
+        valid_hp = np.abs(y_clean - gauss_blur_2d(y_clean, 4.0))
+        local_std = fill_nodata_2d(valid_hp, ~inpaint_mask, max_dist=360, smooth_iters=2)
+        local_std = np.clip(gauss_blur_2d(local_std, 28.0) / 7.5, 0.65, 1.85)
         grain = multi_scale_grain(h, w, seed=77)
         rng = np.random.default_rng(78)
-        fine = gauss_blur_2d(rng.standard_normal((h, w), dtype=np.float32), 0.9) * 3.5
-        tex_delta = (grain * 10.5 + fine * 2.2 + dem_hp * 13.0) * soft_m
+        fine = gauss_blur_2d(rng.standard_normal((h, w), dtype=np.float32), 0.85) * 4.8
+        tex_delta = (grain * 15.5 + fine * 2.8 + dem_hp_norm * 14.0) * local_std * soft_m
         out[:, :, 0] = np.clip(out[:, :, 0] + tex_delta * 1.25, 0.0, 255.0)
         out[:, :, 1] = np.clip(out[:, :, 1] + tex_delta * 0.84, 0.0, 255.0)
         out[:, :, 2] = np.clip(out[:, :, 2] + tex_delta * 0.34, 0.0, 255.0)
+        del valid_hp, local_std, grain, fine, tex_delta
+    del y_ch, y_step1, y_clean, lum_ratio, soft_m, inpaint_mask, dem_hp_norm
 
-    out = unsharp_luminance(out, radius=1.8, amount=0.22)
-    write_geotiff_rgb(out_color, np.clip(out, 0.0, 255.0).astype(np.uint8))
-    return out_color, None
+    # Step 3: Fuse global 2025m Magellan C3-MDIR high-frequency sharpness (16384x8192, full +-90 deg)
+    m2025_path = base / "Venus_Magellan_C3-MDIR_Global_Mosaic_2025m.tif"
+    base_w, base_h = 16384, 8192
+    base16 = np.empty((base_h, base_w, 3), dtype=np.float32)
+    for c in range(3):
+        base16[:, :, c] = np.asarray(
+            Image.fromarray(out[:, :, c], mode="F").resize((base_w, base_h), Image.Resampling.BICUBIC),
+            dtype=np.float32,
+        )
+    del out
+
+    if m2025_path.exists():
+        print("  [venus] Step 3/4: Fusing global 2025m Magellan C3-MDIR radar sharpness (16384x8192)...", flush=True)
+        m2025 = load_gray_resized(m2025_path, base_w, base_h)
+        # Strict eroded valid mask so ZERO black gap borders leak into the fusion
+        raw_valid = (m2025 > 12.0).astype(np.float32)
+        eroded = (gauss_blur_2d(raw_valid, 3.0) > 0.92).astype(np.float32)
+        valid_w = np.clip(gauss_blur_2d(eroded, 5.0), 0.0, 1.0)
+        del raw_valid, eroded
+
+        # Fill invalid gaps with regional mean before destriping so FFT/swath filters see zero black cliffs!
+        base_lum16 = 0.2126 * base16[:, :, 0] + 0.7152 * base16[:, :, 1] + 0.1142 * base16[:, :, 2]
+        m_mean = float(np.median(m2025[m2025 > 12.0])) if np.any(m2025 > 12.0) else 128.0
+        b_mean = max(10.0, float(np.median(base_lum16)))
+        m_filled = np.where(m2025 > 12.0, m2025, np.clip(base_lum16 * (m_mean / b_mean), 15.0, 245.0))
+        del m2025, base_lum16
+
+        m_clean = _local_swath_destripe(m_filled, sigma_y=85.0, sigma_x=24.0, strength=0.72, max_delta=30.0)
+        del m_filled
+        m_clean = _fft_destripe_channel(
+            m_clean,
+            max_slope=0.22,
+            slope_soft=0.075,
+            kx_min=0.0018,
+            ky_sigma=0.050,
+            attenuation=0.95,
+        )
+        m_lp = np.maximum(gauss_blur_2d(m_clean, 12.0), 18.0)
+        hf_2025 = np.clip(m_clean / m_lp, 0.65, 1.45)
+        del m_clean, m_lp
+
+        gain = 1.0 + (hf_2025 - 1.0) * (0.85 * valid_w)
+        base16 = np.clip(base16 * gain[:, :, None], 0.0, 255.0)
+        del hf_2025, valid_w, gain
+
+    # Step 4: Stream 32768x16384 z6-grade RGB GeoTIFF fusing real 225m Magellan LeftLook 32K SAR detail!
+    ll_32k = base / "Venus_Magellan_LeftLook_32k.tif"
+    if ll_32k.exists() and ll_32k.stat().st_size > 100_000_000:
+        out_w, out_h = 32768, 16384
+        print("  [venus] Step 4/4: Streaming 32768x16384 z6 RGB with 225m Magellan LeftLook 32K SAR detail...", flush=True)
+        ll_ds = gdal.Open(str(ll_32k))
+        if ll_ds is None:
+            raise RuntimeError(f"Cannot open {ll_32k}")
+        ll_gt = ll_ds.GetGeoTransform()
+        ll_y0_m = ll_gt[3]  # +8871191.6025 m (+84.0 deg N)
+        ll_full_h = ll_ds.RasterYSize
+        ll_dy_m = abs(ll_gt[5])
+        ll_src = ll_ds.GetRasterBand(1)
+        src_w, src_h = ll_src.XSize, ll_src.YSize
+        scale_y_ov = 1.0
+        m_per_deg = math.pi * 6051000.0 / 180.0
+        ll_lat_max = ll_y0_m / m_per_deg  # ~ +84.0 deg
+        ll_lat_min = (ll_y0_m - ll_full_h * ll_dy_m) / m_per_deg  # ~ -80.01 deg
+
+        drv = gdal.GetDriverByName("GTiff")
+        if out_color.exists():
+            out_color.unlink()
+        out_ds = drv.Create(
+            str(out_color),
+            out_w,
+            out_h,
+            3,
+            gdal.GDT_Byte,
+            options=["TILED=YES", "COMPRESS=LZW", "BIGTIFF=YES"],
+        )
+        out_ds.SetGeoTransform((-180.0, 360.0 / out_w, 0.0, 90.0, 0.0, -180.0 / out_h))
+        srs = gdal.osr.SpatialReference()
+        srs.ImportFromEPSG(4326)
+        out_ds.SetProjection(srs.ExportToWkt())
+
+        strip_h = 1024
+        for y0 in range(0, out_h, strip_h):
+            bh = min(strip_h, out_h - y0)
+            # Upsample corresponding 16K base slice (exact 2x factor)
+            by0 = y0 // 2
+            by1 = min(base_h, (y0 + bh) // 2)
+            strip_rgb = np.empty((bh, out_w, 3), dtype=np.float32)
+            for c in range(3):
+                strip_rgb[:, :, c] = np.asarray(
+                    Image.fromarray(base16[by0:by1, :, c], mode="F").resize((out_w, bh), Image.Resampling.BICUBIC),
+                    dtype=np.float32,
+                )
+
+            # Determine exact latitude overlap of this strip with LeftLook coverage [+84N .. -80S]
+            strip_lat_top = 90.0 - (y0 / float(out_h)) * 180.0
+            strip_lat_bot = 90.0 - ((y0 + bh) / float(out_h)) * 180.0
+            ov_lat_top = min(strip_lat_top, ll_lat_max - 0.15)
+            ov_lat_bot = max(strip_lat_bot, ll_lat_min + 0.15)
+
+            if ov_lat_top > ov_lat_bot + 0.05:
+                row_start = max(0, int(math.floor((strip_lat_top - ov_lat_top) / 180.0 * out_h)))
+                row_end = min(bh, int(math.ceil((strip_lat_top - ov_lat_bot) / 180.0 * out_h)))
+                ov_bh = row_end - row_start
+                if ov_bh >= 4:
+                    # Exact sub-pixel rows in LeftLook overview for [row_start .. row_end)
+                    actual_top_lat = 90.0 - ((y0 + row_start) / float(out_h)) * 180.0
+                    actual_bot_lat = 90.0 - ((y0 + row_end) / float(out_h)) * 180.0
+                    sy0_full = (ll_y0_m - actual_top_lat * m_per_deg) / ll_dy_m
+                    sy1_full = (ll_y0_m - actual_bot_lat * m_per_deg) / ll_dy_m
+                    sy0 = max(0, min(src_h - 1, int(round(sy0_full * scale_y_ov))))
+                    sy1 = max(sy0 + 1, min(src_h, int(round(sy1_full * scale_y_ov))))
+                    ll_arr = ll_src.ReadAsArray(
+                        0, sy0, src_w, sy1 - sy0, out_w, ov_bh, resample_alg=gdal.GRA_Bilinear
+                    ).astype(np.float32)
+
+                    # Strict eroded valid mask so ZERO LeftLook NoData seams or thin black lines leak!
+                    ll_valid = (ll_arr > 16.0).astype(np.float32)
+                    ll_eroded = (gauss_blur_2d(ll_valid, 4.0) > 0.94).astype(np.float32)
+                    ll_w = np.clip(gauss_blur_2d(ll_eroded, 5.0), 0.0, 1.0)
+                    del ll_valid, ll_eroded
+
+                    # Smooth 2.0-deg latitude edge feather near +84N and -80S
+                    row_lats = 90.0 - ((y0 + row_start + np.arange(ov_bh, dtype=np.float32) + 0.5) / float(out_h)) * 180.0
+                    lat_feather = np.clip((ll_lat_max - 0.2 - row_lats) / 2.2, 0.0, 1.0) * np.clip(
+                        (row_lats - (ll_lat_min + 0.2)) / 2.2, 0.0, 1.0
+                    )
+                    ll_w *= lat_feather[:, None]
+
+                    if float(ll_w.max()) > 0.01:
+                        # Fill invalid pixels with strip median so destriper has zero black-edge ringing
+                        med = float(np.median(ll_arr[ll_arr > 16.0])) if np.any(ll_arr > 16.0) else 128.0
+                        ll_fill = np.where(ll_arr > 16.0, ll_arr, med)
+                        ll_clean = _local_swath_destripe(
+                            ll_fill, sigma_y=min(140.0, ov_bh * 0.25), sigma_x=28.0, strength=0.65, max_delta=28.0
+                        )
+                        del ll_fill
+                        ll_lp = np.maximum(gauss_blur_2d(ll_clean, 14.0), 20.0)
+                        hf_ll = np.clip(ll_clean / ll_lp, 0.62, 1.48)
+                        del ll_clean, ll_lp
+
+                        gain = 1.0 + (hf_ll - 1.0) * (0.78 * ll_w)
+                        strip_rgb[row_start:row_end] = np.clip(
+                            strip_rgb[row_start:row_end] * gain[:, :, None], 0.0, 255.0
+                        )
+                        del hf_ll, gain
+                    del ll_arr, ll_w
+
+            strip_rgb = unsharp_luminance(strip_rgb, radius=1.4, amount=0.22)
+            strip_u8 = np.clip(strip_rgb, 0.0, 255.0).astype(np.uint8)
+            for c in range(3):
+                out_ds.GetRasterBand(c + 1).WriteArray(strip_u8[:, :, c], 0, y0)
+            del strip_rgb, strip_u8
+            print(f"    [venus] 32K strip {y0 + bh}/{out_h} done", flush=True)
+
+        out_ds.FlushCache()
+        out_ds = None
+        ll_ds = None
+        del base16
+    else:
+        print("  [venus] Step 4/4: Writing 16384x8192 enhanced color GeoTIFF (75m JP2 not present)...", flush=True)
+        base16 = unsharp_luminance(base16, radius=1.6, amount=0.24)
+        write_geotiff_rgb(out_color, np.clip(base16, 0.0, 255.0).astype(np.uint8))
+        del base16
+
+    return out_color, out_dem
 
 
 def enhance_ceres() -> Tuple[Path, Path]:

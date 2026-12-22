@@ -46,7 +46,7 @@ export interface S2PlanetMeta {
 
 export const S2_PLANETS: readonly S2PlanetMeta[] = [
   { id: 'mercury', label: 'Mercury', folder: 'mercury_z6' },
-  { id: 'venus', label: 'Venus', folder: 'venus_z4' },
+  { id: 'venus', label: 'Venus', folder: 'venus_z6' },
   { id: 'earth', label: 'Earth', folder: 'earth_z6' },
   { id: 'moon', label: 'Moon (Earth)', folder: 'moon_z6' },
   { id: 'mars', label: 'Mars', folder: 'mars_z7' },
@@ -79,7 +79,7 @@ const TILESET_FOLDERS: Record<S2PlanetId, string> = {
   moon: 'moon_z6',
   mars: 'mars_z7',
   mercury: 'mercury_z6',
-  venus: 'venus_z4',
+  venus: 'venus_z6',
   earth: 'earth_z6',
   ceres: 'ceres_z5',
   vesta: 'vesta_z5',
