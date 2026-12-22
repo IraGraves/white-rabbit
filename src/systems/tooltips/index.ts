@@ -28,7 +28,11 @@ import {
   pickVisibleEarthSatelliteAtScreen,
   type PickedEarthSatellite,
 } from '../../features/earthConstellations';
-import { pickVisibleSpacecraftAtScreen } from '../../features/spacecraftFleets';
+import {
+  INSPECT_FLEET_ENTRY_EVENT,
+  pickVisibleSpacecraftAtScreen,
+  type FleetObjectEntry,
+} from '../../features/spacecraftFleets';
 import { getUIPreferences } from '../../ui/modules/uiPreferences';
 import { escapeHtml } from '../../utils/safeHtml';
 import type {
@@ -271,6 +275,28 @@ export function setupTooltipSystem(
     pinnedEarthSatActive = true;
     setInfoWindowContent(sat.name, formatEarthSatelliteCard(sat, false), '');
     windowManager.showWindow('object-info');
+  });
+
+  window.addEventListener(INSPECT_FLEET_ENTRY_EVENT, (ev: Event) => {
+    const fe = (ev as CustomEvent<{ entry?: FleetObjectEntry }>).detail?.entry;
+    if (!fe || !infoWindowObj?.content) return;
+    pinnedEarthSatActive = false;
+    clearSelectedEarthSatellite();
+    const winState = windowManager.getWindow('object-info');
+    if (winState && winState.element.style.display !== 'none') {
+      const scData: SpacecraftTooltipData = {
+        id: fe.id,
+        name: fe.name,
+        category: fe.category,
+        parentBody: fe.parentBody,
+        agency: fe.agency,
+        country: fe.country,
+        summary: fe.summary,
+        realSizeMeters: fe.realSizeMeters,
+        surface: fe.surface,
+      };
+      setInfoWindowContent(fe.name, formatTooltip({ type: 'spacecraft', data: scData }), fe.name);
+    }
   });
 
   window.addEventListener(DEEP_SPACE_FOCUS_EVENT, (ev: Event) => {
@@ -720,7 +746,7 @@ export function setupTooltipSystem(
       const satHtml = formatEarthSatelliteCard(hoveredEarthSat, true);
       const winState = windowManager.getWindow('object-info');
       const isInfoWindowOpen = Boolean(winState && winState.element.style.display !== 'none');
-      if (config.objectInfoMode === 'tooltip' || !isInfoWindowOpen) {
+      if (config.objectInfoMode === 'tooltip' || !isInfoWindowOpen || pinnedEarthSatActive) {
         tooltip.innerHTML = satHtml;
         tooltip.style.display = 'block';
         const tooltipWidth = tooltip.offsetWidth;
@@ -734,6 +760,7 @@ export function setupTooltipSystem(
         tooltip.style.top = `${Math.max(margin, top)}px`;
       } else {
         tooltip.style.display = 'none';
+        setInfoWindowContent(hoveredEarthSat.name, formatEarthSatelliteCard(hoveredEarthSat, true), '');
       }
       return;
     }
@@ -777,7 +804,12 @@ export function setupTooltipSystem(
       } else if (config.objectInfoMode === 'window') {
         tooltip.style.display = 'none';
         const winState = windowManager.getWindow('object-info');
-        if (winState && winState.element.style.display !== 'none' && infoWindowObj?.content) {
+        if (
+          winState &&
+          winState.element.style.display !== 'none' &&
+          !pinnedEarthSatActive &&
+          infoWindowObj?.content
+        ) {
           setInfoWindowContent(hoveredExtragalactic.name, content);
         }
       }

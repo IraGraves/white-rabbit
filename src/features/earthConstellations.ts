@@ -238,7 +238,7 @@ export class EarthConstellationsController {
 
     activeEarthConstellationsController = this;
     registerSpacecraftClickHandler((clientX, clientY, camera, _controls, _mode) => {
-      const hit = this.pickVisibleSatelliteAtScreen(clientX, clientY, camera, 15);
+      const hit = this.pickVisibleSatelliteAtScreen(clientX, clientY, camera, 18);
       if (!hit) return false;
       this.selectSatellite(hit.index);
       window.dispatchEvent(
