@@ -16,16 +16,13 @@ import { AU_TO_SCENE, config } from '../../config';
 import { missionData } from '../../data/missions';
 import { createMissionLineMaterial } from '../../materials/MissionLineMaterial';
 import { TrajectoryLoader } from '../../services/TrajectoryLoader';
-import { type Vector3Like, vDistSq } from '../../utils/vectorUtils';
+import { type Vector3Like } from '../../utils/vectorUtils';
 // import { getInfluenceWindows } from './scaling';
 import { missionLines } from './state';
 import {
-  createSmoothPath,
-  densifyMissionPoints,
+  buildSmoothNonBinaryTrajectory,
   generateBakedTrajectory,
   getAbsoluteMissionWaypointPosition,
-  getExitVector,
-  getMissionPointType,
 } from './trajectory';
 import { updateMissionTrajectories } from './updates';
 
@@ -96,76 +93,10 @@ export async function ensureMissionLoaded(missionId: string): Promise<Line2 | nu
     }
 
     if (!smoothPoints) {
-      const calculatedWaypoints = mission.waypoints.map((wp) => {
-        const pos = getAbsoluteMissionWaypointPosition(wp);
-        const type = getMissionPointType(wp);
-        return {
-          pos,
-          date: new Date(wp.date).getTime(),
-          type,
-          dist: wp.dist,
-        };
-      });
-
-      const finalPoints = [];
-      for (let i = 0; i < calculatedWaypoints.length; i++) {
-        const wp = calculatedWaypoints[i];
-        if (wp.pos) {
-          finalPoints.push({ pos: wp.pos, date: wp.date });
-        } else if (wp.type === 'exit') {
-          if (mission.exit) {
-            const exitVec = getExitVector(mission.exit.ra, mission.exit.dec);
-            const pos = exitVec.multiplyScalar(wp.dist || 0);
-            finalPoints.push({ pos, date: wp.date });
-          } else {
-            finalPoints.push({ pos: new THREE.Vector3(0, 0, 0), date: wp.date });
-          }
-        } else if (wp.type === 'interpolate') {
-          const prev = finalPoints[i - 1];
-          let next = null;
-          for (let j = i + 1; j < calculatedWaypoints.length; j++) {
-            if (calculatedWaypoints[j].type !== 'interpolate') {
-              next = calculatedWaypoints[j];
-              break;
-            }
-          }
-          if (prev && next) {
-            const totalTime = next.date - prev.date;
-            const elapsedTime = wp.date - prev.date;
-            const alpha = elapsedTime / totalTime;
-            const pos = new THREE.Vector3().lerpVectors(prev.pos, next.pos, alpha);
-            finalPoints.push({ pos, date: wp.date });
-          } else {
-            finalPoints.push({ pos: new THREE.Vector3(0, 0, 0), date: wp.date });
-          }
-        } else {
-          finalPoints.push({ pos: wp.pos, date: wp.date });
-        }
-      }
-
-      const densifiedPoints = densifyMissionPoints(finalPoints, mission.waypoints);
-      try {
-        smoothPoints = createSmoothPath(densifiedPoints, 12000);
-      } catch (e) {
-        console.warn(`Failed to create path for mission ${mission.id}:`, e);
-        return null;
-      }
+      smoothPoints = buildSmoothNonBinaryTrajectory(mission) ?? undefined;
     }
 
     if (!smoothPoints || smoothPoints.length < 2) return null;
-
-    if (!binaryData) {
-      const filteredPoints = [smoothPoints[0]];
-      for (let i = 1; i < smoothPoints.length; i++) {
-        const last = filteredPoints[filteredPoints.length - 1];
-        const current = smoothPoints[i];
-        if (vDistSq(last.pos, current.pos) > 1e-10) {
-          filteredPoints.push(current);
-        }
-      }
-      if (filteredPoints.length < 2) return null;
-      smoothPoints = filteredPoints;
-    }
 
     const geometry = new LineGeometry();
     const pointCount = smoothPoints.length;

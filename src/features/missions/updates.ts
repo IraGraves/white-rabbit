@@ -17,17 +17,11 @@ import { Line2MaterialCompat as LineMaterial } from '../../materials/tsl/line2No
 import type { SimulationControl } from '../../api/SimulationControl';
 import { AU_TO_SCENE, config } from '../../config';
 import { missionData } from '../../data/missions';
-import { type Vector3Like, vDistSq, vSub } from '../../utils/vectorUtils';
+import { type Vector3Like, vSub } from '../../utils/vectorUtils';
 import { ensureVisibleMissionsLoaded } from './geometry';
 import { getProbeWorldState } from './probes';
 import { missionLines } from './state';
-import {
-  createSmoothPath,
-  getAbsoluteMissionWaypointPosition,
-  getBodyPosition,
-  getExitVector,
-  getMissionPointType,
-} from './trajectory';
+import { buildSmoothNonBinaryTrajectory, getBodyPosition } from './trajectory';
 
 let lastCoordinateSystem: string | null = null;
 
@@ -294,123 +288,47 @@ export function updateMissionTrajectories(_scene: THREE.Scene, forceUpdate: bool
     }
 
     // --- FALLBACK: Non-binary data path ---
-    const calculatedWaypoints = mission.waypoints.map((wp) => {
-      let pos = new THREE.Vector3();
-      // const time = new Date(wp.date); // Unused
-
-      pos = getAbsoluteMissionWaypointPosition(wp);
-
-      // Handle Exit Points
-      if (wp.dist && mission.exit && !wp.body && !wp.customBody && !wp.pos) {
-        const exitVec = getExitVector(mission.exit.ra, mission.exit.dec);
-        pos = exitVec.multiplyScalar(wp.dist);
-        if (wp.offset) {
-          const offsetVec = new THREE.Vector3(wp.offset.x || 0, wp.offset.y || 0, wp.offset.z || 0);
-          pos.add(offsetVec);
-        }
-      }
-
-      // Apply Coordinate System Correction
-      // Since currentSystem is forced to 'Heliocentric' above, this block is effectively disabled.
-      // We keep the structure simple or just remove it.
-
-      // if (currentSystem === 'Geocentric' || currentSystem === 'Tychonic') { ... }
-      // Removed to resolve lint errors and enforce Heliocentric geometry.
-      // pos.sub(correction); // No-op
-
-      return {
-        pos,
-        date: new Date(wp.date).getTime(),
-        type: getMissionPointType(wp),
-        dist: wp.dist,
-      };
-    });
-
-    // Second pass to resolve 'interpolate'
-    const finalPoints: { pos: THREE.Vector3; date: number }[] = [];
-
-    for (let i = 0; i < calculatedWaypoints.length; i++) {
-      const wp = calculatedWaypoints[i];
-
-      if (wp.type === 'interpolate') {
-        const prev = finalPoints[i - 1];
-        let next = null;
-        for (let j = i + 1; j < calculatedWaypoints.length; j++) {
-          if (calculatedWaypoints[j].type !== 'interpolate') {
-            next = calculatedWaypoints[j];
-            break;
-          }
-        }
-
-        if (prev && next) {
-          const totalTime = next.date - prev.date;
-          const elapsedTime = wp.date - prev.date;
-          const alpha = elapsedTime / totalTime;
-          const pos = new THREE.Vector3().lerpVectors(prev.pos, next.pos, alpha);
-          finalPoints.push({ pos, date: wp.date });
-        } else {
-          finalPoints.push({ pos: new THREE.Vector3(0, 0, 0), date: wp.date });
-        }
-      } else {
-        finalPoints.push({ pos: wp.pos, date: wp.date });
-      }
-    }
-
-    // Densify and smooth
-    // createSmoothPath returns { pos: Vector3Like, date: number }[]
-    let smoothPoints: Array<{ pos: Vector3Like; date: number }> | undefined;
-    try {
-      // createSmoothPath now accepts Vector3Like, and finalPoints are THREE.Vector3 (compatible)
-      smoothPoints = createSmoothPath(finalPoints, 12000);
-    } catch (e) {
-      console.warn(`Failed to update path for mission ${mission.id}:`, e);
-      return;
-    }
-
+    const smoothPoints = buildSmoothNonBinaryTrajectory(mission);
     if (!smoothPoints || smoothPoints.length < 2) {
       return;
     }
 
-    // Filter degenerate points
-    const filteredPoints = [smoothPoints[0]];
-    for (let i = 1; i < smoothPoints.length; i++) {
-      const last = filteredPoints[filteredPoints.length - 1];
-      const current = smoothPoints[i];
-      // Use vDistSq for Vector3Like
-      if (vDistSq(last.pos, current.pos) > 1e-6) {
-        filteredPoints.push(current);
-      }
-    }
-    if (filteredPoints.length < 2) return;
-    smoothPoints = filteredPoints;
-
     // Update Line2 Geometry
     const geometry = line.geometry;
-    const positions: number[] = [];
-    smoothPoints.forEach((p) => {
-      // Manual scaling: p.pos is Vector3Like
-      const x = p.pos.x * AU_TO_SCENE;
-      const y = p.pos.y * AU_TO_SCENE;
-      const z = p.pos.z * AU_TO_SCENE;
-      positions.push(x, y, z);
-    });
+    const positions = new Float32Array(smoothPoints.length * 3);
+    const cumDist: number[] = [0];
+    let totalLen = 0;
+    for (let i = 0; i < smoothPoints.length; i++) {
+      const p = smoothPoints[i].pos;
+      const x = p.x * AU_TO_SCENE;
+      const y = p.y * AU_TO_SCENE;
+      const z = p.z * AU_TO_SCENE;
+      positions[i * 3] = x;
+      positions[i * 3 + 1] = y;
+      positions[i * 3 + 2] = z;
+      if (i > 0) {
+        const dx = x - positions[(i - 1) * 3];
+        const dy = y - positions[(i - 1) * 3 + 1];
+        const dz = z - positions[(i - 1) * 3 + 2];
+        totalLen += Math.sqrt(dx * dx + dy * dy + dz * dz);
+        cumDist.push(totalLen);
+      }
+    }
 
     geometry.setPositions(positions);
     line.computeLineDistances();
 
-    // Update stored data
-    // Scale and convert to Vector3Like for storage (matching binary path)
+    // Update stored data (matching binary path structure)
     line.userData.trajectoryData = smoothPoints.map((p) => ({
       pos: { x: p.pos.x * AU_TO_SCENE, y: p.pos.y * AU_TO_SCENE, z: p.pos.z * AU_TO_SCENE },
       date: p.date,
     }));
-
-    // Note: trajectoryData already contains positions, no need for separate originalPoints
+    line.userData.cumulativeDistances = cumDist;
+    line.userData.totalLength = totalLen;
 
     geometry.computeBoundingSphere();
     line.userData.localOrigin.set(0, 0, 0);
     line.position.set(0, 0, 0);
-    line.userData.totalLength = null;
   });
 }
 
@@ -622,23 +540,26 @@ export function updateMissionVisuals(currentSimTime: number, camera?: THREE.Came
         let probeVertIndex = -1;
 
         const pushVert = (x: number, y: number, z: number, isProbe = false) => {
-          // Avoid degenerate zero-length Line2 segments (which can cause NaN normals in LineMaterial)
-          if (
-            outIdx > 0 &&
-            Math.abs(x - lastWrittenX) < 1e-12 &&
-            Math.abs(y - lastWrittenY) < 1e-12 &&
-            Math.abs(z - lastWrittenZ) < 1e-12
-          ) {
-            if (isProbe) probeVertIndex = outIdx / 3 - 1;
-            return;
+          // Quantize to Float32 before deduplicating so zero-length segments can never reach GPU buffers
+          const fx = Math.fround(x);
+          const fy = Math.fround(y);
+          const fz = Math.fround(z);
+          if (outIdx > 0) {
+            const dx = fx - lastWrittenX;
+            const dy = fy - lastWrittenY;
+            const dz = fz - lastWrittenZ;
+            if (dx * dx + dy * dy + dz * dz <= 1e-24) {
+              if (isProbe) probeVertIndex = outIdx / 3 - 1;
+              return;
+            }
           }
           if (isProbe) probeVertIndex = outIdx / 3;
-          scratchBuf[outIdx++] = x;
-          scratchBuf[outIdx++] = y;
-          scratchBuf[outIdx++] = z;
-          lastWrittenX = x;
-          lastWrittenY = y;
-          lastWrittenZ = z;
+          scratchBuf[outIdx++] = fx;
+          scratchBuf[outIdx++] = fy;
+          scratchBuf[outIdx++] = fz;
+          lastWrittenX = fx;
+          lastWrittenY = fy;
+          lastWrittenZ = fz;
         };
 
         for (let i = 0; i < n; i++) {
@@ -668,7 +589,7 @@ export function updateMissionVisuals(currentSimTime: number, camera?: THREE.Came
           mat.uniforms.uViewRotationMatrix.value.copy(viewRotMatrix);
         }
         if (mat.uniforms.uNearClip && camera instanceof THREE.PerspectiveCamera) {
-          mat.uniforms.uNearClip.value = -camera.near * 2.5;
+          mat.uniforms.uNearClip.value = -camera.near * 1.5;
         }
         // Update Past (solid) vs. Future (dotted) split index & screen-space anchor
         if (mat.uniforms.uProbeSegmentIndex) {
@@ -695,9 +616,10 @@ export function updateMissionVisuals(currentSimTime: number, camera?: THREE.Came
             const ndcX = _probeProjVec.x / _probeProjVec.w;
             const ndcY = _probeProjVec.y / _probeProjVec.w;
             if (Math.abs(ndcX) < 4 && Math.abs(ndcY) < 4) {
+              // WebGPU screenCoordinate origin is top-left (y increases downward)
               mat.uniforms.uProbeScreenPx.value.set(
                 (ndcX * 0.5 + 0.5) * _resolutionVec.x * dpr,
-                (ndcY * 0.5 + 0.5) * _resolutionVec.y * dpr
+                (0.5 - ndcY * 0.5) * _resolutionVec.y * dpr
               );
             } else {
               mat.uniforms.uProbeScreenPx.value.set(0, 0);

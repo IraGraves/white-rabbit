@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest';
+import { Line2NodeMaterial } from 'three/webgpu';
 import { getS2TilesetUrl, resolveS2PlanetId, S2_PLANETS } from '../../config/tilesetUrls';
 import { EARTH_SHELL_RADIUS, RENDER_ORDER } from '../renderLayers';
 import { missionData } from '../../data/missions';
+import { buildSmoothNonBinaryTrajectory } from '../../features/missions/trajectory';
+import { createMissionLineMaterial } from '../../materials/MissionLineMaterial';
 import {
   buildProceduralSpacecraft,
   isProceduralSpacecraftPath,
@@ -141,5 +144,36 @@ describe('QA Audit Regression Suite (S2, Small Bodies, Missions, Earth Atlas & i
       rocket: 'Ariane 5',
     });
     expect(liveJwst.fleetId).toBe('jwst');
+  });
+
+  it('preserves smooth high-precision cislunar & LEO mission trajectories without NaN or coarse decimation', () => {
+    for (const missionId of ['apollo11', 'artemis2', 'vostok1']) {
+      const mission = missionData.find((m) => m.id === missionId);
+      expect(mission, `Missing mission ${missionId}`).toBeDefined();
+      const pts = buildSmoothNonBinaryTrajectory(mission!);
+      expect(pts, `Failed to build trajectory for ${missionId}`).not.toBeNull();
+      // Must retain dense smooth vertices (previously decimated down to <15 chords by 1e-6 AU^2 filter)
+      expect(pts!.length).toBeGreaterThanOrEqual(200);
+      for (let i = 0; i < pts!.length; i++) {
+        expect(Number.isFinite(pts![i].pos.x)).toBe(true);
+        expect(Number.isFinite(pts![i].pos.y)).toBe(true);
+        expect(Number.isFinite(pts![i].pos.z)).toBe(true);
+        if (i > 0) {
+          expect(pts![i].date).toBeGreaterThanOrEqual(pts![i - 1].date);
+        }
+      }
+    }
+  });
+
+  it('keeps MissionLineMaterial on direct uViewRotationMatrix + uNearClip TSL vertexNode (no double universeGroup transform)', () => {
+    const mat = createMissionLineMaterial({ color: 0xf4f8ff, linewidth: 3 });
+    expect(mat.vertexNode).toBeTruthy();
+    expect(mat.opacityNode).toBeTruthy();
+    expect(mat.setupPosition).not.toBe(Line2NodeMaterial.prototype.setupPosition);
+    expect(mat.uniforms.uViewRotationMatrix).toBeDefined();
+    expect(mat.uniforms.uNearClip).toBeDefined();
+    expect(mat.uniforms.uProbeSegmentIndex).toBeDefined();
+    expect(mat.uniforms.uProbeScreenPx).toBeDefined();
+    mat.dispose();
   });
 });

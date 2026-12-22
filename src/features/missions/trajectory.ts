@@ -12,7 +12,7 @@
 
 import * as Astronomy from 'astronomy-engine';
 import * as THREE from 'three';
-import { AU_TO_SCENE, config, REAL_PLANET_SCALE_FACTOR } from '../../config';
+import { config, REAL_PLANET_SCALE_FACTOR } from '../../config';
 import { customBodies } from '../../data/missions';
 import { calculateKeplerianPosition } from '../../physics/orbits';
 import type { CustomBody, MissionWaypoint } from '../../types';
@@ -239,7 +239,8 @@ export function densifyMissionPoints(
   waypoints: MissionWaypoint[]
 ): { pos: Vector3Like; date: number }[] {
   const densified: { pos: Vector3Like; date: number }[] = [];
-  const FILLET_DIST = 0.2 * AU_TO_SCENE;
+  // Waypoint positions are in AU (not scene units).
+  const FILLET_DIST_AU = 0.2;
 
   for (let i = 0; i < points.length; i++) {
     const curr = points[i];
@@ -251,22 +252,25 @@ export function densifyMissionPoints(
       const prev = points[i - 1];
       const next = points[i + 1];
 
-      // 1. Approach Point
-      // const vecIn = new THREE.Vector3().subVectors(curr.pos, prev.pos);
       const vecIn = vSub(curr.pos, prev.pos);
       const distIn = vLen(vecIn);
-      const offsetIn = Math.min(distIn * 0.1, FILLET_DIST);
-      // const appPos = curr.pos.clone().sub(vecIn.normalize().multiplyScalar(offsetIn));
+      const vecOut = vSub(next.pos, curr.pos);
+      const distOut = vLen(vecOut);
+
+      // Guard degenerate coincident waypoints against NaN normalization / division
+      if (distIn < 1e-12 || distOut < 1e-12) {
+        densified.push(curr);
+        continue;
+      }
+
+      // 1. Approach Point
+      const offsetIn = Math.min(distIn * 0.1, FILLET_DIST_AU);
       const appPos = vSub(curr.pos, vMul(vNormalize(vecIn), offsetIn));
       const appAlpha = offsetIn / distIn;
       const appDate = curr.date - (curr.date - prev.date) * appAlpha;
 
       // 2. Departure Point
-      // const vecOut = new THREE.Vector3().subVectors(next.pos, curr.pos);
-      const vecOut = vSub(next.pos, curr.pos);
-      const distOut = vLen(vecOut);
-      const offsetOut = Math.min(distOut * 0.1, FILLET_DIST);
-      // const depPos = curr.pos.clone().add(vecOut.normalize().multiplyScalar(offsetOut));
+      const offsetOut = Math.min(distOut * 0.1, FILLET_DIST_AU);
       const depPos = vAdd(curr.pos, vMul(vNormalize(vecOut), offsetOut));
       const depAlpha = offsetOut / distOut;
       const depDate = curr.date + (next.date - curr.date) * depAlpha;
@@ -276,16 +280,9 @@ export function densifyMissionPoints(
       for (let k = 0; k <= NUM_SUB_STEPS; k++) {
         const t = k / NUM_SUB_STEPS;
 
-        // Quadratic Bezier Formula: (1-t)^2 * P0 + 2(1-t)t * P1 + t^2 * P2
         const p0 = appPos;
         const p1 = curr.pos;
         const p2 = depPos;
-
-        // const pos = new THREE.Vector3() ...
-        //   .copy(p0)
-        //   .multiplyScalar((1 - t) * (1 - t))
-        //   .add(p1.clone().multiplyScalar(2 * (1 - t) * t))
-        //   .add(p2.clone().multiplyScalar(t * t));
 
         const term0 = vMul(p0, (1 - t) * (1 - t));
         const term1 = vMul(p1, 2 * (1 - t) * t);
@@ -303,6 +300,111 @@ export function densifyMissionPoints(
   }
 
   return densified;
+}
+
+/**
+ * Shared builder for non-binary waypoint-based mission trajectories (cislunar, LEO, and interplanetary).
+ * Uses scale-relative degenerate filtering so short trajectories (e.g., Apollo 11 Earth–Moon or
+ * Vostok 1 LEO) keep full smooth curvature instead of getting decimated by a fixed AU threshold.
+ */
+export function buildSmoothNonBinaryTrajectory(mission: {
+  id: string;
+  waypoints: MissionWaypoint[];
+  exit?: { ra: number; dec: number };
+}): Array<{ pos: Vector3Like; date: number }> | null {
+  const calculatedWaypoints = mission.waypoints.map((wp) => {
+    let pos = getAbsoluteMissionWaypointPosition(wp);
+    const type = getMissionPointType(wp);
+
+    if (type === 'exit' && mission.exit) {
+      const exitVec = getExitVector(mission.exit.ra, mission.exit.dec);
+      pos = exitVec.multiplyScalar(wp.dist || 0);
+      if (wp.offset) {
+        pos.add(new THREE.Vector3(wp.offset.x || 0, wp.offset.y || 0, wp.offset.z || 0));
+      }
+    }
+
+    return {
+      pos,
+      date: new Date(wp.date).getTime(),
+      type,
+      dist: wp.dist,
+    };
+  });
+
+  const finalPoints: Array<{ pos: THREE.Vector3; date: number }> = [];
+  for (let i = 0; i < calculatedWaypoints.length; i++) {
+    const wp = calculatedWaypoints[i];
+    if (wp.type === 'interpolate') {
+      const prev = finalPoints[i - 1];
+      let next = null;
+      for (let j = i + 1; j < calculatedWaypoints.length; j++) {
+        if (calculatedWaypoints[j].type !== 'interpolate') {
+          next = calculatedWaypoints[j];
+          break;
+        }
+      }
+      if (prev && next) {
+        const totalTime = next.date - prev.date;
+        const elapsedTime = wp.date - prev.date;
+        const alpha = totalTime > 0 ? elapsedTime / totalTime : 0;
+        const pos = new THREE.Vector3().lerpVectors(prev.pos, next.pos, alpha);
+        finalPoints.push({ pos, date: wp.date });
+      } else {
+        finalPoints.push({ pos: new THREE.Vector3(0, 0, 0), date: wp.date });
+      }
+    } else {
+      finalPoints.push({ pos: wp.pos, date: wp.date });
+    }
+  }
+
+  const densifiedPoints = densifyMissionPoints(finalPoints, mission.waypoints);
+
+  let totalChordLen = 0;
+  for (let i = 1; i < densifiedPoints.length; i++) {
+    totalChordLen += vLen(vSub(densifiedPoints[i].pos, densifiedPoints[i - 1].pos));
+  }
+
+  const targetSegments = Math.min(2400, Math.max(400, densifiedPoints.length * 48));
+  let smoothPoints: Array<{ pos: Vector3Like; date: number }>;
+  try {
+    smoothPoints = createSmoothPath(densifiedPoints, targetSegments);
+  } catch (e) {
+    console.warn(`Failed to create path for mission ${mission.id}:`, e);
+    return null;
+  }
+
+  if (!smoothPoints || smoothPoints.length < 2) return null;
+
+  // Scale-relative degenerate point threshold: prevents 150,000 km decimation on cislunar / LEO paths
+  // while keeping vertex counts bounded (~800–2400 verts) for fast per-frame Float64 CPU rebasing.
+  const minStepAU = Math.max(1e-8, totalChordLen / 2200);
+  const minStepSqAU = minStepAU * minStepAU;
+
+  const filteredPoints = [smoothPoints[0]];
+  for (let i = 1; i < smoothPoints.length - 1; i++) {
+    const last = filteredPoints[filteredPoints.length - 1];
+    const current = smoothPoints[i];
+    const dx = current.pos.x - last.pos.x;
+    const dy = current.pos.y - last.pos.y;
+    const dz = current.pos.z - last.pos.z;
+    if (dx * dx + dy * dy + dz * dz > minStepSqAU) {
+      filteredPoints.push(current);
+    }
+  }
+  // Always keep the exact final endpoint
+  const lastSmooth = smoothPoints[smoothPoints.length - 1];
+  const prevFiltered = filteredPoints[filteredPoints.length - 1];
+  if (
+    lastSmooth !== prevFiltered &&
+    (lastSmooth.pos.x !== prevFiltered.pos.x ||
+      lastSmooth.pos.y !== prevFiltered.pos.y ||
+      lastSmooth.pos.z !== prevFiltered.pos.z)
+  ) {
+    filteredPoints.push(lastSmooth);
+  }
+
+  return filteredPoints.length >= 2 ? filteredPoints : null;
 }
 
 // --- Client-Side High-Precision Baking ---
