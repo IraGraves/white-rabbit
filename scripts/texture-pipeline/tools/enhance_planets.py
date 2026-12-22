@@ -759,24 +759,25 @@ def enhance_venus() -> Tuple[Path, Optional[Path]]:
         del gl_w, l_gl, warm
     del yy, xx, reg_lum, local_tex, north_bar_roi, bar_bright, south_cap, flat_boxes, south_gap_roi, dark_gap, gl
 
-    # 2c. Hue-preserving 2-Stage Destriping on luminance:
-    #     (i) Local moving-window vertical swath removal (kills short/medium Cycle 1/2/3 bands!)
-    #     (ii) Wider 2D FFT directional bowtie notch (kills long & slightly tilted +-12 deg swaths!)
+    # 2c. Hue-preserving multi-scale Destriping on luminance:
+    #     (i) 2-scale local vertical swath removal (kills narrow 3-10 px & medium 15-35 px Cycle 1/2/3 bands!)
+    #     (ii) Wider 2D FFT directional bowtie notch (kills long & tilted +-15 deg Magellan swaths!)
     y_ch = 0.2126 * out[:, :, 0] + 0.7152 * out[:, :, 1] + 0.1142 * out[:, :, 2]
-    y_step1 = _local_swath_destripe(y_ch, sigma_y=55.0, sigma_x=16.0, strength=0.72, max_delta=32.0)
+    y_step1 = _local_swath_destripe(y_ch, sigma_y=36.0, sigma_x=8.5, strength=0.86, max_delta=36.0)
+    y_step1 = _local_swath_destripe(y_step1, sigma_y=72.0, sigma_x=24.0, strength=0.82, max_delta=32.0)
     y_clean = np.clip(
         _fft_destripe_channel(
             y_step1,
-            max_slope=0.22,
-            slope_soft=0.075,
-            kx_min=0.0018,
-            ky_sigma=0.052,
-            attenuation=0.96,
+            max_slope=0.26,
+            slope_soft=0.085,
+            kx_min=0.0014,
+            ky_sigma=0.062,
+            attenuation=0.98,
         ),
         2.0,
         254.0,
     )
-    lum_ratio = np.clip(y_clean / np.maximum(y_ch, 6.0), 0.45, 2.15)
+    lum_ratio = np.clip(y_clean / np.maximum(y_ch, 6.0), 0.42, 2.25)
     out = np.clip(out * lum_ratio[:, :, None], 0.0, 255.0)
 
     # 2d. Inject local-contrast-matched DEM-guided radar grain into repaired gap patches (eliminates blurry smears!)
@@ -821,21 +822,22 @@ def enhance_venus() -> Tuple[Path, Optional[Path]]:
         m_filled = np.where(m2025 > 12.0, m2025, np.clip(base_lum16 * (m_mean / b_mean), 15.0, 245.0))
         del m2025, base_lum16
 
-        m_clean = _local_swath_destripe(m_filled, sigma_y=85.0, sigma_x=24.0, strength=0.72, max_delta=30.0)
+        m_clean = _local_swath_destripe(m_filled, sigma_y=64.0, sigma_x=12.0, strength=0.86, max_delta=34.0)
         del m_filled
+        m_clean = _local_swath_destripe(m_clean, sigma_y=120.0, sigma_x=32.0, strength=0.80, max_delta=28.0)
         m_clean = _fft_destripe_channel(
             m_clean,
-            max_slope=0.22,
-            slope_soft=0.075,
-            kx_min=0.0018,
-            ky_sigma=0.050,
-            attenuation=0.95,
+            max_slope=0.26,
+            slope_soft=0.085,
+            kx_min=0.0014,
+            ky_sigma=0.060,
+            attenuation=0.98,
         )
-        m_lp = np.maximum(gauss_blur_2d(m_clean, 12.0), 18.0)
-        hf_2025 = np.clip(m_clean / m_lp, 0.65, 1.45)
+        m_lp = np.maximum(gauss_blur_2d(m_clean, 9.0), 18.0)
+        hf_2025 = np.clip(m_clean / m_lp, 0.62, 1.50)
         del m_clean, m_lp
 
-        gain = 1.0 + (hf_2025 - 1.0) * (0.85 * valid_w)
+        gain = 1.0 + (hf_2025 - 1.0) * (0.92 * valid_w)
         base16 = np.clip(base16 * gain[:, :, None], 0.0, 255.0)
         del hf_2025, valid_w, gain
 
@@ -898,22 +900,36 @@ def enhance_venus() -> Tuple[Path, Optional[Path]]:
                 row_end = min(bh, int(math.ceil((strip_lat_top - ov_lat_bot) / 180.0 * out_h)))
                 ov_bh = row_end - row_start
                 if ov_bh >= 4:
-                    # Exact sub-pixel rows in LeftLook overview for [row_start .. row_end)
-                    actual_top_lat = 90.0 - ((y0 + row_start) / float(out_h)) * 180.0
-                    actual_bot_lat = 90.0 - ((y0 + row_end) / float(out_h)) * 180.0
+                    # Add 128-row vertical halo padding clamped strictly inside LeftLook latitude bounds
+                    # so strip-wise destriping & FFT have ZERO horizontal seams and ZERO subpixel drift!
+                    pad_rows = 128
+                    ll_y_min_px = max(0, int(math.ceil((90.0 - ll_lat_max) / 180.0 * out_h)))
+                    ll_y_max_px = min(out_h, int(math.floor((90.0 - ll_lat_min) / 180.0 * out_h)))
+                    y_abs_top = max(ll_y_min_px, y0 + row_start)
+                    y_abs_bot = min(ll_y_max_px, y0 + row_end)
+                    y_pad_top = max(ll_y_min_px, y_abs_top - pad_rows)
+                    y_pad_bot = min(ll_y_max_px, y_abs_bot + pad_rows)
+                    pad_top_cnt = y_abs_top - y_pad_top
+                    pad_bh = y_pad_bot - y_pad_top
+
+                    actual_top_lat = 90.0 - (y_pad_top / float(out_h)) * 180.0
+                    actual_bot_lat = 90.0 - (y_pad_bot / float(out_h)) * 180.0
                     sy0_full = (ll_y0_m - actual_top_lat * m_per_deg) / ll_dy_m
                     sy1_full = (ll_y0_m - actual_bot_lat * m_per_deg) / ll_dy_m
                     sy0 = max(0, min(src_h - 1, int(round(sy0_full * scale_y_ov))))
                     sy1 = max(sy0 + 1, min(src_h, int(round(sy1_full * scale_y_ov))))
-                    ll_arr = ll_src.ReadAsArray(
-                        0, sy0, src_w, sy1 - sy0, out_w, ov_bh, resample_alg=gdal.GRA_Bilinear
+                    ll_arr_pad = ll_src.ReadAsArray(
+                        0, sy0, src_w, sy1 - sy0, out_w, pad_bh, resample_alg=gdal.GRA_Bilinear
                     ).astype(np.float32)
 
                     # Strict eroded valid mask so ZERO LeftLook NoData seams or thin black lines leak!
-                    ll_valid = (ll_arr > 16.0).astype(np.float32)
+                    ll_valid = (ll_arr_pad > 16.0).astype(np.float32)
                     ll_eroded = (gauss_blur_2d(ll_valid, 4.0) > 0.94).astype(np.float32)
-                    ll_w = np.clip(gauss_blur_2d(ll_eroded, 5.0), 0.0, 1.0)
+                    ll_w_pad = np.clip(gauss_blur_2d(ll_eroded, 5.0), 0.0, 1.0)
                     del ll_valid, ll_eroded
+
+                    ll_w = ll_w_pad[pad_top_cnt : pad_top_cnt + ov_bh, :]
+                    del ll_w_pad
 
                     # Smooth 2.0-deg latitude edge feather near +84N and -80S
                     row_lats = 90.0 - ((y0 + row_start + np.arange(ov_bh, dtype=np.float32) + 0.5) / float(out_h)) * 180.0
@@ -923,25 +939,41 @@ def enhance_venus() -> Tuple[Path, Optional[Path]]:
                     ll_w *= lat_feather[:, None]
 
                     if float(ll_w.max()) > 0.01:
-                        # Fill invalid pixels with strip median so destriper has zero black-edge ringing
-                        med = float(np.median(ll_arr[ll_arr > 16.0])) if np.any(ll_arr > 16.0) else 128.0
-                        ll_fill = np.where(ll_arr > 16.0, ll_arr, med)
+                        # Fill invalid pixels with strip median so destriper & FFT have zero black-edge ringing
+                        med = float(np.median(ll_arr_pad[ll_arr_pad > 16.0])) if np.any(ll_arr_pad > 16.0) else 128.0
+                        ll_fill = np.where(ll_arr_pad > 16.0, ll_arr_pad, med)
+                        # Multi-scale vertical swath suppression + 2D FFT directional bowtie notch directly on 32K SAR!
                         ll_clean = _local_swath_destripe(
-                            ll_fill, sigma_y=min(140.0, ov_bh * 0.25), sigma_x=28.0, strength=0.65, max_delta=28.0
+                            ll_fill, sigma_y=min(110.0, pad_bh * 0.22), sigma_x=11.0, strength=0.88, max_delta=34.0
                         )
                         del ll_fill
-                        ll_lp = np.maximum(gauss_blur_2d(ll_clean, 14.0), 20.0)
-                        hf_ll = np.clip(ll_clean / ll_lp, 0.62, 1.48)
-                        del ll_clean, ll_lp
+                        ll_clean = _local_swath_destripe(
+                            ll_clean, sigma_y=min(220.0, pad_bh * 0.35), sigma_x=34.0, strength=0.84, max_delta=28.0
+                        )
+                        ll_clean = _fft_destripe_channel(
+                            ll_clean,
+                            max_slope=0.22,
+                            slope_soft=0.075,
+                            kx_min=0.0012,
+                            ky_sigma=0.052,
+                            attenuation=0.97,
+                        )
+                        # Tight sigma=6.8 high-pass extracts crisp sub-km fractures/craters with ZERO broad swath leakage
+                        ll_lp = np.maximum(gauss_blur_2d(ll_clean, 6.8), 20.0)
+                        hf_ll_pad = np.clip(ll_clean / ll_lp, 0.58, 1.56)
+                        hf_ll = hf_ll_pad[pad_top_cnt : pad_top_cnt + ov_bh, :]
+                        del ll_clean, ll_lp, hf_ll_pad
 
-                        gain = 1.0 + (hf_ll - 1.0) * (0.78 * ll_w)
+                        gain = 1.0 + (hf_ll - 1.0) * (0.90 * ll_w)
                         strip_rgb[row_start:row_end] = np.clip(
                             strip_rgb[row_start:row_end] * gain[:, :, None], 0.0, 255.0
                         )
                         del hf_ll, gain
-                    del ll_arr, ll_w
+                    del ll_arr_pad, ll_w
 
-            strip_rgb = unsharp_luminance(strip_rgb, radius=1.4, amount=0.22)
+            # Two-scale crispness boost (fine sub-km volcanic relief + medium tectonic ridge clarity)
+            strip_rgb = unsharp_luminance(strip_rgb, radius=1.05, amount=0.46)
+            strip_rgb = unsharp_luminance(strip_rgb, radius=2.6, amount=0.20)
             strip_u8 = np.clip(strip_rgb, 0.0, 255.0).astype(np.uint8)
             for c in range(3):
                 out_ds.GetRasterBand(c + 1).WriteArray(strip_u8[:, :, c], 0, y0)

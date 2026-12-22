@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { config } from '../../config';
 import { getFocusedObject } from '../../features/focusMode';
 import { isCutawayActiveForBody } from '../../features/planetaryCutaways';
-import { getS2TilesetUrl, type S2PlanetId } from '../../config/tilesetUrls';
+import { getS2TilesetCacheVersion, getS2TilesetUrl, type S2PlanetId } from '../../config/tilesetUrls';
 import { S2Tileset } from '../../core/tiles/S2Tileset';
 import { warmupS2Shaders } from '../../materials/S2ShaderCache';
 import { getS2AtmospherePreset, S2AtmosphereLayer } from './S2AtmosphereLayer';
@@ -59,13 +59,13 @@ const SHADING_PRESETS: Record<S2PlanetId, PlanetShadingPreset> = {
   },
   venus: {
     defaultMeanRadiusMeters: 6051800,
-    roughness: 0.9,
-    regolithFactor: 0.12,
-    reliefStrength: 1.0,
-    microBumpStrength: 0.2,
-    detailStrength: 0.45,
-    sunIntensity: 1.9,
-    surfaceMode: 2,
+    roughness: 0.92,
+    regolithFactor: 0.14,
+    reliefStrength: 1.45,
+    microBumpStrength: 0.44,
+    detailStrength: 0.9,
+    sunIntensity: 1.95,
+    surfaceMode: 0,
   },
   earth: {
     defaultMeanRadiusMeters: 6371000,
@@ -409,7 +409,13 @@ export class S2BodyGlobe {
     }
 
     const baseUrl = getS2TilesetUrl(this.planetId);
-    const ts = new S2Tileset(this.group, camera, baseUrl, this.renderer);
+    const ts = new S2Tileset(
+      this.group,
+      camera,
+      baseUrl,
+      this.renderer,
+      getS2TilesetCacheVersion(this.planetId)
+    );
 
     // Ensure S2 shaders are warmed and pinned on this renderer so switching worlds never recompiles
     let rootObj: THREE.Object3D = this.group;

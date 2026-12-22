@@ -134,7 +134,7 @@ export class CompositionManager {
   /**
    * Main render loop.
    */
-  render() {
+  render(renderOverlay?: () => void) {
     // WebXR Stereoscopic Path: use worldCamera (which Three.js replaces with ArrayCamera for L/R eyes!)
     if (this.renderer.xr.isPresenting) {
       this.renderer.clear();
@@ -196,6 +196,7 @@ export class CompositionManager {
             totalPoints += info.points;
             totalLines += info.lines;
           }
+          renderOverlay?.();
         },
       });
       stats.totalCalls = totalCalls;
@@ -239,6 +240,7 @@ export class CompositionManager {
       totalPoints += fgInfo.points;
       totalLines += fgInfo.lines;
     }
+    renderOverlay?.();
     stats.totalCalls = totalCalls;
     stats.totalTriangles = totalTriangles;
     stats.totalPoints = totalPoints;

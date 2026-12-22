@@ -106,6 +106,7 @@ function resetSharedRendererGpuResources(renderer: AppRenderer): void {
 export class S2Tileset {
   public rootTiles: S2Tile[] = [];
   public baseUrl: string;
+  public cacheVersion: string = '';
   public scene: THREE.Object3D;
   public camera: THREE.Camera;
   public sunDirection: THREE.Vector3 = new THREE.Vector3(1, 1, 1).normalize();
@@ -264,11 +265,13 @@ export class S2Tileset {
     scene: THREE.Object3D,
     camera: THREE.Camera,
     baseUrl: string,
-    renderer: AppRenderer
+    renderer: AppRenderer,
+    cacheVersion = ''
   ) {
     this.scene = scene;
     this.camera = camera;
     this.baseUrl = baseUrl;
+    this.cacheVersion = cacheVersion;
     this.renderer = renderer;
 
     this.scheduler = new RequestScheduler(this.performance.maxActiveDownloads);
@@ -555,7 +558,10 @@ export class S2Tileset {
 
   private async loadTileset() {
     try {
-      const response = await fetch(`${this.baseUrl}/tileset.json`);
+      const manifestUrl = this.cacheVersion
+        ? `${this.baseUrl}/tileset.json?v=${this.cacheVersion}`
+        : `${this.baseUrl}/tileset.json`;
+      const response = await fetch(manifestUrl);
       const contentType = response.headers.get('content-type') || '';
       if (!response.ok || contentType.includes('text/html')) {
         // Tileset not yet built or deployed -> stay silently on the fallback sphere
@@ -2018,9 +2024,13 @@ export class S2Tileset {
       throw new Error('Aborted');
     }
 
-    const requestUrl = this.debug.cacheBust
-      ? `${url}${url.includes('?') ? '&' : '?'}t=${Date.now()}`
-      : url;
+    let requestUrl = url;
+    if (this.cacheVersion) {
+      requestUrl += `${requestUrl.includes('?') ? '&' : '?'}v=${this.cacheVersion}`;
+    }
+    if (this.debug.cacheBust) {
+      requestUrl += `${requestUrl.includes('?') ? '&' : '?'}t=${Date.now()}`;
+    }
 
     // Use native fetch with AbortSignal so cancelled tiles truly abort in-flight HTTP downloads
     // instead of saturating network sockets and KTX2 worker threads.

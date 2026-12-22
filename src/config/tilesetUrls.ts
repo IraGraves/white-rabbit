@@ -149,6 +149,14 @@ export function resolveS2PlanetId(bodyName: string): S2PlanetId | null {
 
 const DEFAULT_R2_BASE_URL = 'https://tiles.whiterabbit.vision';
 
+const TILESET_CACHE_VERSIONS: Partial<Record<S2PlanetId, string>> = {
+  venus: '2',
+};
+
+export function getS2TilesetCacheVersion(planet: S2PlanetId): string {
+  return TILESET_CACHE_VERSIONS[planet] ?? '';
+}
+
 export function getS2TilesetUrl(planet: S2PlanetId): string {
   const folder = TILESET_FOLDERS[planet];
   const envBase = (import.meta.env.VITE_TILESET_BASE_URL as string | undefined)?.trim();

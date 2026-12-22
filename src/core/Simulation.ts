@@ -1396,8 +1396,14 @@ export class Simulation {
 
     const perfBeforeRender = this.perfCaptureEnabled ? performance.now() : 0;
     if (this.scene && this.camera && this.renderer && this.composition) {
-      this.composition.render(); // NEW: Render via CompositionManager
-      // this.renderer.render(this.scene, this.camera); // OLD
+      const cockpit = this.lazySubsystems?.aliceCockpit as
+        | { render?: (r: AppRenderer) => void }
+        | null
+        | undefined;
+      const cockpitOverlay = cockpit?.render
+        ? () => cockpit.render?.(this.renderer!)
+        : undefined;
+      this.composition.render(cockpitOverlay); // Render Background + World + Foreground + 3D Cockpit through FXAA / HDR
     }
 
     this.updateMagneticFieldsAnimations();

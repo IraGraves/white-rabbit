@@ -28,9 +28,10 @@ import {
 } from 'three/tsl';
 import type { TslNode } from './commonNodes';
 
-// 8-step dual-ended edge walk resolves even very shallow planetary limb slopes cleanly
-const FXAA_EDGE_STEPS = [1.0, 1.5, 2.0, 2.0, 2.0, 2.0, 4.0, 8.0] as const;
-const FXAA_EDGE_GUESS = 8.0;
+// 8-step dual-ended edge walk (~40 px total reach per side, 0 extra taps) resolves even ultra-shallow
+// curved cockpit canopy rims and planetary limbs cleanly without staircase crawling
+const FXAA_EDGE_STEPS = [1.0, 1.5, 2.0, 2.0, 3.0, 4.0, 6.0, 8.0] as const;
+const FXAA_EDGE_GUESS = 12.0;
 
 /**
  * Perceptual luma in [0, 1) from linear (possibly HDR) RGB using fast `sqrt(l / (1 + l))`.
