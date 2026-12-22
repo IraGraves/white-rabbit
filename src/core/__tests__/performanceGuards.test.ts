@@ -22,6 +22,7 @@ import {
   shouldEnableCanvasAntialias,
   stepDrsController,
 } from '../qualityProfile';
+import { buildSphericalTileGeometry } from '../../features/earthMapOverlay';
 import {
   getHdrRuntimeStatus,
   getHdrSettings,
@@ -190,6 +191,53 @@ describe('Performance & Resource Regression Guards', () => {
     setHdrBloomStrength(0.45);
     setHdrEnabled(false);
     expect(hdrSunBoostUniform.value).toBe(1.0);
+  });
+
+  it('builds watertight draped Earth Auto-HD tile borders with zero height step and downward skirts', () => {
+    // Steep synthetic mountain slope across both longitude and latitude
+    const mockTileset = {
+      meanRadius: 6371000,
+      ellipsoidRadii: new THREE.Vector3(6378137, 6356752.3, 6378137),
+      sampleSurfaceHeightMeters: (dir: THREE.Vector3) =>
+        Math.max(0, 1800 + dir.x * 2600 + dir.y * 1900 + dir.z * 2100),
+    };
+    const z = 9;
+    const x = 294;
+    const y = 197;
+    const tileW = buildSphericalTileGeometry(z, x, y, 10, mockTileset, true);
+    const tileE = buildSphericalTileGeometry(z, x + 1, y, 10, mockTileset, true);
+    const tileS = buildSphericalTileGeometry(z, x, y + 1, 10, mockTileset, true);
+
+    const segs = 24;
+    const stride = segs + 1;
+    const posW = tileW.getAttribute('position');
+    const posE = tileE.getAttribute('position');
+    const posS = tileS.getAttribute('position');
+
+    // Includes 25x25 surface grid + 4x25 downward skirt vertices
+    expect(posW.count).toBe(stride * stride + stride * 4);
+
+    // Every East-edge vertex of tile (x,y) must match West-edge vertex of tile (x+1,y) to float32 precision
+    for (let iy = 0; iy <= segs; iy++) {
+      const iEast = iy * stride + segs;
+      const iWest = iy * stride;
+      expect(posW.getX(iEast)).toBeCloseTo(posE.getX(iWest), 5);
+      expect(posW.getY(iEast)).toBeCloseTo(posE.getY(iWest), 5);
+      expect(posW.getZ(iEast)).toBeCloseTo(posE.getZ(iWest), 5);
+    }
+
+    // Every South-edge vertex of tile (x,y) must match North-edge vertex of tile (x,y+1) to float32 precision
+    for (let ix = 0; ix <= segs; ix++) {
+      const iSouth = segs * stride + ix;
+      const iNorth = ix;
+      expect(posW.getX(iSouth)).toBeCloseTo(posS.getX(iNorth), 5);
+      expect(posW.getY(iSouth)).toBeCloseTo(posS.getY(iNorth), 5);
+      expect(posW.getZ(iSouth)).toBeCloseTo(posS.getZ(iNorth), 5);
+    }
+
+    tileW.dispose();
+    tileE.dispose();
+    tileS.dispose();
   });
 
   it('keeps src/ 100% free of legacy WebGLRenderer, GLSL ShaderMaterial, onBeforeCompile, and LineMaterial', () => {

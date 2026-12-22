@@ -416,19 +416,24 @@ function isTileInsideProviderBounds(
   return lat >= b.minLat && lat <= b.maxLat && lon >= b.minLon && lon <= b.maxLon;
 }
 
-function buildSphericalTileGeometry(
+export function buildSphericalTileGeometry(
   z: number,
   x: number,
   y: number,
   earthRadius: number,
-  s2Tileset: S2Tileset | null,
+  s2Tileset: Pick<S2Tileset, 'meanRadius' | 'ellipsoidRadii' | 'sampleSurfaceHeightMeters'> | null,
   drapeOnTerrain: boolean
 ): THREE.BufferGeometry {
   const n = 1 << z;
   const isDraped = drapeOnTerrain || z >= 9;
   // Dense 24x24 grid for draped terrain hugs steep Alpine/Sayan ridges tightly so S2 peaks never poke through!
   const segs = isDraped ? 24 : z <= 3 ? 24 : z <= 5 ? 14 : 10;
-  const vertCount = (segs + 1) * (segs + 1);
+  const stride = segs + 1;
+  const gridVertCount = stride * stride;
+  // Draped terrain tiles include 4 downward edge skirts so sub-pixel MSAA-off cracks or async S2 DEM
+  // refinement steps between neighboring tiles can never open a shimmering 1-px slit.
+  const skirtVertCount = isDraped ? stride * 4 : 0;
+  const vertCount = gridVertCount + skirtVertCount;
   const positions = new Float32Array(vertCount * 3);
   const uvs = new Float32Array(vertCount * 2);
   const indices: number[] = [];
@@ -445,24 +450,34 @@ function buildSphericalTileGeometry(
   const terrainClearanceMeters = isDraped
     ? Math.max(45, 460 / Math.pow(1.4, Math.max(0, z - 8)))
     : 0;
+  const skirtDropMeters = isDraped ? Math.max(140, terrainClearanceMeters * 2.5) : 0;
   const halfStep = 0.5 / segs;
+
+  // Cache grid unit normals & elevations for draped skirt generation without re-sampling DEM
+  const gridUnitPos = isDraped ? new Float32Array(gridVertCount * 3) : null;
+  const gridHOffset = isDraped ? new Float32Array(gridVertCount) : null;
 
   let ptr = 0;
   let uvPtr = 0;
+  let gIdx = 0;
 
   for (let iy = 0; iy <= segs; iy++) {
     const ty = iy / segs; // 0 = top (North), 1 = bottom (South)
-    const latDeg = tileYToLatDeg((y + ty) / n);
+    // Exact integer tile-space boundary coordinates guarantee bitwise-identical shared border vertices!
+    const gy = iy === 0 ? y : iy === segs ? y + 1 : y + ty;
+    const latDeg = tileYToLatDeg(gy / n);
     for (let ix = 0; ix <= segs; ix++) {
       const tx = ix / segs; // 0 = left (West), 1 = right (East)
-      const lonDeg = ((x + tx) / n) * 360 - 180;
+      const gx = ix === 0 ? x : ix === segs ? x + 1 : x + tx;
+      const lonDeg = (gx / n) * 360 - 180;
       latLonToPlanetLocalUnit(latDeg, lonDeg, vTmp);
 
       // Exact component-wise WGS84 ellipsoid matching S2HeightmapMaterial (`spherePos * (uRadii + h)`):
       // eliminates the ~10.7 km mid-latitude North-South shift that caused double-image crossfades!
       if (hasS2 && s2Tileset) {
         if (isDraped) {
-          // Sample exact vertex DEM plus 8-neighbor half-cell peak envelope so steep ridges never poke through
+          // Sample exact vertex DEM plus symmetric GLOBAL 8-neighbor half-cell peak envelope (unclamped
+          // across tile borders!) so adjacent tiles always compute the exact same elevation along shared edges.
           let demH = s2Tileset.sampleSurfaceHeightMeters(vTmp, 80000) ?? 0;
           if (z <= 13) {
             const subOffsets: ReadonlyArray<readonly [number, number]> = [
@@ -476,8 +491,10 @@ function buildSphericalTileGeometry(
               [halfStep, halfStep],
             ];
             for (const [ox, oy] of subOffsets) {
-              const sLat = tileYToLatDeg((y + Math.max(0, Math.min(1, ty + oy))) / n);
-              const sLon = ((x + Math.max(0, Math.min(1, tx + ox))) / n) * 360 - 180;
+              const sGy = Math.max(0, Math.min(n, gy + oy));
+              const sGx = (((gx + ox) % n) + n) % n;
+              const sLat = tileYToLatDeg(sGy / n);
+              const sLon = (sGx / n) * 360 - 180;
               latLonToPlanetLocalUnit(sLat, sLon, vSub);
               const sh = s2Tileset.sampleSurfaceHeightMeters(vSub, 80000);
               if (sh !== null && sh > demH) {
@@ -489,6 +506,12 @@ function buildSphericalTileGeometry(
           positions[ptr++] = vTmp.x * (rx + hOffset) * scaleToLocal;
           positions[ptr++] = vTmp.y * (ry + hOffset) * scaleToLocal;
           positions[ptr++] = vTmp.z * (rz + hOffset) * scaleToLocal;
+          if (gridUnitPos && gridHOffset) {
+            gridUnitPos[gIdx * 3] = vTmp.x;
+            gridUnitPos[gIdx * 3 + 1] = vTmp.y;
+            gridUnitPos[gIdx * 3 + 2] = vTmp.z;
+            gridHOffset[gIdx] = hOffset;
+          }
         } else {
           // Low-zoom global map overlay: float cleanly above S2 cloud deck yet below PC Globe
           const shell = EARTH_SHELL_RADIUS.GLOBAL_MAP_OVERLAY;
@@ -506,13 +529,19 @@ function buildSphericalTileGeometry(
         positions[ptr++] = vTmp.x * rLocal;
         positions[ptr++] = vTmp.y * rLocal;
         positions[ptr++] = vTmp.z * rLocal;
+        if (gridUnitPos && gridHOffset) {
+          gridUnitPos[gIdx * 3] = vTmp.x;
+          gridUnitPos[gIdx * 3 + 1] = vTmp.y;
+          gridUnitPos[gIdx * 3 + 2] = vTmp.z;
+          gridHOffset[gIdx] = rLocal;
+        }
       }
       uvs[uvPtr++] = tx;
       uvs[uvPtr++] = 1 - ty;
+      gIdx++;
     }
   }
 
-  const stride = segs + 1;
   for (let iy = 0; iy < segs; iy++) {
     for (let ix = 0; ix < segs; ix++) {
       const a = iy * stride + ix;
@@ -521,6 +550,75 @@ function buildSphericalTileGeometry(
       const d = c + 1;
       // Front-facing outward winding
       indices.push(a, c, b, b, c, d);
+    }
+  }
+
+  // Append 4 inward-dropping skirts along North/South/West/East borders of draped tiles
+  if (isDraped && gridUnitPos && gridHOffset) {
+    const appendSkirtVertex = (srcIdx: number): number => {
+      const vIdx = ptr / 3;
+      const ux = gridUnitPos[srcIdx * 3];
+      const uy = gridUnitPos[srcIdx * 3 + 1];
+      const uz = gridUnitPos[srcIdx * 3 + 2];
+      if (hasS2 && s2Tileset) {
+        const hSkirt = gridHOffset[srcIdx] - skirtDropMeters;
+        positions[ptr++] = ux * (rx + hSkirt) * scaleToLocal;
+        positions[ptr++] = uy * (ry + hSkirt) * scaleToLocal;
+        positions[ptr++] = uz * (rz + hSkirt) * scaleToLocal;
+      } else {
+        const rSkirt = gridHOffset[srcIdx] * 0.9997;
+        positions[ptr++] = ux * rSkirt;
+        positions[ptr++] = uy * rSkirt;
+        positions[ptr++] = uz * rSkirt;
+      }
+      uvs[uvPtr++] = uvs[srcIdx * 2];
+      uvs[uvPtr++] = uvs[srcIdx * 2 + 1];
+      return vIdx;
+    };
+
+    // North edge (iy = 0, ix = 0..segs): outward normal = North -> (t0, t1, s0), (t1, s1, s0)
+    const northStart = ptr / 3;
+    for (let ix = 0; ix <= segs; ix++) appendSkirtVertex(ix);
+    for (let ix = 0; ix < segs; ix++) {
+      const t0 = ix;
+      const t1 = ix + 1;
+      const s0 = northStart + ix;
+      const s1 = northStart + ix + 1;
+      indices.push(t0, t1, s0, t1, s1, s0);
+    }
+
+    // South edge (iy = segs, ix = 0..segs): outward normal = South -> (t0, s0, t1), (t1, s0, s1)
+    const southRow = segs * stride;
+    const southStart = ptr / 3;
+    for (let ix = 0; ix <= segs; ix++) appendSkirtVertex(southRow + ix);
+    for (let ix = 0; ix < segs; ix++) {
+      const t0 = southRow + ix;
+      const t1 = southRow + ix + 1;
+      const s0 = southStart + ix;
+      const s1 = southStart + ix + 1;
+      indices.push(t0, s0, t1, t1, s0, s1);
+    }
+
+    // West edge (ix = 0, iy = 0..segs): outward normal = West -> (t0, s0, t1), (t1, s0, s1)
+    const westStart = ptr / 3;
+    for (let iy = 0; iy <= segs; iy++) appendSkirtVertex(iy * stride);
+    for (let iy = 0; iy < segs; iy++) {
+      const t0 = iy * stride;
+      const t1 = (iy + 1) * stride;
+      const s0 = westStart + iy;
+      const s1 = westStart + iy + 1;
+      indices.push(t0, s0, t1, t1, s0, s1);
+    }
+
+    // East edge (ix = segs, iy = 0..segs): outward normal = East -> (t0, t1, s0), (t1, s1, s0)
+    const eastStart = ptr / 3;
+    for (let iy = 0; iy <= segs; iy++) appendSkirtVertex(iy * stride + segs);
+    for (let iy = 0; iy < segs; iy++) {
+      const t0 = iy * stride + segs;
+      const t1 = (iy + 1) * stride + segs;
+      const s0 = eastStart + iy;
+      const s1 = eastStart + iy + 1;
+      indices.push(t0, t1, s0, t1, s1, s0);
     }
   }
 
