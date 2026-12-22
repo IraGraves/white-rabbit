@@ -607,6 +607,11 @@ const ar: Record<string, string> = {
   Function: 'الوظيفة',
   Stations: 'المحطات',
   'Highlight Satellite Constellation': 'إبراز كوكبة الأقمار',
+  Launches: 'الإطلاقات',
+  Past: 'السابقة',
+  'Loading live…': 'جارٍ التحميل المباشر…',
+  Curated: 'مختارة',
+  'No launches listed': 'لا توجد إطلاقات مدرجة',
   ...arContent,
 };
 

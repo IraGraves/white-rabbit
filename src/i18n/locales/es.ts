@@ -607,6 +607,11 @@ const es: Record<string, string> = {
   Function: 'Función',
   Stations: 'Estaciones',
   'Highlight Satellite Constellation': 'Resaltar constelación de satélites',
+  Launches: 'Lanzamientos',
+  Past: 'Pasados',
+  'Loading live…': 'Cargando en vivo…',
+  Curated: 'Destacados',
+  'No launches listed': 'Sin lanzamientos',
   ...esContent,
 };
 

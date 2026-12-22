@@ -25,6 +25,11 @@ import {
 import { buildSphericalTileGeometry } from '../../features/earthMapOverlay';
 import { classifyEarthSatellite } from '../../features/earthSatelliteMetadata';
 import {
+  CURATED_SPACEPORT_LAUNCHES,
+  getCuratedSpaceportManifest,
+  SPACEPORT_LL2_LOCATION_IDS,
+} from '../../features/spaceportLaunches';
+import {
   getHdrRuntimeStatus,
   getHdrSettings,
   hdrSunBoostUniform,
@@ -264,6 +269,26 @@ describe('Performance & Resource Regression Guards', () => {
     const gps = classifyEarthSatellite('GPS BIIF-1 (PRN 25)', 'gps');
     expect(gps.flag).toBe('🇺🇸');
     expect(gps.purpose).toBe('Navigation (GNSS)');
+  });
+
+  it('provides curated upcoming & historic launch manifests and LL2 location IDs for all 8 spaceports', () => {
+    const expectedIds = [
+      'ksc',
+      'kourou',
+      'baikonur',
+      'starbase',
+      'vandenberg',
+      'tanegashima',
+      'jiuquan',
+      'sriharikota',
+    ];
+    for (const id of expectedIds) {
+      expect(SPACEPORT_LL2_LOCATION_IDS[id]).toBeGreaterThan(0);
+      expect(CURATED_SPACEPORT_LAUNCHES[id]).toBeDefined();
+      const m = getCuratedSpaceportManifest(id);
+      expect(m.upcoming.length).toBeGreaterThan(0);
+      expect(m.past.length).toBeGreaterThan(0);
+    }
   });
 
   it('keeps src/ 100% free of legacy WebGLRenderer, GLSL ShaderMaterial, onBeforeCompile, and LineMaterial', () => {

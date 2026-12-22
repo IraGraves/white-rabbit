@@ -108,6 +108,12 @@ import {
   setSpacecraftVisibleForBody,
 } from '../../features/spacecraftFleets';
 import {
+  fetchSpaceportLaunchManifest,
+  getCuratedSpaceportManifest,
+  type SpaceportLaunchRecord,
+  type SpaceportManifestResult,
+} from '../../features/spaceportLaunches';
+import {
   focusIconicSmallBody,
   ICONIC_SMALL_BODY_CATALOG,
 } from '../../features/smallBodies';
@@ -172,6 +178,7 @@ interface FinderEntry {
   scoreBoost?: number;
   planetWrapper?: PlanetWrapper;
   moonData?: MoonData;
+  launchpadId?: string;
   customGoTo?: () => void;
   customLookAt?: () => void;
 }
@@ -849,6 +856,7 @@ export function setupFindControlsCustom(
       subtitle: `${t(item.parentBody)} · ${orgOrCountry ?? catLabel}`,
       color: accent,
       fallbackSummary: item.summary,
+      launchpadId: item.category === 'launchpad' ? item.id : undefined,
       object: { mesh: item.mesh, data: { name: item.name, radius: 1 }, type: 'planet' },
       getFacts: () => [
         { label: t('Parent Body'), value: t(item.parentBody) },
@@ -1119,9 +1127,16 @@ export function setupFindControlsCustom(
         let fCount = 0;
         for (const item of fleets) {
           if (fCount >= 10) break;
+          const catKeywords =
+            item.category === 'launchpad'
+              ? 'spaceport launchpad weltraumbahnhof startplatz rocket launches'
+              : item.category === 'dsn'
+                ? 'deep space network antenna dsn'
+                : '';
           const sc = Math.max(
             scoreText(item.name),
             scoreText(item.id),
+            catKeywords ? scoreText(catKeywords) * 0.78 : 0,
             item.country ? scoreText(item.country) * 0.7 : 0,
             scoreText(item.parentBody) * 0.4
           );
@@ -2212,8 +2227,88 @@ export function setupFindControlsCustom(
       </div>
       ${togglesSectionHtml}
       <div class="finder-stats-grid">${factsHtml}</div>
+      ${entry.launchpadId ? '<div class="finder-launches" id="finder-launch-manifest"></div>' : ''}
     `;
     ensureExplorerAutoHeight();
+
+    if (entry.launchpadId) {
+      const manifestEl = detailEl.querySelector('#finder-launch-manifest') as HTMLDivElement | null;
+      const launchpadId = entry.launchpadId;
+      if (manifestEl) {
+        let activeLaunchTab: 'upcoming' | 'past' = 'upcoming';
+        let currentManifest: SpaceportManifestResult = getCuratedSpaceportManifest(launchpadId);
+        let isFetchingLive = true;
+
+        const renderManifest = () => {
+          const items: SpaceportLaunchRecord[] =
+            activeLaunchTab === 'upcoming' ? currentManifest.upcoming : currentManifest.past;
+          const sourceBadge = isFetchingLive
+            ? t('Loading live…')
+            : currentManifest.liveLoaded
+              ? 'Live · LL2'
+              : t('Curated');
+          const rowsHtml =
+            items.length > 0
+              ? items
+                  .slice(0, 10)
+                  .map(
+                    (l, idx) => `
+                    <div class="finder-launch-row">
+                      <span class="finder-launch-date">${escapeHtml(l.dateLabel)}</span>
+                      <div class="finder-launch-info">
+                        <div class="finder-launch-mission" title="${escapeHtml(l.mission)}">${escapeHtml(l.mission)}</div>
+                        <div class="finder-launch-rocket" title="${escapeHtml(l.rocket)}">${escapeHtml(l.rocket)}</div>
+                      </div>
+                      <span class="finder-launch-status is-${l.statusKind}">${escapeHtml(l.status)}</span>
+                      <button type="button" class="finder-launch-jump" data-launch-idx="${idx}" title="${escapeHtml(t('Set Simulation Time'))}">🕒</button>
+                    </div>`
+                  )
+                  .join('')
+              : `<div class="finder-launch-empty">${escapeHtml(t('No launches listed'))}</div>`;
+
+          manifestEl.innerHTML = `
+            <div class="finder-launches-head">
+              <span class="finder-launches-title">🚀 ${escapeHtml(t('Launches'))}</span>
+              <div class="finder-launches-tabs">
+                <button type="button" class="finder-launch-tab${activeLaunchTab === 'upcoming' ? ' active' : ''}" data-ltab="upcoming">${escapeHtml(t('Upcoming'))} (${currentManifest.upcoming.length})</button>
+                <button type="button" class="finder-launch-tab${activeLaunchTab === 'past' ? ' active' : ''}" data-ltab="past">${escapeHtml(t('Past'))} (${currentManifest.past.length})</button>
+              </div>
+              <span class="finder-launch-source${currentManifest.liveLoaded ? ' is-live' : ''}">${escapeHtml(sourceBadge)}</span>
+            </div>
+            <div class="finder-launch-list">${rowsHtml}</div>
+          `;
+
+          manifestEl.querySelectorAll<HTMLButtonElement>('.finder-launch-tab').forEach((btn) => {
+            btn.onclick = () => {
+              activeLaunchTab = btn.dataset.ltab === 'past' ? 'past' : 'upcoming';
+              renderManifest();
+            };
+          });
+          manifestEl.querySelectorAll<HTMLButtonElement>('.finder-launch-jump').forEach((btn) => {
+            btn.onclick = (ev) => {
+              ev.stopPropagation();
+              const idx = Number(btn.dataset.launchIdx);
+              const item = items[idx];
+              if (!item) return;
+              const d = new Date(item.dateIso);
+              if (!Number.isNaN(d.getTime())) {
+                config.date = d;
+                config.stop = true;
+                showFocusNotification(`${item.dateLabel} · ${item.mission}`);
+              }
+            };
+          });
+        };
+
+        renderManifest();
+        void fetchSpaceportLaunchManifest(launchpadId).then((liveRes) => {
+          if (selectedEntry?.id !== entry.id || !document.body.contains(manifestEl)) return;
+          isFetchingLive = false;
+          currentManifest = liveRes;
+          renderManifest();
+        });
+      }
+    }
 
     const stationaryBtn = detailEl.querySelector('#btn-stationary') as HTMLButtonElement | null;
     const syncStationaryBtn = () => {

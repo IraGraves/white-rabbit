@@ -607,6 +607,11 @@ const zh: Record<string, string> = {
   Function: '用途',
   Stations: '空间站',
   'Highlight Satellite Constellation': '高亮卫星星座',
+  Launches: '发射任务',
+  Past: '历史',
+  'Loading live…': '正在加载实时数据…',
+  Curated: '精选',
+  'No launches listed': '暂无发射记录',
   ...zhContent,
 };
 

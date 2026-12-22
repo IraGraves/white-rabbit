@@ -607,6 +607,11 @@ const ja: Record<string, string> = {
   Function: '役割・用途',
   Stations: 'ステーション',
   'Highlight Satellite Constellation': '衛星コンステレーションを強調',
+  Launches: '打ち上げ',
+  Past: '過去',
+  'Loading live…': 'ライブ取得中…',
+  Curated: '厳選',
+  'No launches listed': '打ち上げ予定なし',
   ...jaContent,
 };
 

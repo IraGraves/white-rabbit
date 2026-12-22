@@ -607,6 +607,11 @@ const nl: Record<string, string> = {
   Function: 'Functie',
   Stations: 'Stations',
   'Highlight Satellite Constellation': 'Satellietconstellatie markeren',
+  Launches: 'Lanceringen',
+  Past: 'Verleden',
+  'Loading live…': 'Live laden…',
+  Curated: 'Selectie',
+  'No launches listed': 'Geen lanceringen vermeld',
   ...nlContent,
 };
 

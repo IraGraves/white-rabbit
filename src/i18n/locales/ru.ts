@@ -607,6 +607,11 @@ const ru: Record<string, string> = {
   Function: 'Назначение',
   Stations: 'Станции',
   'Highlight Satellite Constellation': 'Выделить группировку спутников',
+  Launches: 'Запуски',
+  Past: 'Прошедшие',
+  'Loading live…': 'Загрузка данных…',
+  Curated: 'Избранные',
+  'No launches listed': 'Запуски не найдены',
   ...ruContent,
 };
 

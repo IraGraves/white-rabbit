@@ -609,6 +609,11 @@ const de: Record<string, string> = {
   Function: 'Funktion',
   Stations: 'Stationen',
   'Highlight Satellite Constellation': 'Satellitenkonstellation hervorheben',
+  Launches: 'Starts',
+  Past: 'Vergangen',
+  'Loading live…': 'Lade Live-Daten…',
+  Curated: 'Auswahl',
+  'No launches listed': 'Keine Starts eingetragen',
   ...deContent,
 };
 
