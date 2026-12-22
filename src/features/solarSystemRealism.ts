@@ -368,6 +368,7 @@ interface AtmosphereEntry {
   radius: number;
   uniforms: {
     uSunDirLocal: { value: THREE.Vector3 };
+    uCamPosNorm: { value: THREE.Vector3 };
     uCutawayEnabled: { value: number };
   };
   skipWhenS2Revealed: boolean;
@@ -540,13 +541,14 @@ export class SolarSystemRealismController implements ISimulationSubsystem {
   // --- Jupiter Galilean Moon-Shadow Transits (Io, Europa, Ganymede, Callisto) ---
   private jupiterMesh: THREE.Mesh | null = null;
   private jupiterRadius = 11.0;
-  private galileanMoons: Array<{ name: string; mesh: THREE.Mesh; radius: number }> = [];
+  private galileanMoons: Array<{ name: string; mesh: THREE.Mesh; radius: number; penumbraFrac: number }> = [];
   private jupiterMoonShadowMesh: THREE.Mesh | null = null;
   private jupiterMoonShadowMat: MeshBasicNodeMaterial | null = null;
   private jupiterMoonShadowUniforms: {
     uSunDirLocal: { value: THREE.Vector3 };
     uCutawayEnabled: { value: number };
     uMoons: Array<{ value: THREE.Vector4 }>;
+    uMoonPenumbra: { value: THREE.Vector4 };
   } | null = null;
   private activeJupiterTransits: string[] = [];
 
@@ -1022,16 +1024,24 @@ export class SolarSystemRealismController implements ISimulationSubsystem {
 
       // Jupiter Galilean moon-shadow transits (Io, Europa, Ganymede, Callisto)
       if (name === 'Jupiter' && p.moons && p.moons.length > 0) {
-        const galileanNames = new Set(['Io', 'Europa', 'Ganymede', 'Callisto']);
+        // Real physical solar-disc + upper-haze penumbra half-width as a fraction of moon radius at 5.2 AU:
+        // Io (~350k km): crisp ~24% feather; Europa (~600k km): ~36%; Ganymede (~1M km): ~38%; Callisto (~1.81M km): wide soft ~62%
+        const galileanPenumbra: Record<string, number> = {
+          Io: 0.24,
+          Europa: 0.36,
+          Ganymede: 0.38,
+          Callisto: 0.62,
+        };
         this.jupiterMesh = p.mesh;
         this.jupiterRadius = radius;
         this.galileanMoons = p.moons
-          .filter((m) => galileanNames.has(m.data.name))
+          .filter((m) => m.data.name in galileanPenumbra)
           .slice(0, 4)
           .map((m) => ({
             name: m.data.name,
             mesh: m.mesh,
             radius: m.data.radius || 0.25,
+            penumbraFrac: galileanPenumbra[m.data.name] ?? 0.34,
           }));
         if (this.galileanMoons.length > 0) {
           this.initJupiterMoonShadows(p.mesh, radius);
@@ -1162,11 +1172,13 @@ export class SolarSystemRealismController implements ISimulationSubsystem {
     const uMoon1 = uniform(new THREE.Vector4(0, 0, 0, 0));
     const uMoon2 = uniform(new THREE.Vector4(0, 0, 0, 0));
     const uMoon3 = uniform(new THREE.Vector4(0, 0, 0, 0));
+    const uMoonPenumbra = uniform(new THREE.Vector4(0.24, 0.36, 0.38, 0.62));
     const moonUniforms = [uMoon0, uMoon1, uMoon2, uMoon3];
     this.jupiterMoonShadowUniforms = {
       uSunDirLocal,
       uCutawayEnabled,
       uMoons: moonUniforms,
+      uMoonPenumbra,
     };
 
     const vLocalPos = varying(vec3(positionLocal), 'vJupShLocalPos');
@@ -1175,25 +1187,27 @@ export class SolarSystemRealismController implements ISimulationSubsystem {
     const evalMoonShadow = (
       surfPos: TslNode,
       sunDir: TslNode,
-      moonVec: TslNode
+      moonVec: TslNode,
+      penFrac: TslNode
     ): TslNode => {
       const mRad = moonVec.w;
       const toMoon = moonVec.xyz.sub(surfPos);
       const tProj = dot(toMoon, sunDir);
       const perp2 = max(dot(toMoon, toMoon).sub(tProj.mul(tProj)), 0.0);
       const perp = sqrt(perp2);
-      // Solar angular radius at Jupiter (5.2 AU) is ~0.000895 rad; scale penumbra cleanly with distance
-      // while keeping Io/Europa transits crisp ink-dark umbrae with thin physical penumbra halos.
-      const penHalf = max(mRad.mul(0.09), min(tProj.mul(0.00095), mRad.mul(0.32)));
-      const umbraR = max(mRad.sub(penHalf), 0.0);
-      const outerR = mRad.add(penHalf);
+      // Physical solar-disc penumbra (0.000895 rad at 5.2 AU) + ammonia cloud-haze scatter softening:
+      // Io stays compact & crisp with a delicate feathered rim; outer Europa/Ganymede/Callisto soften progressively!
+      const penHalf = max(mRad.mul(penFrac), min(tProj.mul(0.00095), mRad.mul(0.75)));
+      const umbraR = max(mRad.sub(penHalf.mul(0.85)), 0.0);
+      const outerR = mRad.add(penHalf.mul(1.15));
       const penT = clamp(perp.sub(umbraR).div(max(outerR.sub(umbraR), 1e-5)), 0.0, 1.0);
-      const penSmooth = penT.mul(penT).mul(float(3.0).sub(penT.mul(2.0)));
+      const penCubic = penT.mul(penT).mul(float(3.0).sub(penT.mul(2.0)));
+      const penLimb = pow(penCubic, 1.25);
       const shadowVis = mRad
         .greaterThan(0.0001)
         .and(tProj.greaterThan(0.0))
         .and(perp.lessThan(outerR))
-        .select(penSmooth, float(1.0));
+        .select(penLimb, float(1.0));
       return shadowVis;
     };
 
@@ -1217,17 +1231,18 @@ export class SolarSystemRealismController implements ISimulationSubsystem {
         Discard();
       });
 
-      const vis0 = evalMoonShadow(vLocalPos, sunDir, uMoon0);
-      const vis1 = evalMoonShadow(vLocalPos, sunDir, uMoon1);
-      const vis2 = evalMoonShadow(vLocalPos, sunDir, uMoon2);
-      const vis3 = evalMoonShadow(vLocalPos, sunDir, uMoon3);
+      const vis0 = evalMoonShadow(vLocalPos, sunDir, uMoon0, uMoonPenumbra.x);
+      const vis1 = evalMoonShadow(vLocalPos, sunDir, uMoon1, uMoonPenumbra.y);
+      const vis2 = evalMoonShadow(vLocalPos, sunDir, uMoon2, uMoonPenumbra.z);
+      const vis3 = evalMoonShadow(vLocalPos, sunDir, uMoon3, uMoonPenumbra.w);
       const combinedVis = vis0.mul(vis1).mul(vis2).mul(vis3);
       const darkness = float(1.0).sub(combinedVis);
-      const shadowAlpha = clamp(darkness.mul(0.92).mul(dayMask), 0.0, 0.92);
-      If(shadowAlpha.lessThan(0.008), () => {
+      // Deep realistic umbra core (~93% extinction) tapering smoothly through the feathered penumbra into clouds
+      const shadowAlpha = clamp(darkness.mul(0.93).mul(dayMask), 0.0, 0.93);
+      If(shadowAlpha.lessThan(0.006), () => {
         Discard();
       });
-      return vec4(0.006, 0.007, 0.012, shadowAlpha);
+      return vec4(0.002, 0.003, 0.006, shadowAlpha);
     })();
 
     this.jupiterMoonShadowMat = new MeshBasicNodeMaterial({
@@ -1358,7 +1373,10 @@ export class SolarSystemRealismController implements ISimulationSubsystem {
   }
 
   /**
-   * Adds a physically-lit Rayleigh/Mie atmospheric limb scattering shell to a planet or Pluto.
+   * Adds a seamless single-horizon Rayleigh/Mie atmospheric limb scattering shell to a planet or Pluto.
+   * Uses exact analytical ray-sphere closest approach (`rMin`) so luminance peaks continuously right at
+   * the physical planet horizon (`r = 1.0`) and decays exponentially to exact `0.000` before the outer
+   * shell edge — completely eliminating any "double-rim / onion-skin" artifact!
    */
   private addAtmosphereShell(
     parentMesh: THREE.Mesh,
@@ -1367,52 +1385,71 @@ export class SolarSystemRealismController implements ISimulationSubsystem {
     spec: (typeof ATMOSPHERE_SPECS)[number]
   ): void {
     const uSunDirLocal = uniform(new THREE.Vector3(1, 0, 0));
+    const uCamPosNorm = uniform(new THREE.Vector3(0, 0, 5));
     const uCutawayEnabled = uniform(0.0);
     const dayCol = uniform(new THREE.Color(spec.dayColor));
     const twiCol = uniform(new THREE.Color(spec.twilightColor));
     const intensityF = float(spec.intensity);
     const rimPowF = float(spec.rimPower);
     const backlitF = float(spec.backlitBoost);
+    const shellScaleF = float(spec.scale);
+    const shellSpanF = float(Math.max(spec.scale - 1.0, 0.005));
 
     const vLocalPos = varying(vec3(positionLocal), 'vAtmoLocalPos');
-    const vNormalLocal = varying(vec3(normalize(normalLocal)), 'vAtmoNormalLocal');
 
     const atmoColorNode = Fn(() => {
-      const sp = normalize(vLocalPos);
+      const unitP = normalize(vLocalPos);
       If(
         uCutawayEnabled
           .greaterThan(0.5)
-          .and(sp.x.greaterThan(0.0))
-          .and(sp.y.greaterThan(0.0))
-          .and(sp.z.greaterThan(0.0)),
+          .and(unitP.x.greaterThan(0.0))
+          .and(unitP.y.greaterThan(0.0))
+          .and(unitP.z.greaterThan(0.0)),
         () => {
           Discard();
         }
       );
 
-      const n = normalize(vNormalLocal);
+      // Analytical closest-approach ray-sphere profile in unit-planet-radius space (surface=1.0, outer=shellScale)
+      const ro = uCamPosNorm;
+      const entryPt = unitP.mul(shellScaleF);
+      const rd = normalize(entryPt.sub(ro));
+      const b = dot(ro, rd);
+      const perp = ro.sub(rd.mul(b));
+      const rMin = length(perp);
+
+      // Continuous peak at rMin = 1.0 (planet horizon):
+      // - Inside disk (rMin < 1.0): subtle grazing atmospheric haze toward the limb, zero center veil
+      // - Outside limb (1.0 <= rMin <= shellScale): exponential atmospheric scale-height decay to EXACT 0.0
+      const onDisk = pow(smoothstep(0.68, 1.0, rMin), rimPowF.mul(0.85)).mul(0.62);
+      const hOff = max(rMin.sub(1.0), 0.0);
+      const offExp = exp(hOff.negate().div(shellSpanF.mul(0.28)));
+      const offOuterFade = float(1.0).sub(smoothstep(shellSpanF.mul(0.45), shellSpanF.mul(0.96), hOff));
+      const offLimb = offExp.mul(offOuterFade).mul(0.62);
+      const limbProfile = rMin.lessThan(1.0).select(onDisk, offLimb);
+
+      // Evaluate solar illumination at the dominant scattering anchor (tangent point or surface hit)
+      const tAnchor = b.negate();
+      const anchorDir = normalize(ro.add(rd.mul(max(tAnchor, 0.0))));
       const sunDir = normalize(uSunDirLocal);
-      const ndotl = dot(n, sunDir);
+      const ndotl = dot(anchorDir, sunDir);
 
-      const viewDir = normalize(positionView.negate());
-      const ndotv = clamp(dot(normalize(normalView), viewDir), 0.0, 1.0);
-      const fresnel = pow(float(1.0).sub(ndotv), rimPowF);
-
-      const dayWeight = smoothstep(-0.26, 0.36, ndotl);
+      const dayWeight = smoothstep(-0.24, 0.36, ndotl);
       const twiArg = ndotl.add(0.04).div(0.24);
       const twilightBand = exp(twiArg.mul(twiArg).negate());
       const backlitRing = smoothstep(-0.42, 0.08, ndotl)
         .mul(float(1.0).sub(smoothstep(0.08, 0.52, ndotl)))
         .mul(backlitF);
 
-      const baseCol = mix(twiCol, dayCol, smoothstep(-0.14, 0.38, ndotl));
-      const col = mix(baseCol, twiCol.mul(1.25), twilightBand.mul(0.45));
+      const baseCol = mix(twiCol, dayCol, smoothstep(-0.12, 0.42, ndotl));
+      const col = mix(baseCol, twiCol.mul(1.22), twilightBand.mul(0.45));
 
-      const alpha = fresnel.mul(dayWeight.mul(intensityF).add(backlitRing.mul(0.48)));
-      If(alpha.lessThan(0.004), () => {
+      const strength = limbProfile.mul(dayWeight.mul(intensityF).add(backlitRing.mul(0.48)));
+      If(strength.lessThan(0.002), () => {
         Discard();
       });
-      return vec4(col.mul(float(0.95).add(backlitRing.mul(0.35))), clamp(alpha, 0.0, 0.85));
+      // AdditiveBlending with alpha=1.0 prevents quadratic dimming and yields a silky exponential horizon glow
+      return vec4(col.mul(clamp(strength, 0.0, 0.85)), 1.0);
     })();
 
     const mat = new MeshBasicNodeMaterial({
@@ -1434,7 +1471,7 @@ export class SolarSystemRealismController implements ISimulationSubsystem {
       mesh,
       parentMesh,
       radius,
-      uniforms: { uSunDirLocal, uCutawayEnabled },
+      uniforms: { uSunDirLocal, uCamPosNorm, uCutawayEnabled },
       skipWhenS2Revealed: spec.skipWhenS2Revealed,
     });
   }
@@ -2016,6 +2053,7 @@ export class SolarSystemRealismController implements ISimulationSubsystem {
 
     let anyTransitPossible = false;
     const maxImpactR = this.jupiterRadius * 1.18;
+    const penVec = this.jupiterMoonShadowUniforms.uMoonPenumbra.value;
 
     for (let i = 0; i < 4; i++) {
       const m = this.galileanMoons[i];
@@ -2024,6 +2062,10 @@ export class SolarSystemRealismController implements ISimulationSubsystem {
         uSlot.set(0, 0, 0, 0);
         continue;
       }
+      if (i === 0) penVec.x = m.penumbraFrac;
+      else if (i === 1) penVec.y = m.penumbraFrac;
+      else if (i === 2) penVec.z = m.penumbraFrac;
+      else penVec.w = m.penumbraFrac;
       m.mesh.getWorldPosition(this.tmpVec2);
       m.mesh.getWorldScale(this.tmpWorldScale);
       const moonLocalR = (m.radius * Math.max(1e-6, this.tmpWorldScale.x)) / jupScale;
@@ -2075,6 +2117,13 @@ export class SolarSystemRealismController implements ISimulationSubsystem {
       this.tmpInvQuat.copy(this.tmpWorldQuat).invert();
       this.tmpVec.copy(this.tmpSunWorld).sub(this.tmpBodyWorld).normalize().applyQuaternion(this.tmpInvQuat);
       a.uniforms.uSunDirLocal.value.copy(this.tmpVec);
+      // Camera position in unit-planet-radius local frame (surface = 1.0, outer atmo = spec.scale)
+      this.tmpVec2
+        .copy(this.tmpCamWorld)
+        .sub(this.tmpBodyWorld)
+        .divideScalar(worldR)
+        .applyQuaternion(this.tmpInvQuat);
+      a.uniforms.uCamPosNorm.value.copy(this.tmpVec2);
       a.uniforms.uCutawayEnabled.value = isCutawayActiveForBody(a.name) ? 1.0 : 0.0;
     }
 
