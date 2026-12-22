@@ -49,8 +49,8 @@ describe('QA Audit Regression Suite (S2, Small Bodies, Missions, Earth Atlas & i
     }
   });
 
-  it('verifies all 24 deep-space missions have valid ids, names, waypoints & asset paths', () => {
-    expect(missionData.length).toBe(24);
+  it('verifies all 36 robotic & crewed space missions have valid ids, names, waypoints & asset paths', () => {
+    expect(missionData.length).toBe(36);
     const ids = new Set<string>();
     for (const m of missionData) {
       expect(m.id).toBeTruthy();

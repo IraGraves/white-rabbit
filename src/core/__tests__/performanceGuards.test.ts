@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import { config } from '../../config';
+import { missionData } from '../../data/missions';
 import { ensureMissionLoaded, initializeMissions } from '../../features/missions/geometry';
 import { missionLines } from '../../features/missions/state';
 import type { AppRenderer } from '../rendererTypes';
@@ -289,6 +290,20 @@ describe('Performance & Resource Regression Guards', () => {
       expect(m.upcoming.length).toBeGreaterThan(0);
       expect(m.past.length).toBeGreaterThan(0);
     }
+  });
+
+  it('includes historic and planned crewed missions with full astronaut crew rosters', () => {
+    const crewed = missionData.filter((m) => m.crewed);
+    expect(crewed.length).toBeGreaterThanOrEqual(13);
+    for (const m of crewed) {
+      expect(Array.isArray(m.crew) && m.crew.length > 0).toBe(true);
+      expect(m.waypoints.length).toBeGreaterThanOrEqual(3);
+      expect(config.showMissions[m.id]).toBe(false);
+    }
+    const apollo11 = crewed.find((m) => m.id === 'apollo11');
+    expect(apollo11?.crew?.map((c) => c.name)).toContain('Neil Armstrong');
+    const artemis2 = crewed.find((m) => m.id === 'artemis2');
+    expect(artemis2?.crew?.map((c) => c.name)).toContain('Christina Koch');
   });
 
   it('keeps src/ 100% free of legacy WebGLRenderer, GLSL ShaderMaterial, onBeforeCompile, and LineMaterial', () => {

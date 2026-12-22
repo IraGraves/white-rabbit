@@ -612,6 +612,10 @@ const ru: Record<string, string> = {
   'Loading live…': 'Загрузка данных…',
   Curated: 'Избранные',
   'No launches listed': 'Запуски не найдены',
+  Crewed: 'Пилотируемые',
+  Crew: 'Экипаж',
+  Vehicle: 'Корабль',
+  'Launch Site': 'Космодром',
   ...ruContent,
 };
 

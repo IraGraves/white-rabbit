@@ -612,6 +612,10 @@ const ja: Record<string, string> = {
   'Loading live…': 'ライブ取得中…',
   Curated: '厳選',
   'No launches listed': '打ち上げ予定なし',
+  Crewed: '有人',
+  Crew: 'クルー',
+  Vehicle: '宇宙船',
+  'Launch Site': '射場',
   ...jaContent,
 };
 

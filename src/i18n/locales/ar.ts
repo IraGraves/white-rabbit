@@ -612,6 +612,10 @@ const ar: Record<string, string> = {
   'Loading live…': 'جارٍ التحميل المباشر…',
   Curated: 'مختارة',
   'No launches listed': 'لا توجد إطلاقات مدرجة',
+  Crewed: 'مأهولة',
+  Crew: 'الطاقم',
+  Vehicle: 'المركبة',
+  'Launch Site': 'موقع الإطلاق',
   ...arContent,
 };
 

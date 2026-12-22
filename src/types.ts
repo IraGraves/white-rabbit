@@ -210,11 +210,21 @@ export interface CustomBody {
 /**
  * Mission trajectory data
  */
+export interface MissionCrewMember {
+  name: string;
+  role: string;
+  flag?: string;
+}
+
 export interface MissionData {
   id: string;
   name: string;
   launchYear?: number;
   agency?: string;
+  crewed?: boolean;
+  crew?: MissionCrewMember[];
+  vehicle?: string;
+  launchSite?: string;
   summary?: string;
   color?: string | number;
   image?: string;

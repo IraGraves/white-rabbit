@@ -612,6 +612,10 @@ const nl: Record<string, string> = {
   'Loading live…': 'Live laden…',
   Curated: 'Selectie',
   'No launches listed': 'Geen lanceringen vermeld',
+  Crewed: 'Bemand',
+  Crew: 'Bemanning',
+  Vehicle: 'Ruimtevaartuig',
+  'Launch Site': 'Lanceerplaats',
   ...nlContent,
 };
 

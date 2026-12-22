@@ -612,6 +612,10 @@ const fr: Record<string, string> = {
   'Loading live…': 'Chargement en direct…',
   Curated: 'Sélection',
   'No launches listed': 'Aucun lancement répertorié',
+  Crewed: 'Habitées',
+  Crew: 'Équipage',
+  Vehicle: 'Vaisseau',
+  'Launch Site': 'Site de lancement',
   ...frContent,
 };
 

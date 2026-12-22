@@ -614,6 +614,10 @@ const de: Record<string, string> = {
   'Loading live…': 'Lade Live-Daten…',
   Curated: 'Auswahl',
   'No launches listed': 'Keine Starts eingetragen',
+  Crewed: 'Bemannt',
+  Crew: 'Crew',
+  Vehicle: 'Raumfahrzeug',
+  'Launch Site': 'Startplatz',
   ...deContent,
 };
 

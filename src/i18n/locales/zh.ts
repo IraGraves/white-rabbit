@@ -612,6 +612,10 @@ const zh: Record<string, string> = {
   'Loading live…': '正在加载实时数据…',
   Curated: '精选',
   'No launches listed': '暂无发射记录',
+  Crewed: '载人',
+  Crew: '乘组',
+  Vehicle: '飞船',
+  'Launch Site': '发射场',
   ...zhContent,
 };
 

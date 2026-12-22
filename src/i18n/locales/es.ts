@@ -612,6 +612,10 @@ const es: Record<string, string> = {
   'Loading live…': 'Cargando en vivo…',
   Curated: 'Destacados',
   'No launches listed': 'Sin lanzamientos',
+  Crewed: 'Tripuladas',
+  Crew: 'Tripulación',
+  Vehicle: 'Nave',
+  'Launch Site': 'Sitio de lanzamiento',
   ...esContent,
 };
 

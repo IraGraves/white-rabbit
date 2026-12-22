@@ -258,6 +258,94 @@ const SHARED_STYLES = `
     padding-top: 10px;
   }
 
+  .mission-crewed-tag {
+    font-size: 10px;
+    padding: 0 4px;
+    border-radius: 999px;
+    background: rgba(112, 196, 255, 0.14);
+    border: 1px solid rgba(112, 196, 255, 0.34);
+    color: #b4e4ff;
+    line-height: 1.45;
+    flex-shrink: 0;
+  }
+
+  .mission-crew-card {
+    margin-top: 12px;
+    padding: 9px 11px;
+    border-radius: 9px;
+    background: rgba(96, 185, 255, 0.06);
+    border: 1px solid rgba(120, 205, 255, 0.22);
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+  }
+
+  .mission-crew-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 11px;
+    font-weight: 600;
+    color: #9de2ff;
+    letter-spacing: 0.3px;
+  }
+
+  .mission-crew-meta {
+    font-size: 10px;
+    font-weight: 400;
+    color: rgba(190, 215, 238, 0.72);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .mission-crew-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(185px, 1fr));
+    gap: 5px;
+  }
+
+  .mission-crew-member {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    padding: 5px 8px;
+    border-radius: 7px;
+    background: rgba(255, 255, 255, 0.035);
+    border: 1px solid rgba(255, 255, 255, 0.07);
+  }
+
+  .mission-crew-flag {
+    font-size: 14px;
+    line-height: 1;
+    flex-shrink: 0;
+  }
+
+  .mission-crew-text {
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+  }
+
+  .mission-crew-name {
+    font-size: 11.5px;
+    font-weight: 600;
+    color: #f2f7fc;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .mission-crew-role {
+    font-size: 10px;
+    color: rgba(180, 205, 228, 0.7);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
   .mission-details-grid {
     display: flex;
     flex-direction: row;
@@ -455,7 +543,7 @@ export function setupMissionsTab(container: HTMLElement, config: Config): void {
     }
   };
 
-  type MissionFilter = 'all' | 'visible' | 'nasa' | 'other';
+  type MissionFilter = 'all' | 'crewed' | 'visible' | 'nasa' | 'other';
   let activeFilter: MissionFilter = 'all';
   let searchQuery = '';
 
@@ -467,6 +555,8 @@ export function setupMissionsTab(container: HTMLElement, config: Config): void {
 
     contentWrapper.innerHTML = '';
 
+    const crewedCount = missionData.filter((m) => Boolean(m.crewed)).length;
+
     // Unified Search & Filter Bar (matches Finder & Events)
     const toolbar = document.createElement('div');
     toolbar.className = 'finder-root';
@@ -476,11 +566,12 @@ export function setupMissionsTab(container: HTMLElement, config: Config): void {
         <span class="finder-search-icon" aria-hidden="true">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><line x1="16.5" y1="16.5" x2="21" y2="21"/></svg>
         </span>
-        <input type="text" class="finder-input mission-search-input" placeholder="Search missions, Voyager, Saturn, NASA…" autocomplete="off" spellcheck="false" />
+        <input type="text" class="finder-input mission-search-input" placeholder="Search missions, crew, Apollo, Voyager, NASA…" autocomplete="off" spellcheck="false" />
         <button type="button" class="finder-clear-btn mission-clear-btn" title="Clear search" aria-label="Clear search">×</button>
       </div>
       <div class="finder-filters mission-filters-row">
         <button type="button" class="finder-pill${activeFilter === 'all' ? ' active' : ''}" data-mfilter="all">All (${missionData.length})</button>
+        <button type="button" class="finder-pill${activeFilter === 'crewed' ? ' active' : ''}" data-mfilter="crewed">👨‍🚀 Crewed (${crewedCount})</button>
         <button type="button" class="finder-pill${activeFilter === 'visible' ? ' active' : ''}" data-mfilter="visible">Visible</button>
         <button type="button" class="finder-pill${activeFilter === 'nasa' ? ' active' : ''}" data-mfilter="nasa">NASA</button>
         <button type="button" class="finder-pill${activeFilter === 'other' ? ' active' : ''}" data-mfilter="other">ESA / Int.</button>
@@ -525,6 +616,7 @@ export function setupMissionsTab(container: HTMLElement, config: Config): void {
 
       const q = searchQuery.trim().toLowerCase();
       const filtered = sortedMissions.filter((m) => {
+        if (activeFilter === 'crewed' && !m.crewed) return false;
         if (activeFilter === 'visible' && !config.showMissions[m.id]) return false;
         if (activeFilter === 'nasa' && !(m.agency || '').toLowerCase().includes('nasa')) {
           return false;
@@ -533,7 +625,8 @@ export function setupMissionsTab(container: HTMLElement, config: Config): void {
           return false;
         }
         if (!q) return true;
-        const hay = `${m.name || m.id} ${m.agency || ''} ${m.launchYear || ''} ${m.summary || ''}`.toLowerCase();
+        const crewText = (m.crew || []).map((c) => `${c.name} ${c.role}`).join(' ');
+        const hay = `${m.name || m.id} ${m.agency || ''} ${m.launchYear || ''} ${m.summary || ''} ${crewText} ${m.vehicle || ''} ${m.launchSite || ''} ${m.crewed ? 'crewed bemannt astronaut crew' : ''}`.toLowerCase();
         return hay.includes(q);
       });
 
@@ -595,6 +688,14 @@ export function setupMissionsTab(container: HTMLElement, config: Config): void {
         name.className = 'mission-list-name';
         name.textContent = mission.name || mission.id;
         mainWrap.appendChild(name);
+
+        if (mission.crewed) {
+          const crewBadge = document.createElement('span');
+          crewBadge.className = 'mission-crewed-tag';
+          crewBadge.textContent = '👨‍🚀';
+          crewBadge.title = mission.crew?.map((c) => c.name).join(', ') || 'Crewed';
+          mainWrap.appendChild(crewBadge);
+        }
 
         if (mission.timeline && mission.timeline.length > 1) {
           const hint = document.createElement('span');
@@ -908,7 +1009,57 @@ export function setupMissionsTab(container: HTMLElement, config: Config): void {
       rightCol.appendChild(timelineDiv);
     }
 
-    // 2. Summary (Now at Bottom)
+    // 2. Crew Roster Card (for Crewed Missions)
+    if (mission.crewed && mission.crew && mission.crew.length > 0) {
+      const crewCard = document.createElement('div');
+      crewCard.className = 'mission-crew-card';
+
+      const crewHead = document.createElement('div');
+      crewHead.className = 'mission-crew-head';
+      const headLabel = document.createElement('span');
+      headLabel.textContent = `👨‍🚀 Crew (${mission.crew.length})`;
+      crewHead.appendChild(headLabel);
+
+      const metaBits = [mission.vehicle, mission.launchSite].filter(Boolean);
+      if (metaBits.length > 0) {
+        const metaSpan = document.createElement('span');
+        metaSpan.className = 'mission-crew-meta';
+        metaSpan.textContent = metaBits.join(' · ');
+        metaSpan.title = metaBits.join(' · ');
+        crewHead.appendChild(metaSpan);
+      }
+      crewCard.appendChild(crewHead);
+
+      const crewGrid = document.createElement('div');
+      crewGrid.className = 'mission-crew-grid';
+      for (const member of mission.crew) {
+        const item = document.createElement('div');
+        item.className = 'mission-crew-member';
+
+        const flag = document.createElement('span');
+        flag.className = 'mission-crew-flag';
+        flag.textContent = member.flag || '👨‍🚀';
+
+        const textWrap = document.createElement('div');
+        textWrap.className = 'mission-crew-text';
+
+        const nameEl = document.createElement('span');
+        nameEl.className = 'mission-crew-name';
+        nameEl.textContent = member.name;
+
+        const roleEl = document.createElement('span');
+        roleEl.className = 'mission-crew-role';
+        roleEl.textContent = member.role;
+
+        textWrap.append(nameEl, roleEl);
+        item.append(flag, textWrap);
+        crewGrid.appendChild(item);
+      }
+      crewCard.appendChild(crewGrid);
+      detailContent.appendChild(crewCard);
+    }
+
+    // 3. Summary (Now at Bottom)
     if (mission.summary) {
       const summary = document.createElement('div');
       summary.className = 'mission-summary';
