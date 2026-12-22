@@ -48,6 +48,7 @@ import {
   vec4,
 } from 'three/tsl';
 import { config } from '../config';
+import { t } from '../i18n';
 import type { TslNode } from '../materials/tsl/commonNodes';
 import { html, rawHtml } from '../utils/safeHtml';
 import type { OriginAwareControls, PlanetWrapper } from '../types';
@@ -1988,7 +1989,7 @@ export class StellariumSkyController {
       const lonStr = `${Math.abs(this.lastLonDeg).toFixed(1)}°${this.lastLonDeg >= 0 ? 'E' : 'W'}`;
       const telEl = this.barEl.querySelector('#st-telemetry');
       if (telEl) {
-        telEl.textContent = `🔭 ${this.lastBodyName} (${latStr}, ${lonStr}) · Az ${Math.round(centerAzDeg)}° · Alt ${lookAlt >= 0 ? '+' : ''}${Math.round(lookAlt)}° · ${phaseTag}`;
+        telEl.textContent = `🔭 ${t(this.lastBodyName)} (${latStr}, ${lonStr}) · Az ${Math.round(centerAzDeg)}° · Alt ${lookAlt >= 0 ? '+' : ''}${Math.round(lookAlt)}° · ${t(phaseTag)}`;
       }
       const showerNote = this.toolsDrawerEl.querySelector('#st-shower-note');
       if (showerNote && this.toolsOpen && this.activeToolsTab === 'sky') {

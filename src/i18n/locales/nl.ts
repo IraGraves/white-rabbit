@@ -628,6 +628,16 @@ const nl: Record<string, string> = {
   'Artificial Satellites & ISS': 'Kunstmatige satellieten & ISS',
   'Satellite Orbital Trails': 'Satellietbanen',
   '3D Interior Cutaway (Core & Mantle)': '3D-doorsnede (kern & mantel)',
+  '☀️ Day': '☀️ Dag',
+  '🌅 Twilight': '🌅 Schemering',
+  '🌌 Astro Twilight': '🌌 Astro-schemering',
+  '🌑 TOTALITY!': '🌑 TOTALITEIT!',
+  '🩸 BLOOD MOON!': '🩸 BLOEDMAAN!',
+  'Total (Umbra)': 'Totaal (Kernschaduw)',
+  'Annular (Ring of Fire)': 'Ringvormig (Ring van Vuur)',
+  Historical: 'Historisch',
+  'Hover any country on 3D Earth for live stats. Click a country to inspect trends & compare!':
+    'Beweeg over een land op de 3D-aarde voor live cijfers. Klik op een land voor trends & vergelijkingen!',
   ...nlContent,
 };
 

@@ -628,6 +628,16 @@ const es: Record<string, string> = {
   'Artificial Satellites & ISS': 'Satélites artificiales e ISS',
   'Satellite Orbital Trails': 'Trazas orbitales de satélites',
   '3D Interior Cutaway (Core & Mantle)': 'Corte interior 3D (núcleo y manto)',
+  '☀️ Day': '☀️ Día',
+  '🌅 Twilight': '🌅 Crepúsculo',
+  '🌌 Astro Twilight': '🌌 Crepúsculo astr.',
+  '🌑 TOTALITY!': '🌑 ¡TOTALIDAD!',
+  '🩸 BLOOD MOON!': '🩸 ¡LUNA DE SANGRE!',
+  'Total (Umbra)': 'Total (Umbra)',
+  'Annular (Ring of Fire)': 'Anular (Anillo de fuego)',
+  Historical: 'Histórico',
+  'Hover any country on 3D Earth for live stats. Click a country to inspect trends & compare!':
+    'Pasa el cursor sobre un país en la Tierra 3D para ver datos en vivo. Haz clic para tendencias y comparar.',
   ...esContent,
 };
 

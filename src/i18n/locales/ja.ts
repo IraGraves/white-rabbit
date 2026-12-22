@@ -628,6 +628,16 @@ const ja: Record<string, string> = {
   'Artificial Satellites & ISS': '人工衛星・ISS',
   'Satellite Orbital Trails': '衛星の軌道ライン',
   '3D Interior Cutaway (Core & Mantle)': '3D内部断面（核・マントル）',
+  '☀️ Day': '☀️ 昼',
+  '🌅 Twilight': '🌅 薄明',
+  '🌌 Astro Twilight': '🌌 天文薄明',
+  '🌑 TOTALITY!': '🌑 皆既！',
+  '🩸 BLOOD MOON!': '🩸 ブラッドムーン！',
+  'Total (Umbra)': '皆既（本影）',
+  'Annular (Ring of Fire)': '金環（リング・オブ・ファイア）',
+  Historical: '過去',
+  'Hover any country on 3D Earth for live stats. Click a country to inspect trends & compare!':
+    '3D地球上の国にカーソルを合わせると統計を表示。クリックで推移の確認や比較ができます。',
   ...jaContent,
 };
 

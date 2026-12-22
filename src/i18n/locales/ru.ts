@@ -628,6 +628,16 @@ const ru: Record<string, string> = {
   'Artificial Satellites & ISS': 'Искусственные спутники и МКС',
   'Satellite Orbital Trails': 'Орбитальные трассы спутников',
   '3D Interior Cutaway (Core & Mantle)': '3D-разрез (ядро и мантия)',
+  '☀️ Day': '☀️ День',
+  '🌅 Twilight': '🌅 Сумерки',
+  '🌌 Astro Twilight': '🌌 Астро-сумерки',
+  '🌑 TOTALITY!': '🌑 ПОЛНАЯ ФАЗА!',
+  '🩸 BLOOD MOON!': '🩸 КРОВАВАЯ ЛУНА!',
+  'Total (Umbra)': 'Полное (Умбра)',
+  'Annular (Ring of Fire)': 'Кольцеобразное (Огненное кольцо)',
+  Historical: 'Историческое',
+  'Hover any country on 3D Earth for live stats. Click a country to inspect trends & compare!':
+    'Наведите курсор на страну на 3D-Земле для статистики. Нажмите для просмотра трендов и сравнения!',
   ...ruContent,
 };
 

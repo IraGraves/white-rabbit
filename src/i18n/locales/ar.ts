@@ -628,6 +628,16 @@ const ar: Record<string, string> = {
   'Artificial Satellites & ISS': 'الأقمار الصناعية ومحطة الفضاء',
   'Satellite Orbital Trails': 'مسارات مدارات الأقمار',
   '3D Interior Cutaway (Core & Mantle)': 'مقطع داخلي ثلاثي الأبعاد (اللب والوشاح)',
+  '☀️ Day': '☀️ نهار',
+  '🌅 Twilight': '🌅 شفق',
+  '🌌 Astro Twilight': '🌌 شفق فلكي',
+  '🌑 TOTALITY!': '🌑 كسوف كلي!',
+  '🩸 BLOOD MOON!': '🩸 قمر دموي!',
+  'Total (Umbra)': 'كلي (الظل الكامل)',
+  'Annular (Ring of Fire)': 'حلقي (حلقة النار)',
+  Historical: 'تاريخي',
+  'Hover any country on 3D Earth for live stats. Click a country to inspect trends & compare!':
+    'مرّر المؤشر فوق أي دولة على الأرض ثلاثية الأبعاد للإحصاءات الحية، وانقر للمقارنة واستعراض الاتجاهات!',
   ...arContent,
 };
 

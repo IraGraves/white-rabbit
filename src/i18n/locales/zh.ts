@@ -628,6 +628,16 @@ const zh: Record<string, string> = {
   'Artificial Satellites & ISS': '人造卫星与国际空间站',
   'Satellite Orbital Trails': '卫星轨道轨迹',
   '3D Interior Cutaway (Core & Mantle)': '3D 内部剖面（地核与地幔）',
+  '☀️ Day': '☀️ 白昼',
+  '🌅 Twilight': '🌅 晨昏蒙影',
+  '🌌 Astro Twilight': '🌌 天文晨昏',
+  '🌑 TOTALITY!': '🌑 全食！',
+  '🩸 BLOOD MOON!': '🩸 血月！',
+  'Total (Umbra)': '全食（本影）',
+  'Annular (Ring of Fire)': '环食（火环）',
+  Historical: '历史',
+  'Hover any country on 3D Earth for live stats. Click a country to inspect trends & compare!':
+    '在 3D 地球上悬停任意国家查看实时统计，点击可查看趋势并对比！',
   ...zhContent,
 };
 
