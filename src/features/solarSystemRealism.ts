@@ -64,7 +64,7 @@ import { config } from '../config';
 import type { FrameUpdateContext, ISimulationSubsystem } from '../core/subsystem';
 import type { SunCustomUniforms } from '../materials/SunMaterial';
 import { makeInstancedAttr } from '../materials/tsl/billboardPoints';
-import { type TslNode, tslValueNoise2D } from '../materials/tsl/commonNodes';
+import { type TslNode, tslValueNoise2D, tslValueNoise3D } from '../materials/tsl/commonNodes';
 import type { S2BodyGlobe } from '../systems/lod/S2BodyGlobe';
 import type { PlanetaryRingUniforms } from '../systems/rings';
 import type { MoonWrapper, PlanetWrapper } from '../types';
@@ -507,6 +507,7 @@ export class SolarSystemRealismController implements ISimulationSubsystem {
   private sunCoronaMat: MeshBasicNodeMaterial | null = null;
   private sunCoronaUniforms: {
     uTime: { value: number };
+    uSimDays: { value: number };
     uCloseup: { value: number };
     uCutaway: { value: number };
     uPlaneQuat: { value: THREE.Vector4 };
@@ -623,6 +624,7 @@ export class SolarSystemRealismController implements ISimulationSubsystem {
     const coronaGeo = new THREE.PlaneGeometry(coronaPlaneSize, coronaPlaneSize, 1, 1);
 
     const uCoronaTime = uniform(0);
+    const uCoronaSimDays = uniform(0);
     const uCoronaCloseup = uniform(0);
     const uCoronaCutaway = uniform(0);
     const uCoronaSunRadius = uniform(this.sunBaseRadius);
@@ -631,6 +633,7 @@ export class SolarSystemRealismController implements ISimulationSubsystem {
 
     this.sunCoronaUniforms = {
       uTime: uCoronaTime,
+      uSimDays: uCoronaSimDays,
       uCloseup: uCoronaCloseup,
       uCutaway: uCoronaCutaway,
       uPlaneQuat: uCoronaPlaneQuat,
@@ -719,19 +722,40 @@ export class SolarSystemRealismController implements ISimulationSubsystem {
         });
       });
 
-      const dir = normalize(p.add(vec2(1e-5, 1e-5)));
-      const eqBias = float(0.58).add(pow(abs(dir.x), 1.25).mul(0.42));
-      const s1 = tslValueNoise2D(dir.mul(3.4).add(vec2(uCoronaTime.mul(0.045), uCoronaTime.mul(-0.03))));
-      const s2 = tslValueNoise2D(
-        dir.mul(8.5).add(vec2(uCoronaTime.mul(-0.075), uCoronaTime.mul(0.05))).add(rSun.mul(0.25))
+      // True 3D heliographic unit direction in the Sun's rotating magnetic frame:
+      // corotates 1:1 with the Sun's 25.38-day axial spin and gives real 3D parallax when orbiting!
+      const dir3 = normalize(sunLocalPosV.add(vec3(1e-5, 1e-5, 1e-5)));
+      const eqWeight = float(1.0).sub(abs(dir3.y));
+      const eqBias = float(0.56).add(pow(eqWeight, 1.35).mul(0.44));
+      const evolve = uCoronaSimDays.mul(0.16);
+      const windFlow = uCoronaTime.mul(0.1).add(uCoronaSimDays.mul(0.52));
+
+      const s1 = smoothstep(
+        0.18,
+        0.84,
+        tslValueNoise3D(
+          dir3.mul(3.2).add(vec3(evolve.mul(0.35), uCoronaTime.mul(-0.015), evolve.mul(-0.28)))
+        )
       );
-      const fineRays = tslValueNoise2D(
-        dir.mul(19.0).sub(dir.mul(rSun.mul(0.55).sub(uCoronaTime.mul(0.12))))
+      const s2 = smoothstep(
+        0.2,
+        0.82,
+        tslValueNoise3D(
+          dir3
+            .mul(7.8)
+            .add(dir3.mul(rSun.mul(0.24)))
+            .add(vec3(uCoronaTime.mul(-0.03), evolve.mul(0.55), uCoronaTime.mul(0.025)))
+        )
       );
-      const streamers = float(0.42)
-        .add(s1.mul(0.58))
-        .mul(float(0.58).add(s2.mul(0.42)))
-        .mul(float(0.68).add(fineRays.mul(0.32)))
+      const fineRays = smoothstep(
+        0.22,
+        0.8,
+        tslValueNoise3D(dir3.mul(17.5).sub(dir3.mul(rSun.mul(0.48).sub(windFlow))))
+      );
+      const streamers = float(0.36)
+        .add(s1.mul(0.64))
+        .mul(float(0.52).add(s2.mul(0.48)))
+        .mul(float(0.62).add(fineRays.mul(0.38)))
         .mul(eqBias);
 
       const innerGlow = exp(rSun.sub(1.0).negate().mul(4.6));
@@ -1906,6 +1930,9 @@ export class SolarSystemRealismController implements ISimulationSubsystem {
         this.tmpInvQuat.copy(this.tmpWorldQuat).invert();
         this.sunCoronaPlane.quaternion.copy(this.tmpInvQuat).multiply(camera.quaternion);
         this.sunCoronaUniforms.uTime.value = this.elapsedRealTime;
+        // Wrapped simulation days (mod 10000 d) for Float32-safe multi-day coronal streamer evolution
+        const simDaysRaw = (simDate.getTime() - 946728000000) / 86_400_000;
+        this.sunCoronaUniforms.uSimDays.value = ((simDaysRaw % 10000) + 10000) % 10000;
         this.sunCoronaUniforms.uCloseup.value = closeup;
         this.sunCoronaUniforms.uCutaway.value = sunCutaway ? 1.0 : 0.0;
         const pq = this.sunCoronaPlane.quaternion;
