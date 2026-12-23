@@ -1173,7 +1173,7 @@ export class StarManager {
     // LG-4B Round 2: Generous 2.85x quad breathing room so Gaussian-enveloped Moffat wings reach 0 well inside the quad!
     const quadBoostV = max(brightBoostV, midBrightBoostV.mul(0.85));
     const quadMarginV = isOpticalV.select(mix(float(1.0), float(2.85), pow(quadBoostV, 1.25)), float(1.0));
-    const renderPtPhys = clamp(max(desiredPtPhys.mul(quadMarginV), 5.2), 5.2, dpr.mul(120.0));
+    const renderPtPhys: TslNode = min(max(desiredPtPhys.mul(quadMarginV), 5.2), dpr.mul(120.0));
 
     const vColor: TslNode = varying(colAttrNode, 'vStarColor');
     const vMag: TslNode = varying(magAttrNode, 'vStarMag');
