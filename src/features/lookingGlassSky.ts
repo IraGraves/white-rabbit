@@ -200,13 +200,18 @@ function createSkyDomeNodeMaterial(): SkyDomeNodeMaterial {
       twiSky.addAssign(vec3(0.76, 0.34, 0.48).mul(beltArch).mul(0.48));
       twiSky.assign(mix(twiSky, vec3(0.04, 0.07, 0.18), earthShadow.mul(0.62)));
 
-      // Subtle night airglow + faint horizon atmospheric mist
+      // LG-4C: Subtle physically-restrained night airglow + faint horizon mist (never a flat blue wash)
       const oneMinusH = float(1.0).sub(h);
-      const nightAirglow = vec3(0.016, 0.042, 0.085).mul(pow(oneMinusH, 4.8));
-
-      // Bortle Light Pollution Sky-Glow Dome
       const bortleNorm = clamp(uBortle.sub(1.5).div(7.5), 0.0, 1.0);
       const nightWeight = clamp(float(1.0).sub(dayFactor.mul(1.35)), 0.0, 1.0);
+      const zenithAirglow = vec3(0.0022, 0.0036, 0.0068).mul(
+        mix(float(0.65), float(1.85), bortleNorm)
+      );
+      const nightAirglow = vec3(0.016, 0.042, 0.085)
+        .mul(pow(oneMinusH, 4.8))
+        .add(zenithAirglow.mul(nightWeight));
+
+      // Bortle Light Pollution Sky-Glow Dome
       const cityGlow = vec3(0.72, 0.44, 0.22)
         .mul(pow(oneMinusH, mix(float(4.2), float(1.65), bortleNorm)))
         .mul(bortleNorm)
@@ -785,6 +790,13 @@ export class LookingGlassSkyController {
             <button type="button" class="st-pill" data-fov="1.5">1.5° Scope</button>
           </div>
         </div>
+        <div class="st-drow" style="margin-top:6px;">
+          <span class="st-dlabel">Star Profile</span>
+          <div class="st-dgroup" id="st-star-profile-group">
+            <button type="button" class="st-pill active" data-star-profile="optical" title="Natural dark-adapted optical PSF">✨ Natural Vision</button>
+            <button type="button" class="st-pill" data-star-profile="planetarium" title="Enhanced bright-star hierarchy for constellation readability">🪐 Planetarium</button>
+          </div>
+        </div>
         <div class="st-dgroup" style="margin-top:6px;">
           <button type="button" class="st-pill" id="st-btn-const-names" title="Toggle 55 IAU Constellation names (optional)">🏛️ Const. Names</button>
           <button type="button" class="st-pill" id="st-btn-zodiac-art" title="Toggle Zodiac mythological artwork">🎨 Zodiac Art</button>
@@ -1096,6 +1108,20 @@ export class LookingGlassSkyController {
       btn.addEventListener('click', () => {
         const fov = parseFloat(btn.dataset.fov || '60');
         if (Number.isFinite(fov)) setSurfaceFovDeg(fov);
+      });
+    });
+
+    // LG-4E: Star visual profile switcher (Natural Vision / Planetarium; LG-3A internal diagnostic preserved)
+    const profileBtns = this.toolsDrawerEl.querySelectorAll<HTMLButtonElement>('[data-star-profile]');
+    profileBtns.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const prof = btn.dataset.starProfile as 'optical' | 'planetarium' | undefined;
+        if (!prof) return;
+        const starMgr = this.deps.starsRef?.value?.userData?.manager as
+          | Partial<Pick<StarManager, 'setVisualProfile'>>
+          | undefined;
+        starMgr?.setVisualProfile?.(prof);
+        profileBtns.forEach((b) => b.classList.toggle('active', b.dataset.starProfile === prof));
       });
     });
 
@@ -1573,6 +1599,9 @@ export class LookingGlassSkyController {
     this.eqGrid.visible = active && this.showEqEclGrid;
     this.eclipticLine.visible = active && this.showEqEclGrid;
     this.overlayRoot.style.display = active ? 'block' : 'none';
+    if (typeof document !== 'undefined') {
+      document.body?.classList.toggle('looking-glass-open', active);
+    }
     this.barEl.classList.toggle('visible', active);
     this.toolsDrawerEl.classList.toggle('visible', active && this.toolsOpen);
     const btnConst = this.barEl.querySelector('#st-btn-const');

@@ -73,14 +73,22 @@ import {
 
 const VEL_KM_S_TO_SCENE_PER_YR = KM_S_TO_PC_PER_YR * PARSEC_TO_SCENE;
 
-export type StarVisualProfile = 'legacy' | 'calibrated' | 'natural' | 'planetarium';
+export type StarVisualProfile =
+  | 'legacy'
+  | 'calibrated'
+  | 'natural'
+  | 'optical'
+  | 'planetarium'
+  | 'astrophotography';
 
 export function starVisualProfileToMode(profile: StarVisualProfile): number {
   switch (profile) {
     case 'legacy': return 0;
     case 'calibrated': return 1;
     case 'natural': return 2;
-    case 'planetarium': return 3;
+    case 'optical': return 3;
+    case 'planetarium': return 4;
+    case 'astrophotography': return 5;
   }
 }
 
@@ -190,21 +198,33 @@ export function buildStarVertexShader(hasVelocity: boolean): string {
       // so stars glide smoothly across pixel centers during camera rotation (<1.7% flux variance).
       float fovFactor = mix(1.0, uFovScale, smoothstep(2.0, 7.5, starMag));
       bool useCalibV = (uInLookingGlass > 0.5 && uCalibMode > 0.5);
-      // LG-3B/3C keep faint stars at crisp subpixel floor (0.48 px) so bright stars dominate hierarchy
+      bool isOpticalV = (useCalibV && uCalibMode >= 2.5);
+      // LG-3B / LG-4 keep faint stars at crisp subpixel floor (0.48 px) so bright stars dominate hierarchy
       float telePtFloor = useCalibV
         ? (uCalibMode < 1.5 ? mix(0.48, 0.62, clamp((uExposureBoost - 1.0) / 3.5, 0.0, 1.0)) : 0.48)
         : mix(0.48, 1.45, clamp((uExposureBoost - 1.0) / 3.5, 0.0, 1.0));
       float brightBoost = 1.0 - smoothstep(-1.5, 6.2, starMag);
-      float faintShrink = (useCalibV && uCalibMode >= 1.5) ? mix(1.0, 0.62, smoothstep(5.5, 13.0, starMag)) : 1.0;
+      float midBrightBoost = 1.0 - smoothstep(0.5, 7.2, starMag);
+      float faintShrink = 1.0;
+      if (useCalibV && uCalibMode >= 1.5) {
+        if (uCalibMode < 2.5) faintShrink = mix(1.0, 0.62, smoothstep(5.5, 13.0, starMag));
+        else if (uCalibMode < 3.5) faintShrink = mix(1.0, 0.78, smoothstep(6.5, 14.5, starMag));
+        else faintShrink = mix(1.0, 0.74, smoothstep(6.5, 14.5, starMag));
+      }
       float calibLift = 1.0;
       if (useCalibV) {
         if (uCalibMode < 1.5) calibLift = 1.0 + 0.55 * pow(brightBoost, 1.4);
         else if (uCalibMode < 2.5) calibLift = 1.0 + 1.45 * pow(brightBoost, 1.3);
-        else calibLift = 1.0 + 2.25 * pow(brightBoost, 1.2);
+        else if (uCalibMode < 3.5) calibLift = 1.0 + 1.15 * pow(brightBoost, 1.25) + 0.85 * pow(midBrightBoost, 1.35);
+        else calibLift = 1.0 + 1.65 * pow(brightBoost, 1.18) + 1.25 * pow(midBrightBoost, 1.25);
       }
-      float maxPt = useCalibV ? 42.0 * uPixelRatio : 26.0 * uPixelRatio;
+      float maxPt = isOpticalV
+        ? (uCalibMode < 3.5 ? 32.0 * uPixelRatio : 42.0 * uPixelRatio)
+        : (useCalibV ? 42.0 * uPixelRatio : 26.0 * uPixelRatio);
       float desiredPt = clamp(starSize * uSizeScale * fovFactor * calibLift * faintShrink * uPixelRatio, telePtFloor, maxPt);
-      float renderPt = max(desiredPt, 5.2);
+      // LG-4B Round 2: Generous 2.8x quad breathing room so Gaussian-enveloped Moffat wings reach 0 well inside the quad!
+      float quadMargin = isOpticalV ? mix(1.0, 2.85, pow(max(brightBoost, midBrightBoost * 0.85), 1.25)) : 1.0;
+      float renderPt = clamp(max(desiredPt * quadMargin, 5.2), 5.2, 120.0 * uPixelRatio);
       vDesiredPt = desiredPt;
       vRenderPt = renderPt;
       gl_PointSize = renderPt;
@@ -255,40 +275,71 @@ export const STAR_FRAGMENT_SHADER = /* glsl */ `
 
     float brightBoost = 1.0 - smoothstep(-1.5, 6.2, vMag);
     bool useCalib = (uInLookingGlass > 0.5 && uCalibMode > 0.5);
+    bool isOptical = (useCalib && uCalibMode >= 2.5);
     float haloW = 0.28 + 0.55 * brightFactor;
     if (useCalib) {
       if (uCalibMode < 1.5) haloW = 0.34 + 0.65 * brightBoost;
       else if (uCalibMode < 2.5) haloW = 0.44 + 0.90 * brightBoost;
-      else haloW = 0.58 + 1.15 * brightBoost;
+      else if (uCalibMode < 3.5) haloW = 0.42 + 0.95 * brightBoost;
+      else haloW = 0.52 + 1.20 * brightBoost;
     }
-    float sigmaHaloLin = (vDesiredPt * (useCalib ? 0.195 : 0.165)) * 0.67419986;
+    float sigmaHaloLin = (vDesiredPt * (isOptical ? 0.215 : (useCalib ? 0.195 : 0.165))) * 0.67419986;
     float sigmaHaloBox = max(sigmaHaloLin, 0.72);
     float haloEnergy = 6.2831853 * sigmaHaloLin * sigmaHaloLin * pow(haloW, 2.2);
     float linHalo = wrErfBox2D(pPx, sigmaHaloBox) * haloEnergy;
 
     float core = pow(max(linCore, 0.0), 0.454545);
+    // LG-4B Round 2: Compact luminous core + Gaussian-enveloped Moffat aureole (zero circular outer boundary, zero spikes)
+    float midBrightBoost = 1.0 - smoothstep(0.5, 7.2, vMag);
     float psfBase = pow(max((linCore + linHalo) * edgeFade, 0.0), 0.454545);
+    float outerWing = 0.0;
+    if (isOptical) {
+      float coreTight = pow(max(linCore * edgeFade, 0.0), 0.80);
+      float r2 = dot(pPx, pPx);
+      float sigInner = max(vDesiredPt * (uCalibMode < 3.5 ? 0.145 : 0.175), 1.05);
+      float sigOuter = max(vDesiredPt * (uCalibMode < 3.5 ? 0.30 : 0.36), 2.10);
+      // Smooth Gaussian window exp(-r2Quad * 14) guarantees halo vanishes imperceptibly well before quad boundary!
+      float smoothQuadEnv = exp(-r2Quad * 14.0) * edgeFade;
+      float haloStrength = max(pow(brightBoost, 1.25), pow(midBrightBoost, 1.35) * 0.82);
+      float innerAureole = pow(1.0 + r2 / (sigInner * sigInner), -2.5) * (uCalibMode < 3.5 ? 0.56 : 0.74) * haloStrength;
+      float outerScatter = pow(1.0 + r2 / (sigOuter * sigOuter), -3.2) * (uCalibMode < 3.5 ? 0.22 : 0.30) * pow(brightBoost, 1.45);
+      psfBase = coreTight + (innerAureole + outerScatter) * smoothQuadEnv;
+    }
 
-    // Subtle 4-ray diffraction spike on only the brightest ~15 stars (Sirius, Rigel, Vega, Betelgeuse...)
+    // Subtle 4-ray diffraction spike ONLY in legacy/LG-3 modes (disabled in LG-4 optical/planetarium!)
     float spike = 0.0;
-    if (superBright > 0.01) {
+    if (!isOptical && superBright > 0.01) {
       vec2 pOpt = pPx / max(vDesiredPt, 1.0);
       float ax = exp(-abs(pOpt.y) * 28.0) * exp(-abs(pOpt.x) * 7.5);
       float ay = exp(-abs(pOpt.x) * 28.0) * exp(-abs(pOpt.y) * 7.5);
       spike = (ax + ay) * 0.22 * superBright * edgeFade;
     }
 
-    float psf = clamp(psfBase + spike, 0.0, 1.5);
+    float psfRaw = psfBase + outerWing + spike;
+    // Soft rational shoulder in LG-4 optical modes eliminates hard flat-top core clipping (fixes AD-01 / LG3-05)
+    float psf = isOptical ? (psfRaw / (1.0 + 0.18 * psfRaw)) : clamp(psfRaw, 0.0, 1.5);
 
     // Preserve bimodal saturation pop on bright stars while keeping faint K/M dwarfs naturally crisp & neutral
-    // LG-3B/3C steeper faint-star dropoff preserves high dynamic-range hierarchy (LG-3A untouched as control)
+    // LG-4C Round 2: Magnitude-interval calibrated depth (preserves mid-bright V=5..11 & controlled faint V=11..18 without LG-3A confetti)
     float faintCalibAtten = 1.0;
     if (useCalib) {
-      faintCalibAtten = (uCalibMode < 1.5)
-        ? mix(1.0, 0.22, smoothstep(5.5, 14.5, vMag))
-        : mix(1.0, 0.055, smoothstep(4.8, 12.5, vMag));
+      if (uCalibMode < 1.5) faintCalibAtten = mix(1.0, 0.22, smoothstep(5.5, 14.5, vMag));
+      else if (uCalibMode < 2.5) faintCalibAtten = mix(1.0, 0.055, smoothstep(4.8, 12.5, vMag));
+      else if (uCalibMode < 3.5) {
+        float midAtten = mix(1.0, 0.42, smoothstep(5.2, 10.0, vMag));
+        faintCalibAtten = mix(midAtten, 0.095, smoothstep(10.0, 15.5, vMag));
+      } else if (uCalibMode < 4.5) {
+        float midAtten = mix(1.0, 0.38, smoothstep(5.2, 10.0, vMag));
+        faintCalibAtten = mix(midAtten, 0.085, smoothstep(10.0, 15.5, vMag));
+      } else {
+        faintCalibAtten = mix(1.0, 0.22, smoothstep(5.2, 14.0, vMag));
+      }
     }
-    vec3 col = vColor * uBrightness * uExposureBoost * faintCalibAtten;
+    // Dampen telescope exposure overdrive ONLY on super-bright stars (V < 3.2) so Pleiades (V=2.8..5.5) & field stars shine clearly!
+    float effExposure = isOptical
+      ? mix(1.0 + (uExposureBoost - 1.0) * 0.28, uExposureBoost, smoothstep(-1.0, 3.8, vMag))
+      : uExposureBoost;
+    vec3 col = vColor * uBrightness * effExposure * faintCalibAtten;
     float satWeight = 1.0 - smoothstep(5.5, 10.5, vMag) * 0.85;
     float effSat = uSaturation * satWeight;
     if (effSat > 0.03) {
@@ -315,14 +366,17 @@ export const STAR_FRAGMENT_SHADER = /* glsl */ `
       col *= (1.0 + 0.08 * satWeight);
     }
 
-    // White-hot saturation in the very center of bright stars (realistic sensor/eye blooming)
+    // White-hot saturation in the very center of bright stars (preserving spectral hue in the surrounding halo)
     float coreFluxBoost = 1.0;
     if (useCalib) {
       if (uCalibMode < 1.5) coreFluxBoost = 1.0 + 0.85 * brightBoost;
       else if (uCalibMode < 2.5) coreFluxBoost = 1.05 + 2.40 * pow(brightBoost, 1.3);
-      else coreFluxBoost = 1.15 + 3.60 * pow(brightBoost, 1.2);
+      else if (uCalibMode < 3.5) coreFluxBoost = 1.10 + 2.75 * pow(brightBoost, 1.28);
+      else coreFluxBoost = 1.20 + 4.10 * pow(brightBoost, 1.18);
     }
-    vec3 finalRgb = mix(col, max(col, vec3(1.0) * uBrightness * 0.85 * min(uExposureBoost, 1.85)), core * (useCalib ? 0.72 : 0.55) * max(brightFactor, useCalib ? brightBoost * 0.65 : 0.0)) * coreFluxBoost;
+    // Keep outer Moffat halo strongly colored (warm Betelgeuse / cool Rigel & Pleiades) while core blooms softly
+    float whiteMixWeight = isOptical ? pow(clamp(core, 0.0, 1.0), 1.65) * 0.62 : core * (useCalib ? 0.72 : 0.55);
+    vec3 finalRgb = mix(col, max(col, vec3(1.0) * uBrightness * 0.85 * min(uExposureBoost, 1.85)), whiteMixWeight * max(brightFactor, useCalib ? brightBoost * 0.65 : 0.0)) * coreFluxBoost;
     if (vAtmoRedden > 0.005) {
       finalRgb *= mix(vec3(1.0), vec3(1.12, 0.86, 0.62), vAtmoRedden);
     }
@@ -500,7 +554,7 @@ export class StarManager {
     this.skyBortleUniform = uniform(3.0);
     this.skyTimeUniform = uniform(0.0);
     this.telescopeMagGainUniform = uniform(0.0);
-    this.calibModeUniform = uniform(2.0); // Default LG-3B Natural Vision
+    this.calibModeUniform = uniform(3.0); // Default LG-4 V2 Optical Natural (Natural Vision)
     this.inLookingGlassUniform = uniform(0.0);
     this.exposureBoostUniform = uniform(1.0);
     this.galacticFadeUniform = uniform(1.0);
@@ -1085,29 +1139,41 @@ export class StarManager {
     const fovFactor = mix(float(1.0), uFovScale, smoothstep(2.0, 7.5, magAttrNode));
     const useCalibV = uInLookingGlass.greaterThan(0.5).and(uCalibMode.greaterThan(0.5));
     const isMode1V = uCalibMode.lessThan(1.5);
+    const isMode2V = uCalibMode.lessThan(2.5);
+    const isMode3V = uCalibMode.lessThan(3.5);
+    const isOpticalV = useCalibV.and(isMode2V.not());
     const expT = clamp(uExposureBoost.sub(1.0).div(3.5), 0.0, 1.0);
     const telePtFloor = useCalibV.select(
       isMode1V.select(mix(float(0.48), float(0.62), expT), float(0.48)),
       mix(float(0.48), float(1.45), expT)
     );
     const brightBoostV = float(1.0).sub(smoothstep(-1.5, 6.2, magAttrNode));
+    const midBrightBoostV = float(1.0).sub(smoothstep(0.5, 7.2, magAttrNode));
+    const shrink2 = mix(float(1.0), float(0.62), smoothstep(5.5, 13.0, magAttrNode));
+    const shrink3 = mix(float(1.0), float(0.78), smoothstep(6.5, 14.5, magAttrNode));
+    const shrink4 = mix(float(1.0), float(0.74), smoothstep(6.5, 14.5, magAttrNode));
     const faintShrinkV = useCalibV
       .and(isMode1V.not())
-      .select(mix(float(1.0), float(0.62), smoothstep(5.5, 13.0, magAttrNode)), float(1.0));
+      .select(isMode2V.select(shrink2, isMode3V.select(shrink3, shrink4)), float(1.0));
     const lift1 = pow(brightBoostV, 1.4).mul(0.55).add(1.0);
     const lift2 = pow(brightBoostV, 1.3).mul(1.45).add(1.0);
-    const lift3 = pow(brightBoostV, 1.2).mul(2.25).add(1.0);
+    const lift3 = pow(brightBoostV, 1.25).mul(1.15).add(pow(midBrightBoostV, 1.35).mul(0.85)).add(1.0);
+    const lift4 = pow(brightBoostV, 1.18).mul(1.65).add(pow(midBrightBoostV, 1.25).mul(1.25)).add(1.0);
     const calibLiftV = useCalibV.select(
-      isMode1V.select(lift1, uCalibMode.lessThan(2.5).select(lift2, lift3)),
+      isMode1V.select(lift1, isMode2V.select(lift2, isMode3V.select(lift3, lift4))),
       float(1.0)
     );
-    const maxPtPhys = useCalibV.select(dpr.mul(42.0), dpr.mul(26.0));
+    const maxPtOptical = isMode3V.select(dpr.mul(32.0), dpr.mul(42.0));
+    const maxPtPhys = isOpticalV.select(maxPtOptical, useCalibV.select(dpr.mul(42.0), dpr.mul(26.0)));
     const desiredPtPhys = clamp(
       sizeAttrNode.mul(uSizeScale).mul(fovFactor).mul(calibLiftV).mul(faintShrinkV).mul(dpr),
       telePtFloor,
       maxPtPhys
     );
-    const renderPtPhys = max(desiredPtPhys, 5.2);
+    // LG-4B Round 2: Generous 2.85x quad breathing room so Gaussian-enveloped Moffat wings reach 0 well inside the quad!
+    const quadBoostV = max(brightBoostV, midBrightBoostV.mul(0.85));
+    const quadMarginV = isOpticalV.select(mix(float(1.0), float(2.85), pow(quadBoostV, 1.25)), float(1.0));
+    const renderPtPhys = clamp(max(desiredPtPhys.mul(quadMarginV), 5.2), 5.2, dpr.mul(120.0));
 
     const vColor: TslNode = varying(colAttrNode, 'vStarColor');
     const vMag: TslNode = varying(magAttrNode, 'vStarMag');
@@ -1154,15 +1220,21 @@ export class StarManager {
 
       const brightBoostF = float(1.0).sub(smoothstep(-1.5, 6.2, vMag));
       const useCalibF = uInLookingGlass.greaterThan(0.5).and(uCalibMode.greaterThan(0.5));
+      const isMode1F = uCalibMode.lessThan(1.5);
+      const isMode2F = uCalibMode.lessThan(2.5);
+      const isMode3F = uCalibMode.lessThan(3.5);
+      const isMode4F = uCalibMode.lessThan(4.5);
+      const isOpticalF = useCalibF.and(isMode2F.not());
       const haloLegacy = brightFactor.mul(0.55).add(0.28);
       const halo1 = brightBoostF.mul(0.65).add(0.34);
       const halo2 = brightBoostF.mul(0.9).add(0.44);
-      const halo3 = brightBoostF.mul(1.15).add(0.58);
+      const halo3 = brightBoostF.mul(0.95).add(0.42);
+      const halo4 = brightBoostF.mul(1.2).add(0.52);
       const haloW = useCalibF.select(
-        uCalibMode.lessThan(1.5).select(halo1, uCalibMode.lessThan(2.5).select(halo2, halo3)),
+        isMode1F.select(halo1, isMode2F.select(halo2, isMode3F.select(halo3, halo4))),
         haloLegacy
       );
-      const haloSigmaMul = useCalibF.select(float(0.195), float(0.165));
+      const haloSigmaMul = isOpticalF.select(float(0.215), useCalibF.select(float(0.195), float(0.165)));
       const sigmaHaloLin = desiredPt.mul(haloSigmaMul).mul(0.67419986);
       const sigmaHaloBox = max(sigmaHaloLin, 0.72);
       const haloEnergy = float(6.2831853)
@@ -1172,27 +1244,59 @@ export class StarManager {
       const linHalo = tslWrErfBox2D(pPx, sigmaHaloBox).mul(haloEnergy);
 
       const core = pow(max(linCore, 0.0), 0.454545);
-      const psfBase = pow(max(linCore.add(linHalo).mul(edgeFade), 0.0), 0.454545);
+      const psfLegacyBase = pow(max(linCore.add(linHalo).mul(edgeFade), 0.0), 0.454545);
+
+      // LG-4B Round 2: Compact luminous core + Gaussian-enveloped Moffat aureole (zero circular outer boundary, zero spikes)
+      const midBrightBoostF = float(1.0).sub(smoothstep(0.5, 7.2, vMag));
+      const coreTight = pow(max(linCore.mul(edgeFade), 0.0), 0.8);
+      const r2Px = dot(pPx, pPx);
+      const sigInner = max(desiredPt.mul(isMode3F.select(float(0.145), float(0.175))), 1.05);
+      const sigOuter = max(desiredPt.mul(isMode3F.select(float(0.30), float(0.36))), 2.1);
+      const smoothQuadEnv = exp(r2Quad.mul(-14.0)).mul(edgeFade);
+      const haloStrengthF = max(pow(brightBoostF, 1.25), pow(midBrightBoostF, 1.35).mul(0.82));
+      const innerAureole = pow(r2Px.div(sigInner.mul(sigInner)).add(1.0), -2.5)
+        .mul(isMode3F.select(float(0.56), float(0.74)))
+        .mul(haloStrengthF);
+      const outerScatter = pow(r2Px.div(sigOuter.mul(sigOuter)).add(1.0), -3.2)
+        .mul(isMode3F.select(float(0.22), float(0.30)))
+        .mul(pow(brightBoostF, 1.45));
+      const psfOpticalBase = coreTight.add(innerAureole.add(outerScatter).mul(smoothQuadEnv));
+      const psfBase = isOpticalF.select(psfOpticalBase, psfLegacyBase);
 
       const spike = float(0.0).toVar();
-      If(superBright.greaterThan(0.01), () => {
+      If(isOpticalF.not().and(superBright.greaterThan(0.01)), () => {
         const pOpt = pPx.div(max(desiredPt, 1.0));
         const ax = exp(abs(pOpt.y).mul(-28.0)).mul(exp(abs(pOpt.x).mul(-7.5)));
         const ay = exp(abs(pOpt.x).mul(-28.0)).mul(exp(abs(pOpt.y).mul(-7.5)));
         spike.assign(ax.add(ay).mul(0.22).mul(superBright).mul(edgeFade));
       });
 
-      const psf = clamp(psfBase.add(spike), 0.0, 1.5);
+      const psfRaw = psfBase.add(spike);
+      // Soft rational shoulder in LG-4 optical modes eliminates hard flat-top core clipping (fixes AD-01 / LG3-05)
+      const psf = isOpticalF.select(psfRaw.div(psfRaw.mul(0.18).add(1.0)), clamp(psfRaw, 0.0, 1.5));
 
       // Preserve bimodal saturation pop on bright stars while keeping faint K/M dwarfs naturally crisp & neutral
-      // LG-3B/3C steeper faint-star dropoff preserves high dynamic-range hierarchy (LG-3A untouched as control)
+      // LG-4C Round 2: Magnitude-interval calibrated depth (preserves mid-bright V=5..11 & controlled faint V=11..18 without LG-3A confetti)
       const attenMode1 = mix(float(1.0), float(0.22), smoothstep(5.5, 14.5, vMag));
-      const attenMode23 = mix(float(1.0), float(0.055), smoothstep(4.8, 12.5, vMag));
+      const attenMode2 = mix(float(1.0), float(0.055), smoothstep(4.8, 12.5, vMag));
+      const midAtten3 = mix(float(1.0), float(0.42), smoothstep(5.2, 10.0, vMag));
+      const attenMode3 = mix(midAtten3, float(0.095), smoothstep(10.0, 15.5, vMag));
+      const midAtten4 = mix(float(1.0), float(0.38), smoothstep(5.2, 10.0, vMag));
+      const attenMode4 = mix(midAtten4, float(0.085), smoothstep(10.0, 15.5, vMag));
+      const attenMode5 = mix(float(1.0), float(0.22), smoothstep(5.2, 14.0, vMag));
       const faintCalibAtten = useCalibF.select(
-        uCalibMode.lessThan(1.5).select(attenMode1, attenMode23),
+        isMode1F.select(
+          attenMode1,
+          isMode2F.select(attenMode2, isMode3F.select(attenMode3, isMode4F.select(attenMode4, attenMode5)))
+        ),
         float(1.0)
       );
-      const col = vColor.mul(uBrightness).mul(uExposureBoost).mul(faintCalibAtten).toVar();
+      // Dampen telescope exposure overdrive ONLY on super-bright stars (V < 3.2) so Pleiades (V=2.8..5.5) & field stars shine clearly!
+      const effExposureF = isOpticalF.select(
+        mix(uExposureBoost.sub(1.0).mul(0.28).add(1.0), uExposureBoost, smoothstep(-1.0, 3.8, vMag)),
+        uExposureBoost
+      );
+      const col = vColor.mul(uBrightness).mul(effExposureF).mul(faintCalibAtten).toVar();
       const satWeight = float(1.0).sub(smoothstep(5.5, 10.5, vMag).mul(0.85));
       const effSat = uSaturation.mul(satWeight);
       If(effSat.greaterThan(0.03), () => {
@@ -1227,18 +1331,23 @@ export class StarManager {
         col.mulAssign(satWeight.mul(0.08).add(1.0));
       });
 
-      // White-hot saturation in the very center of bright stars (realistic sensor/eye blooming)
+      // White-hot saturation in the very center of bright stars (preserving spectral hue in outer optical halo)
       const boost1 = brightBoostF.mul(0.85).add(1.0);
       const boost2 = pow(brightBoostF, 1.3).mul(2.4).add(1.05);
-      const boost3 = pow(brightBoostF, 1.2).mul(3.6).add(1.15);
+      const boost3 = pow(brightBoostF, 1.28).mul(2.75).add(1.1);
+      const boost4 = pow(brightBoostF, 1.18).mul(4.1).add(1.2);
       const coreFluxBoost = useCalibF.select(
-        uCalibMode.lessThan(1.5).select(boost1, uCalibMode.lessThan(2.5).select(boost2, boost3)),
+        isMode1F.select(boost1, isMode2F.select(boost2, isMode3F.select(boost3, boost4))),
         float(1.0)
       );
       const whiteCore = vec3(1.0).mul(uBrightness).mul(0.85).mul(min(uExposureBoost, 1.85));
-      const coreMixAmt = core
-        .mul(useCalibF.select(float(0.72), float(0.55)))
-        .mul(max(brightFactor, useCalibF.select(brightBoostF.mul(0.65), float(0.0))));
+      const coreWhiteWeight = isOpticalF.select(
+        pow(clamp(core, 0.0, 1.0), 1.65).mul(0.62),
+        core.mul(useCalibF.select(float(0.72), float(0.55)))
+      );
+      const coreMixAmt = coreWhiteWeight.mul(
+        max(brightFactor, useCalibF.select(brightBoostF.mul(0.65), float(0.0)))
+      );
       const finalRgb = mix(col, max(col, whiteCore), coreMixAmt).mul(coreFluxBoost).toVar();
       If(atmoRedden.greaterThan(0.005), () => {
         finalRgb.mulAssign(mix(vec3(1.0), vec3(1.12, 0.86, 0.62), atmoRedden));

@@ -212,7 +212,7 @@ describe('Star Catalog v2 (AT-HYG v4.0 + HYG v4.4 + IAU WGSN)', () => {
     const vert = buildStarVertexShader(true);
     expect(vert).toContain('varying float vDesiredPt;');
     expect(vert).toContain('varying float vRenderPt;');
-    expect(vert).toMatch(/float renderPt = max\(desiredPt,\s*5\.\d+\);/);
+    expect(vert).toMatch(/float renderPt = (?:clamp\()?max\(desiredPt(?:\s*\*\s*quadMargin)?,\s*5\.\d+\)/);
     expect(STAR_FRAGMENT_SHADER).toContain('wrErfBox2D(pPx, sigmaCoreBox)');
     expect(STAR_FRAGMENT_SHADER).toContain('wrErfBox2D(pPx, sigmaHaloBox)');
     expect(STAR_FRAGMENT_SHADER).toContain('edgeFade = 1.0 - smoothstep(0.16, 0.25, r2Quad);');

@@ -142,6 +142,182 @@ function createCategoryTexture(category: DeepSkyObjectData['category']): THREE.C
   return tex;
 }
 
+export interface OpticalDeepSkyPlate {
+  id: string;
+  mesh: THREE.Mesh;
+  setSkyOpticalParams: (
+    zenithWorld: THREE.Vector3 | null,
+    atmoStrength: number,
+    bortle: number,
+    isEarth: boolean,
+    pressureScale: number,
+    fovDeg: number
+  ) => void;
+}
+
+/**
+ * Shared oriented billboard + physical Young (1994) extinction & Bortle skyglow controller
+ * for optical Deep-Sky Objects (procedural TSL plates or future astronomically-referenced textures).
+ */
+function buildOrientedDsoPlateMesh(
+  name: string,
+  raDeg: number,
+  decDeg: number,
+  angularSpanDeg: number,
+  mat: MeshBasicNodeMaterial,
+  backgroundScene: THREE.Object3D
+): { mesh: THREE.Mesh; dirVec: THREE.Vector3 } {
+  const angularSpanRad = THREE.MathUtils.degToRad(angularSpanDeg);
+  const planeSize = 2.0 * DSO_SHELL_RADIUS * Math.tan(angularSpanRad * 0.5);
+  const geo = new THREE.PlaneGeometry(planeSize, planeSize, 1, 1);
+  const [dx, dy, dz] = raDecToSceneDir(raDeg, decDeg);
+  const dirVec = new THREE.Vector3(dx, dy, dz).normalize();
+
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.name = name;
+  mesh.renderOrder = -8;
+  mesh.frustumCulled = false;
+  mesh.position.copy(dirVec).multiplyScalar(DSO_SHELL_RADIUS);
+  // Orient plane facing inward toward origin with Celestial North aligned to +Y, +U = East
+  const north = new THREE.Vector3(0, 1, 0);
+  const east = new THREE.Vector3().crossVectors(north, dirVec).normalize();
+  const up = new THREE.Vector3().crossVectors(dirVec, east).normalize();
+  const basis = new THREE.Matrix4().makeBasis(east, up, dirVec);
+  mesh.quaternion.setFromRotationMatrix(basis);
+  mesh.visible = false;
+  backgroundScene.add(mesh);
+  return { mesh, dirVec };
+}
+
+/**
+ * LG-4D: Procedural optical reflection nebula plate for M45 (Pleiades: NGC 1435 Merope,
+ * NGC 1432 Maia, Alcyone & Electra dust veils) built strictly from J2000 coordinates.
+ * Zero baked-in stars (stars render exclusively from the real Gaia/Hipparcos catalogs).
+ */
+function createProceduralM45NebulaPlate(
+  raDeg: number,
+  decDeg: number,
+  backgroundScene: THREE.Object3D
+): OpticalDeepSkyPlate {
+  const uFovDeg = uniform(60.0);
+  const uSkyAtmoStrength = uniform(0.0);
+  const uSkyBortle = uniform(1.0);
+  const uSkyIsEarth = uniform(1.0);
+  const uAtmoPressureScale = uniform(1.0);
+  const uSkyZenith = uniform(new THREE.Vector3(0, 1, 0));
+
+  const [dx, dy, dz] = raDecToSceneDir(raDeg, decDeg);
+  const dirVec = new THREE.Vector3(dx, dy, dz).normalize();
+  const uObjDir = uniform(dirVec.clone());
+
+  const mat = new MeshBasicNodeMaterial({
+    transparent: true,
+    depthWrite: false,
+    depthTest: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    fog: false,
+  });
+
+  mat.colorNode = Fn(() => {
+    // Centered coordinates in [-1, 1] across a 2.20 deg plate (+x = East, +y = North)
+    const p = uv().sub(vec2(0.5)).mul(2.0);
+    const r = length(p);
+    const edgeMask = float(1.0).sub(smoothstep(0.40, 0.85, r));
+
+    // LG-4D Round 2: Fine irregular 3-octave domain-warped reflection tufts (no smooth curved ribbons, zero baked-in stars)
+    const warpX = sin(p.y.mul(9.2).add(p.x.mul(4.7))).mul(0.062)
+      .add(cos(p.x.mul(17.4).sub(p.y.mul(13.1))).mul(0.031));
+    const warpY = cos(p.x.mul(8.6).sub(p.y.mul(5.9))).mul(0.062)
+      .add(sin(p.y.mul(18.7).add(p.x.mul(11.3))).mul(0.031));
+    const pw = p.add(vec2(warpX, warpY));
+    const n1 = sin(pw.x.mul(11.5).add(pw.y.mul(6.8))).mul(cos(pw.y.mul(10.3).sub(pw.x.mul(5.9))));
+    const n2 = sin(pw.x.mul(24.0).sub(pw.y.mul(19.0))).mul(cos(pw.y.mul(22.0).add(pw.x.mul(16.0))));
+    const n3 = sin(pw.x.mul(41.0).add(pw.y.mul(33.0))).mul(cos(pw.y.mul(37.0).sub(pw.x.mul(29.0))));
+    const organicWisp = clamp(n1.mul(0.42).add(n2.mul(0.26)).add(n3.mul(0.16)).add(0.56), 0.12, 1.42);
+
+    // 1) NGC 1435 (Merope Nebula) — delicate asymmetric reflection tuft S-SE of Merope (-0.14, -0.17)
+    const pMerope = pw.sub(vec2(-0.14, -0.17));
+    const pMeropeFan = vec2(pMerope.x.mul(1.45).add(pMerope.y.mul(0.22)), pMerope.y.mul(1.05).add(0.03));
+    const meropeNeb = exp(dot(pMeropeFan, pMeropeFan).mul(-28.0)).mul(organicWisp);
+
+    // 2) NGC 1432 (Maia Nebula) — fine blue reflection pocket around Maia (-0.24, +0.23)
+    const pMaia = pw.sub(vec2(-0.24, 0.23));
+    const maiaNeb = exp(dot(pMaia, pMaia).mul(-34.0)).mul(organicWisp).mul(0.72);
+
+    // 3) Alcyone (+0.10, -0.01) & Electra (-0.44, 0.00) tight local reflection wisps
+    const pAlcyone = pw.sub(vec2(0.10, -0.01));
+    const alcyoneNeb = exp(dot(pAlcyone, pAlcyone).mul(-30.0)).mul(organicWisp).mul(0.45);
+    const pElectra = pw.sub(vec2(-0.44, 0.0));
+    const electraNeb = exp(dot(pElectra, pElectra).mul(-38.0)).mul(organicWisp).mul(0.35);
+
+    // 4) Ultra-faint broken dust bridge (strong dark inter-star lanes preserved!)
+    const pBridge = pw.sub(vec2(-0.10, 0.02));
+    const bridgeVeil = exp(dot(pBridge, pBridge).mul(-9.5)).mul(organicWisp).mul(0.06);
+
+    const density = meropeNeb.add(maiaNeb).add(alcyoneNeb).add(electraNeb).add(bridgeVeil);
+
+    // Restrained Rayleigh-scattered blue-white reflection palette so the 7 Pleiades main stars clearly dominate
+    const innerBlue = vec3(0.40, 0.66, 1.0).mul(density.mul(0.030));
+    const outerIndigo = vec3(0.18, 0.38, 0.84).mul(pow(max(density, 0.0), 1.5).mul(0.022));
+
+    // Smooth emergence as telescope zooms in (< 18 deg), full subtle presence at <= 4.5 deg
+    const zoomIn = float(1.0).sub(smoothstep(4.5, 18.0, uFovDeg));
+
+    // Physical Young (1994) extinction + strong Bortle sensitivity (reflection dust fades under city skies)
+    const extFactor = float(1.0).toVar();
+    const bortleVis = float(1.0).toVar();
+    If(uSkyAtmoStrength.greaterThan(0.005), () => {
+      const sinAlt = dot(uObjDir, normalize(uSkyZenith));
+      const h = clamp(sinAlt, 0.0, 1.0);
+      const horizonMask = smoothstep(-0.02, 0.05, sinAlt);
+      const airmass = youngAirmassNode(h);
+      const extMag = uSkyIsEarth
+        .greaterThan(0.5)
+        .select(
+          airmass.sub(1.0).mul(uAtmoPressureScale).mul(uSkyAtmoStrength).mul(0.24),
+          float(1.0).sub(pow(h, 0.45)).mul(1.8).mul(uSkyAtmoStrength)
+        );
+      extFactor.assign(exp(extMag.mul(-0.9210340372)).mul(horizonMask));
+      const bortleNorm = clamp(uSkyBortle.sub(1.0).div(8.0), 0.0, 1.0);
+      bortleVis.assign(mix(float(1.0), float(0.10), pow(bortleNorm, 0.75).mul(uSkyAtmoStrength)));
+    });
+
+    const rgb = innerBlue
+      .add(outerIndigo)
+      .mul(edgeMask)
+      .mul(zoomIn)
+      .mul(extFactor)
+      .mul(bortleVis);
+
+    return vec4(max(rgb, vec3(0.0)), edgeMask);
+  })();
+
+  const { mesh } = buildOrientedDsoPlateMesh('DSO_Optical_M45', raDeg, decDeg, 2.2, mat, backgroundScene);
+
+  return {
+    id: 'M45',
+    mesh,
+    setSkyOpticalParams(zenithWorld, atmoStrength, bortle, isEarth, pressureScale, fovDeg) {
+      const safeFov = Number.isFinite(fovDeg) ? Math.max(0.2, Math.min(120, fovDeg)) : 60.0;
+      uFovDeg.value = safeFov;
+      uSkyAtmoStrength.value = Math.max(0, Math.min(1, atmoStrength));
+      uSkyBortle.value = Math.max(1, Math.min(9, bortle));
+      uSkyIsEarth.value = isEarth ? 1.0 : 0.0;
+      uAtmoPressureScale.value = Math.max(0.05, Math.min(2.0, pressureScale));
+      if (zenithWorld) {
+        const localZ = zenithWorld.clone();
+        if (mesh.parent) {
+          const invQ = mesh.parent.getWorldQuaternion(new THREE.Quaternion()).invert();
+          localZ.applyQuaternion(invQ);
+        }
+        if (localZ.lengthSq() > 1e-8) uSkyZenith.value.copy(localZ.normalize());
+      }
+      mesh.visible = safeFov < 18.0;
+    },
+  };
+}
+
 /**
  * LG-2C: Procedural optical emission/reflection nebula plate for M42 (Orion Nebula) + M43/NGC 1977
  * built strictly from existing `deep_sky_objects.json` J2000 coordinates (zero external assets,
@@ -153,17 +329,7 @@ function createProceduralM42NebulaMesh(
   raDeg: number,
   decDeg: number,
   backgroundScene: THREE.Object3D
-): {
-  mesh: THREE.Mesh;
-  setSkyOpticalParams: (
-    zenithWorld: THREE.Vector3 | null,
-    atmoStrength: number,
-    bortle: number,
-    isEarth: boolean,
-    pressureScale: number,
-    fovDeg: number
-  ) => void;
-} {
+): OpticalDeepSkyPlate {
   // Physical angular extent: ~1.55 deg square billboard covers M42 (~65'x50'), M43, and NGC 1977
   const angularSpanRad = THREE.MathUtils.degToRad(1.55);
   const planeSize = 2.0 * DSO_SHELL_RADIUS * Math.tan(angularSpanRad * 0.5);
@@ -281,6 +447,7 @@ function createProceduralM42NebulaMesh(
   backgroundScene.add(mesh);
 
   return {
+    id: 'M42',
     mesh,
     setSkyOpticalParams(
       zenithWorld: THREE.Vector3 | null,
@@ -376,13 +543,33 @@ export async function createDeepSkyObjects(backgroundScene: THREE.Object3D): Pro
       group.add(pts);
     }
 
-    // LG-2C: Create optical M42 Orion Nebula plate from existing catalog J2000 coordinates
+    // LG-2C / LG-4D: Generalized Optical Deep-Sky Plate Registry (M42 Orion Nebula + M45 Pleiades Reflection Nebula)
+    const opticalPlates: OpticalDeepSkyPlate[] = [];
     const m42Entry = dsoList.find((d) => d.id === 'M42' || d.name?.toLowerCase().includes('orion nebula'));
     if (m42Entry) {
       const m42Optical = createProceduralM42NebulaMesh(m42Entry.ra, m42Entry.dec, backgroundScene);
+      opticalPlates.push(m42Optical);
       group.userData.m42OpticalMesh = m42Optical.mesh;
-      group.userData.setSkyOpticalParams = m42Optical.setSkyOpticalParams;
     }
+    const m45Entry = dsoList.find((d) => d.id === 'M45' || d.name?.toLowerCase().includes('pleiades'));
+    if (m45Entry) {
+      const m45Optical = createProceduralM45NebulaPlate(m45Entry.ra, m45Entry.dec, backgroundScene);
+      opticalPlates.push(m45Optical);
+      group.userData.m45OpticalMesh = m45Optical.mesh;
+    }
+    group.userData.opticalPlates = opticalPlates;
+    group.userData.setSkyOpticalParams = (
+      zenithWorld: THREE.Vector3 | null,
+      atmoStrength: number,
+      bortle: number,
+      isEarth: boolean,
+      pressureScale: number,
+      fovDeg: number
+    ) => {
+      for (const plate of opticalPlates) {
+        plate.setSkyOpticalParams(zenithWorld, atmoStrength, bortle, isEarth, pressureScale, fovDeg);
+      }
+    };
 
     Logger.log(`Loaded ${dsoList.length} Deep-Sky Objects (Messier 110 + Galactic landmarks)`);
   } catch (err) {
