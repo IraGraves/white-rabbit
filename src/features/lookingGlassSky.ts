@@ -1537,10 +1537,11 @@ export class LookingGlassSkyController {
       this.rulerBadgeEl.style.display = 'none';
       this.meteorSystem.group.visible = false;
       const starMgr = this.deps.starsRef?.value?.userData?.manager as
-        | Partial<Pick<StarManager, 'setSkyAtmosphereParams' | 'setTelescopeAperture'>>
+        | Partial<Pick<StarManager, 'setSkyAtmosphereParams' | 'setTelescopeAperture' | 'setInLookingGlass'>>
         | undefined;
       starMgr?.setSkyAtmosphereParams?.(null, 0, this.bortleScale, 0);
       starMgr?.setTelescopeAperture?.(60);
+      starMgr?.setInLookingGlass?.(false);
       const mwExit = this.deps.starsRef?.value?.userData?.milkyWay as
         | { setSkyAtmosphereParams?: (z: THREE.Vector3 | null, s: number, b: number, e: boolean, p: number, fov: number) => void }
         | undefined;
@@ -1691,7 +1692,7 @@ export class LookingGlassSkyController {
     }
 
     const starMgr = this.deps.starsRef?.value?.userData?.manager as
-      | Partial<Pick<StarManager, 'setSkyAtmosphereParams' | 'setTelescopeAperture'>>
+      | Partial<Pick<StarManager, 'setSkyAtmosphereParams' | 'setTelescopeAperture' | 'setInLookingGlass'>>
       | undefined;
     const starAtmoStrength = this.showAtmosphere && atmoType > 0.5 ? (atmoType === 1.0 ? 1.0 : 0.65) : 0.0;
     const effectiveBortle = atmoType === 1.0 ? this.bortleScale : 1.0;
@@ -1710,6 +1711,7 @@ export class LookingGlassSkyController {
       | { setSkyAtmosphereParams?: (z: THREE.Vector3 | null, s: number, b: number, e: boolean, p: number, fov: number) => void }
       | undefined;
     const camFov = (this.deps.camera as THREE.PerspectiveCamera).fov ?? 60;
+    starMgr?.setInLookingGlass?.(true);
     starMgr?.setTelescopeAperture?.(camFov);
     mwCtrl?.setSkyAtmosphereParams?.(
       this.tmpNormal, starAtmoStrength, effectiveBortle, atmoType === 1, pressureScale, camFov
