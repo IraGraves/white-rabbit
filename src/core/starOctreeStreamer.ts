@@ -23,7 +23,7 @@ import type { TslNode } from '../materials/tsl/commonNodes';
 import { Logger } from '../utils/logger';
 import { decodeStarBinary } from './starPhysics';
 import { type LinkedStarAttributes, STARS_CHANGED_EVENT } from './stars';
-import { computeStreamedStarVisual } from './starStreamingCodec';
+import { computeUnifiedStarVisual } from './starStreamingCodec';
 import type { FrameUpdateContext, ISimulationSubsystem } from './subsystem';
 
 export interface OctreeCellMeta {
@@ -356,14 +356,15 @@ export class StarOctreeStreamer implements ISimulationSubsystem {
           positions[i3 + 1] = zRel * PARSEC_TO_SCENE;
           positions[i3 + 2] = -yRel * PARSEC_TO_SCENE;
 
-          // Keep Solar Neighborhood Gaia DR4 dwarfs delicate & hierarchically scaled so bright stars
-          // stand out clearly against dark space instead of forming a dense wall of oversized yellow dwarfs.
+          // Display only: clusters gain 2.4 mag (limited to V=2.8), local
+          // dwarfs lose 0.4 mag (limited to V=5) before the continuous taper.
+          // Keep catalog V untouched for selection and magnitude limits.
           const rawMag = decoded.mags[i];
           const effectiveDisplayMag =
             meta.kind === 'cluster'
               ? Math.max(2.8, rawMag - 2.4)
               : Math.max(5.0, rawMag + 0.4);
-          let starPtSize = computeStreamedStarVisual(effectiveDisplayMag, decoded.cis[i], rgb);
+          let starPtSize = computeUnifiedStarVisual(effectiveDisplayMag, decoded.cis[i], rgb);
 
           if (meta.kind === 'neighborhood') {
             // Steep size & flux taper for faint K/M dwarfs (mag > 7.5): tiny crisp pinpoints, not chunky dots

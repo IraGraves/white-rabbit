@@ -263,100 +263,64 @@ export function s2QueryConeCells(
   dirZ: number,
   coneRadiusDeg: number,
   level: number,
-  maxResults = 16
+  maxResults = Infinity
 ): Array<S2SkyCellId & { angDistDeg: number }> {
   const found = new Map<string, S2SkyCellId & { angDistDeg: number }>();
 
-  // Build orthonormal tangent basis (t1, t2) around dir for seam-proof cone sampling
-  const refX = Math.abs(dirZ) < 0.9 ? 0 : 1;
-  const refY = 0;
-  const refZ = Math.abs(dirZ) < 0.9 ? 1 : 0;
-  let t1x = refY * dirZ - refZ * dirY;
-  let t1y = refZ * dirX - refX * dirZ;
-  let t1z = refX * dirY - refY * dirX;
-  const t1Len = Math.hypot(t1x, t1y, t1z) || 1;
-  t1x /= t1Len;
-  t1y /= t1Len;
-  t1z /= t1Len;
-  const t2x = dirY * t1z - dirZ * t1y;
-  const t2y = dirZ * t1x - dirX * t1z;
-  const t2z = dirX * t1y - dirY * t1x;
-
-  const tryAdd = (cell: S2SkyCellId) => {
-    const key = s2CellKey(cell);
-    if (found.has(key)) return;
-    const b = s2CellBounds(cell.face, cell.z, cell.x, cell.y);
-    const dot = Math.max(-1, Math.min(1, dirX * b.cx + dirY * b.cy + dirZ * b.cz));
-    const angDistDeg = Math.acos(dot) * RAD2DEG;
-    if (angDistDeg <= coneRadiusDeg + b.radiusDeg * 1.08) {
-      found.set(key, { ...cell, angDistDeg });
+  const norm = Math.hypot(dirX, dirY, dirZ);
+  if (!norm || !Number.isInteger(level) || level < 0 || level > 12 || !(coneRadiusDeg >= 0)) return [];
+  const MAX_VISITED_NODES = 32_768;
+  let visited = 0;
+  // A leaf center is inside its ancestor, but its bounding cap can protrude.
+  // |dUV/dST| <= 8/3 and radial normalization on a cube face has speed <= 1.
+  // Multiply by the half diagonal in ST to bound every leaf radius in radians.
+  const leafMarginDeg = (4 * Math.SQRT2 / (3 * 2 ** level)) * RAD2DEG;
+  const visit = (face: number, z: number, x: number, y: number) => {
+    if (++visited > MAX_VISITED_NODES) throw new RangeError('S2 cone query exceeded node budget');
+    const b = s2CellBounds(face, z, x, y);
+    const dot = (dirX * b.cx + dirY * b.cy + dirZ * b.cz) / norm;
+    const angDistDeg = Math.acos(Math.max(-1, Math.min(1, dot))) * RAD2DEG;
+    // The corner cap is smaller than a hemisphere and geodesically convex.
+    // It encloses the entire spherical quad. Allow for acos roundoff.
+    const margin = z < level ? leafMarginDeg : 0;
+    if (angDistDeg > coneRadiusDeg + b.radiusDeg + margin + 0.00001) return;
+    if (z === level) {
+      const cell = { face, z, x, y, angDistDeg };
+      found.set(s2CellKey(cell), cell);
+      return;
+    }
+    for (let dx = 0; dx < 2; dx++) {
+      for (let dy = 0; dy < 2; dy++) visit(face, z + 1, 2 * x + dx, 2 * y + dy);
     }
   };
-
-  // Sample center + 2 concentric rings (seam-proof across face edges/corners)
-  const centerCell = s2UnitXyzToCell(dirX, dirY, dirZ, level);
-  tryAdd(centerCell);
-
-  const n = 1 << level;
-  for (let dx = -1; dx <= 1; dx++) {
-    for (let dy = -1; dy <= 1; dy++) {
-      const nx = centerCell.x + dx;
-      const ny = centerCell.y + dy;
-      if (nx >= 0 && nx < n && ny >= 0 && ny < n) {
-        tryAdd({ face: centerCell.face, z: level, x: nx, y: ny });
-      }
-    }
-  }
-
-  const rings = [coneRadiusDeg * 0.55, coneRadiusDeg * 1.05];
-  for (const rDeg of rings) {
-    const rRad = Math.min(Math.PI * 0.48, rDeg * DEG2RAD);
-    const cosR = Math.cos(rRad);
-    const sinR = Math.sin(rRad);
-    for (let k = 0; k < 12; k++) {
-      const phi = (k * Math.PI * 2) / 12;
-      const cp = Math.cos(phi);
-      const sp = Math.sin(phi);
-      const sx = dirX * cosR + (t1x * cp + t2x * sp) * sinR;
-      const sy = dirY * cosR + (t1y * cp + t2y * sp) * sinR;
-      const sz = dirZ * cosR + (t1z * cp + t2z * sp) * sinR;
-      tryAdd(s2UnitXyzToCell(sx, sy, sz, level));
-    }
-  }
-
-  return [...found.values()].sort((a, b) => a.angDistDeg - b.angDistDeg).slice(0, maxResults);
+  for (let face = 0; face < 6; face++) visit(face, 0, 0, 0);
+  const sorted = [...found.values()].sort((a, b) => a.angDistDeg - b.angDistDeg);
+  return Number.isFinite(maxResults) ? sorted.slice(0, Math.max(0, maxResults)) : sorted;
 }
 
 /**
- * Photometric magnitude -> (size, r, g, b) curve calibrated for telescopic deep-sky streaming
- * (Mag 12.6 -> 20.0) so faint Gaia DR4 stars render as crisp, colorful pinpoints on 8-bit displays
- * while brightening naturally under narrow-FOV telescope exposure (`uExposureBoost`).
+ * Display RGB and CSS pixel diameter from Johnson V and B-V. Gaia G and BP-RP
+ * are converted upstream by the Python builder and share-links worker (Riello
+ * et al. 2021 calibration). Do not transform V again. Preserve the bright base
+ * catalog response and join a slope-matched rational intensity tail at V=6.
+ * The exponential diameter tail starts at log flux -6, independent of tile cuts.
+ * Optional legacy v1 RGB replaces only the chromaticity.
  */
-export function computeStreamedStarVisual(
-  mag: number,
-  ci: number,
-  outRgb: [number, number, number]
+export function computeUnifiedStarVisual(
+  magV: number,
+  bv: number,
+  outRgb: [number, number, number],
+  legacyRGB?: Float32Array,
+  offset = 0
 ): number {
-  let intensity = 1.0;
-  let size = 1.0;
-
-  if (mag <= 11.0) {
-    intensity = mag <= 2.0 ? 1.0 : Math.max(0.22, 1.0 - (mag - 2.0) * 0.085);
-    const logFlux = -0.921 * mag;
-    size = logFlux < -6.0 ? Math.max(1.25, 1.8 + (logFlux + 6.0) * 0.08) : Math.min(12.0, 1.8 + (logFlux + 6.0) ** 1.35 * 0.35);
-  } else if (mag <= 15.2) {
-    // Pre-packed Deep S2 Sky Tiles (Mag 11.0 -> 15.2)
-    const t = (mag - 11.0) / 4.2; // 0..1
-    intensity = 0.42 - t * 0.24; // 0.42 -> 0.18
-    size = 1.75 - t * 0.55; // 1.75 -> 1.20 px
-  } else {
-    // Live Telescope Cone (Mag 15.2 -> 20.0)
-    const t = Math.min(1.0, (mag - 15.2) / 4.8);
-    intensity = 0.24 - t * 0.13; // 0.24 -> 0.11
-    size = 1.25 - t * 0.35; // 1.25 -> 0.90 px
-  }
-
-  const [r, g, b] = bvToRGB(ci);
+  const intensity = magV <= 6
+    ? 1 - 0.095 * Math.max(0, magV - 2)
+    : 0.62 / (1 + (0.095 / 0.62) * (magV - 6) + 0.012 * (magV - 6) ** 2);
+  const t = 6 - 0.921 * magV;
+  const size = t >= 0 ? 1.15 + 0.42 * t ** 1.48 : 1.15 * Math.exp(t * 0.08 / 1.15);
+  const [r, g, b] = legacyRGB
+    ? [legacyRGB[offset], legacyRGB[offset + 1], legacyRGB[offset + 2]]
+    : bvToRGB(bv);
   outRgb[0] = r * intensity;
   outRgb[1] = g * intensity;
   outRgb[2] = b * intensity;

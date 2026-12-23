@@ -16,6 +16,8 @@
  * 3. Intensity attenuation
  * This ensures accurate visual representation as seen by the human eye.
  */
+import { computeUnifiedStarVisual } from './starStreamingCodec';
+import { youngAirmassNode, YOUNG_AIRMASS_GLSL } from './earthAtmosphereShaders';
 import * as THREE from 'three';
 import { LineSegments2 } from 'three/examples/jsm/lines/LineSegments2.js';
 import { LineSegmentsGeometry } from 'three/examples/jsm/lines/LineSegmentsGeometry.js';
@@ -60,7 +62,6 @@ import type { TslNode } from '../materials/tsl/commonNodes';
 import { Logger } from '../utils/logger';
 import { Octree } from '../utils/Octree';
 import {
-  bvToRGB,
   computeStarPhysics,
   decodeBase64ToBytes,
   decodeStarBinary,
@@ -71,6 +72,30 @@ import {
 } from './starPhysics';
 
 const VEL_KM_S_TO_SCENE_PER_YR = KM_S_TO_PC_PER_YR * PARSEC_TO_SCENE;
+
+export interface TelescopeApertureResponse {
+  telescopeMagGain: number;
+  exposureBoost: number;
+}
+
+/**
+ * LG-2B: Unified optical telescope aperture response shared identically across
+ * Base Catalog, Stage 1 SkyTiles, and Stage 2 Live Gaia DR4 cones.
+ * Strictly identity (gain=0, exposureBoost=1) for wide FOV >= 28 deg and free spaceflight.
+ */
+export function computeTelescopeApertureResponse(fovDeg: number): TelescopeApertureResponse {
+  if (!Number.isFinite(fovDeg) || fovDeg >= 28.0) {
+    return { telescopeMagGain: 0.0, exposureBoost: 1.0 };
+  }
+  const safeFov = Math.max(0.25, fovDeg);
+  const fovRatio = Math.max(1.0, 28.0 / safeFov);
+  const t = Math.max(0, Math.min(1, (28.0 - safeFov) / 14.0));
+  const zoomSmooth = t * t * (3 - 2 * t);
+  const logRatio = Math.log10(fovRatio);
+  const telescopeMagGain = Math.min(9.5, 4.2 * logRatio + 1.8 * zoomSmooth);
+  const exposureBoost = Math.min(5.2, 1.0 + 2.8 * logRatio + 0.55 * zoomSmooth);
+  return { telescopeMagGain, exposureBoost };
+}
 
 // Planetarium-grade Moffat/Airy PSF Star Shaders + Zero-CPU GPU 3D Proper Motion
 export function buildStarVertexShader(hasVelocity: boolean): string {
@@ -85,10 +110,15 @@ export function buildStarVertexShader(hasVelocity: boolean): string {
     uniform float uPixelRatio;
     uniform float uDeltaYears;
     uniform vec3 uSkyZenith;
+    ${YOUNG_AIRMASS_GLSL}
+    uniform float uSkyIsEarth;
+    uniform float uAtmoPressureScale;
+    uniform float uPlanetHorizonMag;
     uniform float uSkyAtmoStrength;
     uniform float uSkyBortle;
     uniform float uSkyTime;
     uniform float uTelescopeMagGain;
+    uniform float uExposureBoost;
 
     varying vec3 vColor;
     varying float vMag;
@@ -112,15 +142,23 @@ export function buildStarVertexShader(hasVelocity: boolean): string {
         vec3 sDir = normalize(displaced);
         float sinAlt = dot(sDir, normalize(uSkyZenith));
         // 1) Horizon airmass extinction (dims & gently reddens stars below ~20 deg)
-        float airmass = clamp(1.0 / (max(sinAlt, 0.015) + 0.08 * pow(max(sinAlt, 0.0) + 0.06, -0.35)), 1.0, 10.0);
-        float extMag = (airmass - 1.0) * 0.22 * uSkyAtmoStrength;
-        float extFactor = exp(-extMag * 0.65) * smoothstep(-0.04, 0.03, sinAlt);
+        float h = clamp(sinAlt, 0.0, 1.0);
+        float extMag;
+        if (uSkyIsEarth > 0.5) {
+          float column = (youngAirmass(h) - 1.0) * uAtmoPressureScale * uSkyAtmoStrength;
+          extMag = column * 0.20;
+          vAtmoRedden = clamp(column * 0.028, 0.0, 0.55);
+        } else {
+          extMag = (1.0 - pow(h, 0.45)) * uPlanetHorizonMag * uSkyAtmoStrength;
+          vAtmoRedden = clamp(extMag * 0.1, 0.0, 0.55);
+        }
+        float extFactor = exp(-0.9210340372 * extMag) * smoothstep(-0.03, 0.015, sinAlt);
 
         // 2) Bortle light-pollution limiting magnitude (Bortle 1 dark sky -> Bortle 9 bright city)
         // Telescopic aperture zoom shifts limiting magnitude deeper seamlessly.
         float bortleT = clamp((uSkyBortle - 1.0) / 8.0, 0.0, 1.0);
         float limMag = mix(9.8, 3.3, bortleT) + uTelescopeMagGain;
-        float bortleFade = smoothstep(limMag + 0.9, limMag - 0.8, starMag + extMag * 0.5);
+        float bortleFade = 1.0 - smoothstep(limMag - 0.8, limMag + 0.9, starMag + extMag * 0.5);
         float bortleFactor = mix(1.0, bortleFade, uSkyAtmoStrength * smoothstep(0.0, 0.15, bortleT));
 
         // 3) Subtle real-time atmospheric scintillation (stronger near horizon & for bright stars)
@@ -132,14 +170,14 @@ export function buildStarVertexShader(hasVelocity: boolean): string {
         float twinkle = 1.0 + twWave * (0.14 + 0.24 * lowAltWeight) * (0.35 + 0.65 * brightTwinkle) * uSkyAtmoStrength;
 
         vAtmoAtten = clamp(extFactor * bortleFactor * twinkle, 0.0, 1.35);
-        vAtmoRedden = clamp((airmass - 1.0) * 0.08 * uSkyAtmoStrength, 0.0, 0.55);
       }
 
       // Bright stars get generous halo room; faint stars stay crisp pinpoints without sub-pixel flicker.
       // A minimum 5.2 physical-pixel quad guarantees Nyquist-safe Gaussian sampling (sigma >= 0.68 px)
       // so stars glide smoothly across pixel centers during camera rotation (<1.7% flux variance).
       float fovFactor = mix(1.0, uFovScale, smoothstep(2.0, 7.5, starMag));
-      float desiredPt = clamp(starSize * uSizeScale * fovFactor * uPixelRatio, 0.48, 26.0 * uPixelRatio);
+      float telePtFloor = mix(0.48, 1.45, clamp((uExposureBoost - 1.0) / 3.5, 0.0, 1.0));
+      float desiredPt = clamp(starSize * uSizeScale * fovFactor * uPixelRatio, telePtFloor, 26.0 * uPixelRatio);
       float renderPt = max(desiredPt, 5.2);
       vDesiredPt = desiredPt;
       vRenderPt = renderPt;
@@ -236,7 +274,7 @@ export const STAR_FRAGMENT_SHADER = /* glsl */ `
     }
 
     // White-hot saturation in the very center of bright stars (realistic sensor/eye blooming)
-    vec3 finalRgb = mix(col, max(col, vec3(1.0) * uBrightness * 0.75 * min(uExposureBoost, 1.0)), core * 0.55 * brightFactor);
+    vec3 finalRgb = mix(col, max(col, vec3(1.0) * uBrightness * 0.75 * min(uExposureBoost, 1.85)), core * 0.55 * brightFactor);
     if (vAtmoRedden > 0.005) {
       finalRgb *= mix(vec3(1.0), vec3(1.12, 0.86, 0.62), vAtmoRedden);
     }
@@ -338,7 +376,7 @@ interface LoadedStarChunk {
   starCount: number;
 }
 
-class StarManager {
+export class StarManager {
   scene: THREE.Object3D;
   starsGroup: THREE.Group;
   chunks: Map<number, LoadedStarChunk>;
@@ -356,6 +394,9 @@ class StarManager {
   pixelRatioUniform: FloatUniformNode;
   deltaYearsUniform: FloatUniformNode;
   skyZenithUniform: Vec3UniformNode;
+  private readonly skyIsEarthUniform = uniform(1.0);
+  private readonly atmoPressureScaleUniform = uniform(1.0);
+  private readonly planetHorizonMagUniform = uniform(0.0);
   skyAtmoStrengthUniform: FloatUniformNode;
   skyBortleUniform: FloatUniformNode;
   skyTimeUniform: FloatUniformNode;
@@ -467,12 +508,44 @@ class StarManager {
     zenithDir: THREE.Vector3 | null,
     atmoStrength: number,
     bortle: number,
-    timeSec: number
+    timeSec: number,
+    isEarth = true,
+    pressureScale = 1,
+    planetHorizonMag = 0
   ): void {
+    this.skyIsEarthUniform.value = isEarth ? 1 : 0;
+    this.atmoPressureScaleUniform.value = pressureScale;
+    this.planetHorizonMagUniform.value = planetHorizonMag;
     if (zenithDir) this.skyZenithUniform.value.copy(zenithDir);
     this.skyAtmoStrengthUniform.value = Math.max(0, Math.min(1, atmoStrength));
     this.skyBortleUniform.value = Math.max(1, Math.min(9, bortle));
     this.skyTimeUniform.value = timeSec;
+  }
+
+  private lastTelescopeBaseLimit = -1;
+
+  /**
+   * LG-2B: Updates unified telescope aperture gain, display exposure, and base catalog
+   * depth for ALL star catalogs so Mag 6.5..12.6 chunks stream seamlessly alongside Stage 1/2.
+   * Pass `fovDeg = 60` outside Looking Glass mode for identity (gain=0, exposure=1).
+   */
+  setTelescopeAperture(fovDeg: number): void {
+    const { telescopeMagGain, exposureBoost } = computeTelescopeApertureResponse(fovDeg);
+    this.telescopeMagGainUniform.value = telescopeMagGain;
+    this.exposureBoostUniform.value = exposureBoost;
+    // On production (whiterabbit.vision), stream remote Gaia DR3 chunks 5..8 up to Mag 12.6
+    // to close the 11.0..12.6 gap seamlessly into Stage 1; on localhost, cap at local chunks 0..4 (11.0).
+    const isLocalHost =
+      typeof window !== 'undefined' && /^(localhost|127\.0\.0\.1)$/i.test(window.location.hostname);
+    const maxAutoBaseMag = isLocalHost ? 11.0 : 12.6;
+    const targetBaseLimit =
+      telescopeMagGain > 0.05
+        ? Math.min(maxAutoBaseMag, Math.max(config.magnitudeLimit, config.magnitudeLimit + telescopeMagGain))
+        : config.magnitudeLimit;
+    if (Math.abs(targetBaseLimit - this.lastTelescopeBaseLimit) > 0.15) {
+      this.lastTelescopeBaseLimit = targetBaseLimit;
+      this.setMagnitudeLimit(targetBaseLimit);
+    }
   }
 
   /**
@@ -694,6 +767,7 @@ class StarManager {
       const chunkData: StarData[] = buildStarObjects ? new Array(starCount) : [];
 
       const { rawXYZ, mags, cis, velocitiesKmS, legacyRGB, legacyPhysics } = decoded;
+      const rgb: [number, number, number] = [0, 0, 0];
       const velocitiesScene = velocitiesKmS ? new Float32Array(starCount * 3) : null;
 
       for (let i = 0; i < starCount; i++) {
@@ -704,32 +778,8 @@ class StarManager {
         const mag = mags[i];
         const ci = cis[i];
 
-        // Visual apparent brightness & size from Visual Magnitude (mag)
-        const logFlux = -0.921 * mag;
-
-        let size = 1.0;
-        let intensity = 1.0;
-        if (mag > 2.0) {
-          if (mag <= 11.0) {
-            intensity = Math.max(0.085, 1.0 - (mag - 2.0) * 0.095);
-          } else {
-            // Smooth photographic roll-off for Deep Gaia DR3 (Mag 11.0 -> 13.0+):
-            // preserves delicate Milky Way star clouds without additive white saturation
-            intensity = Math.max(0.024, 0.085 * Math.pow(0.66, mag - 11.0));
-          }
-        }
-
-        if (logFlux < -6.0) {
-          size = 1.15 + (logFlux + 6.0) * 0.08;
-          const minSize = mag > 11.0 ? 0.58 : 0.7;
-          if (size < minSize) size = minSize;
-        } else {
-          const t = logFlux + 6.0;
-          size = 1.15 + t ** 1.48 * 0.42;
-        }
-
-        size = Math.min(size, 14.0);
-        sizes[i] = size;
+        sizes[i] = computeUnifiedStarVisual(mag, ci, rgb, legacyRGB, i3);
+        colors.set(rgb, i3);
 
         // Coordinate align: x->x, y->z, z->-y to match Planets (Y-up is North)
         positions[i3] = xRaw * PARSEC_TO_SCENE;
@@ -748,22 +798,6 @@ class StarManager {
           velocitiesScene[i3 + 1] = vzKm * VEL_KM_S_TO_SCENE_PER_YR;
           velocitiesScene[i3 + 2] = -vyKm * VEL_KM_S_TO_SCENE_PER_YR;
         }
-
-        // Star color: smooth physical B-V ramp (v2) or precomputed RGB (v1 fallback)
-        let r: number;
-        let g: number;
-        let b: number;
-        if (legacyRGB) {
-          r = legacyRGB[i3];
-          g = legacyRGB[i3 + 1];
-          b = legacyRGB[i3 + 2];
-        } else {
-          [r, g, b] = bvToRGB(ci);
-        }
-
-        colors[i3] = r * intensity;
-        colors[i3 + 1] = g * intensity;
-        colors[i3 + 2] = b * intensity;
 
         if (buildStarObjects) {
           const dist = Math.max(Math.hypot(xRaw, yRaw, zRaw), 0.1);
@@ -871,7 +905,7 @@ class StarManager {
 
   /**
    * Creates a WebGPU + WebGL2 TSL `PointsNodeMaterial` linked directly to StarManager's live
-   * brightness, saturation, FOV, and Stellarium atmospheric uniform nodes — used by star chunks,
+   * brightness, saturation, FOV, and Looking Glass atmospheric uniform nodes — used by star chunks,
    * Gaia DR4 Sky Tiles, and 3D Octree streamers for 100% seamless optical parity.
    */
   createLinkedStarMaterial(options?: {
@@ -887,6 +921,9 @@ class StarManager {
     const uFovScale = this.fovScaleUniform;
     const uDeltaYears = this.deltaYearsUniform;
     const uSkyZenith = this.skyZenithUniform;
+    const uSkyIsEarth = this.skyIsEarthUniform;
+    const uAtmoPressureScale = this.atmoPressureScaleUniform;
+    const uPlanetHorizonMag = this.planetHorizonMagUniform;
     const uSkyAtmoStrength = this.skyAtmoStrengthUniform;
     const uSkyBortle = this.skyBortleUniform;
     const uSkyTime = this.skyTimeUniform;
@@ -932,15 +969,17 @@ class StarManager {
       If(uSkyAtmoStrength.greaterThan(0.005), () => {
         const sDir = normalize(displaced);
         const sinAlt = dot(sDir, normalize(uSkyZenith));
-        const airmass = clamp(
-          float(1.0).div(
-            max(sinAlt, 0.015).add(pow(max(sinAlt, 0.0).add(0.06), -0.35).mul(0.08))
-          ),
-          1.0,
-          10.0
-        );
-        const extMag = airmass.sub(1.0).mul(0.22).mul(uSkyAtmoStrength);
-        const extFactor = exp(extMag.mul(-0.65)).mul(smoothstep(-0.04, 0.03, sinAlt));
+        const h = clamp(sinAlt, 0.0, 1.0);
+        const extMag = float(0).toVar();
+        If(uSkyIsEarth.greaterThan(0.5), () => {
+          const column = youngAirmassNode(h).sub(1).mul(uAtmoPressureScale).mul(uSkyAtmoStrength);
+          extMag.assign(column.mul(0.20));
+          redden.assign(clamp(column.mul(0.028), 0.0, 0.55));
+        }).Else(() => {
+          extMag.assign(float(1).sub(pow(h, 0.45)).mul(uPlanetHorizonMag).mul(uSkyAtmoStrength));
+          redden.assign(clamp(extMag.mul(0.1), 0.0, 0.55));
+        });
+        const extFactor = exp(extMag.mul(-0.9210340372)).mul(smoothstep(-0.03, 0.015, sinAlt));
 
         const bortleT = clamp(uSkyBortle.sub(1.0).div(8.0), 0.0, 1.0);
         const limMag = mix(float(9.8), float(3.3), bortleT).add(uTelescopeMagGain);
@@ -968,7 +1007,6 @@ class StarManager {
         );
 
         atten.assign(clamp(extFactor.mul(bortleFactor).mul(twinkle), 0.0, 1.35));
-        redden.assign(clamp(airmass.sub(1.0).mul(0.08).mul(uSkyAtmoStrength), 0.0, 0.55));
       });
       return vec2(atten, redden);
     });
@@ -976,9 +1014,10 @@ class StarManager {
     // Physical-pixel Nyquist-safe quad sizing; sizeNode is in CSS px (Three.js multiplies by screenDPR)
     const dpr = max(screenDPR, 1.0);
     const fovFactor = mix(float(1.0), uFovScale, smoothstep(2.0, 7.5, magAttrNode));
+    const telePtFloor = mix(float(0.48), float(1.45), clamp(uExposureBoost.sub(1.0).div(3.5), 0.0, 1.0));
     const desiredPtPhys = clamp(
       sizeAttrNode.mul(uSizeScale).mul(fovFactor).mul(dpr),
-      0.48,
+      telePtFloor,
       dpr.mul(26.0)
     );
     const renderPtPhys = max(desiredPtPhys, 5.2);
@@ -1085,7 +1124,7 @@ class StarManager {
       });
 
       // White-hot saturation in the very center of bright stars (realistic sensor/eye blooming)
-      const whiteCore = vec3(1.0).mul(uBrightness).mul(0.75).mul(min(uExposureBoost, 1.0));
+      const whiteCore = vec3(1.0).mul(uBrightness).mul(0.75).mul(min(uExposureBoost, 1.85));
       const finalRgb = mix(col, max(col, whiteCore), core.mul(0.55).mul(brightFactor)).toVar();
       If(atmoRedden.greaterThan(0.005), () => {
         finalRgb.mulAssign(mix(vec3(1.0), vec3(1.12, 0.86, 0.62), atmoRedden));
@@ -1111,6 +1150,9 @@ class StarManager {
       uPixelRatio: this.pixelRatioUniform,
       uDeltaYears,
       uSkyZenith,
+      uSkyIsEarth,
+      uAtmoPressureScale,
+      uPlanetHorizonMag,
       uSkyAtmoStrength,
       uSkyBortle,
       uSkyTime,

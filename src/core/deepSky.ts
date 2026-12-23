@@ -7,9 +7,33 @@
  */
 
 import * as THREE from 'three';
+import { MeshBasicNodeMaterial } from 'three/webgpu';
+import {
+  abs,
+  clamp,
+  cos,
+  dot,
+  exp,
+  float,
+  Fn,
+  If,
+  length,
+  max,
+  mix,
+  normalize,
+  pow,
+  sin,
+  smoothstep,
+  uniform,
+  uv,
+  vec2,
+  vec3,
+  vec4,
+} from 'three/tsl';
 import { config, PARSEC_TO_SCENE } from '../config';
 import type { DeepSkyObjectData } from '../types';
 import { Logger } from '../utils/logger';
+import { youngAirmassNode } from './earthAtmosphereShaders';
 
 // Place DSO markers on the celestial background shell (inside backgroundCamera far = 1e12)
 export const DSO_SHELL_RADIUS = PARSEC_TO_SCENE * 500;
@@ -118,6 +142,173 @@ function createCategoryTexture(category: DeepSkyObjectData['category']): THREE.C
   return tex;
 }
 
+/**
+ * LG-2C: Procedural optical emission/reflection nebula plate for M42 (Orion Nebula) + M43/NGC 1977
+ * built strictly from existing `deep_sky_objects.json` J2000 coordinates (zero external assets,
+ * zero baked-in stars to prevent double-star artifacts). Smoothly fades in as telescope FOV
+ * narrows (< 22 deg) while the 4K Milky Way photo fades out, with physical Young (1994)
+ * atmospheric extinction and realistic Bortle skyglow attenuation.
+ */
+function createProceduralM42NebulaMesh(
+  raDeg: number,
+  decDeg: number,
+  backgroundScene: THREE.Object3D
+): {
+  mesh: THREE.Mesh;
+  setSkyOpticalParams: (
+    zenithWorld: THREE.Vector3 | null,
+    atmoStrength: number,
+    bortle: number,
+    isEarth: boolean,
+    pressureScale: number,
+    fovDeg: number
+  ) => void;
+} {
+  // Physical angular extent: ~1.55 deg square billboard covers M42 (~65'x50'), M43, and NGC 1977
+  const angularSpanRad = THREE.MathUtils.degToRad(1.55);
+  const planeSize = 2.0 * DSO_SHELL_RADIUS * Math.tan(angularSpanRad * 0.5);
+  const geo = new THREE.PlaneGeometry(planeSize, planeSize, 1, 1);
+
+  const uFovDeg = uniform(60.0);
+  const uSkyAtmoStrength = uniform(0.0);
+  const uSkyBortle = uniform(1.0);
+  const uSkyIsEarth = uniform(1.0);
+  const uAtmoPressureScale = uniform(1.0);
+  const uSkyZenith = uniform(new THREE.Vector3(0, 1, 0));
+
+  const [dx, dy, dz] = raDecToSceneDir(raDeg, decDeg);
+  const dirVec = new THREE.Vector3(dx, dy, dz).normalize();
+  const uObjDir = uniform(dirVec.clone());
+
+  const mat = new MeshBasicNodeMaterial({
+    transparent: true,
+    depthWrite: false,
+    depthTest: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    fog: false,
+  });
+
+  mat.colorNode = Fn(() => {
+    // Centered coordinates in [-1, 1] across the 1.55 deg billboard
+    const p = uv().sub(vec2(0.5)).mul(2.0);
+    const r = length(p);
+    // Soft feathered boundary well inside the quad so no circular disk edge ever appears
+    const edgeMask = float(1.0).sub(smoothstep(0.45, 0.92, r));
+
+    // Multi-frequency organic filamentary FBM approximation (zero baked-in stars)
+    const n1 = sin(p.x.mul(5.8).add(p.y.mul(3.4))).mul(cos(p.y.mul(5.1).sub(p.x.mul(2.9))));
+    const n2 = sin(p.x.mul(12.3).sub(p.y.mul(8.7))).mul(cos(p.y.mul(11.1).add(p.x.mul(7.6))));
+    const n3 = sin(p.x.mul(23.0).add(p.y.mul(19.0))).mul(cos(p.y.mul(21.0).sub(p.x.mul(16.0))));
+    const wisp = n1.mul(0.38).add(n2.mul(0.22)).add(n3.mul(0.10));
+    const filament = clamp(wisp.mul(0.65).add(0.62), 0.12, 1.35);
+
+    // 1) Compact ionized O-III / H-beta Huygens core around Trapezium
+    const pCore = p.sub(vec2(0.01, -0.02));
+    const core = exp(dot(pCore, pCore).mul(-48.0));
+    const innerCloud = exp(dot(pCore, pCore).mul(-16.0).add(wisp.mul(0.95)));
+
+    // 2) Asymmetric bat-wing H-alpha emission arcs (strongly sculpted, never a round ball)
+    const pWing = vec2(p.x.mul(1.05).add(wisp.mul(0.14)), p.y.add(0.06).mul(1.25).sub(abs(p.x).mul(0.28)));
+    const rWing = length(pWing);
+    const wings = exp(rWing.mul(rWing).mul(-5.8)).mul(filament).mul(0.55);
+
+    // 3) Dark Fish Mouth dust lane cutting cleanly across East-Northeast of Huygens core
+    const pDust = vec2(p.x.add(0.14).mul(1.1), p.y.sub(0.11).mul(1.7));
+    const dustCleft = float(1.0).sub(exp(dot(pDust, pDust).mul(-24.0)).mul(0.82));
+
+    // 4) M43 (De Mairan's Nebula) compact knot slightly North of M42
+    const pM43 = p.sub(vec2(-0.04, 0.22));
+    const m43 = exp(dot(pM43, pM43).mul(-85.0)).mul(0.45);
+
+    // 5) NGC 1977 (Running Man) faint blue reflection nebula ~0.5 deg North
+    const pRun = p.sub(vec2(0.03, 0.48));
+    const runningMan = exp(dot(pRun, pRun).mul(-26.0).add(wisp.mul(0.55))).mul(filament).mul(0.22);
+
+    // Subtle, physically-restrained emission palette so Trapezium stars remain dominant
+    const coreCol = vec3(0.62, 0.86, 0.96).mul(core.mul(0.18).add(innerCloud.mul(0.085)));
+    const wingCol = vec3(0.88, 0.30, 0.44).mul(wings.add(m43).mul(0.11));
+    const reflCol = vec3(0.38, 0.62, 0.98).mul(runningMan.mul(0.14));
+
+    // Zoom-dependent emergence: invisible at wide FOV (>= 22 deg), full optical presence at <= 5 deg
+    const zoomIn = float(1.0).sub(smoothstep(5.0, 22.0, uFovDeg));
+
+    // Physical Young (1994) atmospheric extinction + Bortle skyglow:
+    // Bright Huygens core survives Berlin Bortle 6, while outer H-alpha wings emerge under Bortle 1-3
+    const extFactor = float(1.0).toVar();
+    const coreBortle = float(1.0).toVar();
+    const wingBortle = float(1.0).toVar();
+    If(uSkyAtmoStrength.greaterThan(0.005), () => {
+      const sinAlt = dot(uObjDir, normalize(uSkyZenith));
+      const h = clamp(sinAlt, 0.0, 1.0);
+      const horizonMask = smoothstep(-0.02, 0.05, sinAlt);
+      const airmass = youngAirmassNode(h);
+      const extMag = uSkyIsEarth
+        .greaterThan(0.5)
+        .select(
+          airmass.sub(1.0).mul(uAtmoPressureScale).mul(uSkyAtmoStrength).mul(0.20),
+          float(1.0).sub(pow(h, 0.45)).mul(1.8).mul(uSkyAtmoStrength)
+        );
+      extFactor.assign(exp(extMag.mul(-0.9210340372)).mul(horizonMask));
+      const bortleNorm = clamp(uSkyBortle.sub(1.0).div(8.0), 0.0, 1.0);
+      coreBortle.assign(mix(float(1.0), float(0.42), bortleNorm.mul(uSkyAtmoStrength)));
+      wingBortle.assign(mix(float(1.0), float(0.14), pow(bortleNorm, 0.85).mul(uSkyAtmoStrength)));
+    });
+
+    const rgb = coreCol
+      .mul(coreBortle)
+      .add(wingCol.add(reflCol).mul(wingBortle))
+      .mul(dustCleft)
+      .mul(edgeMask)
+      .mul(zoomIn)
+      .mul(extFactor);
+
+    return vec4(max(rgb, vec3(0.0)), 1.0);
+  })();
+
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.name = 'DSO_Optical_M42';
+  mesh.renderOrder = -8;
+  mesh.frustumCulled = false;
+  mesh.position.copy(dirVec).multiplyScalar(DSO_SHELL_RADIUS);
+  // Orient plane facing inward toward origin with Celestial North aligned to +Y
+  const north = new THREE.Vector3(0, 1, 0);
+  const east = new THREE.Vector3().crossVectors(north, dirVec).normalize();
+  const up = new THREE.Vector3().crossVectors(dirVec, east).normalize();
+  const basis = new THREE.Matrix4().makeBasis(east, up, dirVec);
+  mesh.quaternion.setFromRotationMatrix(basis);
+  mesh.visible = false;
+  backgroundScene.add(mesh);
+
+  return {
+    mesh,
+    setSkyOpticalParams(
+      zenithWorld: THREE.Vector3 | null,
+      atmoStrength: number,
+      bortle: number,
+      isEarth: boolean,
+      pressureScale: number,
+      fovDeg: number
+    ) {
+      const safeFov = Number.isFinite(fovDeg) ? Math.max(0.2, Math.min(120, fovDeg)) : 60.0;
+      uFovDeg.value = safeFov;
+      uSkyAtmoStrength.value = Math.max(0, Math.min(1, atmoStrength));
+      uSkyBortle.value = Math.max(1, Math.min(9, bortle));
+      uSkyIsEarth.value = isEarth ? 1.0 : 0.0;
+      uAtmoPressureScale.value = Math.max(0.05, Math.min(2.0, pressureScale));
+      if (zenithWorld) {
+        const localZ = zenithWorld.clone();
+        if (mesh.parent) {
+          const invQ = mesh.parent.getWorldQuaternion(new THREE.Quaternion()).invert();
+          localZ.applyQuaternion(invQ);
+        }
+        if (localZ.lengthSq() > 1e-8) uSkyZenith.value.copy(localZ.normalize());
+      }
+      mesh.visible = safeFov < 22.0;
+    },
+  };
+}
+
 export async function createDeepSkyObjects(backgroundScene: THREE.Object3D): Promise<{
   group: THREE.Group;
   data: DeepSkyObjectData[];
@@ -183,6 +374,14 @@ export async function createDeepSkyObjects(backgroundScene: THREE.Object3D): Pro
       pts.name = `DSO_${cat}`;
       pts.frustumCulled = false;
       group.add(pts);
+    }
+
+    // LG-2C: Create optical M42 Orion Nebula plate from existing catalog J2000 coordinates
+    const m42Entry = dsoList.find((d) => d.id === 'M42' || d.name?.toLowerCase().includes('orion nebula'));
+    if (m42Entry) {
+      const m42Optical = createProceduralM42NebulaMesh(m42Entry.ra, m42Entry.dec, backgroundScene);
+      group.userData.m42OpticalMesh = m42Optical.mesh;
+      group.userData.setSkyOpticalParams = m42Optical.setSkyOpticalParams;
     }
 
     Logger.log(`Loaded ${dsoList.length} Deep-Sky Objects (Messier 110 + Galactic landmarks)`);
