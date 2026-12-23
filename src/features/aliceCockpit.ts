@@ -13,7 +13,7 @@
  *    optional `⊞` collapsible touch/quick-control deck (hidden by default on desktop so the
  *    pure 3D cockpit shines unobstructed!).
  */
-import { qaSeconds } from '../core/qaClock';
+import { isQaTimeFixed, qaSeconds } from '../core/qaClock';
 import * as THREE from 'three';
 import { AU_TO_SCENE, config } from '../config';
 import { appEvents } from '../core/eventBus';
@@ -313,6 +313,16 @@ export function setAliceCockpitCameraOverride(override: CockpitCameraOverride | 
   activeCockpit?.cockpit3D.setCameraOverride(override);
 }
 
+export function setAliceCockpitHeadLook(yawDeg: number, pitchDeg: number): void {
+  activeCockpit?.setHeadLook((yawDeg * Math.PI) / 180, (pitchDeg * Math.PI) / 180);
+}
+
+export function getAliceCockpitRuntimeAnchors() {
+  return activeCockpit?.cockpit3D.getRuntimeAnchorDiagnostics() ?? {
+    loaded: false, screenCount: 0, pivotCount: 0, hasHoloAnchor: false, ok: false,
+  };
+}
+
 export function getAliceCockpitLightingDiagnostics(): Record<string, unknown> | null {
   return activeCockpit?.cockpit3D.getLightingDiagnostics() ?? null;
 }
@@ -360,6 +370,8 @@ export class AliceCockpitController {
   public readonly cockpit3D: AliceCockpit3DScene;
 
   private cockpitActive = false;
+  private headPointerId: number | null = null;
+  private readonly headHint = document.createElement('span');
   private headlampActive = false;
   private quickDeckOpen = false;
   private pickerOpen = false;
@@ -494,6 +506,12 @@ export class AliceCockpitController {
     this.overlayEl.className = 'alice-cockpit-overlay';
     this.overlayEl.setAttribute('aria-label', 'ALICE Pilot Cockpit Instruments');
     this.overlayEl.innerHTML = this.buildCockpitMarkup();
+    this.headHint.hidden = true;
+    this.headHint.style.cssText = `
+      position:absolute; bottom:4%; left:50%; transform:translateX(-50%); pointer-events:none;
+      font:11px/1.5 system-ui; color:#fff1d8; background:#141820aa; border-radius:12px;
+      padding:3px 10px; width:max-content; max-width:90%; text-align:center; opacity:0;`;
+    this.overlayEl.appendChild(this.headHint);
     document.body.appendChild(this.overlayEl);
 
     this.reticleEl = this.overlayEl.querySelector('.alice-reticle') as HTMLDivElement;
@@ -1306,6 +1324,52 @@ export class AliceCockpitController {
       }
     };
 
+    // Free head movement relative to the spaceship.
+    let headLookLastX = 0;
+    let headLookLastY = 0;
+    const onHeadLookDown = (e: PointerEvent) => {
+      if (!this.cockpitActive || this.headPointerId !== null) return;
+      // Touch gestures will need a separate multi-pointer recognizer.
+      if (e.pointerType !== 'mouse') return;
+      if ((e.altKey && e.button === 0) || e.button === 1) {
+        this.headPointerId = e.pointerId;
+        this.hideHeadHint();
+        headLookLastX = e.clientX;
+        headLookLastY = e.clientY;
+        e.preventDefault();
+        e.stopImmediatePropagation();
+      }
+    };
+    const onHeadLookMove = (e: PointerEvent) => {
+      if (e.pointerId !== this.headPointerId || !this.cockpitActive) return;
+      const dx = e.clientX - headLookLastX;
+      const dy = e.clientY - headLookLastY;
+      headLookLastX = e.clientX;
+      headLookLastY = e.clientY;
+      const cur = this.cockpit3D.getHeadLook();
+      this.cockpit3D.setHeadLook(cur.yawRad - dx * 0.0045, cur.pitchRad - dy * 0.0045);
+      e.preventDefault();
+      e.stopImmediatePropagation();
+    };
+    const resetHeadPointer = () => {
+      this.headPointerId = null;
+    };
+    const onHeadLookUp = (e: PointerEvent) => {
+      if (e.pointerId === this.headPointerId) resetHeadPointer();
+    };
+    const onHeadLookDblClick = (e: MouseEvent) => {
+      if (this.cockpitActive && e.altKey) {
+        this.hideHeadHint();
+        this.cockpit3D.setHeadLook(0, 0);
+      }
+    };
+
+    window.addEventListener('pointerdown', onHeadLookDown, true);
+    window.addEventListener('pointermove', onHeadLookMove, true);
+    window.addEventListener('pointerup', onHeadLookUp, true);
+    window.addEventListener('pointercancel', onHeadLookUp, true);
+    window.addEventListener('blur', resetHeadPointer);
+    window.addEventListener('dblclick', onHeadLookDblClick, true);
     window.addEventListener('pointermove', onPointerMove, { passive: true });
     window.addEventListener('pointerdown', onPointerDown, true);
     window.addEventListener('pointerup', onPointerUp, true);
@@ -1334,6 +1398,12 @@ export class AliceCockpitController {
     this.cleanups.push(() => {
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('resize', onResize);
+      window.removeEventListener('pointerdown', onHeadLookDown, true);
+      window.removeEventListener('pointermove', onHeadLookMove, true);
+      window.removeEventListener('pointerup', onHeadLookUp, true);
+      window.removeEventListener('pointercancel', onHeadLookUp, true);
+      window.removeEventListener('blur', resetHeadPointer);
+      window.removeEventListener('dblclick', onHeadLookDblClick, true);
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('pointerdown', onPointerDown, true);
       window.removeEventListener('pointerup', onPointerUp, true);
@@ -2021,9 +2091,25 @@ export class AliceCockpitController {
     return this.headlampActive;
   }
 
+  private hideHeadHint(): void {
+    this.headHint.getAnimations().forEach((animation) => animation.cancel());
+    this.headHint.hidden = true;
+  }
+
   public toggleCockpit(): boolean {
     const de = isGerman();
     this.cockpitActive = !this.cockpitActive;
+    this.headPointerId = null;
+    this.hideHeadHint();
+    if (this.cockpitActive && !isQaTimeFixed()) {
+      this.headHint.textContent = de
+        ? 'Alt+Drag / Mittelklick: Umsehen · Alt+Doppelklick: Zentrieren'
+        : 'Alt+Drag / Middle-drag: Look around · Alt+Double-click: Center';
+      this.headHint.hidden = false;
+      this.headHint.animate([{ opacity: 0.78 }, { opacity: 0 }], {
+        delay: 3500, duration: 900, fill: 'backwards',
+      });
+    }
     this.overlayEl.classList.toggle('visible', this.cockpitActive);
     if (typeof document !== 'undefined' && document.body) {
       document.body.classList.toggle('alice-cockpit-open', this.cockpitActive);
@@ -2186,6 +2272,7 @@ export class AliceCockpitController {
   }
 
   public update(delta?: number): void {
+    if (!this.headHint.hidden && isQaTimeFixed()) this.hideHeadHint();
     // 1. Dynamically adapt headlamp reach to current target distance
     if (this.headlampActive) {
       const metrics = getFocusedSurfaceMetrics(this.camera, this.controls);
@@ -2453,6 +2540,15 @@ export class AliceCockpitController {
     const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(camQuat);
     const pitchPx = Math.max(-22, Math.min(22, fwd.y * 24));
     this.reticleEl.style.transform = `translate(-50%, calc(-50% + ${pitchPx.toFixed(1)}px))`;
+  }
+
+  public setHeadLook(yawRad: number, pitchRad: number): void {
+    this.cockpit3D.setHeadLook(yawRad, pitchRad);
+  }
+
+  public getHeadLookQuaternion(): THREE.Quaternion | null {
+    if (!this.cockpitActive) return null;
+    return this.cockpit3D.getHeadLookQuaternion();
   }
 
   public render(renderer?: AppRenderer | null): void {

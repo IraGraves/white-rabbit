@@ -1,3 +1,4 @@
+import { setQaTimeMs } from '../core/qaClock';
 import * as THREE from 'three';
 import { AU_TO_SCENE, config, PARSEC_TO_SCENE } from '../config';
 import { appEvents } from '../core/eventBus';
@@ -8,6 +9,20 @@ import {
 } from '../core/rendererTypes';
 import type { LazySubsystemHub } from '../core/lazySubsystems';
 import type { SubsystemRegistry } from '../core/subsystem';
+import {
+  getAliceCockpitLightingDiagnostics,
+  getAliceCockpitRuntimeAnchors,
+  isAliceCockpitActive,
+  setAliceCockpitCameraOverride,
+  setAliceCockpitHeadLook,
+  setAliceCockpitLookProfile,
+  setAliceCockpitShadowMode,
+} from '../features/aliceCockpit';
+import type {
+  CockpitCameraOverride,
+  CockpitLookProfile,
+  CockpitShadowMode,
+} from '../features/aliceCockpitLookProfiles';
 import { getActiveStarCloseup } from '../core/starCloseup';
 import {
   getActiveBinaryStarOrbits,
@@ -97,6 +112,7 @@ export interface SimDebugContext {
   renderNow: () => void;
   getFrameCount: () => number;
   getFps: () => number;
+  getRenderCounters: () => { invoked: number; completed: number };
   getPerfSnapshot?: () => Record<string, unknown>;
   syncScene?: () => void;
   composition?: CompositionManager | null;
@@ -216,6 +232,10 @@ export function attachSimDebugHarness(ctx: SimDebugContext): SimDebugApi {
 
     return {
       frame: ctx.getFrameCount(),
+      cameraPose: {
+        position: (ctx.controls.getVirtualPosition?.() ?? ctx.camera.position).toArray(),
+        quaternion: ctx.camera.quaternion.toArray(),
+      },
       fps: ctx.getFps(),
       backend: backendInfo.backendName,
       gpu: backendInfo.gpuName,
@@ -235,6 +255,11 @@ export function attachSimDebugHarness(ctx: SimDebugContext): SimDebugApi {
         passes: renderPasses ?? null,
       },
       perf: perfSnapshot,
+      renderCounters: ctx.getRenderCounters(),
+      cameraMode: getCameraMode(),
+      cockpitActive: isAliceCockpitActive(),
+      cockpitRuntimeAnchors: getAliceCockpitRuntimeAnchors(),
+      cockpitLighting: getAliceCockpitLightingDiagnostics(),
       loading: {
         domContentLoadedMs: nav ? Number(nav.domContentLoadedEventEnd.toFixed(1)) : null,
         loadEventMs: nav ? Number(nav.loadEventEnd.toFixed(1)) : null,
@@ -730,6 +755,32 @@ export function attachSimDebugHarness(ctx: SimDebugContext): SimDebugApi {
       return { ok, telemetry: getTelemetry() };
     },
     sim_set_state: async (args) => {
+      if (args.qaTimeMs === null || typeof args.qaTimeMs === 'number') setQaTimeMs(args.qaTimeMs);
+      if (
+        args.cockpitLookProfile === 'default' ||
+        args.cockpitLookProfile === 'a4_2' ||
+        args.cockpitLookProfile === 'a4_3' ||
+        args.cockpitLookProfile === 'a4_4'
+      ) {
+        setAliceCockpitLookProfile(args.cockpitLookProfile as CockpitLookProfile);
+      }
+      if (
+        args.cockpitShadowMode === 'live_1024' ||
+        args.cockpitShadowMode === 'none' ||
+        args.cockpitShadowMode === 'cached_1024' ||
+        args.cockpitShadowMode === 'cached_512'
+      ) {
+        setAliceCockpitShadowMode(args.cockpitShadowMode as CockpitShadowMode);
+      }
+      if (args.cockpitCameraOverride === null || (typeof args.cockpitCameraOverride === 'object' && args.cockpitCameraOverride !== undefined)) {
+        setAliceCockpitCameraOverride(args.cockpitCameraOverride as CockpitCameraOverride | null);
+      }
+      if (args.cockpitHeadLook === null) {
+        setAliceCockpitHeadLook(0, 0);
+      } else if (typeof args.cockpitHeadLook === 'object' && args.cockpitHeadLook !== undefined) {
+        const hl = args.cockpitHeadLook as { yawDeg?: number; pitchDeg?: number };
+        setAliceCockpitHeadLook(Number(hl.yawDeg ?? 0), Number(hl.pitchDeg ?? 0));
+      }
       const simCtrl = (window as unknown as CustomWindow).SimulationControl;
       if (typeof args.date === 'string' && simCtrl) {
         simCtrl.jumpToDate(args.date, Boolean(args.paused ?? config.stop));
@@ -885,8 +936,8 @@ export function attachSimDebugHarness(ctx: SimDebugContext): SimDebugApi {
         await nextFrames(3);
         return { ok: true, cameraMode: getCameraMode() };
       }
-      const ctrl = await ctx.lazySubsystems?.ensureStellariumSky();
-      if (!ctrl) return { ok: false, error: 'StellariumSkyController unavailable' };
+      const ctrl = await ctx.lazySubsystems?.ensureLookingGlassSky();
+      if (!ctrl) return { ok: false, error: 'LookingGlassSkyController unavailable' };
       if (action === 'preset' && typeof args.presetId === 'string') {
         ctrl.applyPreset(args.presetId);
       } else {

@@ -44,10 +44,15 @@ _flags = {a for a in _argv if a.startswith("--")}
 _pos = []
 _i = 0
 BLEND_OUT = ""
+VARIANT = "v1"
 while _i < len(_argv):
     a = _argv[_i]
     if a == "--blend" and _i + 1 < len(_argv):
         BLEND_OUT = _argv[_i + 1]
+        _i += 2
+        continue
+    if a == "--variant" and _i + 1 < len(_argv):
+        VARIANT = _argv[_i + 1].lower()
         _i += 2
         continue
     if not a.startswith("--"):
@@ -271,7 +276,7 @@ def make_tube(name, points, radius, mat, col, parent=None, res=8):
 
 
 def make_rounded_plate(name, width, height, depth, corner_r=0.01, loc=(0, 0, 0), rot=(0, 0, 0),
-                       mat=None, col=None, parent=None, bevel_w=0.002, top_taper=1.0):
+                       mat=None, col=None, parent=None, bevel_w=0.002, top_taper=1.0, bevel_segments=2):
     """Rounded (trapezoid) plate centred in X/Z, front face at y=0 facing -Y, extruded along +Y."""
     bm = bmesh.new()
     hw_b, hw_t, hh = width * 0.5, width * 0.5 * top_taper, height * 0.5
@@ -298,7 +303,7 @@ def make_rounded_plate(name, width, height, depth, corner_r=0.01, loc=(0, 0, 0),
     bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
     obj = _finish_mesh(name, bm, col, parent, mat, loc, rot)
     if bevel_w > 0:
-        add_bevel(obj, width=bevel_w)
+        add_bevel(obj, width=bevel_w, segments=bevel_segments)
     return obj
 
 
@@ -822,7 +827,7 @@ def build_a5_1_front_interior(col, root, mats, floor_z=-0.850, pedal_floor_z=-0.
         (1.32, pedal_floor_z, 0.80),
         (1.14, pedal_floor_z, 0.88),
         (0.96, pedal_floor_z, 0.94),
-        (0.76, -0.858, 0.98),
+        (0.76, pedal_floor_z, 0.98),
         (0.52, floor_z, 1.01),
         (0.24, floor_z, 1.02),
         (-0.08, floor_z, 1.01),
@@ -936,6 +941,14 @@ def build_a5_1_front_interior(col, root, mats, floor_z=-0.850, pedal_floor_z=-0.
                 flist = [f for _, _, f in pts_2d]
             secs.append(ring)
             fins.append(flist)
+        if VARIANT == "v2":
+            # Carry the last wall section past the bulkhead face. The socket
+            # overlaps the sill, hoop, lower tub and bulkhead on both sides.
+            secs.append([Vector((v.x - side * 0.012, -0.548, v.z)) for v in secs[-1]])
+            fins.append(fins[-1][:])
+            make_box(f"A5_RearHoopSocket_{tag}", (0.084, 0.110, 0.266),
+                     loc=(side * 0.728, -0.505, -0.240), mat=mats["gunmetal_wall"],
+                     col=col, parent=root, bevel=0.009)
         loft(f"A5_SideWall_{tag}", secs, fins, mats, col, root, cyclic=False)
 
         make_box(
@@ -1000,6 +1013,9 @@ def build_a5_1_front_interior(col, root, mats, floor_z=-0.850, pedal_floor_z=-0.
             "tech_plastic", "seam", "gunmetal", "tech_plastic", "seam",
             "foot", "seam", "tech_plastic", "gunmetal", "seam",
         ])
+    if VARIANT == "v2":
+        for finishes in t_fins:
+            finishes[2] = finishes[8] = "gunmetal_wall"
     loft("A5_CenterTunnel", t_secs, t_fins, mats, col, root, cyclic=False)
 
     # 5. Ergonomic Lowered Pedal Assemblies on longitudinal adjustment rails (pad center y=1.045, z=-0.755)
@@ -1057,7 +1073,7 @@ def build_a5_1_front_interior(col, root, mats, floor_z=-0.850, pedal_floor_z=-0.
             corner_r=0.012,
             loc=(0, 0.028, 0.088),
             rot=(math.radians(-26), 0, 0),
-            mat=mats["gunmetal"],
+            mat=mats["brushed" if VARIANT == "v2" else "gunmetal"],
             col=col,
             parent=pe,
             bevel_w=0.0016,
@@ -1070,7 +1086,7 @@ def build_a5_1_front_interior(col, root, mats, floor_z=-0.850, pedal_floor_z=-0.
             corner_r=0.008,
             loc=(0, 0.021, 0.090),
             rot=(math.radians(-26), 0, 0),
-            mat=mats["rubber_grip"],
+            mat=mats["gunmetal_mid" if VARIANT == "v2" else "rubber_grip"],
             col=col,
             parent=pe,
             bevel_w=0.001,
@@ -1088,74 +1104,162 @@ def build_a5_1_front_interior(col, root, mats, floor_z=-0.850, pedal_floor_z=-0.
                 bevel=0.0005,
             )
 
-    # 6. Ergonomic Seat-Mounted HOTAS Armrest Consoles (Isolated A5.1d Study)
+    # 6. Phase A5.2b/c: Ergonomically Lowered Armrests (z_top=-0.525 m -> tangent elbow contact!),
+    #    Upgraded HOTAS Controls, Integrated Side Storage Cubbies & Subtle Indirect Footwell/Armrest Cove Lighting
     for side, tag in ((-1, "L"), (1, "R")):
         ax = side * 0.350
+        # Sculpted pedestal rising from deep floor (-0.850) to lowered armrest deck (-0.540)
         make_box(
             f"A5_HOTAS_Pedestal_{tag}",
-            (0.115, 0.52, 0.335),
-            loc=(ax + side * 0.045, 0.22, -0.680),
+            (0.118, 0.54, 0.305),
+            loc=(ax + side * 0.045, 0.21, -0.695),
             mat=mats["tech_plastic"],
             col=col,
             parent=root,
             bevel=0.008,
         )
+        # Side bridge & compact integrated side storage cubby/tray beside armrest (x = +-0.56 m)
         make_box(
             f"A5_HOTAS_Bridge_{tag}",
-            (0.24, 0.44, 0.065),
-            loc=(ax + side * 0.20, 0.20, -0.545),
+            (0.25, 0.46, 0.048),
+            loc=(ax + side * 0.20, 0.19, -0.578),
             mat=mats["gunmetal_dark"],
             col=col,
             parent=root,
             bevel=0.006,
         )
-        make_rounded_plate(
-            f"A5_HOTAS_Armrest_{tag}",
-            0.125,
-            0.390,
-            0.032,
-            corner_r=0.022,
-            loc=(ax, 0.155, -0.511),
-            rot=(math.radians(90), 0, 0),
-            mat=mats["rubber_grip"],
+        # Recessed storage tray lip & matte rubber liner (small personal cubby, no clutter)
+        make_box(
+            f"A5_SideStorage_Tray_{tag}",
+            (0.145, 0.28, 0.022),
+            loc=(side * 0.565, 0.18, -0.546),
+            mat=mats["recess"],
             col=col,
             parent=root,
-            bevel_w=0.004,
+            bevel=0.004,
         )
         make_box(
+            f"A5_SideStorage_Lip_{tag}",
+            (0.155, 0.014, 0.032),
+            loc=(side * 0.565, 0.32, -0.540),
+            mat=mats["interior_trim"],
+            col=col,
+            parent=root,
+            bevel=0.003,
+        )
+        # Contoured padded forearm rest (lowered to z_top=-0.539 m -> ideal -0.8..-1.1 cm soft cushion support!)
+        make_rounded_plate(
+            f"A5_HOTAS_Armrest_{tag}",
+            0.130,
+            0.395,
+            0.034,
+            corner_r=0.024,
+            loc=(ax, 0.150, -0.556),
+            rot=(math.radians(90), 0, 0),
+            mat=mats["armrest_pad"],
+            col=col,
+            parent=root,
+            bevel_w=0.007 if VARIANT == "v2" else 0.005,
+            bevel_segments=5 if VARIANT == "v2" else 2,
+        )
+        # Subtle trim bezel along armrest flank
+        make_box(
+            f"A5_HOTAS_ArmrestTrim_{tag}",
+            (0.008, 0.36, 0.012),
+            loc=(ax - side * 0.064, 0.155, -0.562),
+            mat=mats["interior_trim"],
+            col=col,
+            parent=root,
+            bevel=0.002,
+        )
+        # Forward control deck housing (y=0.34..0.55, z_top=-0.498)
+        make_box(
             f"A5_HOTAS_Deck_{tag}",
-            (0.138, 0.215, 0.044),
-            loc=(ax, 0.445, -0.507),
+            (0.142, 0.220, 0.046),
+            loc=(ax, 0.445, -0.521),
             mat=mats["white_soft"],
             col=col,
             parent=root,
-            bevel=0.005,
+            bevel=0.006,
         )
         make_box(
             f"A5_HOTAS_DeckBezel_{tag}",
-            (0.116, 0.185, 0.008),
-            loc=(ax, 0.445, -0.483),
+            (0.120, 0.190, 0.008),
+            loc=(ax, 0.445, -0.496),
             mat=mats["gunmetal"],
             col=col,
             parent=root,
             bevel=0.002,
         )
-
-    # Left HOTAS Throttle assembly (x=-0.35, y=0.44, z=-0.415)
-    tx, ty, tz = -0.350, 0.440, -0.480
-    for sx in (-0.036, 0.036):
+        # Subtle indirect under-armrest, footwell & pedal-well cove light strips (legible even in planetary shadow!)
         make_box(
-            f"A5_HOTAS_ThrRail_{sx:+.2f}",
-            (0.010, 0.145, 0.012),
-            loc=(tx + sx, ty, tz + 0.006),
-            mat=mats["brushed"],
+            f"A5_Armrest_Cove_{tag}",
+            (0.012, 0.36, 0.010),
+            loc=(ax - side * 0.020, 0.18, -0.574),
+            mat=mats["cabin_cove"],
             col=col,
             parent=root,
             bevel=0.001,
         )
+        make_box(
+            f"A5_Footwell_Cove_{tag}",
+            (0.28, 0.014, 0.012),
+            loc=(side * 0.32, 0.94, -0.342),
+            rot=(0, 0, math.radians(side * 12)),
+            mat=mats["cabin_cove"],
+            col=col,
+            parent=root,
+            bevel=0.001,
+        )
+        make_box(
+            f"A5_PedalWell_Cove_{tag}",
+            (0.010, 0.22, 0.010),
+            loc=(side * 0.42, 1.02, -0.785),
+            mat=mats["cabin_cove"],
+            col=col,
+            parent=root,
+            bevel=0.001,
+        )
+        if VARIANT == "v2":
+            make_box(f"A5_PedestalGuide_{tag}", (0.003, 0.27, 0.003),
+                     loc=(side * 0.336, 0.30, -0.780),
+                     mat=mats["cabin_cove"], col=col, parent=root, bevel=0.0006)
+        # Recessed padded side-wall acoustic/textile panel for cozy enclosed feel
+        make_box(
+            f"A5_SideLiner_Panel_{tag}",
+            (0.018, 0.72, 0.22),
+            loc=(side * 0.715, 0.05, -0.42),
+            mat=mats["seat_upholstery"],
+            col=col,
+            parent=root,
+            bevel=0.006,
+        )
+
+    # Left HOTAS Split-Grip Throttle assembly (x=-0.35, y=0.44, z=-0.425)
+    tx, ty, tz = -0.350, 0.440, -0.492
+    for sx in (-0.038, 0.038):
+        make_box(
+            f"A5_HOTAS_ThrRail_{sx:+.2f}",
+            (0.010, 0.150, 0.012),
+            loc=(tx + sx, ty, tz + 0.006),
+            mat=mats["interior_trim"],
+            col=col,
+            parent=root,
+            bevel=0.001,
+        )
+    # Tactile detent ticks beside throttle rail
+    for di in range(5):
+        make_box(
+            f"A5_HOTAS_ThrDetent_{di}",
+            (0.010, 0.004, 0.003),
+            loc=(tx + 0.050, ty - 0.056 + di * 0.028, tz + 0.004),
+            mat=mats["interior_trim"],
+            col=col,
+            parent=root,
+        )
     make_box(
         "A5_HOTAS_ThrArm",
-        (0.022, 0.026, 0.068),
+        (0.024, 0.028, 0.068),
         loc=(tx, ty, tz + 0.034),
         rot=(math.radians(-12), 0, 0),
         mat=mats["gunmetal_mid"],
@@ -1165,31 +1269,42 @@ def build_a5_1_front_interior(col, root, mats, floor_z=-0.850, pedal_floor_z=-0.
     )
     make_cyl(
         "A5_HOTAS_Throttle_Grip",
-        0.021,
-        0.096,
+        0.022,
+        0.102,
         verts=24,
         loc=(tx, ty + 0.006, tz + 0.066),
         rot=(0, math.pi / 2, 0),
-        mat=mats["rubber_grip"],
+        mat=mats["armrest_pad"],
         col=col,
         parent=root,
-        bevel=0.003,
+        bevel=0.004,
+    )
+    make_cyl(
+        "A5_HOTAS_ThrCap_L",
+        0.023,
+        0.008,
+        verts=24,
+        loc=(tx - 0.052, ty + 0.006, tz + 0.066),
+        rot=(0, math.pi / 2, 0),
+        mat=mats["gold" if VARIANT == "v2" else "interior_trim"],
+        col=col,
+        parent=root,
     )
     make_box(
         "A5_HOTAS_ThrCyanStrip",
         (0.072, 0.006, 0.006),
-        loc=(tx, ty + 0.025, tz + 0.072),
-        mat=mats["cyan_cove"],
+        loc=(tx, ty + 0.026, tz + 0.072),
+        mat=mats["cabin_cove"],
         col=col,
         parent=root,
         bevel=0.001,
     )
 
-    # Right HOTAS Sidestick assembly (x=+0.35, y=0.44, z=-0.395)
-    sx0, sy0, sz0 = 0.350, 0.440, -0.480
+    # Right HOTAS Contoured Sidestick assembly (x=+0.35, y=0.44, z=-0.405)
+    sx0, sy0, sz0 = 0.350, 0.440, -0.492
     make_cyl(
         "A5_HOTAS_StickBase",
-        0.044,
+        0.046,
         0.026,
         verts=24,
         loc=(sx0, sy0, sz0 + 0.013),
@@ -1199,30 +1314,51 @@ def build_a5_1_front_interior(col, root, mats, floor_z=-0.850, pedal_floor_z=-0.
         bevel=0.003,
     )
     make_cyl(
+        "A5_HOTAS_StickTrimRing",
+        0.048,
+        0.006,
+        verts=28,
+        loc=(sx0, sy0, sz0 + 0.005),
+        mat=mats["gold" if VARIANT == "v2" else "interior_trim"],
+        col=col,
+        parent=root,
+    )
+    make_cyl(
         "A5_HOTAS_StickCollar",
-        0.030,
-        0.010,
+        0.031,
+        0.009,
         verts=24,
         loc=(sx0, sy0, sz0 + 0.027),
-        mat=mats["cyan_cove"],
+        mat=mats["cabin_cove"],
         col=col,
         parent=root,
     )
     make_cyl(
         "A5_HOTAS_Stick_Grip",
-        0.018,
-        0.128,
+        0.019,
+        0.130,
         verts=24,
         loc=(sx0, sy0 + 0.006, sz0 + 0.088),
         rot=(math.radians(-10), math.radians(5), 0),
-        mat=mats["rubber_grip"],
+        mat=mats["armrest_pad"],
+        col=col,
+        parent=root,
+        bevel=0.003,
+    )
+    # Sculpted palm rest & hat switch head
+    make_box(
+        "A5_HOTAS_StickPalmRest",
+        (0.044, 0.032, 0.010),
+        loc=(sx0 + 0.012, sy0 - 0.004, sz0 + 0.056),
+        rot=(math.radians(-10), math.radians(10), 0),
+        mat=mats["gunmetal"],
         col=col,
         parent=root,
         bevel=0.003,
     )
     make_box(
         "A5_HOTAS_StickHead",
-        (0.042, 0.044, 0.032),
+        (0.044, 0.046, 0.034),
         loc=(sx0 - 0.005, sy0 + 0.016, sz0 + 0.148),
         rot=(math.radians(-14), math.radians(6), 0),
         mat=mats["gunmetal"],
@@ -1230,12 +1366,23 @@ def build_a5_1_front_interior(col, root, mats, floor_z=-0.850, pedal_floor_z=-0.
         parent=root,
         bevel=0.004,
     )
+    make_cyl(
+        "A5_HOTAS_StickHat",
+        0.009,
+        0.010,
+        verts=16,
+        loc=(sx0 - 0.010, sy0 + 0.014, sz0 + 0.168),
+        mat=mats["interior_trim"],
+        col=col,
+        parent=root,
+    )
 
-    # 7. Provisional Ergonomic QA Pilot Seat (1.80 m reference pose: hip_y=0.22, pan_top=-0.766, recline=28 deg)
+    # 7. Phase A5.2b: Sculpted Ergonomic Adjustable Pilot Seat (1.80 m reference pose)
     hip_y_ref = 0.220
     pan_top_ref = -0.766
     rec_deg = 28.0
     rec_rad = math.radians(rec_deg)
+    # Pedestal & rail locking brackets resting strictly on floor rails (z = -0.850 + 0.016)
     make_box(
         "A5_QASeat_Pedestal",
         (0.32, 0.34, 0.046),
@@ -1245,60 +1392,154 @@ def build_a5_1_front_interior(col, root, mats, floor_z=-0.850, pedal_floor_z=-0.
         parent=root,
         bevel=0.004,
     )
+    for side, tag in ((-1, "L"), (1, "R")):
+        make_box(
+            f"A5_QASeat_RailClamp_{tag}",
+            (0.034, 0.08, 0.024),
+            loc=(side * 0.17, hip_y_ref + 0.24, floor_z + 0.024),
+            mat=mats["interior_trim"],
+            col=col,
+            parent=root,
+            bevel=0.003,
+        )
+    # Contoured dual-zone seat pan + thigh bolsters
     make_box(
         "A5_QASeat_Pan",
         (0.45, 0.44, 0.048),
         loc=(0.0, hip_y_ref + 0.12, pan_top_ref - 0.024),
         rot=(math.radians(4), 0, 0),
-        mat=mats["rubber_grip"],
+        mat=mats["seat_upholstery"],
         col=col,
         parent=root,
-        bevel=0.012,
+        bevel=0.014,
     )
+    for side, tag in ((-1, "L"), (1, "R")):
+        make_box(
+            f"A5_QASeat_ThighBolster_{tag}",
+            (0.056, 0.38, 0.064),
+            loc=(side * 0.215, hip_y_ref + 0.13, pan_top_ref - 0.006),
+            rot=(math.radians(4), 0, 0),
+            mat=mats["armrest_pad"],
+            col=col,
+            parent=root,
+            bevel=0.014,
+        )
+    # Reclined ergonomic backrest shell + segmented quilted cushions + lumbar pad
     back_len = 0.62
     back_base = Vector((0.0, hip_y_ref - 0.09, pan_top_ref + 0.02))
     back_mid = back_base + Vector((0.0, -math.sin(rec_rad) * back_len * 0.5, math.cos(rec_rad) * back_len * 0.5))
     make_box(
         "A5_QASeat_BackShell",
-        (0.44, 0.058, back_len),
+        (0.44, 0.056, back_len),
         loc=tuple(back_mid),
         rot=(rec_rad, 0, 0),
         mat=mats["white_soft"],
         col=col,
         parent=root,
-        bevel=0.012,
+        bevel=0.014,
     )
-    make_box(
-        "A5_QASeat_BackPad",
-        (0.37, 0.030, back_len * 0.90),
-        loc=tuple(back_mid + Vector((0.0, math.cos(rec_rad) * 0.032, math.sin(rec_rad) * 0.032))),
-        rot=(rec_rad, 0, 0),
-        mat=mats["rubber_grip"],
-        col=col,
-        parent=root,
-        bevel=0.008,
-    )
-    for side, tag in ((-1, "L"), (1, "R")):
+    # 3 segmented horizontal upholstery cushions for cozy spacecraft seating
+    for ci, frac in enumerate((0.20, 0.50, 0.80)):
+        c_pos = back_base + Vector((0.0, -math.sin(rec_rad) * back_len * frac, math.cos(rec_rad) * back_len * frac))
+        c_pos += Vector((0.0, math.cos(rec_rad) * 0.032, math.sin(rec_rad) * 0.032))
         make_box(
-            f"A5_QASeat_Bolster_{tag}",
-            (0.058, 0.115, 0.44),
-            loc=tuple(back_mid + Vector((side * 0.215, math.cos(rec_rad) * 0.050, math.sin(rec_rad) * 0.050))),
+            f"A5_QASeat_BackCushion_{ci}",
+            (0.35, 0.034 if ci != 0 else 0.042, 0.165),
+            loc=tuple(c_pos),
             rot=(rec_rad, 0, 0),
-            mat=mats["tech_plastic"],
+            mat=mats["seat_upholstery"],
             col=col,
             parent=root,
             bevel=0.010,
         )
+    for side, tag in ((-1, "L"), (1, "R")):
+        make_box(
+            f"A5_QASeat_Bolster_{tag}",
+            (0.062, 0.118, 0.46),
+            loc=tuple(back_mid + Vector((side * 0.212, math.cos(rec_rad) * 0.048, math.sin(rec_rad) * 0.048))),
+            rot=(rec_rad, 0, 0),
+            mat=mats["armrest_pad"],
+            col=col,
+            parent=root,
+            bevel=0.014,
+        )
+    # Twin brushed headrest mounting posts + sculpted headrest cushion
     hr_pos = back_base + Vector((0.0, -math.sin(rec_rad) * (back_len + 0.095), math.cos(rec_rad) * (back_len + 0.095)))
+    for side, tag in ((-1, "L"), (1, "R")):
+        post_pos = back_base + Vector((side * 0.065, -math.sin(rec_rad) * (back_len + 0.035), math.cos(rec_rad) * (back_len + 0.035)))
+        make_cyl(
+            f"A5_QASeat_HRPost_{tag}",
+            0.008,
+            0.085,
+            verts=14,
+            loc=tuple(post_pos),
+            rot=(rec_rad, 0, 0),
+            mat=mats["interior_trim"],
+            col=col,
+            parent=root,
+        )
     make_box(
         "A5_QASeat_Headrest",
-        (0.24, 0.068, 0.165),
+        (0.245, 0.068, 0.165),
         loc=tuple(hr_pos),
         rot=(math.radians(rec_deg - 10.0), 0, 0),
-        mat=mats["rubber_grip"],
+        mat=mats["seat_upholstery"],
         col=col,
         parent=root,
-        bevel=0.014,
+        bevel=0.016,
+    )
+
+    # 8. Phase A5.2c: Overhead & Lateral Canopy Structural Continuation (generous panoramic side glass preserved!)
+    #    - Twin curved lateral canopy longitudinal rails extending aft from Canopy_Perimeter (y=0.78 -> -0.52)
+    #    - Rear overhead canopy arch hoop (y=-0.52, arching cleanly up to z=+0.455 m, > 30 cm headroom!)
+    #    - Slender overhead dorsal spine connecting front canopy crown to rear hoop
+    for side, tag in ((-1, "L"), (1, "R")):
+        rail_pts = [
+            Vector((side * 0.725, 0.76, -0.135)),
+            Vector((side * 0.752, 0.42, -0.128)),
+            Vector((side * 0.752, 0.05, -0.130)),
+            Vector((side * 0.738, -0.28, -0.134)),
+            Vector((side * 0.715, -0.52, -0.136)),
+        ]
+        make_tube(f"A5_Canopy_SideSill_{tag}", rail_pts, 0.018, mats["gunmetal"], col, root, res=10)
+    # Rear canopy arch hoop (y=-0.52, rising from +-0.715 side sills up to z=+0.455 crown)
+    hoop_pts = []
+    for k in range(15):
+        t = k / 14.0
+        ang = math.pi * t  # 0 (right) -> pi (left)
+        hx = 0.715 * math.cos(ang)
+        hz = -0.136 + 0.591 * math.sin(ang) ** 0.82
+        hy = -0.52 + 0.06 * math.sin(ang)
+        hoop_pts.append(Vector((hx, hy, hz)))
+    make_tube("A5_Canopy_RearHoop", hoop_pts, 0.026, mats["gunmetal"], col, root, res=12)
+    make_tube("A5_Canopy_RearHoopTrim", [p + Vector((0, 0.016, -0.008)) for p in hoop_pts], 0.010, mats["white_soft"], col, root, res=8)
+    # Slender dorsal spine cleanly anchored INTO front canopy arch crown (y=1.10, z=0.432) -> rear hoop (y=-0.46, z=0.460)
+    spine_pts = [
+        Vector((0.0, 1.10, 0.422)),
+        Vector((0.0, 0.92, 0.462)),
+        Vector((0.0, 0.48, 0.488)),
+        Vector((0.0, 0.02, 0.492)),
+        Vector((0.0, -0.46, 0.460)),
+    ]
+    make_tube("A5_Canopy_DorsalSpine", spine_pts, 0.018, mats["gunmetal_mid"], col, root, res=10)
+    # Subtle rear bulkhead lower wainscot (y=-0.54, z=-0.85..-0.14) closing cabin cleanly behind seat
+    make_box(
+        "A5_RearBulkhead_Lower",
+        (1.42, 0.045, 0.71),
+        loc=(0.0, -0.545, -0.495),
+        mat=mats["tech_plastic"],
+        col=col,
+        parent=root,
+        bevel=0.008,
+    )
+    make_box(
+        "A5_RearBulkhead_Pad",
+        (1.12, 0.024, 0.44),
+        loc=(0.0, -0.518, -0.42),
+        mat=mats["seat_upholstery"],
+        col=col,
+        parent=root,
+        bevel=0.010,
     )
 
 
@@ -1766,7 +2007,7 @@ def merge_static(col, root):
 # Materials, camera, preview
 # ---------------------------------------------------------------------------
 def build_materials():
-    return {
+    return _attach_variant_aliases({
         # Satin slightly off-white porcelain ceramic & matte-satin composites
         "white": create_pbr_mat("Mat_SatinWhite", (0.57, 0.556, 0.526), metallic=0.01, roughness=0.41, coat=0.18, coat_rough=0.22),
         "white_panel": create_pbr_mat("Mat_WhitePanel", (0.38, 0.392, 0.408), metallic=0.03, roughness=0.50, coat=0.08, coat_rough=0.30),
@@ -1784,8 +2025,23 @@ def build_materials():
         "rubber": create_pbr_mat("Mat_MatteRubber", (0.008, 0.010, 0.013), metallic=0.0, roughness=0.90),
         "recess": create_pbr_mat("Mat_Recess", (0.006, 0.008, 0.011), metallic=0.06, roughness=0.80),
         "seam": create_pbr_mat("Mat_Seam", (0.008, 0.010, 0.014), metallic=0.04, roughness=0.85),
-        "floor": create_pbr_mat("Mat_Floor", (0.0025, 0.003, 0.004), metallic=0.0, roughness=0.96),
-        "foot": create_pbr_mat("Mat_Footwell", (0.0018, 0.0022, 0.003), metallic=0.0, roughness=0.96),
+        "floor": create_pbr_mat("Mat_Floor", (0.026, 0.030, 0.036), metallic=0.0, roughness=0.90),
+        "foot": create_pbr_mat("Mat_Footwell", (0.020, 0.024, 0.030), metallic=0.0, roughness=0.90),
+        # Phase A5.2d Design-Study Variant Materials (consolidated to keep Draw Calls <= 442!)
+        "seat_upholstery": (
+            create_pbr_mat("Mat_SeatUpholstery", (0.075, 0.088, 0.108), metallic=0.0, roughness=0.82)
+            if VARIANT == "v1" else
+            create_pbr_mat("Mat_SeatUpholstery", (0.160, 0.132, 0.108), metallic=0.0, roughness=0.88)
+            if VARIANT == "v2" else
+            create_pbr_mat("Mat_SeatUpholstery", (0.230, 0.112, 0.056), metallic=0.02, roughness=0.58, coat=0.10, coat_rough=0.32)
+        ),
+        "cabin_cove": (
+            create_pbr_mat("Mat_CabinCove", (0.28, 0.78, 0.96), roughness=0.20, emission=(0.40, 0.85, 1.00), emission_strength=2.55)
+            if VARIANT == "v1" else
+            create_pbr_mat("Mat_CabinCove", (1.0, 0.82, 0.56), roughness=0.20, emission=(1.0, 0.80, 0.48), emission_strength=2.65)
+            if VARIANT == "v2" else
+            create_pbr_mat("Mat_CabinCove", (1.0, 0.68, 0.30), roughness=0.20, emission=(1.0, 0.64, 0.24), emission_strength=2.70)
+        ),
         # Brushed & polished metallic accents
         "brushed": create_pbr_mat("Mat_BrushedAluminium", (0.63, 0.66, 0.70), metallic=0.92, roughness=0.34),
         "chrome": create_pbr_mat("Mat_Chrome", (0.85, 0.88, 0.91), metallic=0.98, roughness=0.16),
@@ -1808,7 +2064,14 @@ def build_materials():
         "newsprint": create_pbr_mat("Mat_Newsprint", (0.76, 0.725, 0.635), metallic=0.0, roughness=0.92),
         "visor": create_pbr_mat("Mat_VisorGlass", (0.012, 0.016, 0.024), metallic=0.15, roughness=0.04, coat=1.0, coat_rough=0.03),
         "pink": create_pbr_mat("Mat_PinkNose", (0.84, 0.60, 0.64), roughness=0.48),
-    }
+    })
+
+
+def _attach_variant_aliases(mats):
+    # Reuse existing consolidated materials for interior_trim & armrest_pad -> keeps ALL variants <= 442 Draw Calls!
+    mats["interior_trim"] = mats["brushed"] if VARIANT == "v1" else mats["brass"]
+    mats["armrest_pad"] = mats["rubber_grip"] if VARIANT == "v1" else mats["seat_upholstery"]
+    return mats
 
 
 def setup_camera(scene):

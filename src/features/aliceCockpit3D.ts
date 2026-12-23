@@ -256,7 +256,7 @@ export class AliceCockpit3DScene {
 
   private readonly motionPivot: THREE.Group;
   private readonly fallbackGroup: THREE.Group;
-  private glbGroup: THREE.Group | null = null;
+  private glbRoot: THREE.Group | null = null;
   private glbLoaded = false;
 
   private readonly hemiLight: THREE.HemisphereLight;
@@ -274,6 +274,10 @@ export class AliceCockpit3DScene {
   private lastControlShadowHash = '';
   private lastSunVisibility = 1.0;
   private cameraOverride: CockpitCameraOverride | null = null;
+  private headLookYaw = 0;
+  private headLookPitch = 0;
+  private readonly headLookQuat = new THREE.Quaternion();
+  private readonly headLookEuler = new THREE.Euler(0, 0, 0, 'YXZ');
   private lastResizeWidth = 1920;
   private lastResizeHeight = 1080;
   private holoAnchorLocalPos = new THREE.Vector3(0, -0.14, -0.88);
@@ -1014,13 +1018,13 @@ export class AliceCockpit3DScene {
   }
 
   private applyGlbMaterialsForProfile(): void {
-    if (!this.glbGroup) return;
+    if (!this.glbRoot) return;
     const a4 = isA4LightingProfile(this.lookProfile);
     const activeEnv = a4 ? (this.a4EnvTex ?? this.defaultEnvTex) : this.defaultEnvTex;
 
     const NO_SHADOW_CAST_RE = /^(SCREEN_|LED_|THROTTLE_LED_|Overhead_LED_|Holo_Optical_Ring_|Holo_Recessed_CyanRim|Holo_Emitter_Hotspot|A5_FloorTub|A5_RearBulkhead|A5_PilotSeat|A5_Trim)/;
 
-    this.glbGroup.traverse((obj) => {
+    this.glbRoot.traverse((obj) => {
       const m = obj as THREE.Mesh;
       if (!m.isMesh || !m.material) return;
       const mats = Array.isArray(m.material) ? m.material : [m.material];
@@ -1056,7 +1060,7 @@ export class AliceCockpit3DScene {
   }
 
   private rebindScreensForProfile(): void {
-    if (!this.glbGroup) return;
+    if (!this.glbRoot) return;
     // Dispose previous profile-specific screen materials so profile switches never accumulate GPU resources
     this.disposeTrackedList(this.profileScreenDisposables);
     const a4 = isA4LightingProfile(this.lookProfile);
@@ -1067,7 +1071,7 @@ export class AliceCockpit3DScene {
       slot: CanvasScreenSlot | null,
       kind: 'display' | 'badge' | 'gazette'
     ) => {
-      const obj = this.glbGroup?.getObjectByName(meshName) as THREE.Mesh | undefined;
+      const obj = this.glbRoot?.getObjectByName(meshName) as THREE.Mesh | undefined;
       if (!obj || !obj.isMesh || !slot) return;
       let mat: THREE.Material;
       if (!a4) {
@@ -1186,6 +1190,25 @@ export class AliceCockpit3DScene {
 
   public getShadowMode(): CockpitShadowMode {
     return this.shadowMode;
+  }
+
+  public setHeadLook(yawRad: number, pitchRad: number): void {
+    this.headLookYaw = THREE.MathUtils.clamp(yawRad, -Math.PI * 0.78, Math.PI * 0.78);
+    this.headLookPitch = THREE.MathUtils.clamp(pitchRad, -Math.PI * 0.42, Math.PI * 0.36);
+    this.headLookEuler.set(this.headLookPitch, this.headLookYaw, 0, 'YXZ');
+    this.headLookQuat.setFromEuler(this.headLookEuler);
+    if (!this.cameraOverride) {
+      this.camera.quaternion.copy(this.headLookQuat);
+    }
+  }
+
+  public getHeadLook(): { yawRad: number; pitchRad: number } {
+    return { yawRad: this.headLookYaw, pitchRad: this.headLookPitch };
+  }
+
+  public getHeadLookQuaternion(): THREE.Quaternion | null {
+    if (Math.abs(this.headLookYaw) < 1e-4 && Math.abs(this.headLookPitch) < 1e-4) return null;
+    return this.headLookQuat;
   }
 
   public setCameraOverride(override: CockpitCameraOverride | null): void {
@@ -1328,8 +1351,8 @@ export class AliceCockpit3DScene {
   }
 
   private mountLoadedGlb(root: THREE.Group): void {
-    this.glbGroup = root;
-    this.glbGroup.name = 'ALICE_Blender_GLB';
+    this.glbRoot = root;
+    this.glbRoot.name = 'ALICE_Blender_GLB';
     this.glbLoaded = true;
 
     // Hide fallback placeholder once GLB is mounted
@@ -1524,6 +1547,22 @@ export class AliceCockpit3DScene {
     this.onGlbLoaded?.();
   }
 
+  public getRuntimeAnchorDiagnostics() {
+    const loaded = this.glbRoot !== null && this.glbLoaded;
+    let screenCount = 0;
+    let pivotCount = 0;
+    let hasHoloAnchor = false;
+    this.glbRoot?.traverse(({ name }) => {
+      if (name.startsWith('SCREEN_')) screenCount++;
+      if (name.startsWith('PIVOT_')) pivotCount++;
+      if (name === 'HOLO_EMITTER_CENTER') hasHoloAnchor = true;
+    });
+    return {
+      loaded, screenCount, pivotCount, hasHoloAnchor,
+      ok: loaded && screenCount === 8 && pivotCount === 119 && hasHoloAnchor,
+    };
+  }
+
   public isGlbLoaded(): boolean {
     return this.glbLoaded;
   }
@@ -1556,7 +1595,7 @@ export class AliceCockpit3DScene {
 
   /** True when the pointer is over solid cockpit geometry (used to block world hover-picking through the dash). */
   public hitsCockpit(ndcX: number, ndcY: number): boolean {
-    const target = this.glbGroup ?? this.fallbackGroup;
+    const target = this.glbRoot ?? this.fallbackGroup;
     this._ndc.set(ndcX, ndcY);
     this._raycaster.setFromCamera(this._ndc, this.camera);
     return this._raycaster.intersectObject(target, true).length > 0;
@@ -1584,6 +1623,9 @@ export class AliceCockpit3DScene {
     this.camera.fov = Math.round(fov * 100) / 100;
     this.camera.position.set(0, 0, pullback);
     this.camera.lookAt(0, 0, pullback - 1);
+    if (Math.abs(this.headLookYaw) >= 1e-4 || Math.abs(this.headLookPitch) >= 1e-4) {
+      this.camera.quaternion.copy(this.headLookQuat);
+    }
     this.camera.updateProjectionMatrix();
   }
 
@@ -1900,10 +1942,11 @@ export class AliceCockpit3DScene {
     this.dracoLoader = null;
     this.cabinKeyLight.shadow.map?.dispose();
     this.cabinKeyLight.shadow.map = null;
-    if (this.glbGroup) {
-      this.motionPivot.remove(this.glbGroup);
-      this.disposeObject3DResources(this.glbGroup);
-      this.glbGroup = null;
+    if (this.glbRoot) {
+      this.motionPivot.remove(this.glbRoot);
+      this.disposeObject3DResources(this.glbRoot);
+      this.glbRoot = null;
+      this.glbLoaded = false;
     }
     this.disposeTrackedList(this.profileScreenDisposables);
     this.disposeTrackedList(this.profileHoloDisposables);

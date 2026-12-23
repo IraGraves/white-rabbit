@@ -27,7 +27,7 @@ import {
   BinaryStarOrbitsController,
   setActiveBinaryStarOrbits,
 } from '../features/binaryStarOrbits';
-import { CameraNavigationController } from '../features/cameraNavigation';
+import { CameraNavigationController, getCameraMode } from '../features/cameraNavigation';
 import { EarthConstellationsController } from '../features/earthConstellations';
 import { EarthAtmosphereFlowController } from '../features/earthAtmosphereFlow';
 import { earthAtlasState } from '../features/earthAtlasState';
@@ -144,10 +144,14 @@ import { LazySubsystemHub } from './lazySubsystems';
 import { syncFullSceneFromConfig } from './sceneSync';
 import { simStore } from './simulationStore';
 import { type FrameUpdateContext, SubsystemRegistry } from './subsystem';
-import { CompositionManager } from '../managers/CompositionManager'; // Import CompositionManager
+import { CompositionManager } from '../managers/CompositionManager';
+import { textureManager } from '../managers/TextureManager'; // Import CompositionManager
 import { readRenderPassInfo, type AppRenderer } from './rendererTypes';
 
 export class Simulation {
+  private regularRenderInvoked = 0;
+  private regularRenderCompleted = 0;
+
   scene: THREE.Scene | null;
   composition: CompositionManager | null; // Add CompositionManager
   camera: THREE.PerspectiveCamera | null;
@@ -228,6 +232,7 @@ export class Simulation {
   readonly store: typeof simStore;
   lazySubsystems: LazySubsystemHub | null;
   private readonly cleanups: Array<() => void>;
+  private disposed = false;
   private frameCtx: FrameUpdateContext | null;
   private tempSunWorldPos: THREE.Vector3;
   private galacticCenterLocal: THREE.Vector3;
@@ -830,7 +835,7 @@ export class Simulation {
             this.subsystems.register(this.proceduralGalaxyStars);
           }
 
-          // Centralized lazy loader hub for Stellarium Sky View, ALICE Cockpit, Farah Easter Egg & VR Mode
+          // Centralized lazy loader hub for Looking Glass Sky View, ALICE Cockpit, Farah Easter Egg & VR Mode
           this.lazySubsystems = new LazySubsystemHub({
             renderer,
             scene: this.scene,
@@ -1013,10 +1018,14 @@ export class Simulation {
           relativeOrbitGroup: this.relativeOrbitGroup,
           zodiacSignsGroup,
           universeGroup: this.universeGroup,
-          renderNow: () => this.composition?.render(),
+          renderNow: () => this.renderSceneFrame(),
           getFrameCount: () => this.frameCount,
           getFps: () => this.currentFps,
           getPerfSnapshot: () => this.getPerfSnapshot(),
+          getRenderCounters: () => ({
+            invoked: this.regularRenderInvoked,
+            completed: this.regularRenderCompleted,
+          }),
           syncScene,
           composition: this.composition,
           subsystems: this.subsystems,
@@ -1408,34 +1417,57 @@ export class Simulation {
     this.updateDynamicIdleResolution();
 
     const perfBeforeRender = this.perfCaptureEnabled ? performance.now() : 0;
-    if (this.scene && this.camera && this.renderer && this.composition) {
-      const cockpit = this.lazySubsystems?.aliceCockpit as
-        | { render?: (r: AppRenderer) => void }
-        | null
-        | undefined;
-      const cockpitOverlay = cockpit?.render
-        ? () => cockpit.render?.(this.renderer!)
-        : undefined;
-      this.composition.render(cockpitOverlay); // Render Background + World + Foreground + 3D Cockpit through FXAA / HDR
-    }
+    this.renderSceneFrame(true);
+    const perfAfterRender = this.perfCaptureEnabled ? performance.now() : 0;
 
     this.updateMagneticFieldsAnimations();
-    this.rabbit?.render();
+    // LookingGlassSkyController uses surface mode, including while its UI loads.
+    const classes = typeof document !== 'undefined' ? document.body?.classList : undefined;
+    const lookingGlass =
+      getCameraMode() === 'surface' || classes?.contains('looking-glass-active') || classes?.contains('skyView');
+    if (!classes?.contains('alice-cockpit-open') && !lookingGlass) {
+      this.rabbit?.render();
+    }
 
     if (this.perfCaptureEnabled) {
-      const perfEnd = performance.now();
       const idx = this.perfRingIdx;
       const frameDelta = this.lastPerfFrameTs > 0 ? perfStart - this.lastPerfFrameTs : delta * 1000;
       this.lastPerfFrameTs = perfStart;
       this.frameDeltaRing[idx] = frameDelta;
       this.cpuUpdateRing[idx] = perfBeforeRender - perfStart;
-      this.renderMsRing[idx] = perfEnd - perfBeforeRender;
+      this.renderMsRing[idx] = perfAfterRender - perfBeforeRender;
       this.perfRingIdx = (idx + 1) % this.frameDeltaRing.length;
       if (this.perfRingCount < this.frameDeltaRing.length) this.perfRingCount++;
     }
 
     if (this.stats && this.config.showFPS) {
       this.stats.end();
+    }
+  }
+
+  private renderSceneFrame(regular = false): void {
+    if (this.scene && this.camera && this.renderer && this.composition) {
+      const cockpit = this.lazySubsystems?.aliceCockpit as
+        | { render?: (r: AppRenderer) => void; getHeadLookQuaternion?: () => THREE.Quaternion | null }
+        | null
+        | undefined;
+      const cockpitOverlay = cockpit?.render
+        ? () => cockpit.render?.(this.renderer!)
+        : undefined;
+      // Phase A5.2a: Coherent Free Head-Look rotates both world/background cameras and cockpit overlay camera identically
+      const headQuat = cockpit?.getHeadLookQuaternion?.() ?? null;
+      const savedQuat = headQuat ? this.camera.quaternion.clone() : null;
+      if (headQuat) {
+        this.camera.quaternion.multiply(headQuat);
+        this.camera.updateMatrixWorld();
+      }
+      if (regular) this.regularRenderInvoked++;
+      this.composition.render(cockpitOverlay);
+      if (regular) this.regularRenderCompleted++;
+      if (savedQuat) {
+        this.camera.quaternion.copy(savedQuat);
+        this.camera.updateMatrixWorld();
+      }
     }
   }
 
@@ -1869,17 +1901,112 @@ export class Simulation {
     };
   }
 
-  /** Cleanly tears down the animation loop, subsystems, event subscriptions, and WebGL renderer. */
+  /** Cleanly tears down the animation loop, subsystems, workers, GPU textures/buffers, and renderer. */
   dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+
     this.renderer?.setAnimationLoop(null);
     this.subsystems.disposeAll();
+    this.spacecraftFleets?.dispose();
     this.cleanupMissionInteraction?.();
     this.cleanupMissionInteraction = null;
     for (let i = this.cleanups.length - 1; i >= 0; i--) {
       this.cleanups[i]();
     }
     this.cleanups.length = 0;
-    this.renderer?.dispose();
+
+    // Release all registered S2 terrain globes & tile GPU textures
+    for (const globe of getRegisteredS2Globes()) {
+      try {
+        (globe as { dispose?: () => void }).dispose?.();
+      } catch {
+        // ignore partial teardown errors
+      }
+    }
+
+    // Release HDR/FXAA render targets and Basis WASM worker pool
+    this.composition?.dispose();
+    textureManager.dispose();
+
+    // Release scene geometries, materials & attached textures across all composition layers
+    const disposeSceneResources = (root: THREE.Object3D | null | undefined) => {
+      if (!root) return;
+      root.traverse((obj) => {
+        const mesh = obj as THREE.Mesh;
+        if (mesh.geometry && typeof mesh.geometry.dispose === 'function') {
+          try {
+            mesh.geometry.dispose();
+          } catch {
+            // ignore shared/already-disposed geometry
+          }
+        }
+        const mats = mesh.material
+          ? Array.isArray(mesh.material)
+            ? mesh.material
+            : [mesh.material]
+          : [];
+        for (const m of mats) {
+          if (!m) continue;
+          const rec = m as unknown as Record<string, unknown>;
+          for (const key of [
+            'map',
+            'normalMap',
+            'roughnessMap',
+            'metalnessMap',
+            'emissiveMap',
+            'alphaMap',
+            'aoMap',
+            'bumpMap',
+          ]) {
+            const tex = rec[key] as { dispose?: () => void } | undefined;
+            if (tex && typeof tex.dispose === 'function') {
+              try {
+                tex.dispose();
+              } catch {
+                // ignore
+              }
+            }
+          }
+          if (typeof m.dispose === 'function') {
+            try {
+              m.dispose();
+            } catch {
+              // ignore
+            }
+          }
+        }
+      });
+    };
+    disposeSceneResources(this.composition?.worldScene ?? this.scene);
+    disposeSceneResources(this.composition?.backgroundScene);
+    disposeSceneResources(this.composition?.foregroundScene);
+
+    // Tear down WebGPU device / WebGL2 context explicitly so Chromium frees VRAM immediately on reload
+    if (this.renderer) {
+      const anyRenderer = this.renderer as unknown as {
+        dispose?: () => void;
+        backend?: { device?: { destroy?: () => void }; gl?: WebGL2RenderingContext };
+        getContext?: () => WebGL2RenderingContext | null;
+      };
+      try {
+        anyRenderer.dispose?.();
+      } catch {
+        // ignore
+      }
+      try {
+        anyRenderer.backend?.device?.destroy?.();
+      } catch {
+        // ignore
+      }
+      try {
+        const gl = anyRenderer.backend?.gl ?? anyRenderer.getContext?.();
+        gl?.getExtension('WEBGL_lose_context')?.loseContext();
+      } catch {
+        // ignore
+      }
+    }
+
     this.stats?.dom.remove();
   }
 }
