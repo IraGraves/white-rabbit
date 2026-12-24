@@ -16,6 +16,7 @@ import {
   setAliceCockpitAaMode,
   setAliceCockpitInstrumentFocus,
   setAliceCockpitScreenTestPattern,
+  setAliceCockpitThrustPreview,
   getAliceCockpitLightingDiagnostics,
   getAliceCockpitRuntimeAnchors,
   isAliceCockpitActive,
@@ -770,6 +771,11 @@ export function attachSimDebugHarness(ctx: SimDebugContext): SimDebugApi {
       return { ok, telemetry: getTelemetry() };
     },
     sim_set_state: async (args) => {
+      const { cockpitThrustPreview } = args as { cockpitThrustPreview?: number | null };
+      if (cockpitThrustPreview === null) setAliceCockpitThrustPreview();
+      else if (typeof cockpitThrustPreview === 'number' && Number.isFinite(cockpitThrustPreview)) {
+        setAliceCockpitThrustPreview(cockpitThrustPreview);
+      }
       const mode = cockpitAaModes.find(value => value === args.cockpitAaMode);
       if (mode) setAliceCockpitAaMode(mode);
       if (typeof args.cockpitScreenTestPattern === 'boolean') setAliceCockpitScreenTestPattern(args.cockpitScreenTestPattern);

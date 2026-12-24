@@ -397,6 +397,38 @@ describe('ALICE A5.3 optics', () => {
     }
   });
 
+  it('keeps the exterior sun cache independent of head look and ion preview', () => {
+    const scene = new AliceCockpit3DScene();
+    const root = new THREE.Group();
+    root.name = 'Study';
+    const hull = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial());
+    hull.name = 'EXT_ALICE_Fuselage';
+    root.add(hull);
+    try {
+      scene['mountLoadedGlb'](root);
+      scene.setShadowMode('cached_1024');
+      const input = { ...motion, throttle: 0, sunDirWorld: new THREE.Vector3(1, 0, 0) };
+      scene.update(input);
+      expect(hull.castShadow && hull.receiveShadow).toBe(true);
+      expect(scene.getLightingDiagnostics()).toMatchObject({
+        ionBounceIntensity: 0, sunShadowRefreshes: 1, sunCastShadow: true,
+      });
+      scene.setHeadLook(Math.PI, 0, true);
+      scene.setThrustPreview(2);
+      scene.update({ ...input, sunVisibility: 0 });
+      expect(scene.getLightingDiagnostics()).toMatchObject({
+        headYawDeg: 180, ionBounceIntensity: 0.38, sunIntensity: 0, sunShadowRefreshes: 1,
+      });
+      scene.setThrustPreview();
+      scene.update({ ...input, throttle: 0.5, sunDirWorld: new THREE.Vector3(0, 1, 0) });
+      expect(scene.getLightingDiagnostics()).toMatchObject({ ionBounceIntensity: 0.19, sunShadowRefreshes: 2 });
+      scene.update({ ...input, throttle: -1 });
+      expect(scene.getLightingDiagnostics().ionBounceIntensity).toBe(0);
+    } finally {
+      scene.dispose();
+    }
+  });
+
   it('switches diagnostic maps and eases back to the current head pose', () => {
     const scene = new AliceCockpit3DScene();
     const root = new THREE.Group();

@@ -339,7 +339,11 @@ export function setAliceCockpitCabinLightMode(mode: CabinLightMode): void {
 }
 
 export function setAliceCockpitHeadLook(yawDeg: number, pitchDeg: number): void {
-  activeCockpit?.setHeadLook((yawDeg * Math.PI) / 180, (pitchDeg * Math.PI) / 180);
+  activeCockpit?.cockpit3D.setHeadLook((yawDeg * Math.PI) / 180, (pitchDeg * Math.PI) / 180, true);
+}
+
+export function setAliceCockpitThrustPreview(value?: number): void {
+  activeCockpit?.cockpit3D.setThrustPreview(value);
 }
 
 export function getAliceCockpitRuntimeAnchors() {

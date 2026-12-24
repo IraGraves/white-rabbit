@@ -308,6 +308,11 @@ export class AliceCockpit3DScene {
   private readonly hemiLight: THREE.HemisphereLight;
   private readonly cabinKeyLight: THREE.DirectionalLight;
   private readonly rimLight: THREE.DirectionalLight;
+  private readonly ionBounceLight = new THREE.PointLight(0x397dff, 0, 2.45, 2);
+  private thrustPreview?: number;
+  private hasExterior = false;
+  private readonly shadowSunDir = new THREE.Vector3();
+  private sunShadowRefreshes = 0;
   private readonly sunLight: THREE.DirectionalLight;
   private readonly consoleGlowLight: THREE.PointLight;
   private readonly instrumentBounceLight: THREE.PointLight;
@@ -456,7 +461,17 @@ export class AliceCockpit3DScene {
 
     this.sunLight = new THREE.DirectionalLight(0xfffaf2, 0.9);
     this.sunLight.position.set(-2.0, 3.4, 1.6);
-    this.cockpitRoot.add(this.sunLight);
+    this.cockpitRoot.add(this.sunLight, this.sunLight.target);
+    // Cover both winglets and the aft deck for any incident direction.
+    Object.assign(this.sunLight.shadow.camera, {
+      left: -3.7, right: 3.7, top: 3.7, bottom: -3.7, near: 0.1, far: 10,
+    });
+    this.sunLight.shadow.camera.updateProjectionMatrix();
+    this.sunLight.shadow.mapSize.set(1024, 1024);
+    this.sunLight.shadow.normalBias = 0.006;
+    this.sunLight.shadow.bias = -0.00025;
+    this.sunLight.shadow.autoUpdate = false;
+    this.ionBounceLight.position.set(0, 0.58, 2.55);
 
     this.rimLight = new THREE.DirectionalLight(0xdfeaff, 0.55);
     this.rimLight.position.set(2.6, 1.2, 0.4);
@@ -1028,6 +1043,8 @@ export class AliceCockpit3DScene {
 
   private applyShadowMode(): void {
     const a4 = isA4LightingProfile(this.lookProfile);
+    this.sunLight.castShadow = this.hasExterior && this.shadowMode !== 'none';
+    this.shadowSunDir.set(0, 0, 0);
     if (!a4 || this.shadowMode === 'none') {
       this.cabinKeyLight.castShadow = false;
       this.cabinKeyLight.shadow.autoUpdate = false;
@@ -1177,7 +1194,7 @@ export class AliceCockpit3DScene {
           }
         }
       }
-      if (a4) {
+      if (a4 || m.name.startsWith('EXT_') || m.parent?.name.startsWith('EXT_')) {
         m.castShadow = !isFloorOrFoot && !NO_SHADOW_CAST_RE.test(m.name);
         m.receiveShadow = !m.name.startsWith('SCREEN_') && !m.name.startsWith('LED_') && !m.name.startsWith('THROTTLE_LED_');
       } else {
@@ -1325,8 +1342,13 @@ export class AliceCockpit3DScene {
     return this.shadowMode;
   }
 
-  public setHeadLook(yawRad: number, pitchRad: number): void {
-    this.headLookYaw = THREE.MathUtils.clamp(yawRad, -Math.PI * 0.78, Math.PI * 0.78);
+  public setThrustPreview(value?: number): void {
+    this.thrustPreview = value === undefined ? undefined : THREE.MathUtils.clamp(value, 0, 1);
+  }
+
+  public setHeadLook(yawRad: number, pitchRad: number, qa = false): void {
+    const limit = qa ? Math.PI : Math.PI * 0.78;
+    this.headLookYaw = THREE.MathUtils.clamp(yawRad, -limit, limit);
     this.headLookPitch = THREE.MathUtils.clamp(pitchRad, -Math.PI * 0.42, Math.PI * 0.36);
     this.headLookEuler.set(this.headLookPitch, this.headLookYaw, 0, 'YXZ');
     this.headLookQuat.setFromEuler(this.headLookEuler);
@@ -1434,6 +1456,10 @@ export class AliceCockpit3DScene {
         Number(this._sunLocal.y.toFixed(3)),
         Number(this._sunLocal.z.toFixed(3)),
       ],
+      headYawDeg: THREE.MathUtils.radToDeg(this.headLookYaw),
+      sunShadowRefreshes: this.sunShadowRefreshes,
+      sunCastShadow: this.sunLight.castShadow,
+      ionBounceIntensity: this.ionBounceLight.intensity,
       sunIntensity: Number(this.sunLight.intensity.toFixed(3)),
       cabinMode: this.cabinMode,
       localLightIntensity: this.cabinLocal.intensity,
@@ -1546,6 +1572,11 @@ export class AliceCockpit3DScene {
 
   private mountLoadedGlb(root: THREE.Group): void {
     this.glbRoot = root;
+    this.hasExterior = !!root.getObjectByName('EXT_ALICE_Fuselage');
+    if (this.hasExterior) {
+      this.motionPivot.add(this.sunLight, this.sunLight.target, this.ionBounceLight);
+      this.applyShadowMode();
+    }
     this.glbRoot.name = 'ALICE_Blender_GLB';
     this.glbLoaded = true;
 
@@ -2045,6 +2076,20 @@ export class AliceCockpit3DScene {
       this._sunLocal.copy(input.sunDirWorld).applyQuaternion(this._invQuat).normalize();
       this.sunLight.position.copy(this._sunLocal).multiplyScalar(6.0);
     }
+    if (this.hasExterior) {
+      // The short falloff ends aft of the pilot. Preview never moves controls.
+      const drive = this.thrustPreview ?? THREE.MathUtils.clamp(input.throttle, 0, 1);
+      this.ionBounceLight.intensity = 0.38 * drive;
+      this.lastSunVisibility = THREE.MathUtils.clamp(input.sunVisibility ?? 1, 0, 1);
+      if (!isA4LightingProfile(this.lookProfile)) this.sunLight.intensity = 0.9 * this.lastSunVisibility;
+      // Cache independently of the cabin key. Ignore sub-pixel sun drift.
+      if (this.sunLight.castShadow && this.lastSunVisibility > 0 &&
+          (this.shadowMode === 'live_1024' || this.shadowSunDir.distanceToSquared(this._sunLocal) > 1e-5)) {
+        this.shadowSunDir.copy(this._sunLocal);
+        this.sunLight.shadow.needsUpdate = true;
+        this.sunShadowRefreshes++;
+      }
+    }
     this.headlampRimLight.intensity = THREE.MathUtils.lerp(
       this.headlampRimLight.intensity,
       input.headlampActive ? (isA4LightingProfile(this.lookProfile) ? 1.45 : 2.4) : 0,
@@ -2227,6 +2272,7 @@ export class AliceCockpit3DScene {
     this.detachFromVrRig();
     this.dracoLoader?.dispose();
     this.dracoLoader = null;
+    this.sunLight.shadow.dispose();
     this.cabinKeyLight.shadow.map?.dispose();
     this.cabinKeyLight.shadow.map = null;
     if (this.glbRoot) {
