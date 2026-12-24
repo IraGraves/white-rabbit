@@ -48,6 +48,7 @@ import {
   setCameraMode,
 } from '../../features/cameraNavigation';
 import {
+  approxSunRaDecDeg,
   computeObserverVisibility,
   getLookingGlassNavigationBridge,
   getObserverSearchAliases,
@@ -1860,6 +1861,24 @@ export function setupFindControlsCustom(
       return null;
     };
 
+    // P1-02: Derive equatorial RA/Dec for moving objects (Sun, Moon, Planets) so rise/set/best-time predictions work!
+    let getRaDecAtDate: ((d: Date) => { raDeg: number; decDeg: number } | null) | undefined;
+    if (entry.kind === 'sun') {
+      getRaDecAtDate = approxSunRaDecDeg;
+      const sunNow = approxSunRaDecDeg(config.date);
+      raDeg = sunNow.raDeg;
+      decDeg = sunNow.decDeg;
+    } else if (raDeg === undefined || decDeg === undefined) {
+      const wd = getWorldDir();
+      if (wd) {
+        const invTilt = new THREE.Euler(-tiltX, 0, 0, 'XYZ');
+        const eq = wd.clone().applyEuler(invTilt).normalize();
+        // Scene equatorial mapping: +X = RA 0h, +Z = RA 6h (or -Z), +Y = +Dec
+        raDeg = ((THREE.MathUtils.radToDeg(Math.atan2(-eq.z, eq.x)) % 360) + 360) % 360;
+        decDeg = THREE.MathUtils.radToDeg(Math.asin(Math.max(-1, Math.min(1, eq.y))));
+      }
+    }
+
     return {
       id: entry.id,
       name: entry.name,
@@ -1868,6 +1887,7 @@ export function setupFindControlsCustom(
       catalogId: entry.catalogId,
       raDeg,
       decDeg,
+      getRaDecAtDate,
       getWorldDir,
     };
   }
@@ -1882,6 +1902,7 @@ export function setupFindControlsCustom(
       const skyTarget = buildObserverSkyTarget(entry);
       const obs = bridge?.getObserverContext();
       if (bridge && skyTarget && obs?.active) {
+        const isDe = getLocale() === 'de';
         const vis = computeObserverVisibility({
           latDeg: obs.latDeg,
           lonDeg: obs.lonDeg,
@@ -1893,15 +1914,20 @@ export function setupFindControlsCustom(
           sunWorld: obs.sunWorld,
           raDeg: skyTarget.raDeg,
           decDeg: skyTarget.decDeg,
+          getRaDecAtDate: skyTarget.getRaDecAtDate,
+          kind: skyTarget.kind,
           isSun: entry.kind === 'sun',
+          locale: isDe ? 'de' : 'en',
         });
-        if (!vis.isAboveHorizon) {
+        if (!vis.isAboveHorizon && !obs.freeSkyView) {
           showFocusNotification(
-            `${entry.name} steht derzeit unter dem Horizont (${vis.altitudeDeg.toFixed(1)}°).`
+            isDe
+              ? `${entry.name} steht derzeit unter dem Horizont (${vis.altitudeDeg.toFixed(1)}°).`
+              : `${entry.name} is currently below the horizon (${vis.altitudeDeg.toFixed(1)}°).`
           );
           return;
         }
-        bridge.slewToSkyTarget(skyTarget, { showReticle: true });
+        bridge.slewToSkyTarget(skyTarget, { showReticle: true, allowBelowHorizon: obs.freeSkyView });
         return;
       }
     }
@@ -2448,6 +2474,8 @@ export function setupFindControlsCustom(
     const lgBridge = getCameraMode() === 'surface' ? getLookingGlassNavigationBridge() : null;
     const lgCtx = lgBridge?.getObserverContext() ?? null;
     const lgSkyTarget = lgCtx?.active && !entry.isPortrait ? buildObserverSkyTarget(entry) : null;
+    const isDe = getLocale() === 'de';
+    const localeCode: 'de' | 'en' = isDe ? 'de' : 'en';
     const lgVis =
       lgCtx && lgSkyTarget
         ? computeObserverVisibility({
@@ -2461,7 +2489,10 @@ export function setupFindControlsCustom(
             sunWorld: lgCtx.sunWorld,
             raDeg: lgSkyTarget.raDeg,
             decDeg: lgSkyTarget.decDeg,
+            getRaDecAtDate: lgSkyTarget.getRaDecAtDate,
+            kind: lgSkyTarget.kind,
             isSun: entry.kind === 'sun',
+            locale: localeCode,
           })
         : null;
 
@@ -2475,38 +2506,85 @@ export function setupFindControlsCustom(
       const canShowNow = lgVis.isAboveHorizon || isFreeSky;
       const recFov = recommendedObserverFovDeg(entry.kind, entry.catalogId, entry.name);
       let statusIcon = '🟢';
-      let statusLine = `Sichtbar · Höhe ${lgVis.altitudeDeg.toFixed(1)}° · Azimut ${lgVis.azimuthDeg.toFixed(0)}° (${lgVis.compassLabel})`;
-      let subLine = lgVis.isCircumpolar ? 'Zirkumpolar von diesem Standort (geht nicht unter).' : '';
+      let statusLine = isDe
+        ? `Sichtbar · Höhe ${lgVis.altitudeDeg.toFixed(1)}° · Azimut ${lgVis.azimuthDeg.toFixed(0)}° (${lgVis.compassLabel})`
+        : `Visible · Alt ${lgVis.altitudeDeg.toFixed(1)}° · Az ${lgVis.azimuthDeg.toFixed(0)}° (${lgVis.compassLabel})`;
+      let subLine = lgVis.isCircumpolar
+        ? isDe
+          ? 'Zirkumpolar von diesem Standort (geht nicht unter).'
+          : 'Circumpolar from this location (never sets).'
+        : lgVis.nextSetDate
+          ? isDe
+            ? `Untergang: ${formatUtcHm(lgVis.nextSetDate)}`
+            : `Sets: ${formatUtcHm(lgVis.nextSetDate)}`
+          : '';
       if (lgVis.state === 'NEVER_RISES_AT_LOCATION') {
         statusIcon = '🔴';
-        statusLine = `Von diesem Standort (${lgCtx.latDeg.toFixed(1)}°) nicht sichtbar`;
-        subLine = `Bleibt stets unter dem Horizont (max. ${lgVis.maxAltitudeDeg.toFixed(1)}°).` +
-          (lgVis.recommendedSite ? ` Empfohlener Standort: ${lgVis.recommendedSite.label}.` : '');
+        statusLine = isDe
+          ? `Von diesem Standort (${lgCtx.latDeg.toFixed(1)}°) nicht sichtbar`
+          : `Never rises from this location (${lgCtx.latDeg.toFixed(1)}°)`;
+        subLine =
+          (isDe
+            ? `Bleibt stets unter dem Horizont (max. ${lgVis.maxAltitudeDeg.toFixed(1)}°).`
+            : `Always below the horizon (max ${lgVis.maxAltitudeDeg.toFixed(1)}°).`) +
+          (lgVis.recommendedSite
+            ? isDe
+              ? ` Empfohlener Standort: ${lgVis.recommendedSite.label}.`
+              : ` Recommended site: ${lgVis.recommendedSite.label}.`
+            : '');
       } else if (lgVis.state === 'SEASONALLY_UNFAVORABLE') {
         statusIcon = '🟣';
-        statusLine = `Saisonal ungünstig (Höhe ${lgVis.altitudeDeg.toFixed(1)}°, sonnennah)`;
+        const reasonText =
+          lgVis.seasonalReason === 'bright_summer_night'
+            ? isDe
+              ? 'helle Sommernacht / keine astronomische Dunkelheit'
+              : 'bright summer night / no dark sky'
+            : lgVis.seasonalReason === 'no_dark_overlap'
+              ? isDe
+                ? 'keine Überschneidung von Dunkelheit & Objekthöhe'
+                : 'no overlap of dark sky & object altitude'
+              : isDe
+                ? `sonnennah${lgVis.sunSeparationDeg !== null ? ` (${lgVis.sunSeparationDeg.toFixed(0)}°)` : ''}`
+                : `near the Sun${lgVis.sunSeparationDeg !== null ? ` (${lgVis.sunSeparationDeg.toFixed(0)}°)` : ''}`;
+        statusLine = isDe
+          ? `Saisonal ungünstig (Höhe ${lgVis.altitudeDeg.toFixed(1)}°, ${reasonText})`
+          : `Seasonally unfavorable (Alt ${lgVis.altitudeDeg.toFixed(1)}°, ${reasonText})`;
         subLine = lgVis.nextBestNightDate
-          ? `Nächste gute Nachtsicht: ${lgVis.nextBestNightDate.toISOString().slice(0, 10)} ${formatUtcHm(lgVis.nextBestNightDate)}`
-          : 'Aktuell in Sonnenkonjunktion.';
+          ? isDe
+            ? `Nächste gute Nachtsicht: ${lgVis.nextBestNightDate.toISOString().slice(0, 10)} ${formatUtcHm(lgVis.nextBestNightDate)}`
+            : `Next good night view: ${lgVis.nextBestNightDate.toISOString().slice(0, 10)} ${formatUtcHm(lgVis.nextBestNightDate)}`
+          : isDe
+            ? 'Aktuell nicht dunkel beobachtbar.'
+            : 'Currently not darkly observable.';
       } else if (lgVis.state === 'BELOW_HORIZON') {
         statusIcon = '🟠';
-        statusLine = `Unter dem Horizont (Höhe ${lgVis.altitudeDeg.toFixed(1)}°)`;
+        statusLine = isDe
+          ? `Unter dem Horizont (Höhe ${lgVis.altitudeDeg.toFixed(1)}°)`
+          : `Below horizon (Alt ${lgVis.altitudeDeg.toFixed(1)}°)`;
         const parts: string[] = [];
-        if (lgVis.nextRiseDate) parts.push(`Aufgang: ${formatUtcHm(lgVis.nextRiseDate)}`);
-        if (lgVis.nextBestNightDate) parts.push(`Beste Nachtsicht: ${formatUtcHm(lgVis.nextBestNightDate)}`);
-        subLine = parts.join(' · ') || 'Später am Beobachtungsort sichtbar.';
+        if (lgVis.nextRiseDate) parts.push(`${isDe ? 'Aufgang' : 'Rises'}: ${formatUtcHm(lgVis.nextRiseDate)}`);
+        if (lgVis.nextBestNightDate) parts.push(`${isDe ? 'Beste Nachtsicht' : 'Best dark view'}: ${formatUtcHm(lgVis.nextBestNightDate)}`);
+        subLine = parts.join(' · ') || (isDe ? 'Später am Beobachtungsort sichtbar.' : 'Visible later from this site.');
       } else if (lgVis.state === 'DAYLIGHT') {
         statusIcon = '☀️';
-        statusLine = `Über dem Horizont (${lgVis.altitudeDeg.toFixed(1)}° · ${lgVis.compassLabel}), aber Tageslicht`;
+        statusLine = isDe
+          ? `Über dem Horizont (${lgVis.altitudeDeg.toFixed(1)}° · ${lgVis.compassLabel}), aber Tageslicht`
+          : `Above horizon (${lgVis.altitudeDeg.toFixed(1)}° · ${lgVis.compassLabel}), daylight`;
         subLine = lgVis.nextBestNightDate
-          ? `Nächste dunkle Beobachtungszeit: ${formatUtcHm(lgVis.nextBestNightDate)}`
-          : 'Sonne steht über dem Horizont.';
+          ? `${isDe ? 'Nächste dunkle Beobachtungszeit' : 'Next dark observation time'}: ${formatUtcHm(lgVis.nextBestNightDate)}`
+          : isDe
+            ? 'Sonne steht über dem Horizont.'
+            : 'Sun is above the horizon.';
       } else if (lgVis.state === 'LOW_VISIBILITY') {
         statusIcon = '🟡';
-        statusLine = `Horizontnah (Höhe ${lgVis.altitudeDeg.toFixed(1)}° · ${lgVis.compassLabel}) — starke Extinktion`;
+        statusLine = isDe
+          ? `Horizontnah (Höhe ${lgVis.altitudeDeg.toFixed(1)}° · ${lgVis.compassLabel}) — starke Extinktion`
+          : `Low near horizon (Alt ${lgVis.altitudeDeg.toFixed(1)}° · ${lgVis.compassLabel}) — strong extinction`;
         subLine = lgVis.nextBestNightDate
-          ? `Höher am Himmel um ${formatUtcHm(lgVis.nextBestNightDate)}`
-          : 'Steht sehr tief über dem Horizont.';
+          ? `${isDe ? 'Höher am Himmel um' : 'Higher in sky at'} ${formatUtcHm(lgVis.nextBestNightDate)}`
+          : isDe
+            ? 'Steht sehr tief über dem Horizont.'
+            : 'Very close to the horizon.';
       }
 
       const jumpDate = lgVis.nextBestNightDate || lgVis.nextRiseDate;
@@ -2529,17 +2607,17 @@ export function setupFindControlsCustom(
         </div>
         <div class="finder-actions-stack">
           <div class="finder-actions finder-actions-primary">
-            <button type="button" id="btn-lg-show" class="finder-btn finder-btn-primary" ${disabledAttr}>👁 Am Himmel zeigen</button>
-            <button type="button" id="btn-lg-scope" class="finder-btn" ${disabledAttr}>🔭 Im Teleskop (${recFov.toFixed(1)}°)</button>
+            <button type="button" id="btn-lg-show" class="finder-btn finder-btn-primary" ${disabledAttr}>👁 ${isDe ? 'Am Himmel zeigen' : 'Show in Sky'}</button>
+            <button type="button" id="btn-lg-scope" class="finder-btn" ${disabledAttr}>🔭 ${isDe ? 'Im Teleskop' : 'Telescope'} (${recFov.toFixed(1)}°)</button>
           </div>
           <div class="finder-actions finder-actions-secondary" style="flex-wrap:wrap;">
-            <button type="button" id="btn-lg-track" class="finder-btn${isTracked ? ' active' : ''}" ${disabledAttr}>${isTracked ? '⏹ Verfolgung stoppen' : '🎯 Verfolgen'}</button>
-            ${showJumpBtn ? `<button type="button" id="btn-lg-jump-time" class="finder-btn">🕒 Beste Zeit (${formatUtcHm(jumpDate!)})</button>` : ''}
-            ${showTimeLapseBtn ? `<button type="button" id="btn-lg-timelapse" class="finder-btn">⏩ Zeitraffer bis Sicht</button>` : ''}
+            <button type="button" id="btn-lg-track" class="finder-btn${isTracked ? ' active' : ''}" ${disabledAttr}>${isTracked ? (isDe ? '⏹ Verfolgung stoppen' : '⏹ Stop Tracking') : (isDe ? '🎯 Verfolgen' : '🎯 Track')}</button>
+            ${showJumpBtn ? `<button type="button" id="btn-lg-jump-time" class="finder-btn">🕒 ${isDe ? 'Beste Zeit' : 'Best Time'} (${formatUtcHm(jumpDate!)})</button>` : ''}
+            ${showTimeLapseBtn ? `<button type="button" id="btn-lg-timelapse" class="finder-btn">⏩ ${isDe ? 'Zeitraffer bis Sicht' : 'Time-Lapse to Rise'}</button>` : ''}
             ${showAltSiteBtn ? `<button type="button" id="btn-lg-alt-site" class="finder-btn">🌍 ${escapeHtml(lgVis.recommendedSite!.label.split(',')[0])}</button>` : ''}
-            ${showFreeSkyBtn ? `<button type="button" id="btn-lg-free-sky" class="finder-btn${isFreeSky ? ' active' : ''}">${isFreeSky ? '🌐 Horizont wieder an' : '🌐 Freie Himmelssicht'}</button>` : ''}
-            ${lgCtx.hasSavedState ? `<button type="button" id="btn-lg-restore" class="finder-btn">↩ Zurück</button>` : ''}
-            <button type="button" id="btn-go-to" class="finder-btn" title="Looking Glass verlassen und im Weltraum hinfliegen">🚀 Mit ALICE</button>
+            ${showFreeSkyBtn ? `<button type="button" id="btn-lg-free-sky" class="finder-btn${isFreeSky ? ' active' : ''}">${isFreeSky ? (isDe ? '🌐 Horizont wieder an' : '🌐 Restore Horizon') : (isDe ? '🌐 Freie Himmelssicht' : '🌐 Free Sky View')}</button>` : ''}
+            ${lgCtx.hasSavedState ? `<button type="button" id="btn-lg-restore" class="finder-btn">↩ ${isDe ? 'Zurück' : 'Return'}</button>` : ''}
+            <button type="button" id="btn-go-to" class="finder-btn" title="${isDe ? 'Looking Glass verlassen und im Weltraum hinfliegen' : 'Leave Looking Glass and fly in space'}">🚀 ${isDe ? 'Mit ALICE' : 'Fly with ALICE'}</button>
           </div>
         </div>
       `;

@@ -23,6 +23,9 @@ export interface SavedObserverState {
   latDeg: number;
   lonDeg: number;
   dateMs: number;
+  fovDeg: number;
+  wasStopped: boolean;
+  lookDir: [number, number, number] | null;
   label: string;
 }
 
@@ -58,6 +61,8 @@ export interface ObserverSkyTarget {
   catalogId?: string;
   raDeg?: number;
   decDeg?: number;
+  /** Optional time-dependent RA/Dec ephemeris for moving objects (Moon, Sun, Planets) */
+  getRaDecAtDate?: (date: Date) => { raDeg: number; decDeg: number } | null;
   /** Returns unit direction vector in current Three.js world space from observer camera */
   getWorldDir: () => THREE.Vector3 | null;
 }
@@ -68,6 +73,8 @@ export interface ObserverVisibilityInfo {
   azimuthDeg: number;
   compassLabel: string;
   sunAltitudeDeg: number;
+  sunSeparationDeg: number | null;
+  seasonalReason: 'near_sun' | 'bright_summer_night' | 'no_dark_overlap' | null;
   isAboveHorizon: boolean;
   isDaylight: boolean;
   isCircumpolar: boolean;
@@ -75,6 +82,7 @@ export interface ObserverVisibilityInfo {
   maxAltitudeDeg: number;
   minAltitudeDeg: number;
   nextRiseDate: Date | null;
+  nextSetDate: Date | null;
   nextBestNightDate: Date | null;
   recommendedSite: AlternativeSiteSuggestion | null;
 }
@@ -181,10 +189,45 @@ export function recommendedObserverFovDeg(
   return 5.0;
 }
 
-function azimuthToCompass(azDeg: number): string {
-  const dirs = ['N', 'NO', 'O', 'SO', 'S', 'SW', 'W', 'NW'];
+export function azimuthToCompass(azDeg: number, locale: 'de' | 'en' = 'de'): string {
+  const dirs = locale === 'en'
+    ? ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW']
+    : ['N', 'NO', 'O', 'SO', 'S', 'SW', 'W', 'NW'];
   const idx = Math.round((((azDeg % 360) + 360) % 360) / 45) % 8;
   return dirs[idx];
+}
+
+export function raDecToAltAzDeg(
+  raDeg: number,
+  decDeg: number,
+  latDeg: number,
+  lonDeg: number,
+  date: Date
+): { altDeg: number; azDeg: number } {
+  const jd = date.getTime() / 86400000 + 2440587.5;
+  const d = jd - 2451545.0;
+  const gmstDeg = ((280.46061837 + 360.98564736629 * d) % 360 + 360) % 360;
+  const lstDeg = ((gmstDeg + lonDeg) % 360 + 360) % 360;
+  const haRad = THREE.MathUtils.degToRad(((lstDeg - raDeg) % 360 + 360) % 360);
+  const decRad = THREE.MathUtils.degToRad(decDeg);
+  const latRad = THREE.MathUtils.degToRad(latDeg);
+  const sinAlt = Math.sin(decRad) * Math.sin(latRad) + Math.cos(decRad) * Math.cos(latRad) * Math.cos(haRad);
+  const altRad = Math.asin(Math.max(-1, Math.min(1, sinAlt)));
+  const cosAlt = Math.max(1e-7, Math.cos(altRad));
+  const sinAz = (-Math.cos(decRad) * Math.sin(haRad)) / cosAlt;
+  const cosAz = (Math.sin(decRad) - Math.sin(latRad) * Math.sin(altRad)) / (Math.max(1e-7, Math.cos(latRad)) * cosAlt);
+  const azDeg = ((THREE.MathUtils.radToDeg(Math.atan2(sinAz, cosAz)) % 360) + 360) % 360;
+  return { altDeg: THREE.MathUtils.radToDeg(altRad), azDeg };
+}
+
+/** Angular separation (degrees) between two equatorial points (RA, Dec in degrees). */
+export function angularSepRaDecDeg(ra1: number, dec1: number, ra2: number, dec2: number): number {
+  const r1 = THREE.MathUtils.degToRad(ra1);
+  const d1 = THREE.MathUtils.degToRad(dec1);
+  const r2 = THREE.MathUtils.degToRad(ra2);
+  const d2 = THREE.MathUtils.degToRad(dec2);
+  const cosSep = Math.sin(d1) * Math.sin(d2) + Math.cos(d1) * Math.cos(d2) * Math.cos(r1 - r2);
+  return THREE.MathUtils.radToDeg(Math.acos(Math.max(-1, Math.min(1, cosSep))));
 }
 
 export function approxSunRaDecDeg(date: Date): { raDeg: number; decDeg: number } {
@@ -214,20 +257,29 @@ export function raDecToAltitudeDeg(raDeg: number, decDeg: number, latDeg: number
   return THREE.MathUtils.radToDeg(Math.asin(Math.max(-1, Math.min(1, sinAlt))));
 }
 
-const CANDIDATE_OBSERVATORIES: Array<{ presetId: string; label: string; latDeg: number; lonDeg: number }> = [
-  { presetId: 'atacama', label: 'Atacama / Paranal, Chile (24,6°S)', latDeg: -24.627, lonDeg: -70.404 },
-  { presetId: 'mauna_kea', label: 'Mauna Kea, Hawaii (19,8°N)', latDeg: 19.8207, lonDeg: -155.4681 },
-  { presetId: 'la_palma', label: 'La Palma, Kanaren (28,8°N)', latDeg: 28.7636, lonDeg: -17.8947 },
-  { presetId: 'berlin', label: 'Berlin, Deutschland (52,5°N)', latDeg: 52.52, lonDeg: 13.405 },
-  { presetId: 'tromso', label: 'Tromsø, Norwegen (69,6°N)', latDeg: 69.6492, lonDeg: 18.9553 },
+const CANDIDATE_OBSERVATORIES: Array<{
+  presetId: string;
+  labelDe: string;
+  labelEn: string;
+  latDeg: number;
+  lonDeg: number;
+}> = [
+  { presetId: 'atacama', labelDe: 'Atacama / Paranal, Chile (24,6°S)', labelEn: 'Atacama / Paranal, Chile (24.6°S)', latDeg: -24.627, lonDeg: -70.404 },
+  { presetId: 'mauna_kea', labelDe: 'Mauna Kea, Hawaii (19,8°N)', labelEn: 'Mauna Kea, Hawaii (19.8°N)', latDeg: 19.8207, lonDeg: -155.4681 },
+  { presetId: 'la_palma', labelDe: 'La Palma, Kanaren (28,8°N)', labelEn: 'La Palma, Canary Islands (28.8°N)', latDeg: 28.7636, lonDeg: -17.8947 },
+  { presetId: 'berlin', labelDe: 'Berlin, Deutschland (52,5°N)', labelEn: 'Berlin, Germany (52.5°N)', latDeg: 52.52, lonDeg: 13.405 },
+  { presetId: 'tromso', labelDe: 'Tromsø, Norwegen (69,6°N)', labelEn: 'Tromsø, Norway (69.6°N)', latDeg: 69.6492, lonDeg: 18.9553 },
 ];
 
-export function recommendAlternativeSite(decDeg: number, currentLatDeg: number): AlternativeSiteSuggestion {
+export function recommendAlternativeSite(
+  decDeg: number,
+  currentLatDeg: number,
+  locale: 'de' | 'en' = 'de'
+): AlternativeSiteSuggestion {
   let best = CANDIDATE_OBSERVATORIES[0];
   let bestScore = -999;
   for (const site of CANDIDATE_OBSERVATORIES) {
     const maxAlt = 90 - Math.abs(site.latDeg - decDeg);
-    // Prefer opposite hemisphere when object never rises, and high culmination altitude
     const diffBonus = Math.abs(site.latDeg - currentLatDeg) > 25 ? 8 : 0;
     const score = maxAlt + diffBonus;
     if (score > bestScore) {
@@ -236,7 +288,10 @@ export function recommendAlternativeSite(decDeg: number, currentLatDeg: number):
     }
   }
   return {
-    ...best,
+    presetId: best.presetId,
+    label: locale === 'en' ? best.labelEn : best.labelDe,
+    latDeg: best.latDeg,
+    lonDeg: best.lonDeg,
     maxAltDeg: Number((90 - Math.abs(best.latDeg - decDeg)).toFixed(1)),
   };
 }
@@ -252,10 +307,45 @@ export function computeObserverVisibility(params: {
   sunWorld?: THREE.Vector3 | null;
   raDeg?: number;
   decDeg?: number;
+  getRaDecAtDate?: (date: Date) => { raDeg: number; decDeg: number } | null;
+  kind?: ObserverSkyTarget['kind'];
   isSun?: boolean;
+  locale?: 'de' | 'en';
 }): ObserverVisibilityInfo {
-  const { latDeg, lonDeg, date, worldDir, zenithWorld, northWorld, eastWorld, sunWorld, raDeg, decDeg, isSun } =
-    params;
+  const {
+    latDeg,
+    lonDeg,
+    date,
+    worldDir,
+    zenithWorld,
+    northWorld,
+    eastWorld,
+    sunWorld,
+    raDeg: raIn,
+    decDeg: decIn,
+    getRaDecAtDate,
+    kind,
+    isSun: isSunFlag,
+    locale = 'de',
+  } = params;
+
+  const isSun = Boolean(isSunFlag || kind === 'sun');
+  const isMoon = kind === 'moon';
+  const isMoving = kind === 'moon' || kind === 'planet' || kind === 'dwarf';
+  const isDso = kind === 'dso';
+  const resolveRaDec = (d: Date): { raDeg: number; decDeg: number } | null => {
+    if (getRaDecAtDate) {
+      const p = getRaDecAtDate(d);
+      if (p) return p;
+    }
+    if (typeof raIn === 'number' && typeof decIn === 'number') {
+      return { raDeg: raIn, decDeg: decIn };
+    }
+    return null;
+  };
+  const nowEqu = resolveRaDec(date);
+  const raDeg = nowEqu?.raDeg;
+  const decDeg = nowEqu?.decDeg;
 
   let altitudeDeg = 0;
   let azimuthDeg = 0;
@@ -268,62 +358,85 @@ export function computeObserverVisibility(params: {
     const azRad = Math.atan2(dir.dot(e), dir.dot(n));
     azimuthDeg = ((THREE.MathUtils.radToDeg(azRad) % 360) + 360) % 360;
   } else if (typeof raDeg === 'number' && typeof decDeg === 'number') {
-    altitudeDeg = raDecToAltitudeDeg(raDeg, decDeg, latDeg, lonDeg, date);
+    const aa = raDecToAltAzDeg(raDeg, decDeg, latDeg, lonDeg, date);
+    altitudeDeg = aa.altDeg;
+    azimuthDeg = aa.azDeg;
   }
 
   let sunAltitudeDeg = -20;
+  const sunNow = approxSunRaDecDeg(date);
   if (sunWorld && zenithWorld) {
     sunAltitudeDeg = THREE.MathUtils.radToDeg(
       Math.asin(Math.max(-1, Math.min(1, sunWorld.clone().normalize().dot(zenithWorld.clone().normalize()))))
     );
   } else {
-    const s = approxSunRaDecDeg(date);
-    sunAltitudeDeg = raDecToAltitudeDeg(s.raDeg, s.decDeg, latDeg, lonDeg, date);
+    sunAltitudeDeg = raDecToAltitudeDeg(sunNow.raDeg, sunNow.decDeg, latDeg, lonDeg, date);
   }
 
+  const sunSeparationDeg =
+    typeof raDeg === 'number' && typeof decDeg === 'number'
+      ? Number(angularSepRaDecDeg(raDeg, decDeg, sunNow.raDeg, sunNow.decDeg).toFixed(1))
+      : null;
+
+  // P1-06: Object-dependent twilight thresholds (DSOs require nautical/astronomical twilight <= -12°,
+  // stars/planets <= -6° civil twilight, Moon/Sun remain observable in daylight).
+  const twilightLimitDeg = isSun || isMoon ? 90.0 : isDso ? -12.0 : -6.0;
   const isAboveHorizon = altitudeDeg >= 0.0;
-  const isDaylight = !isSun && sunAltitudeDeg > -6.0;
+  const isDaylight = !isSun && !isMoon && sunAltitudeDeg > twilightLimitDeg;
 
   let maxAltitudeDeg = 90;
   let minAltitudeDeg = -90;
   let isCircumpolar = false;
   let neverRises = false;
   let nextRiseDate: Date | null = null;
+  let nextSetDate: Date | null = null;
   let nextBestNightDate: Date | null = null;
   let foundWithin24h = false;
   let recommendedSite: AlternativeSiteSuggestion | null = null;
+  let minSunAlt24h = sunAltitudeDeg;
 
   if (typeof raDeg === 'number' && typeof decDeg === 'number') {
-    maxAltitudeDeg = 90 - Math.abs(latDeg - decDeg);
-    minAltitudeDeg = latDeg >= 0 ? latDeg + decDeg - 90 : -latDeg - decDeg - 90;
-    isCircumpolar = minAltitudeDeg > 0.5;
-    neverRises = maxAltitudeDeg <= 0.5;
+    maxAltitudeDeg = Math.max(-90, Math.min(90, 90 - Math.abs(latDeg - decDeg)));
+    // P2-01: Exact spherical minimum altitude: abs(lat + dec) - 90 clamped to [-90, 90]
+    minAltitudeDeg = Math.max(-90, Math.min(90, Math.abs(latDeg + decDeg) - 90));
+    isCircumpolar = !isMoving && minAltitudeDeg > 0.0;
+    neverRises = !isMoving && maxAltitudeDeg <= 0.0;
 
-    if (neverRises || maxAltitudeDeg < 15) {
-      recommendedSite = recommendAlternativeSite(decDeg, latDeg);
+    if (!isMoving && (neverRises || maxAltitudeDeg < 15)) {
+      recommendedSite = recommendAlternativeSite(decDeg, latDeg, locale);
     }
 
     if (!neverRises) {
       const startMs = date.getTime();
-      const stepMs = 10 * 60 * 1000;
+      const stepMs = 5 * 60 * 1000; // 5-minute sampling + linear interpolation at 0° (P1-01)
       let prevAlt = raDecToAltitudeDeg(raDeg, decDeg, latDeg, lonDeg, date);
+      let prevMs = startMs;
       let bestScore = -999;
       let bestDate: Date | null = null;
 
-      for (let i = 1; i <= 144; i++) {
-        const d = new Date(startMs + i * stepMs);
-        const alt = raDecToAltitudeDeg(raDeg, decDeg, latDeg, lonDeg, d);
-        if (!isAboveHorizon && !nextRiseDate && prevAlt < 1.5 && alt >= 1.5) {
-          nextRiseDate = d;
+      for (let i = 1; i <= 288; i++) {
+        const curMs = startMs + i * stepMs;
+        const d = new Date(curMs);
+        const equ = resolveRaDec(d);
+        if (!equ) continue;
+        const alt = raDecToAltitudeDeg(equ.raDeg, equ.decDeg, latDeg, lonDeg, d);
+        if (!nextRiseDate && prevAlt < 0.0 && alt >= 0.0) {
+          const frac = (0.0 - prevAlt) / Math.max(1e-6, alt - prevAlt);
+          nextRiseDate = new Date(prevMs + frac * stepMs);
+        }
+        if (!nextSetDate && prevAlt >= 0.0 && alt < 0.0) {
+          const frac = (prevAlt - 0.0) / Math.max(1e-6, prevAlt - alt);
+          nextSetDate = new Date(prevMs + frac * stepMs);
         }
         const sun = approxSunRaDecDeg(d);
         const sunAlt = raDecToAltitudeDeg(sun.raDeg, sun.decDeg, latDeg, lonDeg, d);
-        if (isSun) {
+        if (sunAlt < minSunAlt24h) minSunAlt24h = sunAlt;
+        if (isSun || isMoon) {
           if (alt >= 10 && alt > bestScore) {
             bestScore = alt;
             bestDate = d;
           }
-        } else if (alt >= Math.min(12, Math.max(4, maxAltitudeDeg * 0.6)) && sunAlt <= -8) {
+        } else if (alt >= Math.min(12, Math.max(4, maxAltitudeDeg * 0.6)) && sunAlt <= twilightLimitDeg) {
           const score = alt + (sunAlt <= -12 ? 25 : 0);
           if (score > bestScore) {
             bestScore = score;
@@ -331,18 +444,21 @@ export function computeObserverVisibility(params: {
           }
         }
         prevAlt = alt;
+        prevMs = curMs;
       }
 
       if (bestDate) {
         foundWithin24h = true;
-      } else if (!isSun) {
+      } else if (!isSun && !isMoon && !isMoving) {
         for (let dayOffset = 5; dayOffset <= 180; dayOffset += 5) {
           for (let h = 0; h < 24; h += 2) {
             const d = new Date(startMs + dayOffset * 86400000 + h * 3600000);
-            const alt = raDecToAltitudeDeg(raDeg, decDeg, latDeg, lonDeg, d);
+            const equ = resolveRaDec(d);
+            if (!equ) continue;
+            const alt = raDecToAltitudeDeg(equ.raDeg, equ.decDeg, latDeg, lonDeg, d);
             const sun = approxSunRaDecDeg(d);
             const sunAlt = raDecToAltitudeDeg(sun.raDeg, sun.decDeg, latDeg, lonDeg, d);
-            if (alt >= Math.min(15, Math.max(5, maxAltitudeDeg * 0.65)) && sunAlt <= -12) {
+            if (alt >= Math.min(15, Math.max(5, maxAltitudeDeg * 0.65)) && sunAlt <= twilightLimitDeg) {
               bestDate = d;
               break;
             }
@@ -355,12 +471,33 @@ export function computeObserverVisibility(params: {
   }
 
   let state: ObserverVisibilityState = 'VISIBLE';
+  let seasonalReason: 'near_sun' | 'bright_summer_night' | 'no_dark_overlap' | null = null;
   if (neverRises) {
     state = 'NEVER_RISES_AT_LOCATION';
   } else if (!isAboveHorizon) {
-    state = !foundWithin24h && nextBestNightDate ? 'SEASONALLY_UNFAVORABLE' : 'BELOW_HORIZON';
+    if (!foundWithin24h && nextBestNightDate) {
+      state = 'SEASONALLY_UNFAVORABLE';
+      seasonalReason =
+        sunSeparationDeg !== null && sunSeparationDeg < 35
+          ? 'near_sun'
+          : minSunAlt24h > twilightLimitDeg
+            ? 'bright_summer_night'
+            : 'no_dark_overlap';
+    } else {
+      state = 'BELOW_HORIZON';
+    }
   } else if (isDaylight) {
-    state = !foundWithin24h && nextBestNightDate ? 'SEASONALLY_UNFAVORABLE' : 'DAYLIGHT';
+    if (!foundWithin24h && nextBestNightDate) {
+      state = 'SEASONALLY_UNFAVORABLE';
+      seasonalReason =
+        sunSeparationDeg !== null && sunSeparationDeg < 35
+          ? 'near_sun'
+          : minSunAlt24h > twilightLimitDeg
+            ? 'bright_summer_night'
+            : 'no_dark_overlap';
+    } else {
+      state = 'DAYLIGHT';
+    }
   } else if (altitudeDeg < 5.0) {
     state = 'LOW_VISIBILITY';
   } else {
@@ -371,8 +508,10 @@ export function computeObserverVisibility(params: {
     state,
     altitudeDeg: Number(altitudeDeg.toFixed(1)),
     azimuthDeg: Number(azimuthDeg.toFixed(1)),
-    compassLabel: azimuthToCompass(azimuthDeg),
+    compassLabel: azimuthToCompass(azimuthDeg, locale),
     sunAltitudeDeg: Number(sunAltitudeDeg.toFixed(1)),
+    sunSeparationDeg,
+    seasonalReason,
     isAboveHorizon,
     isDaylight,
     isCircumpolar,
@@ -380,6 +519,7 @@ export function computeObserverVisibility(params: {
     maxAltitudeDeg: Number(maxAltitudeDeg.toFixed(1)),
     minAltitudeDeg: Number(minAltitudeDeg.toFixed(1)),
     nextRiseDate,
+    nextSetDate,
     nextBestNightDate,
     recommendedSite,
   };

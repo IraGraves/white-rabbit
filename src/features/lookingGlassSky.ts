@@ -21,7 +21,12 @@
  */
 import { earthPressureScale, planetaryHorizonMag } from '../core/earthAtmosphereMath';
 import { youngAirmassNode } from '../core/earthAtmosphereShaders';
-import type { StarManager } from '../core/stars';
+import { getLocale } from '../i18n';
+import {
+  getSavedOrDefaultStarVisualProfile,
+  saveStarVisualProfile,
+  type StarManager,
+} from '../core/stars';
 import * as THREE from 'three';
 import { isQaTimeFixed, qaSeconds } from '../core/qaClock';
 import { MeshBasicNodeMaterial } from 'three/webgpu';
@@ -109,6 +114,7 @@ interface SkyDomeUniforms {
   uDiamondRing: TslNode & { value: number };
   uEnabled: TslNode & { value: number };
   uTime: TslNode & { value: number };
+  uFovDeg: TslNode & { value: number };
 }
 
 interface EclipseBillboardUniforms {
@@ -133,6 +139,7 @@ function createSkyDomeNodeMaterial(): SkyDomeNodeMaterial {
   const uDiamondRing = uniform(0.0);
   const uEnabled = uniform(1.0);
   const uTime = uniform(0.0);
+  const uFovDeg = uniform(60.0);
 
   const mat = new MeshBasicNodeMaterial({
     side: THREE.BackSide,
@@ -249,24 +256,37 @@ function createSkyDomeNodeMaterial(): SkyDomeNodeMaterial {
         zodiAlpha.assign(zodiStrength.mul(0.75));
       });
 
-      // Atmospheric Lunar Halo & subtle moonlight sky-glow (copper-red during Blood Moon!)
+      // LG-5C: Physically grounded Lunar atmospheric Mie forward-scattering + subtle sky-glow
+      // Uses Krisciunas & Schaefer (1991) opposition-surge phase flux in uMoonIllum, excludes the Moon's
+      // own 0.26° disc so craters stay razor-sharp, and attenuates smoothly at narrow telescope FOV.
       const moonGlow = vec3(0.0).toVar();
       const moonGlowAlpha = float(0.0).toVar();
-      If(uMoonIllum.greaterThan(0.03), () => {
+      If(uMoonIllum.greaterThan(0.015), () => {
         const moonD = normalize(uMoonDir);
-        const cosMoon = max(float(0.0), dot(dir, moonD));
-        const aureole = pow(cosMoon, 32.0).mul(0.14).add(pow(cosMoon, 340.0).mul(0.55));
-        const skyScatter = float(0.012).add(horizonDepth.mul(0.028)).mul(uMoonIllum);
-        const haloTint = mix(vec3(0.68, 0.8, 0.98), vec3(0.92, 0.24, 0.08), uLunarEclipse);
+        const cosMoon = clamp(dot(dir, moonD), -1.0, 1.0);
+        const moonAngle = acos(cosMoon);
+        // Keep the 0.265° lunar disc (0.00465 rad) 100% free of milky sky-dome veil (P1-R03)
+        const outsideDisc = smoothstep(0.0047, 0.0068, moonAngle);
+        const limbAngle = max(float(0.0), moonAngle.sub(0.0047));
+        const limbAureole = exp(pow(limbAngle.div(0.024), 1.3).negate()).mul(0.16);
+        const outerMie = exp(moonAngle.div(0.13).negate()).mul(0.024);
+        const fovVeilAtten = smoothstep(1.5, 14.0, uFovDeg);
+        const aureole = limbAureole.add(outerMie).mul(outsideDisc).mul(mix(float(0.35), float(1.0), fovVeilAtten));
+        const skyScatter = float(0.0028).add(horizonDepth.mul(0.0075)).mul(outsideDisc);
+        const haloTint = mix(vec3(0.76, 0.84, 0.96), vec3(0.92, 0.24, 0.08), uLunarEclipse);
         const lumScale = mix(float(1.0), float(0.42), uLunarEclipse);
         moonGlow.assign(
-          haloTint.mul(aureole.mul(uMoonIllum).add(skyScatter)).mul(nightWeight).mul(lumScale)
+          haloTint
+            .mul(aureole.add(skyScatter.mul(fovVeilAtten)))
+            .mul(uMoonIllum)
+            .mul(nightWeight)
+            .mul(lumScale)
         );
         moonGlowAlpha.assign(
           clamp(
-            aureole.mul(0.65).add(skyScatter.mul(1.5)).mul(uMoonIllum).mul(nightWeight).mul(lumScale),
+            aureole.mul(0.32).add(skyScatter.mul(0.85)).mul(uMoonIllum).mul(nightWeight).mul(lumScale).mul(fovVeilAtten),
             0.0,
-            0.48
+            0.14
           )
         );
       });
@@ -423,6 +443,7 @@ function createSkyDomeNodeMaterial(): SkyDomeNodeMaterial {
     uDiamondRing,
     uEnabled,
     uTime,
+    uFovDeg,
   };
   return mat;
 }
@@ -609,8 +630,11 @@ export class LookingGlassSkyController {
   private savedHiddenGroups = new Map<THREE.Object3D, boolean>();
   private inspectedTarget: InspectedSkyTarget | null = null;
   private onCanvasPointerDownBound: (e: PointerEvent) => void;
+  private onCanvasPointerMoveBound: (e: PointerEvent) => void;
   private rulerDownPos = new THREE.Vector2();
   private onCanvasPointerUpBound: (e: PointerEvent) => void;
+  private pointerDownOnCanvas = false;
+  private navSeq = 0;
 
   private elapsed = 0;
   private lastHudUpdate = 0;
@@ -821,8 +845,9 @@ export class LookingGlassSkyController {
         <div class="st-drow" style="margin-top:6px;">
           <span class="st-dlabel">Star Profile</span>
           <div class="st-dgroup" id="st-star-profile-group">
-            <button type="button" class="st-pill active" data-star-profile="optical" title="Natural dark-adapted optical PSF">✨ Natural Vision</button>
-            <button type="button" class="st-pill" data-star-profile="planetarium" title="Enhanced bright-star hierarchy for constellation readability">🪐 Planetarium</button>
+            <button type="button" class="st-pill" data-star-profile="optical" title="Natural dark-adapted optical PSF">✨ Natural Vision</button>
+            <button type="button" class="st-pill active" data-star-profile="planetarium" title="Enhanced bright-star hierarchy & mid-bright star depth">🪐 Planetarium</button>
+            <button type="button" class="st-pill" data-star-profile="astrophotography" disabled style="opacity:0.45;cursor:not-allowed;" title="Astrophotography profile (planned)">📷 Astro</button>
           </div>
         </div>
         <div class="st-dgroup" style="margin-top:6px;">
@@ -897,13 +922,13 @@ export class LookingGlassSkyController {
     this.onCanvasPointerDownBound = (e: PointerEvent) => {
       if (getCameraMode() !== 'surface') return;
       if ((e.target as HTMLElement | null)?.tagName !== 'CANVAS') return;
+      this.pointerDownOnCanvas = true;
       this.dragStartPos.set(e.clientX, e.clientY);
       if (!this.rulerMode) return;
       this.rulerDownPos.set(e.clientX, e.clientY);
     };
-    this.onCanvasPointerUpBound = (e: PointerEvent) => {
-      if (getCameraMode() !== 'surface') return;
-      if ((e.target as HTMLElement | null)?.tagName !== 'CANVAS') return;
+    this.onCanvasPointerMoveBound = (e: PointerEvent) => {
+      if (!this.pointerDownOnCanvas || getCameraMode() !== 'surface') return;
       if (Math.hypot(e.clientX - this.dragStartPos.x, e.clientY - this.dragStartPos.y) > 8) {
         if (this.trackedSkyTarget || this.activeSlew) {
           this.trackedSkyTarget = null;
@@ -911,27 +936,36 @@ export class LookingGlassSkyController {
           this.syncNavBanner();
         }
       }
+    };
+    this.onCanvasPointerUpBound = (e: PointerEvent) => {
+      this.pointerDownOnCanvas = false;
+      if (getCameraMode() !== 'surface') return;
+      if ((e.target as HTMLElement | null)?.tagName !== 'CANVAS') return;
       if (!this.rulerMode) return;
       if (Math.hypot(e.clientX - this.rulerDownPos.x, e.clientY - this.rulerDownPos.y) > 6) return;
       this.handleRulerClick(e.clientX, e.clientY);
     };
     window.addEventListener('pointerdown', this.onCanvasPointerDownBound);
+    window.addEventListener('pointermove', this.onCanvasPointerMoveBound);
     window.addEventListener('pointerup', this.onCanvasPointerUpBound);
+    window.addEventListener('pointercancel', this.onCanvasPointerUpBound);
 
-    // LG-5A: Subtle temporary target reticle & compact status/return banner
+    // LG-5A: Subtle temporary target reticle (ring strictly centered at target px, label anchored below) & responsive status/return banner
     this.reticleEl = document.createElement('div');
+    this.reticleEl.id = 'lg-target-reticle';
     this.reticleEl.className = 'lg-sky-reticle';
     this.reticleEl.style.cssText =
-      'position:fixed;display:none;pointer-events:none;transform:translate(-50%,-50%);z-index:18;text-align:center;';
+      'position:fixed;display:none;pointer-events:none;z-index:18;width:0;height:0;';
     this.reticleEl.innerHTML =
-      '<div style="width:40px;height:40px;margin:0 auto;border-radius:50%;border:1.5px solid rgba(130,210,255,0.88);box-shadow:0 0 12px rgba(90,185,255,0.45);"></div>' +
-      '<div class="lg-reticle-lbl" style="margin-top:4px;padding:2px 7px;border-radius:99px;background:rgba(10,16,28,0.78);border:1px solid rgba(120,190,255,0.35);color:#dff0ff;font-size:11px;white-space:nowrap;"></div>';
+      '<div style="position:absolute;left:-20px;top:-20px;width:40px;height:40px;border-radius:50%;border:1.5px solid rgba(130,210,255,0.88);box-shadow:0 0 12px rgba(90,185,255,0.45);"></div>' +
+      '<div class="lg-reticle-lbl" style="position:absolute;left:0;top:24px;transform:translateX(-50%);padding:2px 7px;border-radius:99px;background:rgba(10,16,28,0.82);border:1px solid rgba(120,190,255,0.35);color:#dff0ff;font-size:11px;white-space:nowrap;"></div>';
     this.overlayRoot.appendChild(this.reticleEl);
 
     this.navBannerEl = document.createElement('div');
+    this.navBannerEl.id = 'lg-nav-banner';
     this.navBannerEl.className = 'lg-nav-banner';
     this.navBannerEl.style.cssText =
-      'position:fixed;top:62px;left:50%;transform:translateX(-50%);display:none;gap:8px;align-items:center;padding:5px 12px;border-radius:99px;background:rgba(10,18,32,0.86);border:1px solid rgba(115,180,255,0.38);color:#e6f2ff;font-size:12px;z-index:26;pointer-events:auto;backdrop-filter:blur(8px);';
+      'position:fixed;top:62px;left:50%;transform:translateX(-50%);max-width:calc(100vw - 24px);flex-wrap:wrap;justify-content:center;display:none;gap:6px 8px;align-items:center;padding:5px 12px;border-radius:16px;background:rgba(10,18,32,0.88);border:1px solid rgba(115,180,255,0.38);color:#e6f2ff;font-size:12px;z-index:26;pointer-events:auto;backdrop-filter:blur(8px);';
     this.overlayRoot.appendChild(this.navBannerEl);
 
     this.registerObserverBridge();
@@ -1167,12 +1201,19 @@ export class LookingGlassSkyController {
       });
     });
 
-    // LG-4E: Star visual profile switcher (Natural Vision / Planetarium; LG-3A internal diagnostic preserved)
+    // LG-4E / LG-5D: Star visual profile switcher (Planetarium default for new users, respects explicit saved preference)
+    const initialProf = getSavedOrDefaultStarVisualProfile();
     const profileBtns = this.toolsDrawerEl.querySelectorAll<HTMLButtonElement>('[data-star-profile]');
+    profileBtns.forEach((b) => {
+      if (b.dataset.starProfile === 'optical' || b.dataset.starProfile === 'planetarium') {
+        b.classList.toggle('active', b.dataset.starProfile === initialProf);
+      }
+    });
     profileBtns.forEach((btn) => {
       btn.addEventListener('click', () => {
         const prof = btn.dataset.starProfile as 'optical' | 'planetarium' | undefined;
-        if (!prof) return;
+        if (prof !== 'optical' && prof !== 'planetarium') return;
+        saveStarVisualProfile(prof);
         const starMgr = this.deps.starsRef?.value?.userData?.manager as
           | Partial<Pick<StarManager, 'setVisualProfile'>>
           | undefined;
@@ -1657,7 +1698,13 @@ export class LookingGlassSkyController {
     }
 
     this.skyDomeMesh.visible = active && this.showAtmosphere;
-    if (!active) this.eclipseBillboard.visible = false;
+    if (!active) {
+      ++this.navSeq;
+      this.activeSlew = null;
+      this.trackedSkyTarget = null;
+      this.timeLapseTarget = null;
+      this.eclipseBillboard.visible = false;
+    }
     this.altAzGrid.visible = active && this.showAltAzGrid;
     this.eqGrid.visible = active && this.showEqEclGrid;
     this.eclipticLine.visible = active && this.showEqEclGrid;
@@ -1748,9 +1795,13 @@ export class LookingGlassSkyController {
         const moonElevSin = this.tmpMoonDir.dot(this.tmpNormal);
         const sunMoonCos = THREE.MathUtils.clamp(this.tmpSunDir.dot(this.tmpMoonDir), -1, 1);
         if (moonElevSin > -0.02) {
-          moonIllum = ((1 - sunMoonCos) * 0.5) * THREE.MathUtils.smoothstep(moonElevSin, -0.02, 0.08);
+          // LG-5C: Krisciunas & Schaefer (1991) lunar phase curve (opposition surge: Quarter Moon is ~10x dimmer than Full Moon)
+          const phaseAngleDeg = THREE.MathUtils.radToDeg(Math.acos(THREE.MathUtils.clamp(-sunMoonCos, -1, 1)));
+          const deltaMag = 0.026 * phaseAngleDeg + 4e-9 * Math.pow(phaseAngleDeg, 4);
+          const phaseFlux = Math.pow(10, -0.4 * deltaMag);
+          moonIllum = phaseFlux * THREE.MathUtils.smoothstep(moonElevSin, -0.015, 0.06);
           // Earth's umbral shadow cone sits opposite the Sun (anti-solar radius ~0.72 deg + Moon 0.27 deg)
-          const antiSunSepDeg = THREE.MathUtils.radToDeg(Math.acos(THREE.MathUtils.clamp(-sunMoonCos, -1, 1)));
+          const antiSunSepDeg = phaseAngleDeg;
           if (antiSunSepDeg < 1.35) {
             lunarEclipse = THREE.MathUtils.clamp((1.25 - antiSunSepDeg) / 0.72, 0, 1);
           }
@@ -1781,6 +1832,7 @@ export class LookingGlassSkyController {
       this.skyDomeMat.uniforms.uDiamondRing.value = diamondRing;
       this.skyDomeMat.uniforms.uEnabled.value = 1.0;
       this.skyDomeMat.uniforms.uTime.value = qaSeconds(this.elapsed);
+      this.skyDomeMat.uniforms.uFovDeg.value = (this.deps.camera as THREE.PerspectiveCamera).fov ?? 60;
     }
 
     const starMgr = this.deps.starsRef?.value?.userData?.manager as
@@ -1834,8 +1886,9 @@ export class LookingGlassSkyController {
     }
 
     // 2) Align 3D Alt/Az Grid to local ENU basis (+X = East, +Y = Zenith, +Z = South = -North)
-    this.altAzGrid.visible = this.showAltAzGrid;
-    if (this.showAltAzGrid) {
+    const wantAltAz = this.showAltAzGrid || this.freeSkyView;
+    this.altAzGrid.visible = wantAltAz;
+    if (wantAltAz) {
       const south = this.tmpNorth.clone().negate();
       this.tmpMat.makeBasis(this.tmpEast, this.tmpNormal, south);
       this.altAzGrid.position.copy(this.deps.camera.position);
@@ -2425,15 +2478,20 @@ export class LookingGlassSkyController {
 
   private captureSavedObserverStateIfNeeded(): void {
     if (this.savedObserverState) return;
+    const isDe = getLocale() === 'de';
     const latStr = `${Math.abs(this.lastLatDeg).toFixed(1)}°${this.lastLatDeg >= 0 ? 'N' : 'S'}`;
-    const lonStr = `${Math.abs(this.lastLonDeg).toFixed(1)}°${this.lastLonDeg >= 0 ? 'O' : 'W'}`;
+    const lonStr = `${Math.abs(this.lastLonDeg).toFixed(1)}°${this.lastLonDeg >= 0 ? (isDe ? 'O' : 'E') : 'W'}`;
     const d = config.date;
     const hm = `${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')} UTC`;
+    const curFwd = new THREE.Vector3(0, 0, -1).applyQuaternion(this.deps.camera.quaternion).normalize();
     this.savedObserverState = {
       bodyName: this.lastBodyName || 'Earth',
       latDeg: this.lastLatDeg,
       lonDeg: this.lastLonDeg,
       dateMs: d.getTime(),
+      fovDeg: getSurfaceFovDeg(),
+      wasStopped: Boolean(config.stop),
+      lookDir: [curFwd.x, curFwd.y, curFwd.z],
       label: `${latStr} ${lonStr} · ${hm}`,
     };
   }
@@ -2457,27 +2515,33 @@ export class LookingGlassSkyController {
   }
 
   private syncNavBanner(): void {
+    const isDe = getLocale() === 'de';
     const pills: string[] = [];
     if (this.timeLapseTarget) {
       pills.push(
-        `<span>⏩ Zeitraffer zu <b>${this.timeLapseTarget.target.name}</b>…</span>` +
-          `<button type="button" id="lg-nav-stop-tl" class="st-pill" style="padding:2px 8px;">Stopp</button>`
+        `<span>⏩ ${isDe ? 'Zeitraffer zu' : 'Time-lapse to'} <b>${this.timeLapseTarget.target.name}</b>…</span>` +
+          `<button type="button" id="lg-nav-stop-tl" class="st-pill" style="padding:3px 10px;">${isDe ? 'Stopp' : 'Stop'}</button>`
       );
     } else if (this.trackedSkyTarget) {
       pills.push(
-        `<span>🎯 Verfolge <b>${this.trackedSkyTarget.name}</b></span>` +
-          `<button type="button" id="lg-nav-stop-track" class="st-pill" style="padding:2px 8px;">Stopp</button>`
+        `<span>🎯 ${isDe ? 'Verfolge' : 'Tracking'} <b>${this.trackedSkyTarget.name}</b></span>` +
+          `<button type="button" id="lg-nav-stop-track" class="st-pill" style="padding:3px 10px;">${isDe ? 'Stopp' : 'Stop'}</button>`
+      );
+    } else if (this.reticleTarget && performance.now() < this.reticleExpiresAt) {
+      pills.push(
+        `<span>✨ <b>${this.reticleTarget.name}</b></span>` +
+          `<button type="button" id="lg-nav-dismiss-card" class="st-pill" style="padding:2px 8px;">✕</button>`
       );
     }
     if (this.freeSkyView) {
       pills.push(
-        `<span>🌐 Freie Himmelssicht</span>` +
-          `<button type="button" id="lg-nav-exit-free" class="st-pill" style="padding:2px 8px;">Horizont an</button>`
+        `<span>🌐 ${isDe ? 'Freie Himmelssicht' : 'Free Sky View'}</span>` +
+          `<button type="button" id="lg-nav-exit-free" class="st-pill" style="padding:3px 10px;">${isDe ? 'Horizont an' : 'Restore Horizon'}</button>`
       );
     }
     if (this.savedObserverState) {
       pills.push(
-        `<button type="button" id="lg-nav-restore" class="st-pill" style="padding:2px 8px;">↩ Zurück (${this.savedObserverState.label})</button>`
+        `<button type="button" id="lg-nav-restore" class="st-pill" style="padding:3px 10px;">↩ ${isDe ? 'Zurück' : 'Return'} (${this.savedObserverState.label})</button>`
       );
     }
     if (pills.length === 0) {
@@ -2496,6 +2560,11 @@ export class LookingGlassSkyController {
       this.trackedSkyTarget = null;
       this.syncNavBanner();
     });
+    this.navBannerEl.querySelector('#lg-nav-dismiss-card')?.addEventListener('click', () => {
+      this.reticleTarget = null;
+      this.reticleExpiresAt = 0;
+      this.syncNavBanner();
+    });
     this.navBannerEl.querySelector('#lg-nav-exit-free')?.addEventListener('click', () => {
       this.setFreeSkyViewInternal(false);
     });
@@ -2506,16 +2575,26 @@ export class LookingGlassSkyController {
 
   private restoreSavedObserverStateInternal(): boolean {
     if (!this.savedObserverState) return false;
+    const isDe = getLocale() === 'de';
     const st = this.savedObserverState;
+    const seq = ++this.navSeq;
     this.savedObserverState = null;
     this.timeLapseTarget = null;
     this.trackedSkyTarget = null;
     this.activeSlew = null;
+    this.reticleTarget = null;
     this.setFreeSkyViewInternal(false);
     config.date = new Date(st.dateMs);
-    config.stop = true;
+    config.stop = st.wasStopped;
     landOnBodyLatLon(st.bodyName, st.latDeg, st.lonDeg, { skyView: true });
-    showFocusNotification(`↩ Zurück am Ausgangspunkt (${st.label})`);
+    window.setTimeout(() => {
+      if (seq !== this.navSeq) return;
+      if (Number.isFinite(st.fovDeg)) setSurfaceFovDeg(st.fovDeg);
+      if (st.lookDir) pointSurfaceCameraToward(new THREE.Vector3(st.lookDir[0], st.lookDir[1], st.lookDir[2]));
+    }, 180);
+    showFocusNotification(
+      isDe ? `↩ Zurück am Ausgangspunkt (${st.label})` : `↩ Returned to original state (${st.label})`
+    );
     this.syncNavBanner();
     return true;
   }
@@ -2548,6 +2627,10 @@ export class LookingGlassSkyController {
         if (altDeg < -0.5 && !this.freeSkyView && !options?.allowBelowHorizon) {
           return false;
         }
+        // P1-04: Cancel any prior tracking/time-lapse so a previous target cannot hijack new navigation!
+        ++this.navSeq;
+        this.timeLapseTarget = null;
+        this.trackedSkyTarget = options?.track ? target : null;
         const curFwd = new THREE.Vector3(0, 0, -1).applyQuaternion(this.deps.camera.quaternion).normalize();
         this.activeSlew = {
           startDir: curFwd,
@@ -2562,9 +2645,6 @@ export class LookingGlassSkyController {
           this.reticleTarget = target;
           this.reticleExpiresAt = performance.now() + 6000;
         }
-        if (options?.track) {
-          this.trackedSkyTarget = target;
-        }
         this.syncNavBanner();
         return true;
       },
@@ -2575,11 +2655,16 @@ export class LookingGlassSkyController {
       getTrackedTargetId: () => this.trackedSkyTarget?.id ?? null,
       jumpToObservationTime: (date, target, targetFovDeg) => {
         if (getCameraMode() !== 'surface') return false;
+        const isDe = getLocale() === 'de';
         this.captureSavedObserverStateIfNeeded();
+        const seq = ++this.navSeq;
         this.timeLapseTarget = null;
+        this.trackedSkyTarget = null;
+        this.activeSlew = null;
         config.date = new Date(date.getTime());
         config.stop = true;
         window.setTimeout(() => {
+          if (seq !== this.navSeq) return;
           const dir = target.getWorldDir();
           if (dir) {
             pointSurfaceCameraToward(dir);
@@ -2589,13 +2674,18 @@ export class LookingGlassSkyController {
           }
           this.syncNavBanner();
         }, 120);
-        showFocusNotification(`🕒 Beobachtungszeit für ${target.name} eingestellt`);
+        showFocusNotification(
+          isDe ? `🕒 Beobachtungszeit für ${target.name} eingestellt` : `🕒 Observation time set for ${target.name}`
+        );
         this.syncNavBanner();
         return true;
       },
       startTimeLapseToTarget: (target, targetFovDeg) => {
         if (getCameraMode() !== 'surface') return false;
         this.captureSavedObserverStateIfNeeded();
+        ++this.navSeq;
+        this.trackedSkyTarget = null;
+        this.activeSlew = null;
         this.timeLapseTarget = { target, targetFovDeg, elapsed: 0 };
         this.syncNavBanner();
         return true;
@@ -2608,10 +2698,15 @@ export class LookingGlassSkyController {
       isTimeLapseActive: () => Boolean(this.timeLapseTarget),
       jumpToAlternativeSite: (site: AlternativeSiteSuggestion, target, targetFovDeg) => {
         if (getCameraMode() !== 'surface') return false;
+        const isDe = getLocale() === 'de';
         this.captureSavedObserverStateIfNeeded();
+        const seq = ++this.navSeq;
         this.timeLapseTarget = null;
+        this.trackedSkyTarget = null;
+        this.activeSlew = null;
         landOnBodyLatLon('Earth', site.latDeg, site.lonDeg, { skyView: true });
         window.setTimeout(() => {
+          if (seq !== this.navSeq) return;
           const dir = target.getWorldDir();
           if (dir) {
             pointSurfaceCameraToward(dir);
@@ -2621,7 +2716,9 @@ export class LookingGlassSkyController {
           }
           this.syncNavBanner();
         }, 240);
-        showFocusNotification(`🌍 Standort gewechselt: ${site.label}`);
+        showFocusNotification(
+          isDe ? `🌍 Standort gewechselt: ${site.label}` : `🌍 Switched site: ${site.label}`
+        );
         this.syncNavBanner();
         return true;
       },
@@ -2634,6 +2731,7 @@ export class LookingGlassSkyController {
   }
 
   private updateObserverNavigation(deltaSec: number): void {
+    const isDe = getLocale() === 'de';
     if (this.timeLapseTarget) {
       const tl = this.timeLapseTarget;
       tl.elapsed += deltaSec;
@@ -2645,16 +2743,35 @@ export class LookingGlassSkyController {
         const sunAltDeg = THREE.MathUtils.radToDeg(
           Math.asin(THREE.MathUtils.clamp(this.tmpSunDir.dot(this.tmpNormal), -1, 1))
         );
-        const ready = tl.target.kind === 'sun' ? altDeg >= 10 : altDeg >= 6 && sunAltDeg <= -6;
-        if (ready || tl.elapsed > 32) {
+        const ready =
+          tl.target.kind === 'sun' || tl.target.kind === 'moon'
+            ? altDeg >= 10
+            : tl.target.kind === 'dso'
+              ? altDeg >= 6 && sunAltDeg <= -12
+              : altDeg >= 6 && sunAltDeg <= -6;
+        if (ready) {
           this.timeLapseTarget = null;
           pointSurfaceCameraToward(dir);
           if (typeof tl.targetFovDeg === 'number') setSurfaceFovDeg(tl.targetFovDeg);
           this.reticleTarget = tl.target;
           this.reticleExpiresAt = performance.now() + 6000;
-          showFocusNotification(`✨ ${tl.target.name} ist jetzt sichtbar (${altDeg.toFixed(1)}°)`);
+          showFocusNotification(
+            isDe
+              ? `✨ ${tl.target.name} ist jetzt sichtbar (${altDeg.toFixed(1)}°)`
+              : `✨ ${tl.target.name} is now visible (${altDeg.toFixed(1)}°)`
+          );
           this.syncNavBanner();
         }
+      }
+      // P1-03: Separate timeout check regardless of `dir` — never falsely claim visible on timeout!
+      if (this.timeLapseTarget && tl.elapsed > 32) {
+        this.timeLapseTarget = null;
+        showFocusNotification(
+          isDe
+            ? `⏱ Zeitraffer beendet — ${tl.target.name} in den nächsten 24 h nicht dunkel sichtbar`
+            : `⏱ Time-lapse ended — ${tl.target.name} not darkly visible within 24 h`
+        );
+        this.syncNavBanner();
       }
     }
 
@@ -2698,7 +2815,7 @@ export class LookingGlassSkyController {
           if (lbl) {
             lbl.textContent =
               altDeg < 0 && this.freeSkyView
-                ? `${this.reticleTarget.name} · ⬇ Unter Horizont (${altDeg.toFixed(1)}°)`
+                ? `${this.reticleTarget.name} · ⬇ ${isDe ? 'Unter Horizont' : 'Below horizon'} (${altDeg.toFixed(1)}°)`
                 : `${this.reticleTarget.name} · ${altDeg.toFixed(1)}°`;
           }
         } else {
@@ -2707,7 +2824,10 @@ export class LookingGlassSkyController {
       }
     } else {
       this.reticleEl.style.display = 'none';
-      if (!this.trackedSkyTarget) this.reticleTarget = null;
+      if (this.reticleTarget && !this.trackedSkyTarget) {
+        this.reticleTarget = null;
+        this.syncNavBanner();
+      }
     }
   }
 

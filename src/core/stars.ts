@@ -92,6 +92,44 @@ export function starVisualProfileToMode(profile: StarVisualProfile): number {
   }
 }
 
+export const STAR_PROFILE_STORAGE_KEY = 'whiterabbit_lg_star_profile_v1';
+
+/**
+ * LG-5D: Planetarium is the default Looking Glass visual profile for new users,
+ * while strictly respecting any explicit user selection saved in localStorage.
+ */
+export function getSavedOrDefaultStarVisualProfile(): 'optical' | 'planetarium' {
+  if (typeof window !== 'undefined') {
+    try {
+      const saved = window.localStorage.getItem(STAR_PROFILE_STORAGE_KEY);
+      if (saved === 'optical' || saved === 'planetarium') return saved;
+    } catch {
+      // ignore storage errors
+    }
+  }
+  return 'planetarium';
+}
+
+export function saveStarVisualProfile(profile: 'optical' | 'planetarium'): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(STAR_PROFILE_STORAGE_KEY, profile);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+/**
+ * LG-5B: Continuous logarithmic optical zoom factor [0..1] for Looking Glass
+ * across 60 deg (wide eye) -> 0.1 deg (deep telescope), strictly 0 outside Looking Glass.
+ */
+export function computeLookingGlassZoomLog(fovDeg: number): number {
+  if (!Number.isFinite(fovDeg) || fovDeg >= 60.0) return 0.0;
+  const safeFov = Math.max(0.08, Math.min(60.0, fovDeg));
+  const z = Math.log2(60.0 / safeFov) / Math.log2(60.0 / 0.1);
+  return Math.max(0.0, Math.min(1.0, z));
+}
+
 export interface TelescopeApertureResponse {
   telescopeMagGain: number;
   exposureBoost: number;
@@ -140,6 +178,7 @@ export function buildStarVertexShader(hasVelocity: boolean): string {
     uniform float uExposureBoost;
     uniform float uCalibMode;
     uniform float uInLookingGlass;
+    uniform float uZoomLog;
 
     varying vec3 vColor;
     varying float vMag;
@@ -215,16 +254,28 @@ export function buildStarVertexShader(hasVelocity: boolean): string {
       if (useCalibV) {
         if (uCalibMode < 1.5) calibLift = 1.0 + 0.55 * pow(brightBoost, 1.4);
         else if (uCalibMode < 2.5) calibLift = 1.0 + 1.45 * pow(brightBoost, 1.3);
-        else if (uCalibMode < 3.5) calibLift = 1.0 + 1.15 * pow(brightBoost, 1.25) + 0.85 * pow(midBrightBoost, 1.35);
-        else calibLift = 1.0 + 1.65 * pow(brightBoost, 1.18) + 1.25 * pow(midBrightBoost, 1.25);
+        else if (uCalibMode < 3.5) calibLift = 1.0 + 0.96 * pow(brightBoost, 1.25) + 0.72 * pow(midBrightBoost, 1.35);
+        else calibLift = 1.0 + 1.40 * pow(brightBoost, 1.18) + 1.12 * pow(midBrightBoost, 1.25);
+      }
+      // LG-5B: Continuous optical zoom PSF progression (60° -> 0.1°):
+      // Bright guide stars start more refined at 60° and breathe smoothly (~1.0x -> ~2.05x) on zoom-in,
+      // while faint background stars remain crisp subpixel pinpoints (~1.0x -> ~1.16x).
+      float zoomScaleV = 1.0;
+      if (isOpticalV) {
+        float zPow = pow(clamp(uZoomLog, 0.0, 1.0), 0.92);
+        float brightZoom = mix(0.84, 1.72, zPow);
+        float midZoom = mix(0.96, 1.46, clamp(uZoomLog, 0.0, 1.0));
+        float faintZoom = mix(1.0, 1.16, clamp(uZoomLog, 0.0, 1.0));
+        float mZoom = mix(brightZoom, midZoom, smoothstep(1.5, 5.5, starMag));
+        zoomScaleV = mix(mZoom, faintZoom, smoothstep(5.5, 9.5, starMag));
       }
       float maxPt = isOpticalV
-        ? (uCalibMode < 3.5 ? 32.0 * uPixelRatio : 42.0 * uPixelRatio)
+        ? (uCalibMode < 3.5 ? mix(28.0, 56.0, clamp(uZoomLog, 0.0, 1.0)) * uPixelRatio : mix(36.0, 68.0, clamp(uZoomLog, 0.0, 1.0)) * uPixelRatio)
         : (useCalibV ? 42.0 * uPixelRatio : 26.0 * uPixelRatio);
-      float desiredPt = clamp(starSize * uSizeScale * fovFactor * calibLift * faintShrink * uPixelRatio, telePtFloor, maxPt);
-      // LG-4B Round 2: Generous 2.8x quad breathing room so Gaussian-enveloped Moffat wings reach 0 well inside the quad!
+      float desiredPt = clamp(starSize * uSizeScale * fovFactor * calibLift * zoomScaleV * faintShrink * uPixelRatio, telePtFloor, maxPt);
+      // LG-4B Round 2: Generous 2.85x quad breathing room so Gaussian-enveloped Moffat wings reach 0 well inside the quad!
       float quadMargin = isOpticalV ? mix(1.0, 2.85, pow(max(brightBoost, midBrightBoost * 0.85), 1.25)) : 1.0;
-      float renderPt = clamp(max(desiredPt * quadMargin, 5.2), 5.2, 120.0 * uPixelRatio);
+      float renderPt = clamp(max(desiredPt * quadMargin, 5.2), 5.2, 160.0 * uPixelRatio);
       vDesiredPt = desiredPt;
       vRenderPt = renderPt;
       gl_PointSize = renderPt;
@@ -329,8 +380,9 @@ export const STAR_FRAGMENT_SHADER = /* glsl */ `
         float midAtten = mix(1.0, 0.42, smoothstep(5.2, 10.0, vMag));
         faintCalibAtten = mix(midAtten, 0.095, smoothstep(10.0, 15.5, vMag));
       } else if (uCalibMode < 4.5) {
-        float midAtten = mix(1.0, 0.38, smoothstep(5.2, 10.0, vMag));
-        faintCalibAtten = mix(midAtten, 0.085, smoothstep(10.0, 15.5, vMag));
+        // LG-5D: Refined Planetarium — richer mid-bright star visibility & hierarchy while preserving dark sky contrast
+        float midAtten = mix(1.0, 0.52, smoothstep(5.0, 10.5, vMag));
+        faintCalibAtten = mix(midAtten, 0.12, smoothstep(10.5, 16.0, vMag));
       } else {
         faintCalibAtten = mix(1.0, 0.22, smoothstep(5.2, 14.0, vMag));
       }
@@ -511,6 +563,7 @@ export class StarManager {
   telescopeMagGainUniform: FloatUniformNode;
   calibModeUniform: FloatUniformNode;
   inLookingGlassUniform: FloatUniformNode;
+  zoomLogUniform: FloatUniformNode;
   exposureBoostUniform: FloatUniformNode;
   galacticFadeUniform: FloatUniformNode;
   private lastFov: number = 60;
@@ -554,8 +607,9 @@ export class StarManager {
     this.skyBortleUniform = uniform(3.0);
     this.skyTimeUniform = uniform(0.0);
     this.telescopeMagGainUniform = uniform(0.0);
-    this.calibModeUniform = uniform(3.0); // Default LG-4 V2 Optical Natural (Natural Vision)
+    this.calibModeUniform = uniform(starVisualProfileToMode(getSavedOrDefaultStarVisualProfile())); // LG-5D: Planetarium default for new users, respects saved preference
     this.inLookingGlassUniform = uniform(0.0);
+    this.zoomLogUniform = uniform(0.0);
     this.exposureBoostUniform = uniform(1.0);
     this.galacticFadeUniform = uniform(1.0);
 
@@ -647,12 +701,16 @@ export class StarManager {
 
   setInLookingGlass(active: boolean): void {
     this.inLookingGlassUniform.value = active ? 1.0 : 0.0;
+    if (!active) {
+      this.zoomLogUniform.value = 0.0;
+    }
   }
 
   setTelescopeAperture(fovDeg: number): void {
     const { telescopeMagGain, exposureBoost } = computeTelescopeApertureResponse(fovDeg);
     this.telescopeMagGainUniform.value = telescopeMagGain;
     this.exposureBoostUniform.value = exposureBoost;
+    this.zoomLogUniform.value = this.inLookingGlassUniform.value > 0.5 ? computeLookingGlassZoomLog(fovDeg) : 0.0;
     // On production (whiterabbit.vision), stream remote Gaia DR3 chunks 5..8 up to Mag 12.6
     // to close the 11.0..12.6 gap seamlessly into Stage 1; on localhost, cap at local chunks 0..4 (11.0).
     const isLocalHost =
@@ -1049,6 +1107,7 @@ export class StarManager {
     const uSkyTime = this.skyTimeUniform;
     const uCalibMode = this.calibModeUniform;
     const uInLookingGlass = this.inLookingGlassUniform;
+    const uZoomLog = this.zoomLogUniform;
     const uGalacticFade = options?.applyGalacticFade ? this.galacticFadeUniform : null;
 
     const rawExposure = options?.exposureBoostUniform;
@@ -1157,23 +1216,35 @@ export class StarManager {
       .select(isMode2V.select(shrink2, isMode3V.select(shrink3, shrink4)), float(1.0));
     const lift1 = pow(brightBoostV, 1.4).mul(0.55).add(1.0);
     const lift2 = pow(brightBoostV, 1.3).mul(1.45).add(1.0);
-    const lift3 = pow(brightBoostV, 1.25).mul(1.15).add(pow(midBrightBoostV, 1.35).mul(0.85)).add(1.0);
-    const lift4 = pow(brightBoostV, 1.18).mul(1.65).add(pow(midBrightBoostV, 1.25).mul(1.25)).add(1.0);
+    const lift3 = pow(brightBoostV, 1.25).mul(0.96).add(pow(midBrightBoostV, 1.35).mul(0.72)).add(1.0);
+    const lift4 = pow(brightBoostV, 1.18).mul(1.40).add(pow(midBrightBoostV, 1.25).mul(1.12)).add(1.0);
     const calibLiftV = useCalibV.select(
       isMode1V.select(lift1, isMode2V.select(lift2, isMode3V.select(lift3, lift4))),
       float(1.0)
     );
-    const maxPtOptical = isMode3V.select(dpr.mul(32.0), dpr.mul(42.0));
+    // LG-5B: Continuous optical zoom PSF progression across 60° -> 0.1° (WebGPU/TSL parity)
+    const zClamped = clamp(uZoomLog, 0.0, 1.0);
+    const zPow = pow(zClamped, 0.92);
+    const brightZoom = mix(float(0.84), float(1.72), zPow);
+    const midZoom = mix(float(0.96), float(1.46), zClamped);
+    const faintZoom = mix(float(1.0), float(1.16), zClamped);
+    const mZoom = mix(brightZoom, midZoom, smoothstep(1.5, 5.5, magAttrNode));
+    const opticalZoomScale = mix(mZoom, faintZoom, smoothstep(5.5, 9.5, magAttrNode));
+    const zoomScaleV = isOpticalV.select(opticalZoomScale, float(1.0));
+    const maxPtOptical = isMode3V.select(
+      dpr.mul(mix(float(28.0), float(56.0), zClamped)),
+      dpr.mul(mix(float(36.0), float(68.0), zClamped))
+    );
     const maxPtPhys = isOpticalV.select(maxPtOptical, useCalibV.select(dpr.mul(42.0), dpr.mul(26.0)));
     const desiredPtPhys = clamp(
-      sizeAttrNode.mul(uSizeScale).mul(fovFactor).mul(calibLiftV).mul(faintShrinkV).mul(dpr),
+      sizeAttrNode.mul(uSizeScale).mul(fovFactor).mul(calibLiftV).mul(zoomScaleV).mul(faintShrinkV).mul(dpr),
       telePtFloor,
       maxPtPhys
     );
     // LG-4B Round 2: Generous 2.85x quad breathing room so Gaussian-enveloped Moffat wings reach 0 well inside the quad!
     const quadBoostV = max(brightBoostV, midBrightBoostV.mul(0.85));
     const quadMarginV = isOpticalV.select(mix(float(1.0), float(2.85), pow(quadBoostV, 1.25)), float(1.0));
-    const renderPtPhys: TslNode = min(max(desiredPtPhys.mul(quadMarginV), 5.2), dpr.mul(120.0));
+    const renderPtPhys: TslNode = min(max(desiredPtPhys.mul(quadMarginV), 5.2), dpr.mul(160.0));
 
     const vColor: TslNode = varying(colAttrNode, 'vStarColor');
     const vMag: TslNode = varying(magAttrNode, 'vStarMag');
@@ -1281,8 +1352,8 @@ export class StarManager {
       const attenMode2 = mix(float(1.0), float(0.055), smoothstep(4.8, 12.5, vMag));
       const midAtten3 = mix(float(1.0), float(0.42), smoothstep(5.2, 10.0, vMag));
       const attenMode3 = mix(midAtten3, float(0.095), smoothstep(10.0, 15.5, vMag));
-      const midAtten4 = mix(float(1.0), float(0.38), smoothstep(5.2, 10.0, vMag));
-      const attenMode4 = mix(midAtten4, float(0.085), smoothstep(10.0, 15.5, vMag));
+      const midAtten4 = mix(float(1.0), float(0.52), smoothstep(5.0, 10.5, vMag));
+      const attenMode4 = mix(midAtten4, float(0.12), smoothstep(10.5, 16.0, vMag));
       const attenMode5 = mix(float(1.0), float(0.22), smoothstep(5.2, 14.0, vMag));
       const faintCalibAtten = useCalibF.select(
         isMode1F.select(
