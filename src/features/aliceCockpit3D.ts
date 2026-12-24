@@ -6,7 +6,7 @@
  * (`public/assets/models/alice_cockpit.glb`) and binds:
  *  - Procedural Studio/Space Equirectangular IBL environment for realistic clearcoat ceramic,
  *    champagne-gold, polished brass, brushed titanium & chrome reflections
- *  - 7 live high-resolution `CanvasTexture` 3D screens & gauges:
+ *  - 8 live high-resolution `CanvasTexture` 3D screens & gauges:
  *      * `SCREEN_MINI_LEFT`   -> Drive/Speed bars + Mode & Scale softkeys
  *      * `SCREEN_PFD`         -> Artificial Horizon PFD + Speed/Dist tapes + drag-to-steer
  *      * `SCREEN_RADAR`       -> Phosphor Bearing Radar + Autopilot softkeys
@@ -28,6 +28,8 @@ import { qaSeconds } from '../core/qaClock';
 import * as THREE from 'three';
 import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { CockpitResolve, type CockpitAaMode } from './aliceCockpitAa';
+export type { CockpitAaMode } from './aliceCockpitAa';
 import type { AppRenderer } from '../core/rendererTypes';
 import {
   createA4CockpitEnvTexture,
@@ -142,6 +144,7 @@ export interface CockpitMotionInput {
   rollInput: number;
   throttle: number; // -1..1
   speedNorm: number; // 0..1
+  dials?: { speed: number; warp: number; stars: number; exposure: number };
   headlampActive: boolean;
   scannerActive: boolean;
   orbitsActive?: boolean;
@@ -167,6 +170,8 @@ export interface CockpitLiveDisplaysInput {
 }
 
 interface CanvasScreenSlot {
+  width: number;
+  height: number;
   canvas: HTMLCanvasElement;
   ctx: CanvasRenderingContext2D;
   tex: THREE.CanvasTexture;
@@ -249,7 +254,48 @@ function createCockpitEnvTexture(): THREE.CanvasTexture | null {
   return tex;
 }
 
+export const cabinLightModes = ['flight', 'observatory', 'cozy', 'reading', 'night'] as const;
+export type CabinLightMode = typeof cabinLightModes[number];
+
+const cabinLights = {
+  flight:      { ambient: 1,     cove: 1,    local: 0,    color: 0xffffff },
+  observatory: { ambient: 0.065, cove: 0.06, local: 0,    color: 0xffc694 },
+  cozy:        { ambient: 0.55,  cove: 0.85, local: 0.09, color: 0xffb46b },
+  reading:     { ambient: 0.21,  cove: 0.24, local: 0.48, color: 0xffc186 },
+  night:       { ambient: 0.025, cove: 0.03, local: 0.01, color: 0xff8945 },
+};
+
 export class AliceCockpit3DScene {
+  private cabinMode: CabinLightMode = 'flight';
+  private readonly cabinLocal = new THREE.PointLight(0xffbc78, 0, 1.28, 2);
+  private readonly originalEmission = new WeakMap<THREE.MeshStandardMaterial, number>();
+
+  public setCabinLightMode(mode: CabinLightMode): void {
+    if (mode === this.cabinMode) return;
+    this.cabinMode = mode;
+    this.applyLightingForProfile(true);
+    this.applyGlbMaterialsForProfile(true);
+  }
+
+  private applyCabinLight(): void {
+    const mode = this.cabinMode;
+    const { ambient, color, local } = cabinLights[mode];
+    this.cabinLocal.intensity = local;
+    this.cabinLocal.visible = local > 0;
+    this.cabinLocal.color.setHex(color);
+    if (mode === 'reading') this.cabinLocal.position.set(0.439, 0.138, 0.208);
+    else this.cabinLocal.position.set(0, -0.51, -0.66);
+    if (mode === 'flight') return;
+    this.scene.environmentIntensity *= ambient;
+    this.cabinKeyLight.color.setHex(color);
+    this.hemiLight.color.setHex(color);
+    this.cabinKeyLight.intensity *= ambient;
+    this.hemiLight.intensity *= ambient;
+    this.rimLight.intensity *= ambient;
+    this.instrumentBounceLight.intensity *= ambient;
+    this.consoleGlowLight.intensity *= ambient;
+  }
+
   public readonly scene: THREE.Scene;
   public readonly camera: THREE.PerspectiveCamera;
   public readonly cockpitRoot: THREE.Group;
@@ -301,13 +347,18 @@ export class AliceCockpit3DScene {
   private gazettePropObj: THREE.Object3D | null = null;
   private gazetteBaseY = -0.188;
   private gazetteLift = 0;
-  private dialSpeedPivot: THREE.Object3D | null = null;
-  private dialWarpPivot: THREE.Object3D | null = null;
+  private readonly dials: Array<{
+    pivot: THREE.Object3D;
+    rest: THREE.Quaternion;
+    key: keyof NonNullable<CockpitMotionInput['dials']>;
+    wheel: boolean;
+    angle: number;
+  }> = [];
   private readonly toggleSwitches: ToggleSwitchRef[] = [];
   private readonly rockerSwitches: RockerSwitchRef[] = [];
   private interactiveMeshes: THREE.Object3D[] = [];
 
-  // 7 High-Resolution Live 3D CanvasTexture Screens
+  // 8 High-Resolution Live 3D CanvasTexture Screens
   private readonly screenMiniLeft: CanvasScreenSlot | null;
   private readonly screenPfd: CanvasScreenSlot | null;
   private readonly screenRadar: CanvasScreenSlot | null;
@@ -423,27 +474,27 @@ export class AliceCockpit3DScene {
 
     this.headlampRimLight = new THREE.PointLight(0xeef8ff, 0, 4.0, 1.6);
     this.headlampRimLight.position.set(0, -0.04, -1.45);
-    this.motionPivot.add(this.headlampRimLight);
+    this.motionPivot.add(this.headlampRimLight, this.cabinLocal);
 
     // --- 2. Create Live 3D CanvasTexture Slots ---
-    this.screenMiniLeft = this.createScreenSlot(384, 224);
-    this.screenPfd = this.createScreenSlot(512, 320);
-    this.screenRadar = this.createScreenSlot(512, 320);
-    this.screenChrono = this.createScreenSlot(256, 256);
-    this.screenCrt = this.createScreenSlot(448, 212);
-    this.screenBadge = this.createScreenSlot(256, 64);
-    this.screenGazette = this.createScreenSlot(512, 340);
-    this.screenOverhead = this.createScreenSlot(1024, 58);
+    this.screenMiniLeft = this.createScreenSlot(477, 224, 768);
+    this.screenPfd = this.createScreenSlot(568, 320, 1024);
+    this.screenRadar = this.createScreenSlot(537, 320, 1024);
+    this.screenChrono = this.createScreenSlot(256, 256, 1024);
+    this.screenCrt = this.createScreenSlot(607, 212, 1536);
+    this.screenBadge = this.createScreenSlot(294, 64, 768);
+    this.screenGazette = this.createScreenSlot(512, 384, 1024);
+    this.screenOverhead = this.createScreenSlot(1062, 58, 2048);
 
     if (this.screenBadge) {
-      drawAliceNameplate(this.screenBadge.ctx, this.screenBadge.canvas.width, this.screenBadge.canvas.height);
+      drawAliceNameplate(this.screenBadge.ctx, this.screenBadge.width, this.screenBadge.height);
       this.screenBadge.tex.needsUpdate = true;
     }
     if (this.screenGazette) {
       drawGazetteFrontPage(
         this.screenGazette.ctx,
-        this.screenGazette.canvas.width,
-        this.screenGazette.canvas.height,
+        this.screenGazette.width,
+        this.screenGazette.height,
         '2026-12-23'
       );
       this.screenGazette.tex.needsUpdate = true;
@@ -532,18 +583,91 @@ export class AliceCockpit3DScene {
     for (const g of seenGeos) g.dispose();
   }
 
-  private createScreenSlot(width: number, height: number): CanvasScreenSlot | null {
+  private readonly screenTextures = new Set<THREE.CanvasTexture>();
+  private screenAnisotropy = 16;
+  private testPattern = false;
+
+  public setAliceCockpitScreenTestPattern(enabled: boolean): void {
+    if (this.testPattern === enabled) return;
+    this.testPattern = enabled;
+    this.rebindScreensForProfile();
+  }
+
+  private configureScreen(tex: THREE.CanvasTexture): void {
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.flipY = false;
+    tex.generateMipmaps = true;
+    tex.minFilter = THREE.LinearMipmapLinearFilter;
+    tex.magFilter = THREE.LinearFilter;
+    tex.anisotropy = this.screenAnisotropy;
+    this.screenTextures.add(tex);
+    tex.addEventListener('dispose', () => this.screenTextures.delete(tex));
+  }
+
+  private createScreenSlot(width: number, height: number, pixels: number): CanvasScreenSlot | null {
     if (typeof document === 'undefined') return null;
     const canvas = document.createElement('canvas');
-    canvas.width = width;
-    canvas.height = height;
+    // Keep instrument coordinates and font sizes in logical units.
+    canvas.width = pixels;
+    canvas.height = Math.round(pixels * height / width);
     const ctx = canvas.getContext('2d');
     if (!ctx) return null;
+    ctx.scale(canvas.width / width, canvas.height / height);
+    ctx.textRendering = 'geometricPrecision';
     const tex = this.track(new THREE.CanvasTexture(canvas));
-    tex.colorSpace = THREE.SRGBColorSpace;
-    tex.flipY = false; // glTF 2.0 UV origin is top-left (V=0 top, V=1 bottom)
-    tex.anisotropy = 4;
-    return { canvas, ctx, tex };
+    this.configureScreen(tex);
+    return { canvas, width, height, ctx, tex };
+  }
+
+  private patternTexture(id: string, slot: CanvasScreenSlot): THREE.CanvasTexture {
+    const canvas = document.createElement('canvas');
+    const { width: w, height: h } = slot.canvas;
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext('2d')!;
+    ctx.fillStyle = '#000';
+    ctx.fillRect(0, 0, w, h);
+    ctx.translate(w / 2, h / 2);
+    const step = Math.max(12, Math.round(h / 10));
+    ctx.strokeStyle = '#fff';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    for (let x = -Math.floor(w / (2 * step)) * step; x <= w / 2; x += step) {
+      ctx.moveTo(x, -h / 2);
+      ctx.lineTo(x, h / 2);
+    }
+    for (let y = -Math.floor(h / (2 * step)) * step; y <= h / 2; y += step) {
+      ctx.moveTo(-w / 2, y);
+      ctx.lineTo(w / 2, y);
+    }
+    ctx.stroke();
+    ctx.strokeStyle = '#00ffff';
+    ctx.lineWidth = 3;
+    for (let r = step; r < h / 2; r += step) {
+      ctx.beginPath();
+      ctx.arc(0, 0, r, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.strokeStyle = '#ff4070';
+    ctx.beginPath();
+    for (const sign of [-1, 1]) {
+      ctx.moveTo(-w / 2, sign * h / 2);
+      ctx.lineTo(w / 2, -sign * h / 2);
+    }
+    ctx.stroke();
+    const font = Math.round(Math.min(w / 24, h / 8));
+    ctx.font = 'bold ' + font + 'px monospace';
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#ffff00';
+    ctx.strokeStyle = '#000';
+    ctx.lineWidth = 6;
+    const label = id + ' ' + w + ' x ' + h;
+    ctx.strokeText(label, 0, -h * 0.21);
+    ctx.fillText(label, 0, -h * 0.21);
+    const tex = new THREE.CanvasTexture(canvas);
+    this.configureScreen(tex);
+    this.profileScreenDisposables.push(tex);
+    return tex;
   }
 
   /**
@@ -952,15 +1076,15 @@ export class AliceCockpit3DScene {
     }
   }
 
-  private applyLightingForProfile(): void {
+  private applyLightingForProfile(modeOnly = false): void {
     const a4 = isA4LightingProfile(this.lookProfile);
     const a4Holo = isA4HologramProfile(this.lookProfile);
     const a44 = isA44Profile(this.lookProfile);
     const activeEnv = a4 ? (this.a4EnvTex ?? this.defaultEnvTex) : this.defaultEnvTex;
     if (activeEnv) {
       this.scene.environment = activeEnv;
-      this.scene.environmentIntensity = a4 ? 0.78 : 0.95;
     }
+    this.scene.environmentIntensity = activeEnv ? (a4 ? 0.78 : 0.95) : 1;
 
     if (a4) {
       const eclipseFactor = 1 - this.lastSunVisibility;
@@ -971,7 +1095,7 @@ export class AliceCockpit3DScene {
       this.cabinKeyLight.color.setHex(0xfffcf7);
       this.cabinKeyLight.intensity = a44 ? 0.80 : 0.92;
       this.cabinKeyLight.position.set(-0.45, 1.55, 0.55);
-      this.applyShadowMode();
+      if (!modeOnly) this.applyShadowMode();
 
       this.sunLight.color.setHex(0xfff3df);
       this.sunLight.intensity = (a44 ? 1.95 : 1.75) * this.lastSunVisibility;
@@ -999,7 +1123,7 @@ export class AliceCockpit3DScene {
       this.cabinKeyLight.color.setHex(0xffffff);
       this.cabinKeyLight.intensity = 1.75;
       this.cabinKeyLight.position.set(-0.6, 1.5, 0.7);
-      this.applyShadowMode();
+      if (!modeOnly) this.applyShadowMode();
 
       this.sunLight.color.setHex(0xfffaf2);
       this.sunLight.intensity = 0.9;
@@ -1015,9 +1139,10 @@ export class AliceCockpit3DScene {
 
       this.instrumentBounceLight.intensity = 0;
     }
+    this.applyCabinLight();
   }
 
-  private applyGlbMaterialsForProfile(): void {
+  private applyGlbMaterialsForProfile(modeOnly = false): void {
     if (!this.glbRoot) return;
     const a4 = isA4LightingProfile(this.lookProfile);
     const activeEnv = a4 ? (this.a4EnvTex ?? this.defaultEnvTex) : this.defaultEnvTex;
@@ -1033,16 +1158,22 @@ export class AliceCockpit3DScene {
         const std = mat as THREE.MeshStandardMaterial;
         if (std.name === 'Mat_Floor' || std.name === 'Mat_Footwell') isFloorOrFoot = true;
         if (std.isMeshStandardMaterial && !m.name.startsWith('SCREEN_')) {
+          if (std.name === 'Mat_CabinCove' || std.name === 'Mat_ReadingLamp') {
+            const base = this.originalEmission.get(std) ?? std.emissiveIntensity;
+            this.originalEmission.set(std, base);
+            std.emissiveIntensity = std.name === 'Mat_ReadingLamp' && this.cabinMode === 'reading'
+              ? 3.2 : base * cabinLights[this.cabinMode].cove;
+          }
           if (a4) {
             // Assign envMap explicitly so Three.js r187 WebGPU honors per-material envMapIntensity!
             std.envMap = activeEnv;
-            std.envMapIntensity = resolveA4EnvMapIntensity(std.name, std.metalness);
-            std.needsUpdate = true;
+            std.envMapIntensity = resolveA4EnvMapIntensity(std.name, std.metalness) * cabinLights[this.cabinMode].ambient;
+            if (!modeOnly) std.needsUpdate = true;
           } else {
             std.envMap = null;
             std.envMapIntensity = std.metalness > 0.6 ? 1.55 : 1.05;
             if (isFloorOrFoot) std.envMapIntensity = 0.12;
-            std.needsUpdate = true;
+            if (!modeOnly) std.needsUpdate = true;
           }
         }
       }
@@ -1056,7 +1187,7 @@ export class AliceCockpit3DScene {
     });
 
     // Re-bind live screens to match the profile (matte Gazette + subtle anti-glare glass on A4.2/A4.3)
-    this.rebindScreensForProfile();
+    if (!modeOnly) this.rebindScreensForProfile();
   }
 
   private rebindScreensForProfile(): void {
@@ -1074,7 +1205,9 @@ export class AliceCockpit3DScene {
       const obj = this.glbRoot?.getObjectByName(meshName) as THREE.Mesh | undefined;
       if (!obj || !obj.isMesh || !slot) return;
       let mat: THREE.Material;
-      if (!a4) {
+      if (this.testPattern) {
+        mat = new THREE.MeshBasicMaterial({ map: this.patternTexture(meshName, slot), toneMapped: false });
+      } else if (!a4) {
         if (kind === 'badge') {
           mat = new THREE.MeshStandardMaterial({
             map: slot.tex,
@@ -1197,7 +1330,7 @@ export class AliceCockpit3DScene {
     this.headLookPitch = THREE.MathUtils.clamp(pitchRad, -Math.PI * 0.42, Math.PI * 0.36);
     this.headLookEuler.set(this.headLookPitch, this.headLookYaw, 0, 'YXZ');
     this.headLookQuat.setFromEuler(this.headLookEuler);
-    if (!this.cameraOverride) {
+    if (!this.cameraOverride && !this.focusMoving) {
       this.camera.quaternion.copy(this.headLookQuat);
     }
   }
@@ -1206,7 +1339,66 @@ export class AliceCockpit3DScene {
     return { yawRad: this.headLookYaw, pitchRad: this.headLookPitch };
   }
 
+  private focusId: string | null = null;
+  private focusMoving = false;
+  private readonly focusCenter = new THREE.Vector3();
+  private readonly focusPosition = new THREE.Vector3();
+  private readonly focusRotation = new THREE.Quaternion();
+  private readonly focusMatrix = new THREE.Matrix4();
+
+  public get instrumentFocus(): string | null {
+    return this.focusId;
+  }
+
+  public setAliceCockpitInstrumentFocus(screenId: string | null): void {
+    if (screenId !== null && (!screenId.startsWith('SCREEN_') || !this.glbRoot?.getObjectByName(screenId))) return;
+    if (screenId === this.focusId) return;
+    this.focusId = screenId;
+    this.focusMoving = true;
+  }
+
+  /** Exit stops frame updates, so complete the return before the next activation. */
+  public resetInstrumentView(): void {
+    if (!this.focusMoving) return;
+    this.focusId = null;
+    this.focusMoving = false;
+    this.resize(this.lastResizeWidth, this.lastResizeHeight);
+  }
+
+  private updateFocus(dt: number): void {
+    if (!this.focusMoving || this.cameraOverride || this.vrAttachedRig) return;
+    const mesh = this.focusId ? this.glbRoot?.getObjectByName(this.focusId) as THREE.Mesh : null;
+    const pos = this.focusPosition;
+    const rot = this.focusRotation;
+    if (mesh?.isMesh) {
+      mesh.updateWorldMatrix(true, false);
+      const geo = mesh.geometry;
+      if (!geo.boundingBox) geo.computeBoundingBox();
+      const bounds = geo.boundingBox!;
+      const center = bounds.getCenter(this.focusCenter).applyMatrix4(mesh.matrixWorld);
+      const span = bounds.getSize(pos);
+      const distance = Math.max(0.09, 0.68 * Math.max(span.x / this.camera.aspect, span.y)
+        / Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)));
+      pos.set(0, 0, 1).transformDirection(mesh.matrixWorld);
+      if (pos.dot(center) > 0) pos.negate();
+      pos.multiplyScalar(distance).add(center);
+      rot.setFromRotationMatrix(this.focusMatrix.lookAt(pos, center, this.camera.up));
+    } else {
+      pos.set(0, 0, Math.max(0, 1.35 - this.camera.aspect) * 0.3);
+      rot.copy(this.headLookQuat);
+    }
+    const blend = 1 - Math.exp(-9 * dt);
+    this.camera.position.lerp(pos, blend);
+    this.camera.quaternion.slerp(rot, blend);
+    if (!mesh && this.camera.position.distanceToSquared(pos) < 1e-10 && this.camera.quaternion.angleTo(rot) < 1e-5) {
+      this.camera.position.copy(pos);
+      this.camera.quaternion.copy(rot);
+      this.focusMoving = false;
+    }
+  }
+
   public getHeadLookQuaternion(): THREE.Quaternion | null {
+    if (this.focusMoving && !this.cameraOverride && !this.vrAttachedRig) return this.camera.quaternion;
     if (Math.abs(this.headLookYaw) < 1e-4 && Math.abs(this.headLookPitch) < 1e-4) return null;
     return this.headLookQuat;
   }
@@ -1243,6 +1435,8 @@ export class AliceCockpit3DScene {
         Number(this._sunLocal.z.toFixed(3)),
       ],
       sunIntensity: Number(this.sunLight.intensity.toFixed(3)),
+      cabinMode: this.cabinMode,
+      localLightIntensity: this.cabinLocal.intensity,
       cabinKeyIntensity: Number(this.cabinKeyLight.intensity.toFixed(3)),
       cabinKeyCastShadow: this.cabinKeyLight.castShadow,
       hemiIntensity: Number(this.hemiLight.intensity.toFixed(3)),
@@ -1447,13 +1641,19 @@ export class AliceCockpit3DScene {
     markInteractive(root.getObjectByName('Station_Brass_Chronometer'), 'screen-chrono');
 
     // 4. Bind Rotary Dials (Speed & Time Warp)
-    this.dialSpeedPivot = root.getObjectByName('PIVOT_DIAL_SPEED') ?? null;
-    this.dialWarpPivot = root.getObjectByName('PIVOT_DIAL_WARP') ?? null;
-    markInteractive(this.dialSpeedPivot, 'dial-speed');
-    markInteractive(this.dialWarpPivot, 'dial-warp');
-    markInteractive(root.getObjectByName('PIVOT_DIAL_STARS'), 'dial-stars');
-    markInteractive(root.getObjectByName('PIVOT_DIAL_EXPOSURE'), 'dial-exposure');
-    markInteractive(root.getObjectByName('PIVOT_WHEEL_SPEED'), 'wheel-speed');
+    this.dials.length = 0;
+    for (const [name, id, key] of [
+      ['PIVOT_DIAL_SPEED', 'dial-speed', 'speed'],
+      ['PIVOT_DIAL_WARP', 'dial-warp', 'warp'],
+      ['PIVOT_DIAL_STARS', 'dial-stars', 'stars'],
+      ['PIVOT_DIAL_EXPOSURE', 'dial-exposure', 'exposure'],
+      ['PIVOT_WHEEL_SPEED', 'wheel-speed', 'speed'],
+    ] as const) {
+      const pivot = root.getObjectByName(name);
+      if (!pivot) continue;
+      this.dials.push({ pivot, rest: pivot.quaternion.clone(), key, wheel: id === 'wheel-speed', angle: 0 });
+      markInteractive(pivot, id);
+    }
     markInteractive(root.getObjectByName('Thumbwheel_Frame'), 'wheel-speed');
 
     // 5. Bind Physical Brushed-Steel Toggle Switches + Individual Emissive Pilot LEDs!
@@ -1544,6 +1744,7 @@ export class AliceCockpit3DScene {
     // Apply active look profile (default = legacy behavior; a4_2/a4_3 = WebGPU per-material envMap + shadows + screens)
     this.applyLightingForProfile();
     this.applyGlbMaterialsForProfile();
+    this.filterMaterials();
     this.onGlbLoaded?.();
   }
 
@@ -1621,6 +1822,10 @@ export class AliceCockpit3DScene {
     }
     fov = Math.min(fov, 74);
     this.camera.fov = Math.round(fov * 100) / 100;
+    if (this.focusMoving && !this.cameraOverride) {
+      this.camera.updateProjectionMatrix();
+      return;
+    }
     this.camera.position.set(0, 0, pullback);
     this.camera.lookAt(0, 0, pullback - 1);
     if (Math.abs(this.headLookYaw) >= 1e-4 || Math.abs(this.headLookPitch) >= 1e-4) {
@@ -1658,6 +1863,21 @@ export class AliceCockpit3DScene {
   public update(input: CockpitMotionInput): void {
     const dt = Math.min(Math.max(input.delta, 0.001), 0.05);
     this.liveSeconds += dt;
+    if (input.dials) {
+      const { speed, warp, stars, exposure } = input.dials;
+      const normalized = {
+        speed: Math.log10(Math.max(speed, 1e-8) / 1e-8) / Math.log10(5e19),
+        warp: 0.5 + 0.5 * Math.sign(warp) * Math.log1p(Math.abs(warp)) / Math.log1p(1e10),
+        stars: stars / 1.5,
+        exposure: Math.log(exposure / 0.1) / Math.log(50),
+      };
+      for (const dial of this.dials) {
+        dial.angle = (0.5 - THREE.MathUtils.clamp(normalized[dial.key], 0, 1)) * Math.PI * 1.5;
+        dial.pivot.quaternion.copy(dial.rest);
+        if (dial.wheel) dial.pivot.rotateX(dial.angle);
+        else dial.pivot.rotateY(dial.angle); // Blender local +Z becomes glTF +Y.
+      }
+    }
 
     // 1. Inertial angular rate from world camera quaternion
     let camYawRate = input.yawInput;
@@ -1705,6 +1925,8 @@ export class AliceCockpit3DScene {
       this.motionPivot.position.set(0, 0, 0);
       this.motionPivot.rotation.set(0, 0, 0);
     }
+
+    this.updateFocus(dt);
 
     // 3. Animate foreground pilot yokes
     const stickPitch = THREE.MathUtils.clamp(-this.smoothPitch * 0.22 - this.smoothThrust * 0.12, -0.30, 0.30);
@@ -1848,16 +2070,24 @@ export class AliceCockpit3DScene {
       this.consoleGlowLight.intensity =
         0.88 + Math.abs(this.smoothThrust) * 0.45 + Math.sin(this.animClock * 2.5) * 0.08;
     }
+    // Scale only values freshly recomputed above. External sunlight stays independent.
+    const gain = cabinLights[this.cabinMode].ambient;
+    this.consoleGlowLight.intensity *= gain;
+    if (isA44Profile(this.lookProfile)) {
+      this.hemiLight.intensity *= gain;
+      this.rimLight.intensity *= gain;
+      this.instrumentBounceLight.intensity *= gain;
+    }
   }
 
   /** Fast (~30 Hz) refresh of primary attitude & radar 3D screens. */
   public redrawFastDisplays(pfd: AttitudePfdState, radar: NavRadarState): void {
     if (this.screenPfd) {
-      drawAttitudePfd(this.screenPfd.ctx, this.screenPfd.canvas.width, this.screenPfd.canvas.height, pfd);
+      drawAttitudePfd(this.screenPfd.ctx, this.screenPfd.width, this.screenPfd.height, pfd);
       this.screenPfd.tex.needsUpdate = true;
     }
     if (this.screenRadar) {
-      drawNavRadarScope(this.screenRadar.ctx, this.screenRadar.canvas.width, this.screenRadar.canvas.height, radar);
+      drawNavRadarScope(this.screenRadar.ctx, this.screenRadar.width, this.screenRadar.height, radar);
       this.screenRadar.tex.needsUpdate = true;
     }
   }
@@ -1869,8 +2099,8 @@ export class AliceCockpit3DScene {
     if (this.screenOverhead && input.overhead) {
       drawOverheadStatus(
         this.screenOverhead.ctx,
-        this.screenOverhead.canvas.width,
-        this.screenOverhead.canvas.height,
+        this.screenOverhead.width,
+        this.screenOverhead.height,
         input.overhead
       );
       this.screenOverhead.tex.needsUpdate = true;
@@ -1878,8 +2108,8 @@ export class AliceCockpit3DScene {
     if (this.screenMiniLeft) {
       drawMiniLeftMfd(
         this.screenMiniLeft.ctx,
-        this.screenMiniLeft.canvas.width,
-        this.screenMiniLeft.canvas.height,
+        this.screenMiniLeft.width,
+        this.screenMiniLeft.height,
         input.miniLeft
       );
       this.screenMiniLeft.tex.needsUpdate = true;
@@ -1887,22 +2117,22 @@ export class AliceCockpit3DScene {
     if (this.screenChrono) {
       drawBrassChronometerDial(
         this.screenChrono.ctx,
-        this.screenChrono.canvas.width,
-        this.screenChrono.canvas.height,
+        this.screenChrono.width,
+        this.screenChrono.height,
         input.chrono
       );
       this.screenChrono.tex.needsUpdate = true;
     }
     if (this.screenCrt) {
-      drawRabbitCopilotCrt(this.screenCrt.ctx, this.screenCrt.canvas.width, this.screenCrt.canvas.height, input.crt);
+      drawRabbitCopilotCrt(this.screenCrt.ctx, this.screenCrt.width, this.screenCrt.height, input.crt);
       this.screenCrt.tex.needsUpdate = true;
     }
     if (this.screenGazette && input.dateStr !== this.lastGazetteDate) {
       this.lastGazetteDate = input.dateStr;
       drawGazetteFrontPage(
         this.screenGazette.ctx,
-        this.screenGazette.canvas.width,
-        this.screenGazette.canvas.height,
+        this.screenGazette.width,
+        this.screenGazette.height,
         input.dateStr
       );
       this.screenGazette.tex.needsUpdate = true;
@@ -1912,7 +2142,7 @@ export class AliceCockpit3DScene {
   /** Backwards-compatible helper kept for legacy callers & tests. */
   public redrawMfds(snap: CockpitTelemetrySnapshot): void {
     if (this.screenCrt) {
-      drawRabbitCopilotCrt(this.screenCrt.ctx, this.screenCrt.canvas.width, this.screenCrt.canvas.height, {
+      drawRabbitCopilotCrt(this.screenCrt.ctx, this.screenCrt.width, this.screenCrt.height, {
         animClock: this.animClock,
         mood: snap.rabbitMood,
         isThrusting: snap.isThrusting,
@@ -1926,16 +2156,73 @@ export class AliceCockpit3DScene {
     }
   }
 
+  private aaMode: CockpitAaMode = 'baseline';
+  private resolve: CockpitResolve | null = null;
+  private overlayCalls = 0;
+  private destinationSamples = 0;
+  private readonly originalRoughness = new WeakMap<THREE.MeshStandardMaterial, number>();
+
+  private filterMaterials(): void {
+    this.glbRoot?.traverse(obj => {
+      if (!(obj instanceof THREE.Mesh) || obj.name.startsWith('SCREEN_')) return;
+      for (const mat of Array.isArray(obj.material) ? obj.material : [obj.material]) {
+        if (!(mat instanceof THREE.MeshStandardMaterial) || mat.metalness < 0.3) continue;
+        const original = this.originalRoughness.get(mat) ?? mat.roughness;
+        this.originalRoughness.set(mat, original);
+        mat.roughness = this.aaMode === 'filtered_materials' ? Math.max(original, 0.42) : original;
+      }
+    });
+  }
+
+  public setAliceCockpitAaMode(mode: CockpitAaMode): void {
+    if (mode === this.aaMode) return;
+    this.resolve?.dispose();
+    this.resolve = mode === 'msaa4' || mode === 'supersample_1_5x' ? new CockpitResolve(mode) : null;
+    this.aaMode = mode;
+    this.filterMaterials();
+  }
+
+  public getOptics() {
+    const orbit = this.toggleSwitches.find(sw => sw.id === 'sw-orbits');
+    const project = (obj?: THREE.Object3D) => obj?.getWorldPosition(new THREE.Vector3()).project(this.camera).toArray();
+    return {
+      aaMode: this.aaMode, overlayCalls: this.overlayCalls, destinationSamples: this.destinationSamples,
+      instrumentFocus: this.focusId,
+      testPattern: this.testPattern, anisotropy: this.screenAnisotropy,
+      orbitAngle: orbit?.curAngle, orbitNdc: project(orbit?.pivot),
+      dials: this.dials.map(({ pivot, angle }) => ({ name: pivot.name, angle, ndc: project(pivot) })),
+    };
+  }
+
   public render(renderer: AppRenderer): void {
     if (this.vrAttachedRig) return;
+    const caps = (renderer as AppRenderer & { capabilities?: { getMaxAnisotropy?: () => number } }).capabilities;
+    const max = renderer.getMaxAnisotropy?.() || caps?.getMaxAnisotropy?.() || 16;
+    if (max !== this.screenAnisotropy) {
+      this.screenAnisotropy = max;
+      for (const tex of this.screenTextures) {
+        tex.anisotropy = max;
+        tex.needsUpdate = true;
+      }
+    }
     const prevAutoClear = renderer.autoClear;
+    this.destinationSamples = renderer.getRenderTarget()?.samples ?? renderer.samples;
+    const calls = renderer.info.render.drawCalls;
     renderer.autoClear = false;
-    renderer.clearDepth();
-    renderer.render(this.scene, this.camera);
-    renderer.autoClear = prevAutoClear;
+    try {
+      if (this.resolve) this.resolve.render(renderer, this.scene, this.camera);
+      else {
+        renderer.clearDepth();
+        renderer.render(this.scene, this.camera);
+      }
+      this.overlayCalls = renderer.info.render.drawCalls - calls;
+    } finally {
+      renderer.autoClear = prevAutoClear;
+    }
   }
 
   public dispose(): void {
+    this.resolve?.dispose();
     this.disposed = true;
     this.detachFromVrRig();
     this.dracoLoader?.dispose();

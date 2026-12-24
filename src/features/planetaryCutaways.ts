@@ -366,6 +366,15 @@ export function getActiveInteriorLabelBodies(): string[] {
   return Array.from(customLayerLabelBodies).sort();
 }
 
+/** Replace scanner state without clearing independent interior label choices. */
+export function restoreActiveCutawayBodies(names: string[]): void {
+  activeCutawayBodies.clear();
+  for (const name of names) {
+    if (typeof name === 'string' && hasCutawayForBody(name)) activeCutawayBodies.add(name.trim().toLowerCase());
+  }
+  config.earthCutaway = activeCutawayBodies.has('earth');
+}
+
 export function clearAllCutaways(): void {
   config.earthCutaway = false;
   activeCutawayBodies.clear();

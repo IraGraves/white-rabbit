@@ -131,7 +131,7 @@ export function drawAttitudePfd(
   const hdg = ((state.headingDeg % 360) + 360) % 360;
   ctx.font = `700 ${isWide ? 14 : 9.5}px ui-monospace, Consolas, monospace`;
   ctx.textAlign = 'center';
-  ctx.fillStyle = 'rgba(176, 232, 255, 0.78)';
+  ctx.fillStyle = 'rgba(176, 232, 255, 0.95)';
   const pxPerDeg = isWide ? 3.2 : 1.65;
   const startDeg = Math.floor((hdg - 65) / 15) * 15;
   for (let d = startDeg; d <= hdg + 65; d += 15) {
@@ -183,7 +183,7 @@ export function drawAttitudePfd(
     ctx.lineWidth = 1.2;
     ctx.stroke();
 
-    ctx.fillStyle = 'rgba(130, 215, 245, 0.75)';
+    ctx.fillStyle = 'rgba(130, 215, 245, 0.95)';
     ctx.font = '700 11px ui-monospace, Consolas, monospace';
     ctx.textAlign = 'left';
     ctx.fillText('VEL', 20, tapeY + 18);
@@ -206,7 +206,7 @@ export function drawAttitudePfd(
     ctx.moveTo(barX - 3, midY);
     ctx.lineTo(barX + 15, midY);
     ctx.stroke();
-    ctx.fillStyle = 'rgba(185, 232, 255, 0.78)';
+    ctx.fillStyle = 'rgba(185, 232, 255, 0.95)';
     ctx.font = '700 11px ui-monospace, Consolas, monospace';
     ctx.fillText(`${Math.round(state.throttle * 100)}%`, 42, midY + 4);
 
@@ -218,7 +218,7 @@ export function drawAttitudePfd(
     ctx.strokeStyle = 'rgba(92, 210, 255, 0.30)';
     ctx.stroke();
 
-    ctx.fillStyle = 'rgba(130, 215, 245, 0.75)';
+    ctx.fillStyle = 'rgba(130, 215, 245, 0.95)';
     ctx.font = '700 11px ui-monospace, Consolas, monospace';
     ctx.fillText('DIST', rx + 8, tapeY + 18);
     ctx.fillStyle = '#ffe08a';
@@ -366,7 +366,7 @@ export function drawAttitudePfd(
         ctx.lineTo(kx, h - 5);
         ctx.stroke();
       }
-      ctx.fillStyle = i === 3 ? 'rgba(130, 220, 255, 0.72)' : '#d4f6ff';
+      ctx.fillStyle = i === 3 ? 'rgba(130, 220, 255, 0.95)' : '#d4f6ff';
       ctx.fillText(keys[i], kx + kw * 0.5, by + 21);
     }
   }
@@ -509,7 +509,7 @@ export function drawNavRadarScope(
   if (isWide) {
     const tx = w * 0.70;
     ctx.textAlign = 'left';
-    ctx.fillStyle = 'rgba(110, 245, 190, 0.72)';
+    ctx.fillStyle = 'rgba(110, 245, 190, 0.95)';
     ctx.font = '700 11px ui-monospace, Consolas, monospace';
     ctx.fillText('ASTROGATION', tx, 26);
 
@@ -527,7 +527,7 @@ export function drawNavRadarScope(
     ];
     let ry = 56;
     for (const [k, v, col] of rows) {
-      ctx.fillStyle = 'rgba(120, 224, 184, 0.65)';
+      ctx.fillStyle = 'rgba(120, 224, 184, 0.95)';
       ctx.font = '700 10.5px ui-monospace, Consolas, monospace';
       ctx.fillText(k, tx, ry);
       ctx.fillStyle = col;
@@ -739,7 +739,7 @@ export function drawRabbitCopilotCrt(
       }
     }
     if (line && y <= h - 20) ctx.fillText(line, tx, y);
-    ctx.fillStyle = 'rgba(104, 255, 168, 0.72)';
+    ctx.fillStyle = 'rgba(104, 255, 168, 0.95)';
     ctx.font = '700 8.5px ui-monospace, Consolas, monospace';
     ctx.fillText(`${state.headlampActive ? 'LAMP:ON' : 'LAMP:--'} · ${state.scannerActive ? 'SCAN:ON' : 'SCAN:--'}`, tx, h - 6);
   }
@@ -762,7 +762,7 @@ export function drawMiniLeftMfd(
   ctx.fillRect(0, 0, w, h);
 
   // Header
-  ctx.fillStyle = 'rgba(130, 220, 255, 0.78)';
+  ctx.fillStyle = 'rgba(130, 220, 255, 0.95)';
   ctx.font = '700 13px ui-monospace, Consolas, monospace';
   ctx.textAlign = 'left';
   ctx.fillText(state.isGerman ? 'ANTRIEB & MODUS' : 'DRIVE & MODE', 14, 24);

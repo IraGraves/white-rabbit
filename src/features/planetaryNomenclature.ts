@@ -93,6 +93,17 @@ export function setSurfaceLabelsVisibleForBody(bodyName: string, visible: boolea
   }
 }
 
+export function snapshotSurfaceLabelOverrides(): Record<string, boolean> {
+  return Object.fromEntries(bodyLabelOverrides);
+}
+
+export function restoreSurfaceLabelOverrides(values: Record<string, boolean>): void {
+  bodyLabelOverrides.clear();
+  for (const [key, visible] of Object.entries(values)) {
+    if (typeof visible === 'boolean' && hasSurfaceLabelsForBody(key)) bodyLabelOverrides.set(key, visible);
+  }
+}
+
 export function clearSurfaceLabelOverrides(): void {
   bodyLabelOverrides.clear();
   if (typeof window !== 'undefined') {

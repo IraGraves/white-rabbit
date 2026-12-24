@@ -82,6 +82,18 @@ export function setGraticuleVisibleForBody(bodyName: string, visible: boolean): 
   }
 }
 
+export function snapshotGraticuleOverrides(): Record<string, boolean> {
+  return Object.fromEntries(bodyGridOverrides);
+}
+
+// The caller emits display-sync after restoring the global grid flag as well.
+export function restoreGraticuleOverrides(values: Record<string, boolean>): void {
+  bodyGridOverrides.clear();
+  for (const [name, visible] of Object.entries(values)) {
+    if (typeof visible === 'boolean') bodyGridOverrides.set(canonicalKey(name), visible);
+  }
+}
+
 export function clearGraticuleOverrides(): void {
   bodyGridOverrides.clear();
   if (typeof window !== 'undefined') {

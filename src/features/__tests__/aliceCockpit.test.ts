@@ -1,7 +1,14 @@
 import * as THREE from 'three';
 import { describe, expect, it, vi } from 'vitest';
 import { AliceCockpit3DScene, COCKPIT_DESIGN_ASPECT, COCKPIT_HALF_TAN_H } from '../aliceCockpit3D';
-import { COCKPIT_DESTINATIONS } from '../aliceCockpit';
+import { config } from '../../config';
+import { CockpitNavigation, cockpitNavSnapshot, setCockpitOrbits } from '../aliceCockpitNav';
+import { restoreSurfaceLabelOverrides } from '../planetaryNomenclature';
+import { restoreActiveCutawayBodies } from '../planetaryCutaways';
+import type { PlanetWrapper } from '../../types';
+import type { AppRenderer } from '../../core/rendererTypes';
+import { restoreGraticuleOverrides } from '../planetaryGraticule';
+import { AliceCockpitController, readCockpitDials, COCKPIT_DESTINATIONS } from '../aliceCockpit';
 import {
   OVERHEAD_ZONES,
   drawAliceNameplate,
@@ -47,6 +54,27 @@ describe('ALICE Cockpit 2.0 (3D Mesh, MFDs & VR Mounting)', () => {
       expect(interactiveIds.has('key-headlamp')).toBe(true);
       expect(interactiveIds.has('key-scanner')).toBe(true);
       expect(interactiveIds.has('key-surprise')).toBe(true);
+    } finally {
+      cockpit.dispose();
+    }
+  });
+
+  it('cycles cabin lighting without changing the sun or invalidating cached shadows', () => {
+    const cockpit = new AliceCockpit3DScene('a4_4');
+    try {
+      const initial = cockpit.getLightingDiagnostics();
+      expect(initial.cabinMode).toBe('flight');
+      for (const mode of ['observatory', 'cozy', 'reading', 'night'] as const) {
+        cockpit.setCabinLightMode(mode);
+        const state = cockpit.getLightingDiagnostics();
+        expect(state.cabinMode).toBe(mode);
+        expect(Number(state.cabinKeyIntensity)).toBeLessThan(Number(initial.cabinKeyIntensity));
+        expect(state.sunIntensity).toBe(initial.sunIntensity);
+        expect(state.shadowRefreshCount).toBe(initial.shadowRefreshCount);
+        if (mode === 'reading') expect(Number(state.localLightIntensity)).toBeGreaterThan(0);
+      }
+      cockpit.setCabinLightMode('flight');
+      expect(cockpit.getLightingDiagnostics()).toEqual(initial);
     } finally {
       cockpit.dispose();
     }
@@ -259,5 +287,194 @@ describe('ALICE Cockpit 2.0 (3D Mesh, MFDs & VR Mounting)', () => {
 
     expect(ctx.arc).toHaveBeenCalled();
     expect(ctx.fillText).toHaveBeenCalled();
+  });
+});
+
+describe('ALICE A5.3 optics', () => {
+  const motion = {
+    delta: 0.04, cameraQuat: new THREE.Quaternion(), yawInput: 0, pitchInput: 0, rollInput: 0,
+    throttle: 0, speedNorm: 0, headlampActive: false, scannerActive: false, pointerNdcX: 0, pointerNdcY: 0,
+  };
+
+  it('rotates tick children from live settings and feeds physical warp clicks back into the same state', () => {
+    const scene = new AliceCockpit3DScene();
+    const root = new THREE.Group();
+    const pivots = ['DIAL_SPEED', 'DIAL_WARP', 'DIAL_STARS', 'DIAL_EXPOSURE', 'WHEEL_SPEED'].map(name => {
+      const pivot = new THREE.Group();
+      pivot.name = 'PIVOT_' + name;
+      const tick = new THREE.Object3D();
+      tick.position.z = -1;
+      pivot.add(tick);
+      root.add(pivot);
+      return pivot;
+    });
+    pivots[4].rotation.z = 0.7;
+    const rest = pivots[4].quaternion.clone();
+    const { stop, simulationSpeed, gamma, starBrightness } = config;
+    try {
+      scene['mountLoadedGlb'](root);
+      Object.assign(config, { stop: true, simulationSpeed: 0, gamma: 0.4, starBrightness: 0.1 });
+      scene.update({ ...motion, dials: readCockpitDials(1) });
+      const first = pivots.map(p => p.children[0].getWorldPosition(new THREE.Vector3()));
+      const controls = Object.create(AliceCockpitController.prototype) as AliceCockpitController;
+      Object.assign(controls, { syncButtonsUi: vi.fn() });
+      controls['handle3DInteractiveHit']({ id: 'dial-warp' });
+      expect(readCockpitDials(1).warp).toBe(1);
+      Object.assign(config, { gamma: 2, starBrightness: 1.5 });
+      const updated = { ...motion, dials: readCockpitDials(1e8) };
+      scene.update(updated);
+      pivots.forEach((pivot, i) => {
+        expect(pivot.children[0].getWorldPosition(new THREE.Vector3()).distanceTo(first[i])).toBeGreaterThan(0.01);
+      });
+      const expected = rest.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), pivots[0].rotation.y));
+      scene.update(updated);
+      expect(pivots[4].quaternion.angleTo(expected)).toBeCloseTo(0);
+      config.simulationSpeed = -60;
+      scene.update({ ...motion, dials: readCockpitDials(1) });
+      expect(pivots[1].rotation.y).toBeGreaterThan(0);
+    } finally {
+      Object.assign(config, { stop, simulationSpeed, gamma, starBrightness });
+      scene.dispose();
+    }
+  });
+
+  it('isolates mixed orbit flags and body grid overrides and persists cockpit switches', () => {
+    const initial = cockpitNavSnapshot();
+    const storage = new Map<string, string>();
+    vi.stubGlobal('localStorage', { getItem: (key: string) => storage.get(key), setItem: (k: string, v: string) => storage.set(k, v) });
+    const nav = new CockpitNavigation();
+    try {
+      setCockpitOrbits(true);
+      config.showMoonOrbits = false;
+      restoreGraticuleOverrides({ earth: true });
+      const normal = cockpitNavSnapshot();
+      const orbitLine = new THREE.Line();
+      const planet = { data: { orbitVisibleOverride: true }, mesh: new THREE.Mesh(), orbitLine } as PlanetWrapper;
+      nav.enter([planet]);
+      expect(planet.data.orbitVisibleOverride).toBeUndefined();
+      expect(config.showOrbits || config.showPlanetOrbits || config.showMoonOrbits ||
+        config.showSunOrbits || config.showDwarfPlanetOrbits).toBe(false);
+      setCockpitOrbits(true);
+      config.showAxes = !normal.flags.showAxes;
+      restoreGraticuleOverrides({ mars: true });
+      restoreSurfaceLabelOverrides({ mars: true, moon: false });
+      restoreActiveCutawayBodies(['earth', 'mars']);
+      const cockpit = cockpitNavSnapshot();
+      nav.leave(() => {
+        orbitLine.visible = false;
+        planet.data.orbitVisibleOverride = undefined;
+      });
+      expect(planet.data.orbitVisibleOverride).toBe(true);
+      expect(orbitLine.visible).toBe(true);
+      expect(cockpitNavSnapshot()).toEqual(normal);
+      nav.enter();
+      expect(cockpitNavSnapshot()).toEqual(cockpit);
+      nav.leave();
+      expect(cockpitNavSnapshot()).toEqual(normal);
+    } finally {
+      Object.assign(config, initial.flags);
+      restoreGraticuleOverrides(initial.grids);
+      restoreSurfaceLabelOverrides(initial.labels);
+      restoreActiveCutawayBodies(initial.cutaways);
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('drives the physical orbit switch from the active flags', () => {
+    const scene = new AliceCockpit3DScene();
+    const root = new THREE.Group();
+    const pivot = new THREE.Group();
+    pivot.name = 'PIVOT_SW_ORBITS';
+    root.add(pivot);
+    try {
+      scene['mountLoadedGlb'](root);
+      for (const active of [false, true, false]) {
+        for (let i = 0; i < 16; i++) scene.update({ ...motion, orbitsActive: active });
+        expect(pivot.rotation.x).toBeCloseTo(active ? -0.36 : 0.36);
+      }
+    } finally {
+      scene.dispose();
+    }
+  });
+
+  it('switches diagnostic maps and eases back to the current head pose', () => {
+    const scene = new AliceCockpit3DScene();
+    const root = new THREE.Group();
+    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(0.25, 0.14), new THREE.MeshBasicMaterial());
+    mesh.name = 'SCREEN_PFD';
+    mesh.position.set(-0.2, -0.3, -1);
+    root.add(mesh);
+    const ctx = new Proxy({ fillText: vi.fn() }, { get: (target, key) => Reflect.get(target, key) ?? vi.fn() });
+    vi.stubGlobal('document', { createElement: () => ({ getContext: () => ctx }) });
+    try {
+      Object.assign(scene, { screenPfd: scene['createScreenSlot'](568, 320, 1024) });
+      scene['mountLoadedGlb'](root);
+      const live = mesh.material.map;
+      scene.setAliceCockpitScreenTestPattern(true);
+      expect(mesh.material.map).not.toBe(live);
+      expect(ctx.fillText).toHaveBeenCalledWith('SCREEN_PFD 1024 x 577', 0, expect.any(Number));
+      expect(mesh.material.map?.minFilter).toBe(THREE.LinearMipmapLinearFilter);
+      scene.setAliceCockpitScreenTestPattern(false);
+      expect(mesh.material.map).toBe(live);
+      scene.setAliceCockpitInstrumentFocus(mesh.name);
+      scene.update(motion);
+      expect(scene.camera.position.z).toBeLessThan(0);
+      expect(scene.camera.position.z).toBeGreaterThan(-0.5);
+      scene.setHeadLook(0.25, 0);
+      scene.setAliceCockpitInstrumentFocus(null);
+      for (let i = 0; i < 50; i++) scene.update(motion);
+      expect(scene.camera.position.length()).toBe(0);
+      expect(scene.camera.rotation.y).toBeCloseTo(0.25);
+    } finally {
+      vi.unstubAllGlobals();
+      scene.dispose();
+    }
+  });
+
+  it('resolves back into the existing HDR target and restores clear state even on failure', () => {
+    const scene = new AliceCockpit3DScene();
+    const hdr = new THREE.RenderTarget(640, 360);
+    let dst = hdr;
+    const render = vi.fn();
+    const clear = vi.fn();
+    const renderer = {
+      info: { render: { drawCalls: 0 } }, autoClear: true,
+      getRenderTarget: () => dst, setRenderTarget: (target: THREE.RenderTarget) => { dst = target; },
+      getClearColor: (c: THREE.Color) => c.set(0x123456), getClearAlpha: () => 1,
+      setClearColor: vi.fn(), clear, render,
+    };
+    try {
+      scene.setAliceCockpitAaMode('supersample_1_5x');
+      scene.render(renderer as unknown as AppRenderer);
+      expect(scene['resolve']?.['target']).toMatchObject({ width: 960, height: 540 });
+      expect(render).toHaveBeenCalledTimes(2);
+      expect(dst).toBe(hdr);
+      render.mockImplementationOnce(() => { throw new Error('test failure'); });
+      expect(() => scene.render(renderer as unknown as AppRenderer)).toThrow('test failure');
+      expect(dst).toBe(hdr);
+      expect(renderer.autoClear).toBe(true);
+      expect(renderer.setClearColor).toHaveBeenLastCalledWith(new THREE.Color(0x123456), 1);
+    } finally {
+      scene.dispose();
+      hdr.dispose();
+    }
+  });
+
+  it('selects isolated resolve targets and reverses the metal roughness floor', () => {
+    const scene = new AliceCockpit3DScene();
+    const metal = new THREE.MeshStandardMaterial({ metalness: 1, roughness: 0.08 });
+    const root = new THREE.Group();
+    root.add(new THREE.Mesh(new THREE.BoxGeometry(), metal));
+    try {
+      scene['mountLoadedGlb'](root);
+      for (const mode of ['msaa4', 'supersample_1_5x', 'filtered_materials', 'baseline'] as const) {
+        scene.setAliceCockpitAaMode(mode);
+        expect(scene.getOptics().aaMode).toBe(mode);
+        expect(scene['resolve']?.['target'].samples).toBe(mode === 'msaa4' ? 4 : mode === 'supersample_1_5x' ? 0 : undefined);
+        expect(metal.roughness).toBe(mode === 'filtered_materials' ? 0.42 : 0.08);
+      }
+    } finally {
+      scene.dispose();
+    }
   });
 });

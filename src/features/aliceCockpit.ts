@@ -15,6 +15,7 @@
  */
 import { isQaTimeFixed, qaSeconds } from '../core/qaClock';
 import * as THREE from 'three';
+import { CockpitNavigation, cockpitOrbitsActive, setCockpitOrbits } from './aliceCockpitNav';
 import { AU_TO_SCENE, config } from '../config';
 import { appEvents } from '../core/eventBus';
 import type { AppRenderer } from '../core/rendererTypes';
@@ -22,6 +23,9 @@ import { getLocale, LOCALE_CHANGE_EVENT } from '../i18n';
 import type { CelestialBodyData, OriginAwareControls, PlanetWrapper } from '../types';
 import {
   AliceCockpit3DScene,
+  type CockpitAaMode,
+  cabinLightModes,
+  type CabinLightMode,
   type CockpitRaycastHit,
   type CockpitTelemetrySnapshot,
   type PipBoyTab,
@@ -281,6 +285,15 @@ export const COCKPIT_DESTINATIONS: readonly CockpitDestination[] = [
 
 const TIME_WARP_STEPS = [0, 1, 60, 3600, 86400, 86400 * 10, 86400 * 60];
 
+export function readCockpitDials(speed: number) {
+  return {
+    speed,
+    warp: config.stop ? 0 : config.simulationSpeed,
+    stars: config.starBrightness,
+    exposure: config.gamma,
+  };
+}
+
 let activeCockpit: AliceCockpitController | null = null;
 
 export function toggleAliceCockpit(): boolean {
@@ -313,6 +326,18 @@ export function setAliceCockpitCameraOverride(override: CockpitCameraOverride | 
   activeCockpit?.cockpit3D.setCameraOverride(override);
 }
 
+let cabinLightMode: CabinLightMode = 'flight';
+
+export function getAliceCockpitCabinLightMode(): CabinLightMode {
+  return cabinLightMode;
+}
+
+export function setAliceCockpitCabinLightMode(mode: CabinLightMode): void {
+  if (!cabinLightModes.includes(mode)) throw new RangeError('Unknown cabin lighting mode');
+  cabinLightMode = mode;
+  activeCockpit?.setCabinLightMode(mode);
+}
+
 export function setAliceCockpitHeadLook(yawDeg: number, pitchDeg: number): void {
   activeCockpit?.setHeadLook((yawDeg * Math.PI) / 180, (pitchDeg * Math.PI) / 180);
 }
@@ -321,6 +346,22 @@ export function getAliceCockpitRuntimeAnchors() {
   return activeCockpit?.cockpit3D.getRuntimeAnchorDiagnostics() ?? {
     loaded: false, screenCount: 0, pivotCount: 0, hasHoloAnchor: false, ok: false,
   };
+}
+
+export function setAliceCockpitScreenTestPattern(enabled: boolean): void {
+  activeCockpit?.cockpit3D.setAliceCockpitScreenTestPattern(enabled);
+}
+
+export function setAliceCockpitInstrumentFocus(screenId: string | null): void {
+  activeCockpit?.cockpit3D.setAliceCockpitInstrumentFocus(screenId);
+}
+
+export function setAliceCockpitAaMode(mode: CockpitAaMode): void {
+  activeCockpit?.cockpit3D.setAliceCockpitAaMode(mode);
+}
+
+export function getAliceCockpitOptics() {
+  return activeCockpit?.cockpit3D.getOptics() ?? null;
 }
 
 export function getAliceCockpitLightingDiagnostics(): Record<string, unknown> | null {
@@ -367,6 +408,7 @@ export class AliceCockpitController {
   private readonly camera: THREE.Camera;
   private readonly controls: OriginAwareControls;
   private readonly options: AliceCockpitOptions;
+  private readonly navigation = new CockpitNavigation();
   public readonly cockpit3D: AliceCockpit3DScene;
 
   private cockpitActive = false;
@@ -564,6 +606,7 @@ export class AliceCockpitController {
     this.applyLocaleLabels();
     this.bindEvents();
     this.syncDestinationUi();
+    this.setCabinLightMode(cabinLightMode);
     this.syncThrottleUi();
     this.syncButtonsUi();
   }
@@ -605,6 +648,7 @@ export class AliceCockpitController {
           <button type="button" class="alice-top-btn alice-top-gazette" data-act="open-news" title="The Cosmic Gazette (J)">
             🗞 <span data-i18n-slot="gazette-short">Gazette</span>
           </button>
+          <button type="button" class="alice-top-btn" data-act="cabin-light">☼</button>
           <button type="button" class="alice-top-btn alice-top-deck" data-act="toggle-deck" title="Kompakte Schnell-Steuerleiste ein-/ausblenden">
             ⊞
           </button>
@@ -876,8 +920,8 @@ export class AliceCockpitController {
           : `X-RAY SCANNER · ${onOff(this.isScannerActiveForFocused())}`;
       case 'sw-orbits':
         return de
-          ? `ORBIT-LINIEN · ${onOff(Boolean(config.showPlanetOrbits || config.showMoonOrbits))}`
-          : `ORBIT LINES · ${onOff(Boolean(config.showPlanetOrbits || config.showMoonOrbits))}`;
+          ? `ORBIT-LINIEN · ${onOff(cockpitOrbitsActive())}`
+          : `ORBIT LINES · ${onOff(cockpitOrbitsActive())}`;
       case 'sw-grid':
         return de
           ? `GRADNETZ · ${onOff(this.isGridActiveForFocused())}`
@@ -1134,6 +1178,10 @@ export class AliceCockpitController {
       if (e.code === 'KeyK') {
         e.preventDefault();
         this.toggleCockpit();
+      } else if (this.cockpitActive && e.code === 'KeyI' && !e.altKey && !e.shiftKey &&
+                 !e.defaultPrevented && !(e.target as HTMLElement | null)?.isContentEditable) {
+        e.preventDefault();
+        this.handleControlAction('cabin-light');
       } else if (e.code === 'KeyL') {
         e.preventDefault();
         this.toggleHeadlamp();
@@ -1141,6 +1189,15 @@ export class AliceCockpitController {
         this.setPickerOpen(false);
       }
     };
+    // Consume only the study's Escape before navigation exits free flight or body focus.
+    const onFocusEscape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || !this.cockpitActive || !this.cockpit3D.instrumentFocus) return;
+      if ((event.target as HTMLElement | null)?.closest?.('input,textarea,select,[contenteditable=true]')) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      this.cockpit3D.setAliceCockpitInstrumentFocus(null);
+    };
+    window.addEventListener('keydown', onFocusEscape, true);
     window.addEventListener('keydown', onKeyDown);
 
     // 6. Resize sync for 3D cockpit camera
@@ -1391,11 +1448,15 @@ export class AliceCockpitController {
     window.addEventListener(LOCALE_CHANGE_EVENT, onLocaleChange);
 
     const onDisplaySync = () => {
-      if (this.cockpitActive) this.syncButtonsUi();
+      if (this.cockpitActive) {
+        this.navigation.save();
+        this.syncButtonsUi();
+      }
     };
     window.addEventListener('whiterabbit:display-sync', onDisplaySync);
 
     this.cleanups.push(() => {
+      window.removeEventListener('keydown', onFocusEscape, true);
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('resize', onResize);
       window.removeEventListener('pointerdown', onHeadLookDown, true);
@@ -1694,6 +1755,11 @@ export class AliceCockpitController {
         playCockpitTone(320, 0.06);
         this.toggleCockpit();
         break;
+      case 'cabin-light': {
+        const next = (cabinLightModes.indexOf(cabinLightMode) + 1) % cabinLightModes.length;
+        setAliceCockpitCabinLightMode(cabinLightModes[next]);
+        break;
+      }
       case 'toggle-deck':
         playCockpitTone(520, 0.05);
         this.quickDeckOpen = !this.quickDeckOpen;
@@ -1764,10 +1830,8 @@ export class AliceCockpitController {
         this.syncButtonsUi();
         break;
       case 'orbits': {
-        const next = !(config.showPlanetOrbits || config.showMoonOrbits);
-        config.showOrbits = next;
-        config.showPlanetOrbits = next;
-        config.showMoonOrbits = next;
+        const next = !cockpitOrbitsActive();
+        setCockpitOrbits(next);
         playCockpitTone(next ? 640 : 380, 0.05);
         this.applySceneConfig();
         this.syncButtonsUi();
@@ -2060,7 +2124,7 @@ export class AliceCockpitController {
 
     this.swLampBtn.classList.toggle('active', this.headlampActive);
     this.swScanBtn.classList.toggle('active', this.isScannerActiveForFocused());
-    this.swOrbitsBtn.classList.toggle('active', Boolean(config.showPlanetOrbits || config.showMoonOrbits));
+    this.swOrbitsBtn.classList.toggle('active', cockpitOrbitsActive());
     this.swGridBtn.classList.toggle('active', this.isGridActiveForFocused());
     this.swSkyBtn.classList.toggle('active', Boolean(config.showZodiacs));
 
@@ -2099,6 +2163,13 @@ export class AliceCockpitController {
   public toggleCockpit(): boolean {
     const de = isGerman();
     this.cockpitActive = !this.cockpitActive;
+    if (this.cockpitActive) {
+      this.navigation.enter(this.options.planets, this.options.sun);
+      this.applySceneConfig();
+    } else {
+      this.navigation.leave(() => this.applySceneConfig());
+      this.cockpit3D.resetInstrumentView();
+    }
     this.headPointerId = null;
     this.hideHeadHint();
     if (this.cockpitActive && !isQaTimeFixed()) {
@@ -2400,9 +2471,10 @@ export class AliceCockpitController {
       rollInput: flight.rollInput,
       throttle: flight.throttle,
       speedNorm,
+      dials: readCockpitDials(flight.freeFlySpeed),
       headlampActive: this.headlampActive,
       scannerActive: this.isScannerActiveForFocused(),
-      orbitsActive: Boolean(config.showPlanetOrbits || config.showMoonOrbits),
+      orbitsActive: cockpitOrbitsActive(),
       gridActive: this.isGridActiveForFocused(),
       constellationsActive: Boolean(config.showZodiacs),
       axesActive: Boolean(config.showAxes),
@@ -2542,6 +2614,15 @@ export class AliceCockpitController {
     this.reticleEl.style.transform = `translate(-50%, calc(-50% + ${pitchPx.toFixed(1)}px))`;
   }
 
+  public setCabinLightMode(mode: CabinLightMode): void {
+    this.cockpit3D.setCabinLightMode(mode);
+    const button = this.overlayEl.querySelector<HTMLButtonElement>('[data-act="cabin-light"]');
+    if (button) {
+      button.title = `${isGerman() ? "Kabinenlicht" : "Cabin light"} (I) · ${mode}`;
+      button.setAttribute('aria-label', button.title);
+    }
+  }
+
   public setHeadLook(yawRad: number, pitchRad: number): void {
     this.cockpit3D.setHeadLook(yawRad, pitchRad);
   }
@@ -2559,6 +2640,10 @@ export class AliceCockpitController {
   }
 
   public dispose(): void {
+    if (this.cockpitActive) {
+      this.cockpitActive = false;
+      this.navigation.leave(() => this.applySceneConfig());
+    }
     this.resetThrottle();
     this.resetSteer();
     for (const fn of this.cleanups) fn();

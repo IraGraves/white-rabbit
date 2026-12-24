@@ -1,3 +1,5 @@
+import { cockpitAaModes } from '../features/aliceCockpitAa';
+import { cockpitNavSnapshot } from '../features/aliceCockpitNav';
 import { setQaTimeMs } from '../core/qaClock';
 import * as THREE from 'three';
 import { AU_TO_SCENE, config, PARSEC_TO_SCENE } from '../config';
@@ -10,11 +12,17 @@ import {
 import type { LazySubsystemHub } from '../core/lazySubsystems';
 import type { SubsystemRegistry } from '../core/subsystem';
 import {
+  getAliceCockpitOptics,
+  setAliceCockpitAaMode,
+  setAliceCockpitInstrumentFocus,
+  setAliceCockpitScreenTestPattern,
   getAliceCockpitLightingDiagnostics,
   getAliceCockpitRuntimeAnchors,
   isAliceCockpitActive,
   setAliceCockpitCameraOverride,
   setAliceCockpitHeadLook,
+  getAliceCockpitCabinLightMode,
+  setAliceCockpitCabinLightMode,
   setAliceCockpitLookProfile,
   setAliceCockpitShadowMode,
 } from '../features/aliceCockpit';
@@ -129,6 +137,7 @@ export interface SimDebugCheckResult {
 }
 
 export interface SimDebugApi {
+  setAliceCockpitHeadLook: typeof setAliceCockpitHeadLook;
   getTelemetry: () => Record<string, unknown>;
   focusBody: (name: string, distMul?: number) => boolean;
   setCoordinateSystem: (mode: 'Heliocentric' | 'Geocentric' | 'Tychonic' | 'Barycentric') => void;
@@ -258,6 +267,11 @@ export function attachSimDebugHarness(ctx: SimDebugContext): SimDebugApi {
       renderCounters: ctx.getRenderCounters(),
       cameraMode: getCameraMode(),
       cockpitActive: isAliceCockpitActive(),
+      cockpitOptics: getAliceCockpitOptics(),
+      cockpitNav: cockpitNavSnapshot(),
+      frameDrawCalls: ctx.renderer.info.render.drawCalls,
+      canvasSamples: ctx.renderer.samples,
+      cockpitCabinLightMode: getAliceCockpitCabinLightMode(),
       cockpitRuntimeAnchors: getAliceCockpitRuntimeAnchors(),
       cockpitLighting: getAliceCockpitLightingDiagnostics(),
       loading: {
@@ -729,6 +743,7 @@ export function attachSimDebugHarness(ctx: SimDebugContext): SimDebugApi {
   };
 
   const api: SimDebugApi = {
+    setAliceCockpitHeadLook,
     getTelemetry,
     focusBody,
     setCoordinateSystem,
@@ -755,6 +770,12 @@ export function attachSimDebugHarness(ctx: SimDebugContext): SimDebugApi {
       return { ok, telemetry: getTelemetry() };
     },
     sim_set_state: async (args) => {
+      const mode = cockpitAaModes.find(value => value === args.cockpitAaMode);
+      if (mode) setAliceCockpitAaMode(mode);
+      if (typeof args.cockpitScreenTestPattern === 'boolean') setAliceCockpitScreenTestPattern(args.cockpitScreenTestPattern);
+      if (typeof args.cockpitInstrumentFocus === 'string' || args.cockpitInstrumentFocus === null) {
+        setAliceCockpitInstrumentFocus(args.cockpitInstrumentFocus);
+      }
       if (args.qaTimeMs === null || typeof args.qaTimeMs === 'number') setQaTimeMs(args.qaTimeMs);
       if (
         args.cockpitLookProfile === 'default' ||
@@ -774,6 +795,9 @@ export function attachSimDebugHarness(ctx: SimDebugContext): SimDebugApi {
       }
       if (args.cockpitCameraOverride === null || (typeof args.cockpitCameraOverride === 'object' && args.cockpitCameraOverride !== undefined)) {
         setAliceCockpitCameraOverride(args.cockpitCameraOverride as CockpitCameraOverride | null);
+      }
+      if (args.cockpitCabinLightMode !== undefined) {
+        setAliceCockpitCabinLightMode(args.cockpitCabinLightMode as ReturnType<typeof getAliceCockpitCabinLightMode>);
       }
       if (args.cockpitHeadLook === null) {
         setAliceCockpitHeadLook(0, 0);
