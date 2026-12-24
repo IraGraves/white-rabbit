@@ -4,11 +4,6 @@
   "assets/textures/dso/m45_starless_2048.webp",
   "assets/textures/dso/m45_starless_512.webp",
   "assets/textures/dso/manifest.json",
-  "assets/textures/gazette_emblem.webp",
-  "assets/textures/gazette_moon_disk.webp",
-  "assets/textures/gazette_moon_ticket.webp",
-  "assets/textures/gazette_rabbit_radar.webp",
-  "assets/textures/gazette_scifi_woodcut.webp",
   "assets/textures/highres/ceres.webp",
   "assets/textures/highres/dione.webp",
   "assets/textures/highres/earth_clouds_8k.ktx2",
@@ -94,6 +89,5 @@
   "assets/textures/midres/venus.webp",
   "assets/textures/midres/vesta.webp",
   "assets/textures/milky_way_4k.webp",
-  "assets/textures/newsprint_paper.webp",
   "assets/textures/regolith_detail.webp"
 ]
