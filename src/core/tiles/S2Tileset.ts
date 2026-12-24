@@ -10,6 +10,7 @@ import { gltfDirToS2FaceUv, sampleProceduralLandingHeightMeters } from './S2Terr
 import { resetS2ShaderCache } from '../../materials/S2ShaderCache';
 import { textureManager } from '../../managers/TextureManager';
 import { getActiveQualitySettings, isMotionLodActive } from '../qualityProfile';
+import { getCameraMode } from '../../features/cameraNavigation';
 import { asThreeRenderer, type AppRenderer } from '../rendererTypes';
 
 interface SharedS2RendererPool {
@@ -1998,9 +1999,13 @@ export class S2Tileset {
     const dpr = Math.min(this.renderer.getPixelRatio() || 1, 2);
     const cssHeight = this.renderer.domElement.clientHeight || window.innerHeight || 900;
     const height = Math.max(cssHeight, this.renderer.domElement.height || cssHeight * dpr);
+    // LG-6 Perf Fix: In Surface / Looking Glass mode, floor SSE effective FOV at 22° so zooming
+    // the astronomical telescope to 0.5° on the Moon/stars does not trigger a 132x S2 ground-terrain
+    // LOD explosion underneath the observer's feet (real frustum culling remains unchanged!).
+    const sseFovDeg = getCameraMode() === 'surface' ? Math.max(22.0, this.camera.fov) : this.camera.fov;
     let sse =
       (tile.geometricError * height) /
-      (2 * distance * Math.tan(THREE.MathUtils.degToRad(this.camera.fov) / 2));
+      (2 * distance * Math.tan(THREE.MathUtils.degToRad(sseFovDeg) / 2));
 
     // Center-priority sharpness + gentle foveated peripheral weighting:
     // Guarantees the facing tile directly in front of the camera refines at least as sharply as

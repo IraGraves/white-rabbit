@@ -25,6 +25,8 @@ import { getLocale } from '../i18n';
 import {
   getSavedOrDefaultStarVisualProfile,
   saveStarVisualProfile,
+  starVisualProfileToMode,
+  type LookingGlassUserProfile,
   type StarManager,
 } from '../core/stars';
 import * as THREE from 'three';
@@ -618,6 +620,7 @@ export class LookingGlassSkyController {
   private toolsOpen = false;
   private activeToolsTab: 'sky' | 'loc' | 'calc' = 'sky';
   private nightVision = false;
+  private activeStarProfile: LookingGlassUserProfile = getSavedOrDefaultStarVisualProfile();
 
   // Auto-hide 3D orbital lines while standing on a planet/moon surface & restore on exit
   private wasSurfaceActive = false;
@@ -845,11 +848,13 @@ export class LookingGlassSkyController {
         <div class="st-drow" style="margin-top:6px;">
           <span class="st-dlabel">Star Profile</span>
           <div class="st-dgroup" id="st-star-profile-group">
-            <button type="button" class="st-pill" data-star-profile="optical" title="Natural dark-adapted optical PSF">✨ Natural Vision</button>
+            <button type="button" class="st-pill" data-star-profile="optical" title="Natural dark-adapted visual observation">✨ Natural Vision</button>
             <button type="button" class="st-pill active" data-star-profile="planetarium" title="Enhanced bright-star hierarchy & mid-bright star depth">🪐 Planetarium</button>
-            <button type="button" class="st-pill" data-star-profile="astrophotography" disabled style="opacity:0.45;cursor:not-allowed;" title="Astrophotography profile (planned)">📷 Astro</button>
+            <button type="button" class="st-pill" data-star-profile="astrophotography" title="Photographic HDR visualization of deep-sky nebulae & star colors">📷 Astro</button>
           </div>
         </div>
+        <div class="st-dnote" id="st-astro-note" style="display:none;color:#93c5fd;">📷 Fotografische Visualisierung / Photographic HDR Visualization</div>
+        <div class="st-dnote" style="font-size:10px;opacity:0.72;margin-top:4px;">Deep-Sky Credits: M42 NASA, ESA, M. Robberto (STScI/ESA, CC-BY 4.0) · M45 DSS2 (STScI/AURA/Caltech/ROE, educational/non-commercial)</div>
         <div class="st-dgroup" style="margin-top:6px;">
           <button type="button" class="st-pill" id="st-btn-const-names" title="Toggle 55 IAU Constellation names (optional)">🏛️ Const. Names</button>
           <button type="button" class="st-pill" id="st-btn-zodiac-art" title="Toggle Zodiac mythological artwork">🎨 Zodiac Art</button>
@@ -1201,24 +1206,34 @@ export class LookingGlassSkyController {
       });
     });
 
-    // LG-4E / LG-5D: Star visual profile switcher (Planetarium default for new users, respects explicit saved preference)
+    // LG-4E / LG-5D / LG-6B: 3-Profile switcher (Natural Vision / Planetarium [default] / Astrophotography)
+    const applyProfile = (prof: LookingGlassUserProfile, persist: boolean) => {
+      this.activeStarProfile = prof;
+      if (persist) saveStarVisualProfile(prof);
+      const starMgr = this.deps.starsRef?.value?.userData?.manager as
+        | Partial<Pick<StarManager, 'setVisualProfile'>>
+        | undefined;
+      starMgr?.setVisualProfile?.(prof);
+      const dsoGrp = this.deps.starsRef?.value?.userData?.deepSkyGroup as THREE.Group | undefined;
+      (dsoGrp?.userData?.setVisualProfile as ((m: number) => void) | undefined)?.(starVisualProfileToMode(prof));
+      profileBtns.forEach((b) => b.classList.toggle('active', b.dataset.starProfile === prof));
+      const astroNote = this.toolsDrawerEl.querySelector('#st-astro-note') as HTMLElement | null;
+      if (astroNote) {
+        const isDe = getLocale() === 'de';
+        astroNote.textContent = isDe
+          ? '📷 Fotografische Visualisierung (HDR-Nebeldarstellung)'
+          : '📷 Photographic Visualization (HDR Deep-Sky Stretch)';
+        astroNote.style.display = prof === 'astrophotography' ? 'block' : 'none';
+      }
+    };
     const initialProf = getSavedOrDefaultStarVisualProfile();
     const profileBtns = this.toolsDrawerEl.querySelectorAll<HTMLButtonElement>('[data-star-profile]');
-    profileBtns.forEach((b) => {
-      if (b.dataset.starProfile === 'optical' || b.dataset.starProfile === 'planetarium') {
-        b.classList.toggle('active', b.dataset.starProfile === initialProf);
-      }
-    });
+    applyProfile(initialProf, false);
     profileBtns.forEach((btn) => {
       btn.addEventListener('click', () => {
-        const prof = btn.dataset.starProfile as 'optical' | 'planetarium' | undefined;
-        if (prof !== 'optical' && prof !== 'planetarium') return;
-        saveStarVisualProfile(prof);
-        const starMgr = this.deps.starsRef?.value?.userData?.manager as
-          | Partial<Pick<StarManager, 'setVisualProfile'>>
-          | undefined;
-        starMgr?.setVisualProfile?.(prof);
-        profileBtns.forEach((b) => b.classList.toggle('active', b.dataset.starProfile === prof));
+        const prof = btn.dataset.starProfile as LookingGlassUserProfile | undefined;
+        if (prof !== 'optical' && prof !== 'planetarium' && prof !== 'astrophotography') return;
+        applyProfile(prof, true);
       });
     });
 
@@ -1862,6 +1877,9 @@ export class LookingGlassSkyController {
       this.tmpNormal, starAtmoStrength, effectiveBortle, atmoType === 1, pressureScale, camFov
     );
     const dsoGrp = this.deps.starsRef?.value?.userData?.deepSkyGroup as THREE.Group | undefined;
+    (dsoGrp?.userData?.setVisualProfile as ((m: number) => void) | undefined)?.(
+      starVisualProfileToMode(this.activeStarProfile)
+    );
     (dsoGrp?.userData?.setSkyOpticalParams as ((z: THREE.Vector3 | null, s: number, b: number, e: boolean, p: number, fov: number) => void) | undefined)?.(
       this.tmpNormal, starAtmoStrength, effectiveBortle, atmoType === 1, pressureScale, camFov
     );
@@ -2242,7 +2260,7 @@ export class LookingGlassSkyController {
       const fovBadge = this.barEl.querySelector('#st-fov-badge');
       if (fovBadge) {
         const curFov = getSurfaceFovDeg();
-        const mag = 60 / Math.max(0.35, curFov);
+        const mag = 60 / Math.max(0.1, curFov);
         const isZoomed = Math.abs(curFov - 60) > 2.5;
         fovBadge.classList.toggle('zoomed', isZoomed);
         const skyTel = this.deps.starsRef?.value?.userData?.skyTileStreamer?.getTelemetry?.() as

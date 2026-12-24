@@ -24,6 +24,7 @@
  *  - `nasa_pop`:  NASA GIBS / SEDAC GPW v4.11 Population Density (2020 · ~1 km Grid)
  */
 import * as THREE from 'three';
+import { getCameraMode } from './cameraNavigation';
 import { MeshBasicNodeMaterial } from 'three/webgpu';
 import {
   abs,
@@ -1120,6 +1121,17 @@ export class EarthMapOverlayController {
     tmpLookTargetLocal.copy(tmpLookTargetWorld);
     this.earthMesh.worldToLocal(tmpLookTargetLocal);
     tmpRayDirLocal.copy(tmpLookTargetLocal).sub(tmpCamLocal).normalize();
+
+    // LG-6 Perf Fix: In Surface / Looking Glass mode, when the telescope frustum points strictly
+    // above the local horizon (e.g. zooming on the Moon or stars), skip Auto-HD Earth ground tile
+    // requests & mesh rebuilds completely so weaker GPUs/CPUs aren't bogged down by unseen ground!
+    if (getCameraMode() === 'surface') {
+      const fovDeg = (camera as THREE.PerspectiveCamera).fov ?? 60;
+      const horizonClearance = Math.sin(THREE.MathUtils.degToRad(Math.min(115, fovDeg) * 0.55)) + 0.08;
+      if (tmpRayDirLocal.dot(tmpTargetDir) > horizonClearance) {
+        return;
+      }
+    }
     const bDot = tmpCamLocal.dot(tmpRayDirLocal);
     const cVal = tmpCamLocal.lengthSq() - this.earthRadius * this.earthRadius;
     const disc = bDot * bDot - cVal;

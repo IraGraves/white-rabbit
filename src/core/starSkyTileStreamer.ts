@@ -16,6 +16,7 @@ import * as THREE from 'three';
 import type { PointsNodeMaterial } from 'three/webgpu';
 import { uniform } from 'three/tsl';
 import { config } from '../config';
+import { getCameraMode } from '../features/cameraNavigation';
 import {
   getDr4SkyIndexUrl,
   getDr4SkyTileUrl,
@@ -184,6 +185,7 @@ export class StarSkyTileStreamer implements ISimulationSubsystem {
 
   private frameCounter = 0;
   private lastCamDirWorld = new THREE.Vector3(0, 0, -1);
+  private lastZoomFov = 60;
   private lastLivePanMs = 0;
   private lastFovDeg = 60;
   private lastEffectiveMag = 6.0;
@@ -297,8 +299,14 @@ export class StarSkyTileStreamer implements ISimulationSubsystem {
     cam.getWorldDirection(this.tempDirWorld);
     const movedCos = this.tempDirWorld.dot(this.lastCamDirWorld);
     const nowMs = performance.now();
-    if (movedCos < 0.99985) {
+    // LG-6 Perf Fix: In Surface / Looking Glass mode, treat continuous wheel FOV zoom like panning
+    // so Stage 2 live Gaia DR4 does not fire repeated main-thread decodes & GPU uploads mid-zoom!
+    const fovChanged =
+      getCameraMode() === 'surface' &&
+      Math.abs(fovDeg - this.lastZoomFov) / Math.max(fovDeg, 0.1) > 0.035;
+    if (movedCos < 0.99985 || fovChanged) {
       this.lastCamDirWorld.copy(this.tempDirWorld);
+      this.lastZoomFov = fovDeg;
       this.lastLivePanMs = nowMs;
       this.abortAllLiveInFlight();
     }

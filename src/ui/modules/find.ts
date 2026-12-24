@@ -1879,9 +1879,23 @@ export function setupFindControlsCustom(
       }
     }
 
+    // Localize target display name for reticle & top nav banner in DE/EN (LG-5A polish)
+    const localizedName =
+      getLocale() === 'de'
+        ? entry.name
+            .replace(/Pleiades\s*\(Seven Sisters\)/i, 'Plejaden (Siebengestirn)')
+            .replace(/Orion Nebula/i, 'Orionnebel')
+            .replace(/Andromeda Galaxy/i, 'Andromedagalaxie')
+            .replace(/Crab Nebula/i, 'Krebsnebel')
+            .replace(/Ring Nebula/i, 'Ringnebel')
+            .replace(/Lagoon Nebula/i, 'Lagunennebel')
+            .replace(/Eagle Nebula/i, 'Adlernebel')
+            .replace(/Whirlpool Galaxy/i, 'Whirlpool-Galaxie')
+        : entry.name;
+
     return {
       id: entry.id,
-      name: entry.name,
+      name: localizedName,
       subtitle: entry.subtitle,
       kind: entry.kind,
       catalogId: entry.catalogId,
@@ -3350,9 +3364,23 @@ export function setupFindControlsCustom(
     else if (entry.kind === 'planet' || entry.kind === 'dwarf' || entry.kind === 'moon') {
       milestoneKey = entry.name.toLowerCase();
     }
+    // Localize target display name for reticle & top nav banner in DE/EN (LG-5A polish)
+    const localizedName =
+      getLocale() === 'de'
+        ? entry.name
+            .replace(/Pleiades\s*\(Seven Sisters\)/i, 'Plejaden (Siebengestirn)')
+            .replace(/Orion Nebula/i, 'Orionnebel')
+            .replace(/Andromeda Galaxy/i, 'Andromedagalaxie')
+            .replace(/Crab Nebula/i, 'Krebsnebel')
+            .replace(/Ring Nebula/i, 'Ringnebel')
+            .replace(/Lagoon Nebula/i, 'Lagunennebel')
+            .replace(/Eagle Nebula/i, 'Adlernebel')
+            .replace(/Whirlpool Galaxy/i, 'Whirlpool-Galaxie')
+        : entry.name;
+
     return {
       id: entry.id,
-      name: entry.name,
+      name: localizedName,
       subtitle: entry.subtitle,
       badge: entry.badge,
       color: entry.color,

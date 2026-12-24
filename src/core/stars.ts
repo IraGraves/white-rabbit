@@ -94,15 +94,17 @@ export function starVisualProfileToMode(profile: StarVisualProfile): number {
 
 export const STAR_PROFILE_STORAGE_KEY = 'whiterabbit_lg_star_profile_v1';
 
+export type LookingGlassUserProfile = 'optical' | 'planetarium' | 'astrophotography';
+
 /**
- * LG-5D: Planetarium is the default Looking Glass visual profile for new users,
+ * LG-5D / LG-6B: Planetarium is the default Looking Glass visual profile for new users,
  * while strictly respecting any explicit user selection saved in localStorage.
  */
-export function getSavedOrDefaultStarVisualProfile(): 'optical' | 'planetarium' {
+export function getSavedOrDefaultStarVisualProfile(): LookingGlassUserProfile {
   if (typeof window !== 'undefined') {
     try {
       const saved = window.localStorage.getItem(STAR_PROFILE_STORAGE_KEY);
-      if (saved === 'optical' || saved === 'planetarium') return saved;
+      if (saved === 'optical' || saved === 'planetarium' || saved === 'astrophotography') return saved;
     } catch {
       // ignore storage errors
     }
@@ -110,7 +112,7 @@ export function getSavedOrDefaultStarVisualProfile(): 'optical' | 'planetarium' 
   return 'planetarium';
 }
 
-export function saveStarVisualProfile(profile: 'optical' | 'planetarium'): void {
+export function saveStarVisualProfile(profile: LookingGlassUserProfile): void {
   if (typeof window === 'undefined') return;
   try {
     window.localStorage.setItem(STAR_PROFILE_STORAGE_KEY, profile);

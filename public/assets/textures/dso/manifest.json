@@ -1,0 +1,50 @@
+[
+  {
+    "id": "M45",
+    "name": "Pleiades (M45)",
+    "ra_deg": 56.75,
+    "dec_deg": 24.1167,
+    "fov_deg": 2.2,
+    "projection": "TAN",
+    "coordsys": "ICRS/J2000",
+    "orientation": "North up (+Y), East left (+U on inward sky-sphere plane)",
+    "sources": [
+      {
+        "dataset": "CDS/P/DSS2/color",
+        "service": "CDS Aladin HiPS2FITS",
+        "url": "https://alasky.cds.unistra.fr/hips-image-services/hips2fits?hips=CDS%2FP%2FDSS2%2Fcolor&ra=56.750000&dec=24.116700&fov=2.2000&width=1024&height=1024&projection=TAN&coordsys=icrs&rotation_angle=0.0&format=png",
+        "credit": "Digitized Sky Survey 2 (DSS2) — STScI / AURA / Caltech / Palomar Observatory / UK Schmidt Telescope (ROE / AAO) via CDS Aladin HiPS",
+        "license": "Educational / Non-Commercial Astronomical Survey (see https://archive.eso.org/dss/dss-copyrights.html and https://stdatu.stsci.edu/publishing/data-use)"
+      }
+    ],
+    "processing": "Multi-scale morphological star suppression (starless nebula extraction, zero baked-in stars; Gaia/Hipparcos catalogs render sharp stars on top) + outer sky pedestal subtraction + radial edge feathering (r=0.54..0.93).",
+    "assets": {
+      "proxy": { "path": "assets/textures/dso/m45_starless_512.webp", "resolution": "512x512", "size_kib": 72.0 },
+      "detail": { "path": "assets/textures/dso/m45_starless_2048.webp", "resolution": "2048x2048", "pixel_scale_arcsec": 3.87, "size_kib": 960.6 }
+    }
+  },
+  {
+    "id": "M42",
+    "name": "Orion Nebula (M42 / M43)",
+    "ra_deg": 83.8221,
+    "dec_deg": -5.3911,
+    "fov_deg": 0.5005,
+    "projection": "TAN",
+    "coordsys": "ICRS/J2000",
+    "orientation": "North up (+Y), East left (+U on inward sky-sphere plane)",
+    "sources": [
+      {
+        "dataset": "ESA/Hubble heic0601a (HST ACS Mosaic of the Orion Nebula)",
+        "url": "https://esahubble.org/images/heic0601a/",
+        "image_url": "https://cdn.esahubble.org/archives/images/screen/heic0601a.jpg",
+        "credit": "NASA, ESA, M. Robberto (Space Telescope Science Institute / ESA) and the Hubble Space Telescope Orion Treasury Project Team",
+        "license": "CC-BY 4.0 (ESA/Hubble — https://esahubble.org/copyright/)"
+      }
+    ],
+    "processing": "Square 1024x1024 resample of seamless HST ACS Orion Nebula mosaic (~0.72 deg angular span centered on J2000 M42) + multi-scale morphological star suppression (starless nebula extraction, zero baked-in stars) + radial edge feathering (r=0.52..0.94).",
+    "assets": {
+      "proxy": { "path": "assets/textures/dso/m42_starless_512.webp", "resolution": "512x512", "size_kib": 79.3 },
+      "detail": { "path": "assets/textures/dso/m42_starless_2048.webp", "resolution": "2048x2048", "pixel_scale_arcsec": 1.27, "size_kib": 622.3 }
+    }
+  }
+]

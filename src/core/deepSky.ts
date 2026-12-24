@@ -24,6 +24,7 @@ import {
   pow,
   sin,
   smoothstep,
+  texture,
   uniform,
   uv,
   vec2,
@@ -153,6 +154,236 @@ export interface OpticalDeepSkyPlate {
     pressureScale: number,
     fovDeg: number
   ) => void;
+  setVisualProfile?: (profileMode: number) => void;
+}
+
+/**
+ * LG-6A / LG-6B: Real Astronomically-Registered Starless Nebula Plate Renderer
+ * - Loads real J2000 ICRS TAN starless nebula textures (2-stage progressive LOD:
+ *   256px wide-field proxy -> 1024px high-res detail texture on zoom < 14°).
+ * - Zero baked-in stars (real Gaia/Hipparcos catalogs render sharp stars on top).
+ * - Smooth radial edge feathering guarantees zero rectangular borders.
+ * - Full Young (1994) atmospheric extinction + Bortle attenuation.
+ * - 3 visual display profiles:
+ *     3 = Natural Vision (restrained, dark-adapted visual perception)
+ *     4 = Planetarium (default: rich, vivid detail against dark sky)
+ *     5 = Astrophotography (photographic HDR visualization with highlight rolloff)
+ */
+function createAstronomicalNebulaPlate(params: {
+  id: string;
+  meshName: string;
+  raDeg: number;
+  decDeg: number;
+  angularSpanDeg: number;
+  proxyPath: string;
+  hiResPath: string;
+  visibleBelowFovDeg: number;
+  fullOpacityBelowFovDeg: number;
+  naturalGain: number;
+  planetariumGain: number;
+  astroGain: number;
+  backgroundScene: THREE.Object3D;
+}): OpticalDeepSkyPlate {
+  const {
+    id,
+    meshName,
+    raDeg,
+    decDeg,
+    angularSpanDeg,
+    proxyPath,
+    hiResPath,
+    visibleBelowFovDeg,
+    fullOpacityBelowFovDeg,
+    naturalGain,
+    planetariumGain,
+    astroGain,
+    backgroundScene,
+  } = params;
+
+  const uFovDeg = uniform(60.0);
+  const uSkyAtmoStrength = uniform(0.0);
+  const uSkyBortle = uniform(1.0);
+  const uSkyIsEarth = uniform(1.0);
+  const uAtmoPressureScale = uniform(1.0);
+  const uSkyZenith = uniform(new THREE.Vector3(0, 1, 0));
+  const uVisualProfile = uniform(4.0); // Default: Planetarium (4)
+  const uHiResMix = uniform(0.0);
+
+  const [dx, dy, dz] = raDecToSceneDir(raDeg, decDeg);
+  const dirVec = new THREE.Vector3(dx, dy, dz).normalize();
+  const uObjDir = uniform(dirVec.clone());
+
+  // P1-04: Two DISTINCT 1x1 DataTexture instances so Three.js TextureNode NEVER merges
+  // proxyTexNode and hiResTexNode into a single shared GPU uniform binding!
+  const fallbackProxyTex = new THREE.DataTexture(new Uint8Array([0, 0, 0, 0]), 1, 1, THREE.RGBAFormat);
+  fallbackProxyTex.needsUpdate = true;
+  const fallbackHiResTex = new THREE.DataTexture(new Uint8Array([0, 0, 0, 0]), 1, 1, THREE.RGBAFormat);
+  fallbackHiResTex.needsUpdate = true;
+
+  const proxyTexNode = texture(fallbackProxyTex);
+  const hiResTexNode = texture(fallbackHiResTex);
+
+  const loader = new THREE.TextureLoader();
+  let proxyLoaded = false;
+  let hiResLoading = false;
+  let hiResLoaded = false;
+  let hiResLoadedAtMs = 0;
+
+  const configureTex = (t: THREE.Texture) => {
+    t.colorSpace = THREE.SRGBColorSpace;
+    t.wrapS = THREE.ClampToEdgeWrapping;
+    t.wrapT = THREE.ClampToEdgeWrapping;
+    t.minFilter = THREE.LinearMipmapLinearFilter;
+    t.magFilter = THREE.LinearFilter;
+    t.generateMipmaps = true;
+    t.needsUpdate = true;
+  };
+
+  const ensureProxyLoaded = () => {
+    if (proxyLoaded) return;
+    proxyLoaded = true;
+    loader.load(
+      `${import.meta.env.BASE_URL}${proxyPath}`,
+      (tex) => {
+        configureTex(tex);
+        proxyTexNode.value = tex;
+      },
+      undefined,
+      (err) => {
+        proxyLoaded = false;
+        Logger.warn(`[LG-6A] Failed to load DSO proxy texture ${proxyPath}`, err);
+      }
+    );
+  };
+
+  const ensureHiResLoaded = () => {
+    if (hiResLoading || hiResLoaded) return;
+    hiResLoading = true;
+    loader.load(
+      `${import.meta.env.BASE_URL}${hiResPath}`,
+      (tex) => {
+        configureTex(tex);
+        hiResTexNode.value = tex;
+        hiResLoaded = true;
+        hiResLoading = false;
+        hiResLoadedAtMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      },
+      undefined,
+      (err) => {
+        hiResLoading = false;
+        Logger.warn(`[LG-6A] Failed to load DSO hi-res texture ${hiResPath}`, err);
+      }
+    );
+  };
+
+  const mat = new MeshBasicNodeMaterial({
+    transparent: true,
+    depthWrite: false,
+    depthTest: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    fog: false,
+  });
+
+  mat.colorNode = Fn(() => {
+    // Astrometric ICRS/J2000 TAN orientation lock:
+    // On inward-facing PlaneGeometry with basis (+X=+East, +Y=+North), uv().x = 1 lies at +East (screen left),
+    // while standard astronomical PNGs (North up, East left) place East at texU = 0 -> flip U cleanly!
+    const rawUv = uv();
+    const texUv = vec2(float(1.0).sub(rawUv.x), rawUv.y);
+    const p = rawUv.sub(vec2(0.5)).mul(2.0);
+    const r = length(p);
+    // Double-guaranteed organic radial edge feathering (0 well before quad boundary, no circular step)
+    const edgeMask = pow(float(1.0).sub(smoothstep(0.36, 0.94, r)), 1.35);
+
+    const loSample = proxyTexNode.sample(texUv);
+    const hiSample = hiResTexNode.sample(texUv);
+    const blended = mix(loSample, hiSample, clamp(uHiResMix, 0.0, 1.0));
+    const baseRgb = max(blended.rgb, vec3(0.0));
+    const lum = dot(baseRgb, vec3(0.2126, 0.7152, 0.0722));
+
+    // LG-6B: 3-Profile Display Mapping (strictly decoupled from physical sky extinction!)
+    const isNatural = uVisualProfile.lessThan(3.5);
+    const isAstro = uVisualProfile.greaterThan(4.5);
+
+    // Natural Vision: restrained intensity + slightly scotopic-desaturated eye-adapted palette
+    const natRgb = mix(vec3(lum), baseRgb, 0.58).mul(naturalGain);
+    // Planetarium (default): rich, vivid, high-contrast detail against dark sky
+    const planRgb = mix(vec3(lum), baseRgb, 1.12).mul(planetariumGain);
+    // Astrophotography: deep HDR stretch + vibrant nebula color + filmic highlight shoulder
+    const astroRaw = mix(vec3(lum), baseRgb, 1.28).mul(astroGain);
+    const astroRgb = astroRaw.div(astroRaw.mul(0.32).add(1.0));
+
+    const profiledRgb = isNatural.select(natRgb, isAstro.select(astroRgb, planRgb));
+
+    // Smooth FOV emergence (no abrupt pop-in)
+    const zoomIn = float(1.0).sub(smoothstep(fullOpacityBelowFovDeg, visibleBelowFovDeg, uFovDeg));
+
+    // Physical Young (1994) atmospheric extinction + Bortle light-pollution attenuation
+    const extFactor = float(1.0).toVar();
+    const bortleVis = float(1.0).toVar();
+    If(uSkyAtmoStrength.greaterThan(0.005), () => {
+      const sinAlt = dot(uObjDir, normalize(uSkyZenith));
+      const h = clamp(sinAlt, 0.0, 1.0);
+      const horizonMask = smoothstep(-0.02, 0.05, sinAlt);
+      const airmass = youngAirmassNode(h);
+      const extMag = uSkyIsEarth
+        .greaterThan(0.5)
+        .select(
+          airmass.sub(1.0).mul(uAtmoPressureScale).mul(uSkyAtmoStrength).mul(0.22),
+          float(1.0).sub(pow(h, 0.45)).mul(1.8).mul(uSkyAtmoStrength)
+        );
+      extFactor.assign(exp(extMag.mul(-0.9210340372)).mul(horizonMask));
+      const bortleNorm = clamp(uSkyBortle.sub(1.0).div(8.0), 0.0, 1.0);
+      // In Astrophotography mode, slightly less Bortle suppression (simulating narrowband/stacking)
+      const bortleFloor = isAstro.select(float(0.38), isNatural.select(float(0.08), float(0.18)));
+      bortleVis.assign(mix(float(1.0), bortleFloor, pow(bortleNorm, 0.78).mul(uSkyAtmoStrength)));
+    });
+
+    const finalRgb = profiledRgb.mul(edgeMask).mul(zoomIn).mul(extFactor).mul(bortleVis);
+    return vec4(max(finalRgb, vec3(0.0)), clamp(blended.a.mul(edgeMask), 0.0, 1.0));
+  })();
+
+  const { mesh } = buildOrientedDsoPlateMesh(meshName, raDeg, decDeg, angularSpanDeg, mat, backgroundScene);
+
+  return {
+    id,
+    mesh,
+    setVisualProfile(profileMode: number) {
+      uVisualProfile.value = profileMode;
+    },
+    setSkyOpticalParams(zenithWorld, atmoStrength, bortle, isEarth, pressureScale, fovDeg) {
+      const safeFov = Number.isFinite(fovDeg) ? Math.max(0.08, Math.min(120, fovDeg)) : 60.0;
+      uFovDeg.value = safeFov;
+      uSkyAtmoStrength.value = Math.max(0, Math.min(1, atmoStrength));
+      uSkyBortle.value = Math.max(1, Math.min(9, bortle));
+      uSkyIsEarth.value = isEarth ? 1.0 : 0.0;
+      uAtmoPressureScale.value = Math.max(0.05, Math.min(2.0, pressureScale));
+      if (zenithWorld) {
+        const localZ = zenithWorld.clone();
+        if (mesh.parent) {
+          const invQ = mesh.parent.getWorldQuaternion(new THREE.Quaternion()).invert();
+          localZ.applyQuaternion(invQ);
+        }
+        if (localZ.lengthSq() > 1e-8) uSkyZenith.value.copy(localZ.normalize());
+      }
+      const visible = safeFov < visibleBelowFovDeg;
+      mesh.visible = visible;
+      if (visible) {
+        ensureProxyLoaded();
+        if (safeFov < 14.0) ensureHiResLoaded();
+      }
+      // P1-03: Smooth time-blended + FOV-driven LOD crossfade (450ms fade-in prevents pop on direct zoom!)
+      if (hiResLoaded) {
+        const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+        const timeFade = THREE.MathUtils.clamp((nowMs - hiResLoadedAtMs) / 450.0, 0, 1);
+        const fovMix = THREE.MathUtils.clamp((12.0 - safeFov) / 6.0, 0, 1);
+        uHiResMix.value = fovMix * timeFade;
+      } else {
+        uHiResMix.value = 0.0;
+      }
+    },
+  };
 }
 
 /**
@@ -194,7 +425,7 @@ function buildOrientedDsoPlateMesh(
  * NGC 1432 Maia, Alcyone & Electra dust veils) built strictly from J2000 coordinates.
  * Zero baked-in stars (stars render exclusively from the real Gaia/Hipparcos catalogs).
  */
-function createProceduralM45NebulaPlate(
+export function createProceduralM45NebulaPlate(
   raDeg: number,
   decDeg: number,
   backgroundScene: THREE.Object3D
@@ -325,7 +556,7 @@ function createProceduralM45NebulaPlate(
  * narrows (< 22 deg) while the 4K Milky Way photo fades out, with physical Young (1994)
  * atmospheric extinction and realistic Bortle skyglow attenuation.
  */
-function createProceduralM42NebulaMesh(
+export function createProceduralM42NebulaMesh(
   raDeg: number,
   decDeg: number,
   backgroundScene: THREE.Object3D
@@ -543,21 +774,54 @@ export async function createDeepSkyObjects(backgroundScene: THREE.Object3D): Pro
       group.add(pts);
     }
 
-    // LG-2C / LG-4D: Generalized Optical Deep-Sky Plate Registry (M42 Orion Nebula + M45 Pleiades Reflection Nebula)
+    // LG-6A / LG-6B: Real Astronomically-Registered Starless Deep-Sky Pilot Plates (M42 Orion Nebula + M45 Pleiades)
     const opticalPlates: OpticalDeepSkyPlate[] = [];
     const m42Entry = dsoList.find((d) => d.id === 'M42' || d.name?.toLowerCase().includes('orion nebula'));
     if (m42Entry) {
-      const m42Optical = createProceduralM42NebulaMesh(m42Entry.ra, m42Entry.dec, backgroundScene);
+      const m42Optical = createAstronomicalNebulaPlate({
+        id: 'M42',
+        meshName: 'DSO_Optical_M42',
+        raDeg: 83.8221,
+        decDeg: -5.3911,
+        angularSpanDeg: 0.5005,
+        proxyPath: 'assets/textures/dso/m42_starless_512.webp',
+        hiResPath: 'assets/textures/dso/m42_starless_2048.webp',
+        visibleBelowFovDeg: 26.0,
+        fullOpacityBelowFovDeg: 5.0,
+        naturalGain: 0.34,
+        planetariumGain: 0.92,
+        astroGain: 1.85,
+        backgroundScene,
+      });
       opticalPlates.push(m42Optical);
       group.userData.m42OpticalMesh = m42Optical.mesh;
     }
     const m45Entry = dsoList.find((d) => d.id === 'M45' || d.name?.toLowerCase().includes('pleiades'));
     if (m45Entry) {
-      const m45Optical = createProceduralM45NebulaPlate(m45Entry.ra, m45Entry.dec, backgroundScene);
+      const m45Optical = createAstronomicalNebulaPlate({
+        id: 'M45',
+        meshName: 'DSO_Optical_M45',
+        raDeg: 56.7500,
+        decDeg: 24.1167,
+        angularSpanDeg: 2.20,
+        proxyPath: 'assets/textures/dso/m45_starless_512.webp',
+        hiResPath: 'assets/textures/dso/m45_starless_2048.webp',
+        visibleBelowFovDeg: 22.0,
+        fullOpacityBelowFovDeg: 5.0,
+        naturalGain: 0.28,
+        planetariumGain: 0.85,
+        astroGain: 1.75,
+        backgroundScene,
+      });
       opticalPlates.push(m45Optical);
       group.userData.m45OpticalMesh = m45Optical.mesh;
     }
     group.userData.opticalPlates = opticalPlates;
+    group.userData.setVisualProfile = (profileMode: number) => {
+      for (const plate of opticalPlates) {
+        plate.setVisualProfile?.(profileMode);
+      }
+    };
     group.userData.setSkyOpticalParams = (
       zenithWorld: THREE.Vector3 | null,
       atmoStrength: number,
