@@ -48,6 +48,13 @@ import {
   setCameraMode,
 } from '../../features/cameraNavigation';
 import {
+  computeObserverVisibility,
+  getLookingGlassNavigationBridge,
+  getObserverSearchAliases,
+  recommendedObserverFovDeg,
+  type ObserverSkyTarget,
+} from '../../features/lookingGlass/observerNavigation';
+import {
   type ExoplanetRecord,
   type ExoplanetSystem,
   focusExoplanet,
@@ -179,6 +186,7 @@ interface FinderEntry {
   object: FindSelectedObject;
   getFacts: () => Array<{ label: string; value: string }>;
   starData?: StarData;
+  dsoData?: DeepSkyObjectData;
   spectralType?: string;
   dsoType?: string;
   scoreBoost?: number;
@@ -799,6 +807,7 @@ export function setupFindControlsCustom(
         },
       },
       getFacts: () => formatDsoFacts(d),
+      dsoData: d,
       dsoType: d.type,
       customGoTo: () => {
         if (!controls) return;
@@ -1034,11 +1043,13 @@ export function setupFindControlsCustom(
         const limit = category === 'dso' && !query ? 30 : 18;
         for (let i = 0; i < dsoList.length && count < limit; i++) {
           const d = dsoList[i];
+          const aliases = getObserverSearchAliases(d.id, d.name);
           const sc = Math.max(
             scoreText(d.id),
             scoreText(d.name || ''),
             scoreText(d.desig || ''),
-            scoreText(d.type || '')
+            scoreText(d.type || ''),
+            ...aliases.map((al) => scoreText(al))
           );
           if (sc > 0) {
             matches.push({
@@ -1079,6 +1090,10 @@ export function setupFindControlsCustom(
         let sc = 0;
         const nameSc = name ? scoreText(name) : 0;
         if (nameSc > 0) sc = Math.max(sc, nameSc + 15);
+        for (const al of getObserverSearchAliases(s.hip ? `HIP ${s.hip}` : undefined, name)) {
+          const alSc = scoreText(al);
+          if (alSc > 0) sc = Math.max(sc, alSc + 15);
+        }
         if (bayerFull) sc = Math.max(sc, scoreText(bayerFull));
         if (flam) sc = Math.max(sc, scoreText(flam));
         if (hip && hip.includes(query)) sc = Math.max(sc, 50);
@@ -1806,9 +1821,91 @@ export function setupFindControlsCustom(
     }
   }
 
+  function buildObserverSkyTarget(entry: FinderEntry): ObserverSkyTarget | null {
+    if (!camera) return null;
+    const tiltX = config.referencePlane === 'Ecliptic' ? THREE.MathUtils.degToRad(-23.44) : 0;
+    const tiltEuler = new THREE.Euler(tiltX, 0, 0);
+
+    let raDeg: number | undefined;
+    let decDeg: number | undefined;
+    if (entry.dsoData && Number.isFinite(entry.dsoData.ra) && Number.isFinite(entry.dsoData.dec)) {
+      raDeg = entry.dsoData.ra;
+      decDeg = entry.dsoData.dec;
+    } else if (entry.starData) {
+      const sx = entry.starData.x ?? 0;
+      const sy = entry.starData.y ?? 0;
+      const sz = entry.starData.z ?? 0;
+      const r = Math.hypot(sx, sy, sz);
+      if (r > 1e-6) {
+        raDeg = ((THREE.MathUtils.radToDeg(Math.atan2(sy, sx)) % 360) + 360) % 360;
+        decDeg = THREE.MathUtils.radToDeg(Math.asin(Math.max(-1, Math.min(1, sz / r))));
+      }
+    }
+
+    const getWorldDir = (): THREE.Vector3 | null => {
+      if (!camera) return null;
+      if (entry.kind === 'star' || entry.kind === 'dso') {
+        const localPos = entry.object.mesh.position.clone();
+        if (localPos.lengthSq() < 1e-12) return null;
+        return localPos.applyEuler(tiltEuler).normalize();
+      }
+      if (entry.object.mesh) {
+        entry.object.mesh.updateWorldMatrix(true, false);
+        const wp = new THREE.Vector3();
+        entry.object.mesh.getWorldPosition(wp);
+        wp.sub(camera.position);
+        if (wp.lengthSq() < 1e-12) return null;
+        return wp.normalize();
+      }
+      return null;
+    };
+
+    return {
+      id: entry.id,
+      name: entry.name,
+      subtitle: entry.subtitle,
+      kind: entry.kind,
+      catalogId: entry.catalogId,
+      raDeg,
+      decDeg,
+      getWorldDir,
+    };
+  }
+
   function performLookAt(entry: FinderEntry): void {
     if (!camera || !controls) return;
     ensureEntryVisible(entry);
+
+    // LG-5A: In Looking Glass (surface mode), NEVER exit focus mode or hijack OrbitControls!
+    if (getCameraMode() === 'surface') {
+      const bridge = getLookingGlassNavigationBridge();
+      const skyTarget = buildObserverSkyTarget(entry);
+      const obs = bridge?.getObserverContext();
+      if (bridge && skyTarget && obs?.active) {
+        const vis = computeObserverVisibility({
+          latDeg: obs.latDeg,
+          lonDeg: obs.lonDeg,
+          date: obs.date,
+          worldDir: skyTarget.getWorldDir(),
+          zenithWorld: obs.zenithWorld,
+          northWorld: obs.northWorld,
+          eastWorld: obs.eastWorld,
+          sunWorld: obs.sunWorld,
+          raDeg: skyTarget.raDeg,
+          decDeg: skyTarget.decDeg,
+          isSun: entry.kind === 'sun',
+        });
+        if (!vis.isAboveHorizon) {
+          showFocusNotification(
+            `${entry.name} steht derzeit unter dem Horizont (${vis.altitudeDeg.toFixed(1)}°).`
+          );
+          return;
+        }
+        bridge.slewToSkyTarget(skyTarget, { showReticle: true });
+        return;
+      }
+    }
+
     if (isFocusModeActive()) {
       exitFocusMode(controls);
     }
@@ -2340,7 +2437,7 @@ export function setupFindControlsCustom(
       : '';
     const skyViewBtnHtml =
       supportsSurface && !isGasOrIceGiant
-        ? `<button type="button" id="btn-sky-view" class="finder-btn" title="Stellarium Sky View: stand on ${escapeHtml(entry.name)} and look up at the real starry sky, horizon compass & eclipses">🔭 Sky View</button>`
+        ? `<button type="button" id="btn-sky-view" class="finder-btn" title="Looking Glass — Through the glass, into the cosmos. Stand on ${escapeHtml(entry.name)} and observe the real starry sky, horizon compass & eclipses">🔭 Looking Glass</button>`
         : '';
 
     const hasSecondaryActions = Boolean(stationaryBtnHtml || surfaceBtnHtml || skyViewBtnHtml);
@@ -2348,12 +2445,121 @@ export function setupFindControlsCustom(
       ? `<div class="finder-actions finder-actions-secondary">${stationaryBtnHtml}${surfaceBtnHtml}${skyViewBtnHtml}</div>`
       : '';
 
-    const primaryBtnLabel = entry.primaryActionLabel ?? '🚀 Go To';
-    const lookAtBtnHtml = entry.isPortrait
-      ? entry.secondaryActionLabel
-        ? `<button type="button" id="btn-look-at" class="finder-btn">${escapeHtml(entry.secondaryActionLabel)}</button>`
-        : ''
-      : '<button type="button" id="btn-look-at" class="finder-btn">👁 Look At</button>';
+    const lgBridge = getCameraMode() === 'surface' ? getLookingGlassNavigationBridge() : null;
+    const lgCtx = lgBridge?.getObserverContext() ?? null;
+    const lgSkyTarget = lgCtx?.active && !entry.isPortrait ? buildObserverSkyTarget(entry) : null;
+    const lgVis =
+      lgCtx && lgSkyTarget
+        ? computeObserverVisibility({
+            latDeg: lgCtx.latDeg,
+            lonDeg: lgCtx.lonDeg,
+            date: lgCtx.date,
+            worldDir: lgSkyTarget.getWorldDir(),
+            zenithWorld: lgCtx.zenithWorld,
+            northWorld: lgCtx.northWorld,
+            eastWorld: lgCtx.eastWorld,
+            sunWorld: lgCtx.sunWorld,
+            raDeg: lgSkyTarget.raDeg,
+            decDeg: lgSkyTarget.decDeg,
+            isSun: entry.kind === 'sun',
+          })
+        : null;
+
+    const formatUtcHm = (d: Date) =>
+      `${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')} UTC`;
+
+    let actionsStackHtml = '';
+    if (lgVis && lgSkyTarget && lgBridge && lgCtx) {
+      const isTracked = lgBridge.getTrackedTargetId() === lgSkyTarget.id;
+      const isFreeSky = lgBridge.isFreeSkyViewActive();
+      const canShowNow = lgVis.isAboveHorizon || isFreeSky;
+      const recFov = recommendedObserverFovDeg(entry.kind, entry.catalogId, entry.name);
+      let statusIcon = '🟢';
+      let statusLine = `Sichtbar · Höhe ${lgVis.altitudeDeg.toFixed(1)}° · Azimut ${lgVis.azimuthDeg.toFixed(0)}° (${lgVis.compassLabel})`;
+      let subLine = lgVis.isCircumpolar ? 'Zirkumpolar von diesem Standort (geht nicht unter).' : '';
+      if (lgVis.state === 'NEVER_RISES_AT_LOCATION') {
+        statusIcon = '🔴';
+        statusLine = `Von diesem Standort (${lgCtx.latDeg.toFixed(1)}°) nicht sichtbar`;
+        subLine = `Bleibt stets unter dem Horizont (max. ${lgVis.maxAltitudeDeg.toFixed(1)}°).` +
+          (lgVis.recommendedSite ? ` Empfohlener Standort: ${lgVis.recommendedSite.label}.` : '');
+      } else if (lgVis.state === 'SEASONALLY_UNFAVORABLE') {
+        statusIcon = '🟣';
+        statusLine = `Saisonal ungünstig (Höhe ${lgVis.altitudeDeg.toFixed(1)}°, sonnennah)`;
+        subLine = lgVis.nextBestNightDate
+          ? `Nächste gute Nachtsicht: ${lgVis.nextBestNightDate.toISOString().slice(0, 10)} ${formatUtcHm(lgVis.nextBestNightDate)}`
+          : 'Aktuell in Sonnenkonjunktion.';
+      } else if (lgVis.state === 'BELOW_HORIZON') {
+        statusIcon = '🟠';
+        statusLine = `Unter dem Horizont (Höhe ${lgVis.altitudeDeg.toFixed(1)}°)`;
+        const parts: string[] = [];
+        if (lgVis.nextRiseDate) parts.push(`Aufgang: ${formatUtcHm(lgVis.nextRiseDate)}`);
+        if (lgVis.nextBestNightDate) parts.push(`Beste Nachtsicht: ${formatUtcHm(lgVis.nextBestNightDate)}`);
+        subLine = parts.join(' · ') || 'Später am Beobachtungsort sichtbar.';
+      } else if (lgVis.state === 'DAYLIGHT') {
+        statusIcon = '☀️';
+        statusLine = `Über dem Horizont (${lgVis.altitudeDeg.toFixed(1)}° · ${lgVis.compassLabel}), aber Tageslicht`;
+        subLine = lgVis.nextBestNightDate
+          ? `Nächste dunkle Beobachtungszeit: ${formatUtcHm(lgVis.nextBestNightDate)}`
+          : 'Sonne steht über dem Horizont.';
+      } else if (lgVis.state === 'LOW_VISIBILITY') {
+        statusIcon = '🟡';
+        statusLine = `Horizontnah (Höhe ${lgVis.altitudeDeg.toFixed(1)}° · ${lgVis.compassLabel}) — starke Extinktion`;
+        subLine = lgVis.nextBestNightDate
+          ? `Höher am Himmel um ${formatUtcHm(lgVis.nextBestNightDate)}`
+          : 'Steht sehr tief über dem Horizont.';
+      }
+
+      const jumpDate = lgVis.nextBestNightDate || lgVis.nextRiseDate;
+      const showJumpBtn = Boolean(
+        jumpDate &&
+          lgVis.state !== 'NEVER_RISES_AT_LOCATION' &&
+          lgVis.state !== 'VISIBLE'
+      );
+      const showTimeLapseBtn = Boolean(
+        lgVis.state === 'BELOW_HORIZON' || lgVis.state === 'DAYLIGHT' || lgVis.state === 'LOW_VISIBILITY'
+      );
+      const showAltSiteBtn = Boolean(lgVis.recommendedSite);
+      const showFreeSkyBtn = !lgVis.isAboveHorizon || isFreeSky;
+      const disabledAttr = !canShowNow ? 'disabled style="opacity:0.45;cursor:not-allowed;"' : '';
+
+      actionsStackHtml = `
+        <div class="finder-lg-status" style="padding:8px 10px;border-radius:8px;background:rgba(20,30,48,0.72);border:1px solid rgba(110,165,235,0.28);margin-bottom:8px;font-size:12px;line-height:1.4;">
+          <div style="font-weight:600;color:#e8f1ff;">${statusIcon} ${escapeHtml(statusLine)}</div>
+          ${subLine ? `<div style="color:#a9bfd9;margin-top:2px;">${escapeHtml(subLine)}</div>` : ''}
+        </div>
+        <div class="finder-actions-stack">
+          <div class="finder-actions finder-actions-primary">
+            <button type="button" id="btn-lg-show" class="finder-btn finder-btn-primary" ${disabledAttr}>👁 Am Himmel zeigen</button>
+            <button type="button" id="btn-lg-scope" class="finder-btn" ${disabledAttr}>🔭 Im Teleskop (${recFov.toFixed(1)}°)</button>
+          </div>
+          <div class="finder-actions finder-actions-secondary" style="flex-wrap:wrap;">
+            <button type="button" id="btn-lg-track" class="finder-btn${isTracked ? ' active' : ''}" ${disabledAttr}>${isTracked ? '⏹ Verfolgung stoppen' : '🎯 Verfolgen'}</button>
+            ${showJumpBtn ? `<button type="button" id="btn-lg-jump-time" class="finder-btn">🕒 Beste Zeit (${formatUtcHm(jumpDate!)})</button>` : ''}
+            ${showTimeLapseBtn ? `<button type="button" id="btn-lg-timelapse" class="finder-btn">⏩ Zeitraffer bis Sicht</button>` : ''}
+            ${showAltSiteBtn ? `<button type="button" id="btn-lg-alt-site" class="finder-btn">🌍 ${escapeHtml(lgVis.recommendedSite!.label.split(',')[0])}</button>` : ''}
+            ${showFreeSkyBtn ? `<button type="button" id="btn-lg-free-sky" class="finder-btn${isFreeSky ? ' active' : ''}">${isFreeSky ? '🌐 Horizont wieder an' : '🌐 Freie Himmelssicht'}</button>` : ''}
+            ${lgCtx.hasSavedState ? `<button type="button" id="btn-lg-restore" class="finder-btn">↩ Zurück</button>` : ''}
+            <button type="button" id="btn-go-to" class="finder-btn" title="Looking Glass verlassen und im Weltraum hinfliegen">🚀 Mit ALICE</button>
+          </div>
+        </div>
+      `;
+    } else {
+      const primaryBtnLabel = entry.primaryActionLabel ?? '🚀 Go To';
+      const lookAtBtnHtml = entry.isPortrait
+        ? entry.secondaryActionLabel
+          ? `<button type="button" id="btn-look-at" class="finder-btn">${escapeHtml(entry.secondaryActionLabel)}</button>`
+          : ''
+        : '<button type="button" id="btn-look-at" class="finder-btn">👁 Look At</button>';
+      actionsStackHtml = `
+        <div class="finder-actions-stack">
+          <div class="finder-actions finder-actions-primary">
+            <button type="button" id="btn-go-to" class="finder-btn finder-btn-primary">${escapeHtml(primaryBtnLabel)}</button>
+            ${lookAtBtnHtml}
+          </div>
+          ${secondaryActionsHtml}
+        </div>
+      `;
+    }
 
     detailEl.innerHTML = `
       <div class="finder-detail-topbar">
@@ -2371,13 +2577,7 @@ export function setupFindControlsCustom(
           <div class="finder-hero-desc">${escapeHtml(entry.fallbackSummary)}</div>
         </div>
       </div>
-      <div class="finder-actions-stack">
-        <div class="finder-actions finder-actions-primary">
-          <button type="button" id="btn-go-to" class="finder-btn finder-btn-primary">${escapeHtml(primaryBtnLabel)}</button>
-          ${lookAtBtnHtml}
-        </div>
-        ${secondaryActionsHtml}
-      </div>
+      ${actionsStackHtml}
       ${togglesSectionHtml}
       <div class="finder-stats-grid">${factsHtml}</div>
       ${entry.launchpadId ? '<div class="finder-launches" id="finder-launch-manifest"></div>' : ''}
@@ -2616,7 +2816,87 @@ export function setupFindControlsCustom(
         else performLookAt(entry);
       };
     }
+    if (lgVis && lgSkyTarget && lgBridge) {
+      const recFov = recommendedObserverFovDeg(entry.kind, entry.catalogId, entry.name);
+      const canShowNow = lgVis.isAboveHorizon || lgBridge.isFreeSkyViewActive();
+      const lgShowBtn = detailEl.querySelector('#btn-lg-show') as HTMLButtonElement | null;
+      const lgScopeBtn = detailEl.querySelector('#btn-lg-scope') as HTMLButtonElement | null;
+      const lgTrackBtn = detailEl.querySelector('#btn-lg-track') as HTMLButtonElement | null;
+      const lgJumpBtn = detailEl.querySelector('#btn-lg-jump-time') as HTMLButtonElement | null;
+      const lgTlBtn = detailEl.querySelector('#btn-lg-timelapse') as HTMLButtonElement | null;
+      const lgAltSiteBtn = detailEl.querySelector('#btn-lg-alt-site') as HTMLButtonElement | null;
+      const lgFreeSkyBtn = detailEl.querySelector('#btn-lg-free-sky') as HTMLButtonElement | null;
+      const lgRestoreBtn = detailEl.querySelector('#btn-lg-restore') as HTMLButtonElement | null;
+
+      lgShowBtn?.addEventListener('click', () => {
+        if (!canShowNow) return;
+        ensureEntryVisible(entry);
+        lgBridge.slewToSkyTarget(lgSkyTarget, { showReticle: true, allowBelowHorizon: lgBridge.isFreeSkyViewActive() });
+      });
+      lgScopeBtn?.addEventListener('click', () => {
+        if (!canShowNow) return;
+        ensureEntryVisible(entry);
+        lgBridge.slewToSkyTarget(lgSkyTarget, {
+          targetFovDeg: recFov,
+          showReticle: true,
+          allowBelowHorizon: lgBridge.isFreeSkyViewActive(),
+        });
+      });
+      lgTrackBtn?.addEventListener('click', () => {
+        if (!canShowNow) return;
+        if (lgBridge.getTrackedTargetId() === lgSkyTarget.id) {
+          lgBridge.stopTracking();
+        } else {
+          ensureEntryVisible(entry);
+          lgBridge.slewToSkyTarget(lgSkyTarget, {
+            track: true,
+            showReticle: true,
+            allowBelowHorizon: lgBridge.isFreeSkyViewActive(),
+          });
+        }
+        selectEntry(entry);
+      });
+      lgJumpBtn?.addEventListener('click', () => {
+        const targetDate = lgVis.nextBestNightDate || lgVis.nextRiseDate;
+        if (!targetDate) return;
+        ensureEntryVisible(entry);
+        lgBridge.jumpToObservationTime(targetDate, lgSkyTarget, recFov);
+        window.setTimeout(() => {
+          if (selectedEntry?.id === entry.id) selectEntry(entry);
+        }, 220);
+      });
+      lgTlBtn?.addEventListener('click', () => {
+        ensureEntryVisible(entry);
+        lgBridge.startTimeLapseToTarget(lgSkyTarget, recFov);
+      });
+      lgAltSiteBtn?.addEventListener('click', () => {
+        if (!lgVis.recommendedSite) return;
+        ensureEntryVisible(entry);
+        lgBridge.jumpToAlternativeSite(lgVis.recommendedSite, lgSkyTarget, recFov);
+        window.setTimeout(() => {
+          if (selectedEntry?.id === entry.id) selectEntry(entry);
+        }, 320);
+      });
+      lgFreeSkyBtn?.addEventListener('click', () => {
+        const next = !lgBridge.isFreeSkyViewActive();
+        lgBridge.setFreeSkyView(next);
+        if (next) {
+          ensureEntryVisible(entry);
+          lgBridge.slewToSkyTarget(lgSkyTarget, { targetFovDeg: recFov, showReticle: true, allowBelowHorizon: true });
+        }
+        selectEntry(entry);
+      });
+      lgRestoreBtn?.addEventListener('click', () => {
+        lgBridge.restoreSavedObserverState();
+        window.setTimeout(() => {
+          if (selectedEntry?.id === entry.id) selectEntry(entry);
+        }, 250);
+      });
+    }
     goBtn.onclick = () => {
+      if (getCameraMode() === 'surface') {
+        setCameraMode('orbit');
+      }
       if (entry.customGoTo) entry.customGoTo();
       else performGoTo(entry);
     };
