@@ -1,0 +1,1 @@
+function e(){return!1}function t(e){return e??performance.now()/1e3}export{t as n,e as t};
