@@ -1,0 +1,129 @@
+{
+  "schema": "whiterabbit-ai-tour/v2",
+  "project": "White Rabbit 3D Solar System & Universe Simulator",
+  "website": "https://whiterabbit.vision/",
+  "description": "AI Planetarium Guide API: POST a declarative multi-chapter TourDefinition JSON to create a permanent shareable Planetarium Show link (https://whiterabbit.vision/#tour=<id>) with camera choreography, 3D interior cutaways, visualizations, spacecraft/missions, GUI control, 3D/surface/UI highlights, custom lighting/headlamp, and optional TTS voice narration.",
+  "endpoint": "https://whiterabbit-share-links.live-clouds-mirror.workers.dev/tour",
+  "method": "POST",
+  "contentType": "application/json",
+  "maxBytes": 24576,
+  "maxSteps": 30,
+  "responseExample": {
+    "ok": true,
+    "id": "ab12cd34",
+    "shareUrl": "https://whiterabbit.vision/#tour=ab12cd34",
+    "cdnUrl": "https://tiles.whiterabbit.vision/tours/ab12cd34.json"
+  },
+  "supportedCutawayBodies": [
+    "Sun", "Mercury", "Venus", "Earth", "Moon", "Mars",
+    "Jupiter", "Saturn", "Uranus", "Neptune",
+    "Io", "Europa", "Ganymede", "Titan", "Enceladus", "Pluto", "Ceres"
+  ],
+  "supportedMissionIds": [
+    "voyager1", "voyager2", "pioneer10", "pioneer11", "galileo",
+    "cassini", "newHorizons", "parkerSolarProbe", "juno", "rosetta",
+    "ulysses", "teslaRoadster"
+  ],
+  "exampleSpacecraftTargets": [
+    "ISS", "JWST", "Hubble", "Tiangong", "LRO", "Gateway", "MRO"
+  ],
+  "uiWindowAliases": [
+    "finder", "visual", "time", "info", "nav", "music", "credits", "atlas"
+  ],
+  "stepSchema": {
+    "title": "Chapter heading (max 120 chars)",
+    "narration": "Subtitle & optional voice-over text (max 800 chars)",
+    "durationSec": "2..120 seconds",
+    "targetBody": "Sun | Mercury | Venus | Earth | Moon | Mars | Jupiter | Saturn | Uranus | Neptune | Io | Europa | Ganymede | Titan | Enceladus | Pluto | Ceres | ...",
+    "targetMission": "Optional mission ID from supportedMissionIds",
+    "targetSpacecraft": "Optional orbital spacecraft name (e.g. ISS, JWST, Hubble)",
+    "surfaceLatLon": "{ lat, lon, altMult? }",
+    "enterSurfaceMode": "boolean",
+    "extragalacticId": "m31 | lmc | smc | m33 | virgo_cluster | laniakea | ...",
+    "exoplanetHost": "TRAPPIST-1 | Proxima Centauri | ...",
+    "distanceMult": "Camera distance multiplier (~1.5 close, 3.0 default, 8.0 wide)",
+    "stationaryLock": "boolean (hover fixed above surface coordinate)",
+    "cinemaMode": "boolean (clean fullscreen chrome, subtitle bar stays visible)",
+    "waitForSpeech": "boolean (when voice enabled, advance after TTS ends)",
+    "jumpToDate": "ISO-8601 UTC date string",
+    "simSpeed": "number (simulation speed multiplier)",
+    "paused": "boolean",
+    "coordinateSystem": "Heliocentric | Geocentric | Tychonic | Barycentric",
+    "eclipseShadowMode": "realistic | highlight | off",
+    "visuals": {
+      "scalePreset": "Realistic | Artistic",
+      "cutaway": "boolean (true = targetBody, false = clear) | bodyName | bodyName[]",
+      "interiorLabels": "boolean | bodyName | bodyName[]",
+      "surfaceLabels": "boolean | bodyName | bodyName[]",
+      "showOrbits": "boolean",
+      "showPlanetColors": "boolean",
+      "showAxes": "boolean",
+      "showHabitableZone": "boolean",
+      "showMagneticFields": "boolean",
+      "showSunMagneticField": "boolean",
+      "showSmallBodies": "boolean",
+      "showDwarfPlanets": "boolean",
+      "showMilkyWay": "boolean",
+      "showDeepSky": "boolean",
+      "showZodiacs": "boolean",
+      "showConstellations": "boolean",
+      "showExoplanets": "boolean",
+      "showExtragalacticLabels": "boolean",
+      "magnitudeLimit": "number (3..14)",
+      "earthClouds": "boolean",
+      "earthNightLights": "boolean",
+      "earthAtmosphere": "boolean",
+      "earthBorders": "boolean",
+      "earthSubNations": "boolean",
+      "earthDistricts": "boolean",
+      "earthCapitalFlags": "boolean",
+      "showEarthConstellations": "boolean",
+      "satellites": "boolean | bodyName | bodyName[]",
+      "showSpacecraftTrails": "boolean",
+      "missions": "string[] (mission IDs to display)",
+      "earthAtlas": {
+        "pcGlobeMetric": "none | pop | density | gdp | life | renew | forest | co2 | internet | timezones",
+        "pcGlobeYear": "1960..2023",
+        "pcGlobePalette": "thermal | viridis | ocean | neon",
+        "pcGlobeOpacity": "0.15..0.95",
+        "showTectonicPlates": "boolean",
+        "showVolcanoes": "boolean",
+        "showEarthquakes": "boolean",
+        "showSubmarineCables": "boolean",
+        "showAuroraOval": "boolean (live NOAA SWPC 3D aurora curtains)",
+        "showGlobalWinds": "boolean (animated GPU global jetstream & trade winds)",
+        "showOceanCurrents": "boolean (animated warm/cold global ocean currents)",
+        "mapOverlay": "off | hybrid | streets | dark | topo | nasa_sst | nasa_ndvi | nasa_snow",
+        "mapOpacity": "0.15..1.0"
+      }
+    },
+    "ui": {
+      "hideAll": "boolean (hides all UI chrome except tour subtitle bar)",
+      "hideDock": "boolean",
+      "hideOrrery": "boolean",
+      "hideTopControls": "boolean",
+      "hideFlightHud": "boolean",
+      "showWindows": "string[] (e.g. ['info', 'finder', 'visual', 'time', 'nav'])",
+      "hideWindows": "string[]",
+      "closeOtherWindows": "boolean"
+    },
+    "highlights": [
+      {
+        "kind": "surface | body | spacecraft | ui",
+        "target": "Body or spacecraft name (for surface/body/spacecraft)",
+        "lat": "Latitude in degrees (kind='surface')",
+        "lon": "Longitude in degrees (kind='surface')",
+        "selector": "CSS selector or alias ('radar', 'finder', 'time', 'visual', 'info', 'dock', 'nav', 'settings', 'lang') for kind='ui'",
+        "style": "reticle | ring | beacon | pulse | spotlight",
+        "label": "Floating callout title",
+        "sublabel": "Optional secondary caption",
+        "color": "Hex accent color (default '#00e5ff')"
+      }
+    ],
+    "lighting": {
+      "ambientIntensity": "number 0..8 (boost to 1.5..4.0 to brighten dark worlds & night sides)",
+      "gamma": "number 0.2..3.5 (exposure override)",
+      "headlamp": "boolean | number (0..3.0) | { intensity, color } — camera-aligned fill light sculpting dark craters & night sides in 3D"
+    }
+  }
+}
