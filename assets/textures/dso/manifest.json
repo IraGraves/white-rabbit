@@ -83,18 +83,18 @@
         "license": "Open Astronomical Survey (Pan-STARRS1 / DSS2 Public Data Release)"
       }
     ],
-    "processing": "Object-class (galaxy) morphological star suppression + outer sky pedestal subtraction + radial edge feathering (r=0.56..0.94).",
+    "processing": "Object-class (galaxy/galaxy) star suppression + per_channel sky pedestal + Lupton/SDSS asinh stretch (Q=4.5, soft=0.12, gamma=1.06) + radial edge feathering (r=0.68..0.96).",
     "assets": {
       "proxy": {
         "path": "assets/textures/dso/m31_starless_512.webp",
         "resolution": "512x512",
-        "size_kib": 7.7
+        "size_kib": 28.8
       },
       "detail": {
         "path": "assets/textures/dso/m31_starless_1024.webp",
         "resolution": "1024x1024",
         "pixel_scale_arcsec": 12.66,
-        "size_kib": 65.1
+        "size_kib": 195.8
       }
     }
   },
@@ -116,18 +116,18 @@
         "license": "Open Astronomical Survey (Pan-STARRS1 / DSS2 Public Data Release)"
       }
     ],
-    "processing": "Object-class (galaxy) morphological star suppression + outer sky pedestal subtraction + radial edge feathering (r=0.56..0.94).",
+    "processing": "Object-class (galaxy/galaxy) star suppression + per_channel sky pedestal + Lupton/SDSS asinh stretch (Q=4.5, soft=0.12, gamma=1.06) + radial edge feathering (r=0.68..0.96).",
     "assets": {
       "proxy": {
         "path": "assets/textures/dso/m33_starless_512.webp",
         "resolution": "512x512",
-        "size_kib": 9.1
+        "size_kib": 29.8
       },
       "detail": {
         "path": "assets/textures/dso/m33_starless_1024.webp",
         "resolution": "1024x1024",
         "pixel_scale_arcsec": 5.27,
-        "size_kib": 61.3
+        "size_kib": 195.6
       }
     }
   },
@@ -149,18 +149,18 @@
         "license": "Open Astronomical Survey (Pan-STARRS1 / DSS2 Public Data Release)"
       }
     ],
-    "processing": "Object-class (globular) morphological star suppression + outer sky pedestal subtraction + radial edge feathering (r=0.56..0.94).",
+    "processing": "Object-class (globular/globular) star suppression + per_channel sky pedestal + Lupton/SDSS asinh stretch (Q=4.0, soft=0.14, gamma=1.05) + radial edge feathering (r=0.68..0.96).",
     "assets": {
       "proxy": {
         "path": "assets/textures/dso/m13_starless_512.webp",
         "resolution": "512x512",
-        "size_kib": 43.8
+        "size_kib": 73.5
       },
       "detail": {
         "path": "assets/textures/dso/m13_starless_1024.webp",
         "resolution": "1024x1024",
         "pixel_scale_arcsec": 1.58,
-        "size_kib": 206.4
+        "size_kib": 346.9
       }
     }
   },
@@ -182,18 +182,18 @@
         "license": "Open Astronomical Survey (Pan-STARRS1 / DSS2 Public Data Release)"
       }
     ],
-    "processing": "Object-class (nebula) morphological star suppression + outer sky pedestal subtraction + radial edge feathering (r=0.56..0.94).",
+    "processing": "Object-class (nebula/body_protected_starless) star suppression + per_channel sky pedestal + Lupton/SDSS asinh stretch (Q=1.6, soft=0.3, gamma=1.75) + radial edge feathering (r=0.56..0.92).",
     "assets": {
       "proxy": {
         "path": "assets/textures/dso/m57_starless_512.webp",
         "resolution": "512x512",
-        "size_kib": 11.2
+        "size_kib": 13.4
       },
       "detail": {
         "path": "assets/textures/dso/m57_starless_1024.webp",
         "resolution": "1024x1024",
         "pixel_scale_arcsec": 0.28,
-        "size_kib": 52.6
+        "size_kib": 53.1
       }
     }
   },
@@ -215,18 +215,18 @@
         "license": "Open Astronomical Survey (Pan-STARRS1 / DSS2 Public Data Release)"
       }
     ],
-    "processing": "Object-class (nebula) morphological star suppression + outer sky pedestal subtraction + radial edge feathering (r=0.56..0.94).",
+    "processing": "Object-class (nebula/body_protected_starless) star suppression + per_channel sky pedestal + Lupton/SDSS asinh stretch (Q=1.5, soft=0.3, gamma=1.85) + radial edge feathering (r=0.60..0.95).",
     "assets": {
       "proxy": {
         "path": "assets/textures/dso/m27_starless_512.webp",
         "resolution": "512x512",
-        "size_kib": 21.5
+        "size_kib": 35.3
       },
       "detail": {
         "path": "assets/textures/dso/m27_starless_1024.webp",
         "resolution": "1024x1024",
         "pixel_scale_arcsec": 0.98,
-        "size_kib": 61.5
+        "size_kib": 104.1
       }
     }
   },
@@ -248,18 +248,18 @@
         "license": "Open Astronomical Survey (Pan-STARRS1 / DSS2 Public Data Release)"
       }
     ],
-    "processing": "Object-class (nebula) morphological star suppression + outer sky pedestal subtraction + radial edge feathering (r=0.56..0.94).",
+    "processing": "Object-class (nebula/body_protected_starless) star suppression + per_channel sky pedestal + Lupton/SDSS asinh stretch (Q=1.5, soft=0.28, gamma=1.7) + radial edge feathering (r=0.58..0.94).",
     "assets": {
       "proxy": {
         "path": "assets/textures/dso/m1_starless_512.webp",
         "resolution": "512x512",
-        "size_kib": 10.6
+        "size_kib": 18.4
       },
       "detail": {
         "path": "assets/textures/dso/m1_starless_1024.webp",
         "resolution": "1024x1024",
         "pixel_scale_arcsec": 0.77,
-        "size_kib": 34.4
+        "size_kib": 62.2
       }
     }
   },
@@ -274,25 +274,25 @@
     "orientation": "North up (+Y), East left (+U on inward sky-sphere plane)",
     "sources": [
       {
-        "dataset": "CDS/P/PanSTARRS/DR1/color-z-zg-g",
+        "dataset": "CDS/P/DSS2/color",
         "service": "CDS Aladin HiPS2FITS",
-        "url": "https://alasky.cds.unistra.fr/hips-image-services/hips2fits?hips=CDS%2FP%2FPanSTARRS%2FDR1%2Fcolor-z-zg-g&ra=270.904200&dec=-24.386700&fov=1.8000&width=1024&height=1024&projection=TAN&coordsys=icrs&rotation_angle=0.0&format=png",
+        "url": "https://alasky.cds.unistra.fr/hips-image-services/hips2fits?hips=CDS%2FP%2FDSS2%2Fcolor&ra=270.904200&dec=-24.386700&fov=1.8000&width=1024&height=1024&projection=TAN&coordsys=icrs&rotation_angle=0.0&format=png",
         "credit": "Pan-STARRS1 (STScI/IfA) / Digitized Sky Survey 2 (DSS2, STScI/Caltech/ROE) via CDS Aladin HiPS",
         "license": "Open Astronomical Survey (Pan-STARRS1 / DSS2 Public Data Release)"
       }
     ],
-    "processing": "Object-class (nebula) morphological star suppression + outer sky pedestal subtraction + radial edge feathering (r=0.56..0.94).",
+    "processing": "Object-class (nebula/nebula) star suppression + per_channel sky pedestal + Lupton/SDSS asinh stretch (Q=3.0, soft=0.18, gamma=1.18) + radial edge feathering (r=0.70..0.97).",
     "assets": {
       "proxy": {
         "path": "assets/textures/dso/m8_starless_512.webp",
         "resolution": "512x512",
-        "size_kib": 27.9
+        "size_kib": 19.5
       },
       "detail": {
         "path": "assets/textures/dso/m8_starless_1024.webp",
         "resolution": "1024x1024",
         "pixel_scale_arcsec": 6.33,
-        "size_kib": 119.5
+        "size_kib": 97.1
       }
     }
   },
@@ -307,25 +307,25 @@
     "orientation": "North up (+Y), East left (+U on inward sky-sphere plane)",
     "sources": [
       {
-        "dataset": "CDS/P/PanSTARRS/DR1/color-z-zg-g",
+        "dataset": "CDS/P/DSS2/color",
         "service": "CDS Aladin HiPS2FITS",
-        "url": "https://alasky.cds.unistra.fr/hips-image-services/hips2fits?hips=CDS%2FP%2FPanSTARRS%2FDR1%2Fcolor-z-zg-g&ra=270.675000&dec=-23.030000&fov=0.7500&width=1024&height=1024&projection=TAN&coordsys=icrs&rotation_angle=0.0&format=png",
+        "url": "https://alasky.cds.unistra.fr/hips-image-services/hips2fits?hips=CDS%2FP%2FDSS2%2Fcolor&ra=270.675000&dec=-23.030000&fov=0.7500&width=1024&height=1024&projection=TAN&coordsys=icrs&rotation_angle=0.0&format=png",
         "credit": "Pan-STARRS1 (STScI/IfA) / Digitized Sky Survey 2 (DSS2, STScI/Caltech/ROE) via CDS Aladin HiPS",
         "license": "Open Astronomical Survey (Pan-STARRS1 / DSS2 Public Data Release)"
       }
     ],
-    "processing": "Object-class (nebula) morphological star suppression + outer sky pedestal subtraction + radial edge feathering (r=0.56..0.94).",
+    "processing": "Object-class (nebula/nebula) star suppression + per_channel sky pedestal + Lupton/SDSS asinh stretch (Q=3.0, soft=0.18, gamma=1.18) + radial edge feathering (r=0.68..0.96).",
     "assets": {
       "proxy": {
         "path": "assets/textures/dso/m20_starless_512.webp",
         "resolution": "512x512",
-        "size_kib": 18.9
+        "size_kib": 28.8
       },
       "detail": {
         "path": "assets/textures/dso/m20_starless_1024.webp",
         "resolution": "1024x1024",
         "pixel_scale_arcsec": 2.64,
-        "size_kib": 61.6
+        "size_kib": 103.6
       }
     }
   },
@@ -347,18 +347,18 @@
         "license": "Open Astronomical Survey (Pan-STARRS1 / DSS2 Public Data Release)"
       }
     ],
-    "processing": "Object-class (nebula) morphological star suppression + outer sky pedestal subtraction + radial edge feathering (r=0.56..0.94).",
+    "processing": "Object-class (nebula/nebula) star suppression + per_channel sky pedestal + Lupton/SDSS asinh stretch (Q=2.8, soft=0.18, gamma=1.24) + radial edge feathering (r=0.76..0.98).",
     "assets": {
       "proxy": {
         "path": "assets/textures/dso/m16_starless_512.webp",
         "resolution": "512x512",
-        "size_kib": 14.2
+        "size_kib": 25.0
       },
       "detail": {
         "path": "assets/textures/dso/m16_starless_1024.webp",
         "resolution": "1024x1024",
         "pixel_scale_arcsec": 2.99,
-        "size_kib": 46.3
+        "size_kib": 93.1
       }
     }
   },
@@ -380,18 +380,18 @@
         "license": "Open Astronomical Survey (Pan-STARRS1 / DSS2 Public Data Release)"
       }
     ],
-    "processing": "Object-class (nebula) morphological star suppression + outer sky pedestal subtraction + radial edge feathering (r=0.56..0.94).",
+    "processing": "Object-class (nebula/nebula) star suppression + per_channel sky pedestal + Lupton/SDSS asinh stretch (Q=3.0, soft=0.18, gamma=1.22) + radial edge feathering (r=0.76..0.98).",
     "assets": {
       "proxy": {
         "path": "assets/textures/dso/ngc7000_starless_512.webp",
         "resolution": "512x512",
-        "size_kib": 9.5
+        "size_kib": 18.5
       },
       "detail": {
         "path": "assets/textures/dso/ngc7000_starless_1024.webp",
         "resolution": "1024x1024",
         "pixel_scale_arcsec": 11.25,
-        "size_kib": 31.5
+        "size_kib": 74.5
       }
     }
   },
@@ -413,18 +413,18 @@
         "license": "Open Astronomical Survey (Pan-STARRS1 / DSS2 Public Data Release)"
       }
     ],
-    "processing": "Object-class (galaxy) morphological star suppression + outer sky pedestal subtraction + radial edge feathering (r=0.56..0.94).",
+    "processing": "Object-class (galaxy/galaxy) star suppression + per_channel sky pedestal + Lupton/SDSS asinh stretch (Q=4.5, soft=0.12, gamma=1.06) + radial edge feathering (r=0.68..0.96).",
     "assets": {
       "proxy": {
         "path": "assets/textures/dso/lmc_starless_512.webp",
         "resolution": "512x512",
-        "size_kib": 9.3
+        "size_kib": 29.8
       },
       "detail": {
         "path": "assets/textures/dso/lmc_starless_1024.webp",
         "resolution": "1024x1024",
         "pixel_scale_arcsec": 40.43,
-        "size_kib": 79.9
+        "size_kib": 211.1
       }
     }
   },
@@ -446,18 +446,18 @@
         "license": "Open Astronomical Survey (Pan-STARRS1 / DSS2 Public Data Release)"
       }
     ],
-    "processing": "Object-class (galaxy) morphological star suppression + outer sky pedestal subtraction + radial edge feathering (r=0.56..0.94).",
+    "processing": "Object-class (galaxy/galaxy) star suppression + per_channel sky pedestal + Lupton/SDSS asinh stretch (Q=4.5, soft=0.12, gamma=1.06) + radial edge feathering (r=0.68..0.96).",
     "assets": {
       "proxy": {
         "path": "assets/textures/dso/smc_starless_512.webp",
         "resolution": "512x512",
-        "size_kib": 9.3
+        "size_kib": 33.1
       },
       "detail": {
         "path": "assets/textures/dso/smc_starless_1024.webp",
         "resolution": "1024x1024",
         "pixel_scale_arcsec": 21.09,
-        "size_kib": 92.8
+        "size_kib": 239.6
       }
     }
   }
