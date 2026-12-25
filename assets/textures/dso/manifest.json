@@ -19,8 +19,17 @@
     ],
     "processing": "Multi-scale morphological star suppression (starless nebula extraction, zero baked-in stars; Gaia/Hipparcos catalogs render sharp stars on top) + outer sky pedestal subtraction + radial edge feathering (r=0.54..0.93).",
     "assets": {
-      "proxy": { "path": "assets/textures/dso/m45_starless_512.webp", "resolution": "512x512", "size_kib": 72.0 },
-      "detail": { "path": "assets/textures/dso/m45_starless_2048.webp", "resolution": "2048x2048", "pixel_scale_arcsec": 3.87, "size_kib": 960.6 }
+      "proxy": {
+        "path": "assets/textures/dso/m45_starless_512.webp",
+        "resolution": "512x512",
+        "size_kib": 72.0
+      },
+      "detail": {
+        "path": "assets/textures/dso/m45_starless_2048.webp",
+        "resolution": "2048x2048",
+        "pixel_scale_arcsec": 3.87,
+        "size_kib": 960.6
+      }
     }
   },
   {
@@ -43,8 +52,413 @@
     ],
     "processing": "Square 1024x1024 resample of seamless HST ACS Orion Nebula mosaic (~0.72 deg angular span centered on J2000 M42) + multi-scale morphological star suppression (starless nebula extraction, zero baked-in stars) + radial edge feathering (r=0.52..0.94).",
     "assets": {
-      "proxy": { "path": "assets/textures/dso/m42_starless_512.webp", "resolution": "512x512", "size_kib": 79.3 },
-      "detail": { "path": "assets/textures/dso/m42_starless_2048.webp", "resolution": "2048x2048", "pixel_scale_arcsec": 1.27, "size_kib": 622.3 }
+      "proxy": {
+        "path": "assets/textures/dso/m42_starless_512.webp",
+        "resolution": "512x512",
+        "size_kib": 79.3
+      },
+      "detail": {
+        "path": "assets/textures/dso/m42_starless_2048.webp",
+        "resolution": "2048x2048",
+        "pixel_scale_arcsec": 1.27,
+        "size_kib": 622.3
+      }
+    }
+  },
+  {
+    "id": "M31",
+    "name": "Andromeda Galaxy (M31)",
+    "ra_deg": 10.6847,
+    "dec_deg": 41.2687,
+    "fov_deg": 3.6,
+    "projection": "TAN",
+    "coordsys": "ICRS/J2000",
+    "orientation": "North up (+Y), East left (+U on inward sky-sphere plane)",
+    "sources": [
+      {
+        "dataset": "CDS/P/DSS2/color",
+        "service": "CDS Aladin HiPS2FITS",
+        "url": "https://alasky.cds.unistra.fr/hips-image-services/hips2fits?hips=CDS%2FP%2FDSS2%2Fcolor&ra=10.684700&dec=41.268700&fov=3.6000&width=1024&height=1024&projection=TAN&coordsys=icrs&rotation_angle=0.0&format=png",
+        "credit": "Pan-STARRS1 (STScI/IfA) / Digitized Sky Survey 2 (DSS2, STScI/Caltech/ROE) via CDS Aladin HiPS",
+        "license": "Open Astronomical Survey (Pan-STARRS1 / DSS2 Public Data Release)"
+      }
+    ],
+    "processing": "Object-class (galaxy) morphological star suppression + outer sky pedestal subtraction + radial edge feathering (r=0.56..0.94).",
+    "assets": {
+      "proxy": {
+        "path": "assets/textures/dso/m31_starless_512.webp",
+        "resolution": "512x512",
+        "size_kib": 7.7
+      },
+      "detail": {
+        "path": "assets/textures/dso/m31_starless_1024.webp",
+        "resolution": "1024x1024",
+        "pixel_scale_arcsec": 12.66,
+        "size_kib": 65.1
+      }
+    }
+  },
+  {
+    "id": "M33",
+    "name": "Triangulum Galaxy (M33)",
+    "ra_deg": 23.4621,
+    "dec_deg": 30.6602,
+    "fov_deg": 1.5,
+    "projection": "TAN",
+    "coordsys": "ICRS/J2000",
+    "orientation": "North up (+Y), East left (+U on inward sky-sphere plane)",
+    "sources": [
+      {
+        "dataset": "CDS/P/DSS2/color",
+        "service": "CDS Aladin HiPS2FITS",
+        "url": "https://alasky.cds.unistra.fr/hips-image-services/hips2fits?hips=CDS%2FP%2FDSS2%2Fcolor&ra=23.462100&dec=30.660200&fov=1.5000&width=1024&height=1024&projection=TAN&coordsys=icrs&rotation_angle=0.0&format=png",
+        "credit": "Pan-STARRS1 (STScI/IfA) / Digitized Sky Survey 2 (DSS2, STScI/Caltech/ROE) via CDS Aladin HiPS",
+        "license": "Open Astronomical Survey (Pan-STARRS1 / DSS2 Public Data Release)"
+      }
+    ],
+    "processing": "Object-class (galaxy) morphological star suppression + outer sky pedestal subtraction + radial edge feathering (r=0.56..0.94).",
+    "assets": {
+      "proxy": {
+        "path": "assets/textures/dso/m33_starless_512.webp",
+        "resolution": "512x512",
+        "size_kib": 9.1
+      },
+      "detail": {
+        "path": "assets/textures/dso/m33_starless_1024.webp",
+        "resolution": "1024x1024",
+        "pixel_scale_arcsec": 5.27,
+        "size_kib": 61.3
+      }
+    }
+  },
+  {
+    "id": "M13",
+    "name": "Hercules Globular Cluster (M13)",
+    "ra_deg": 250.4235,
+    "dec_deg": 36.4613,
+    "fov_deg": 0.45,
+    "projection": "TAN",
+    "coordsys": "ICRS/J2000",
+    "orientation": "North up (+Y), East left (+U on inward sky-sphere plane)",
+    "sources": [
+      {
+        "dataset": "CDS/P/PanSTARRS/DR1/color-z-zg-g",
+        "service": "CDS Aladin HiPS2FITS",
+        "url": "https://alasky.cds.unistra.fr/hips-image-services/hips2fits?hips=CDS%2FP%2FPanSTARRS%2FDR1%2Fcolor-z-zg-g&ra=250.423500&dec=36.461300&fov=0.4500&width=1024&height=1024&projection=TAN&coordsys=icrs&rotation_angle=0.0&format=png",
+        "credit": "Pan-STARRS1 (STScI/IfA) / Digitized Sky Survey 2 (DSS2, STScI/Caltech/ROE) via CDS Aladin HiPS",
+        "license": "Open Astronomical Survey (Pan-STARRS1 / DSS2 Public Data Release)"
+      }
+    ],
+    "processing": "Object-class (globular) morphological star suppression + outer sky pedestal subtraction + radial edge feathering (r=0.56..0.94).",
+    "assets": {
+      "proxy": {
+        "path": "assets/textures/dso/m13_starless_512.webp",
+        "resolution": "512x512",
+        "size_kib": 43.8
+      },
+      "detail": {
+        "path": "assets/textures/dso/m13_starless_1024.webp",
+        "resolution": "1024x1024",
+        "pixel_scale_arcsec": 1.58,
+        "size_kib": 206.4
+      }
+    }
+  },
+  {
+    "id": "M57",
+    "name": "Ring Nebula (M57)",
+    "ra_deg": 283.3962,
+    "dec_deg": 33.0292,
+    "fov_deg": 0.08,
+    "projection": "TAN",
+    "coordsys": "ICRS/J2000",
+    "orientation": "North up (+Y), East left (+U on inward sky-sphere plane)",
+    "sources": [
+      {
+        "dataset": "CDS/P/PanSTARRS/DR1/color-z-zg-g",
+        "service": "CDS Aladin HiPS2FITS",
+        "url": "https://alasky.cds.unistra.fr/hips-image-services/hips2fits?hips=CDS%2FP%2FPanSTARRS%2FDR1%2Fcolor-z-zg-g&ra=283.396200&dec=33.029200&fov=0.0800&width=1024&height=1024&projection=TAN&coordsys=icrs&rotation_angle=0.0&format=png",
+        "credit": "Pan-STARRS1 (STScI/IfA) / Digitized Sky Survey 2 (DSS2, STScI/Caltech/ROE) via CDS Aladin HiPS",
+        "license": "Open Astronomical Survey (Pan-STARRS1 / DSS2 Public Data Release)"
+      }
+    ],
+    "processing": "Object-class (nebula) morphological star suppression + outer sky pedestal subtraction + radial edge feathering (r=0.56..0.94).",
+    "assets": {
+      "proxy": {
+        "path": "assets/textures/dso/m57_starless_512.webp",
+        "resolution": "512x512",
+        "size_kib": 11.2
+      },
+      "detail": {
+        "path": "assets/textures/dso/m57_starless_1024.webp",
+        "resolution": "1024x1024",
+        "pixel_scale_arcsec": 0.28,
+        "size_kib": 52.6
+      }
+    }
+  },
+  {
+    "id": "M27",
+    "name": "Dumbbell Nebula (M27)",
+    "ra_deg": 299.9015,
+    "dec_deg": 22.7212,
+    "fov_deg": 0.28,
+    "projection": "TAN",
+    "coordsys": "ICRS/J2000",
+    "orientation": "North up (+Y), East left (+U on inward sky-sphere plane)",
+    "sources": [
+      {
+        "dataset": "CDS/P/PanSTARRS/DR1/color-z-zg-g",
+        "service": "CDS Aladin HiPS2FITS",
+        "url": "https://alasky.cds.unistra.fr/hips-image-services/hips2fits?hips=CDS%2FP%2FPanSTARRS%2FDR1%2Fcolor-z-zg-g&ra=299.901500&dec=22.721200&fov=0.2800&width=1024&height=1024&projection=TAN&coordsys=icrs&rotation_angle=0.0&format=png",
+        "credit": "Pan-STARRS1 (STScI/IfA) / Digitized Sky Survey 2 (DSS2, STScI/Caltech/ROE) via CDS Aladin HiPS",
+        "license": "Open Astronomical Survey (Pan-STARRS1 / DSS2 Public Data Release)"
+      }
+    ],
+    "processing": "Object-class (nebula) morphological star suppression + outer sky pedestal subtraction + radial edge feathering (r=0.56..0.94).",
+    "assets": {
+      "proxy": {
+        "path": "assets/textures/dso/m27_starless_512.webp",
+        "resolution": "512x512",
+        "size_kib": 21.5
+      },
+      "detail": {
+        "path": "assets/textures/dso/m27_starless_1024.webp",
+        "resolution": "1024x1024",
+        "pixel_scale_arcsec": 0.98,
+        "size_kib": 61.5
+      }
+    }
+  },
+  {
+    "id": "M1",
+    "name": "Crab Nebula (M1)",
+    "ra_deg": 83.6331,
+    "dec_deg": 22.0145,
+    "fov_deg": 0.22,
+    "projection": "TAN",
+    "coordsys": "ICRS/J2000",
+    "orientation": "North up (+Y), East left (+U on inward sky-sphere plane)",
+    "sources": [
+      {
+        "dataset": "CDS/P/PanSTARRS/DR1/color-z-zg-g",
+        "service": "CDS Aladin HiPS2FITS",
+        "url": "https://alasky.cds.unistra.fr/hips-image-services/hips2fits?hips=CDS%2FP%2FPanSTARRS%2FDR1%2Fcolor-z-zg-g&ra=83.633100&dec=22.014500&fov=0.2200&width=1024&height=1024&projection=TAN&coordsys=icrs&rotation_angle=0.0&format=png",
+        "credit": "Pan-STARRS1 (STScI/IfA) / Digitized Sky Survey 2 (DSS2, STScI/Caltech/ROE) via CDS Aladin HiPS",
+        "license": "Open Astronomical Survey (Pan-STARRS1 / DSS2 Public Data Release)"
+      }
+    ],
+    "processing": "Object-class (nebula) morphological star suppression + outer sky pedestal subtraction + radial edge feathering (r=0.56..0.94).",
+    "assets": {
+      "proxy": {
+        "path": "assets/textures/dso/m1_starless_512.webp",
+        "resolution": "512x512",
+        "size_kib": 10.6
+      },
+      "detail": {
+        "path": "assets/textures/dso/m1_starless_1024.webp",
+        "resolution": "1024x1024",
+        "pixel_scale_arcsec": 0.77,
+        "size_kib": 34.4
+      }
+    }
+  },
+  {
+    "id": "M8",
+    "name": "Lagoon Nebula (M8)",
+    "ra_deg": 270.9042,
+    "dec_deg": -24.3867,
+    "fov_deg": 1.8,
+    "projection": "TAN",
+    "coordsys": "ICRS/J2000",
+    "orientation": "North up (+Y), East left (+U on inward sky-sphere plane)",
+    "sources": [
+      {
+        "dataset": "CDS/P/PanSTARRS/DR1/color-z-zg-g",
+        "service": "CDS Aladin HiPS2FITS",
+        "url": "https://alasky.cds.unistra.fr/hips-image-services/hips2fits?hips=CDS%2FP%2FPanSTARRS%2FDR1%2Fcolor-z-zg-g&ra=270.904200&dec=-24.386700&fov=1.8000&width=1024&height=1024&projection=TAN&coordsys=icrs&rotation_angle=0.0&format=png",
+        "credit": "Pan-STARRS1 (STScI/IfA) / Digitized Sky Survey 2 (DSS2, STScI/Caltech/ROE) via CDS Aladin HiPS",
+        "license": "Open Astronomical Survey (Pan-STARRS1 / DSS2 Public Data Release)"
+      }
+    ],
+    "processing": "Object-class (nebula) morphological star suppression + outer sky pedestal subtraction + radial edge feathering (r=0.56..0.94).",
+    "assets": {
+      "proxy": {
+        "path": "assets/textures/dso/m8_starless_512.webp",
+        "resolution": "512x512",
+        "size_kib": 27.9
+      },
+      "detail": {
+        "path": "assets/textures/dso/m8_starless_1024.webp",
+        "resolution": "1024x1024",
+        "pixel_scale_arcsec": 6.33,
+        "size_kib": 119.5
+      }
+    }
+  },
+  {
+    "id": "M20",
+    "name": "Trifid Nebula (M20)",
+    "ra_deg": 270.675,
+    "dec_deg": -23.03,
+    "fov_deg": 0.75,
+    "projection": "TAN",
+    "coordsys": "ICRS/J2000",
+    "orientation": "North up (+Y), East left (+U on inward sky-sphere plane)",
+    "sources": [
+      {
+        "dataset": "CDS/P/PanSTARRS/DR1/color-z-zg-g",
+        "service": "CDS Aladin HiPS2FITS",
+        "url": "https://alasky.cds.unistra.fr/hips-image-services/hips2fits?hips=CDS%2FP%2FPanSTARRS%2FDR1%2Fcolor-z-zg-g&ra=270.675000&dec=-23.030000&fov=0.7500&width=1024&height=1024&projection=TAN&coordsys=icrs&rotation_angle=0.0&format=png",
+        "credit": "Pan-STARRS1 (STScI/IfA) / Digitized Sky Survey 2 (DSS2, STScI/Caltech/ROE) via CDS Aladin HiPS",
+        "license": "Open Astronomical Survey (Pan-STARRS1 / DSS2 Public Data Release)"
+      }
+    ],
+    "processing": "Object-class (nebula) morphological star suppression + outer sky pedestal subtraction + radial edge feathering (r=0.56..0.94).",
+    "assets": {
+      "proxy": {
+        "path": "assets/textures/dso/m20_starless_512.webp",
+        "resolution": "512x512",
+        "size_kib": 18.9
+      },
+      "detail": {
+        "path": "assets/textures/dso/m20_starless_1024.webp",
+        "resolution": "1024x1024",
+        "pixel_scale_arcsec": 2.64,
+        "size_kib": 61.6
+      }
+    }
+  },
+  {
+    "id": "M16",
+    "name": "Eagle Nebula (M16)",
+    "ra_deg": 274.7,
+    "dec_deg": -13.8067,
+    "fov_deg": 0.85,
+    "projection": "TAN",
+    "coordsys": "ICRS/J2000",
+    "orientation": "North up (+Y), East left (+U on inward sky-sphere plane)",
+    "sources": [
+      {
+        "dataset": "CDS/P/DSS2/color",
+        "service": "CDS Aladin HiPS2FITS",
+        "url": "https://alasky.cds.unistra.fr/hips-image-services/hips2fits?hips=CDS%2FP%2FDSS2%2Fcolor&ra=274.700000&dec=-13.806700&fov=0.8500&width=1024&height=1024&projection=TAN&coordsys=icrs&rotation_angle=0.0&format=png",
+        "credit": "Pan-STARRS1 (STScI/IfA) / Digitized Sky Survey 2 (DSS2, STScI/Caltech/ROE) via CDS Aladin HiPS",
+        "license": "Open Astronomical Survey (Pan-STARRS1 / DSS2 Public Data Release)"
+      }
+    ],
+    "processing": "Object-class (nebula) morphological star suppression + outer sky pedestal subtraction + radial edge feathering (r=0.56..0.94).",
+    "assets": {
+      "proxy": {
+        "path": "assets/textures/dso/m16_starless_512.webp",
+        "resolution": "512x512",
+        "size_kib": 14.2
+      },
+      "detail": {
+        "path": "assets/textures/dso/m16_starless_1024.webp",
+        "resolution": "1024x1024",
+        "pixel_scale_arcsec": 2.99,
+        "size_kib": 46.3
+      }
+    }
+  },
+  {
+    "id": "NGC7000",
+    "name": "North America Nebula (NGC 7000)",
+    "ra_deg": 314.8,
+    "dec_deg": 44.33,
+    "fov_deg": 3.2,
+    "projection": "TAN",
+    "coordsys": "ICRS/J2000",
+    "orientation": "North up (+Y), East left (+U on inward sky-sphere plane)",
+    "sources": [
+      {
+        "dataset": "CDS/P/DSS2/color",
+        "service": "CDS Aladin HiPS2FITS",
+        "url": "https://alasky.cds.unistra.fr/hips-image-services/hips2fits?hips=CDS%2FP%2FDSS2%2Fcolor&ra=314.800000&dec=44.330000&fov=3.2000&width=1024&height=1024&projection=TAN&coordsys=icrs&rotation_angle=0.0&format=png",
+        "credit": "Pan-STARRS1 (STScI/IfA) / Digitized Sky Survey 2 (DSS2, STScI/Caltech/ROE) via CDS Aladin HiPS",
+        "license": "Open Astronomical Survey (Pan-STARRS1 / DSS2 Public Data Release)"
+      }
+    ],
+    "processing": "Object-class (nebula) morphological star suppression + outer sky pedestal subtraction + radial edge feathering (r=0.56..0.94).",
+    "assets": {
+      "proxy": {
+        "path": "assets/textures/dso/ngc7000_starless_512.webp",
+        "resolution": "512x512",
+        "size_kib": 9.5
+      },
+      "detail": {
+        "path": "assets/textures/dso/ngc7000_starless_1024.webp",
+        "resolution": "1024x1024",
+        "pixel_scale_arcsec": 11.25,
+        "size_kib": 31.5
+      }
+    }
+  },
+  {
+    "id": "LMC",
+    "name": "Large Magellanic Cloud (LMC)",
+    "ra_deg": 80.8942,
+    "dec_deg": -69.7561,
+    "fov_deg": 11.5,
+    "projection": "TAN",
+    "coordsys": "ICRS/J2000",
+    "orientation": "North up (+Y), East left (+U on inward sky-sphere plane)",
+    "sources": [
+      {
+        "dataset": "CDS/P/DSS2/color",
+        "service": "CDS Aladin HiPS2FITS",
+        "url": "https://alasky.cds.unistra.fr/hips-image-services/hips2fits?hips=CDS%2FP%2FDSS2%2Fcolor&ra=80.894200&dec=-69.756100&fov=11.5000&width=1024&height=1024&projection=TAN&coordsys=icrs&rotation_angle=0.0&format=png",
+        "credit": "Pan-STARRS1 (STScI/IfA) / Digitized Sky Survey 2 (DSS2, STScI/Caltech/ROE) via CDS Aladin HiPS",
+        "license": "Open Astronomical Survey (Pan-STARRS1 / DSS2 Public Data Release)"
+      }
+    ],
+    "processing": "Object-class (galaxy) morphological star suppression + outer sky pedestal subtraction + radial edge feathering (r=0.56..0.94).",
+    "assets": {
+      "proxy": {
+        "path": "assets/textures/dso/lmc_starless_512.webp",
+        "resolution": "512x512",
+        "size_kib": 9.3
+      },
+      "detail": {
+        "path": "assets/textures/dso/lmc_starless_1024.webp",
+        "resolution": "1024x1024",
+        "pixel_scale_arcsec": 40.43,
+        "size_kib": 79.9
+      }
+    }
+  },
+  {
+    "id": "SMC",
+    "name": "Small Magellanic Cloud (SMC)",
+    "ra_deg": 13.1583,
+    "dec_deg": -72.8003,
+    "fov_deg": 6.0,
+    "projection": "TAN",
+    "coordsys": "ICRS/J2000",
+    "orientation": "North up (+Y), East left (+U on inward sky-sphere plane)",
+    "sources": [
+      {
+        "dataset": "CDS/P/DSS2/color",
+        "service": "CDS Aladin HiPS2FITS",
+        "url": "https://alasky.cds.unistra.fr/hips-image-services/hips2fits?hips=CDS%2FP%2FDSS2%2Fcolor&ra=13.158300&dec=-72.800300&fov=6.0000&width=1024&height=1024&projection=TAN&coordsys=icrs&rotation_angle=0.0&format=png",
+        "credit": "Pan-STARRS1 (STScI/IfA) / Digitized Sky Survey 2 (DSS2, STScI/Caltech/ROE) via CDS Aladin HiPS",
+        "license": "Open Astronomical Survey (Pan-STARRS1 / DSS2 Public Data Release)"
+      }
+    ],
+    "processing": "Object-class (galaxy) morphological star suppression + outer sky pedestal subtraction + radial edge feathering (r=0.56..0.94).",
+    "assets": {
+      "proxy": {
+        "path": "assets/textures/dso/smc_starless_512.webp",
+        "resolution": "512x512",
+        "size_kib": 9.3
+      },
+      "detail": {
+        "path": "assets/textures/dso/smc_starless_1024.webp",
+        "resolution": "1024x1024",
+        "pixel_scale_arcsec": 21.09,
+        "size_kib": 92.8
+      }
     }
   }
 ]
