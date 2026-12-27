@@ -1,0 +1,288 @@
+{
+  "schemaVersion": "1.0.0",
+  "siteId": "mars_jezero_hirise_z12",
+  "placeId": "nom:mars:Jezero",
+  "perseverancePlaceId": "nom:mars:Perseverance (Jezero Crater)",
+  "body": "mars",
+  "generatedAtUtc": "2026-12-27T11:11:06Z",
+  "coordinateFrame": {
+    "crs": "Mars Planetocentric Positive-East Equirectangular (EPSG:104905 / IAU_MARS_2000)",
+    "equatorialRadiusM": 3396190.0,
+    "polarRadiusM": 3376200.0,
+    "meanRadiusM": 3389500.0,
+    "verticalDatum": "MOLA Areoid (HRSC+MOLA Blend DEM v2)"
+  },
+  "bounds": {
+    "latMin": 18.28125,
+    "latMax": 18.6328125,
+    "lonMin": 77.2558594,
+    "lonMax": 77.6074219,
+    "extentNsKm": 20.8,
+    "extentEwKm": 19.73,
+    "validHiRiseCoveragePct": 56.92,
+    "validHiRiseAlphaGt0Pct": 65.11,
+    "validPixelCountAlphaGt128": 2387472,
+    "totalPixelCount": 4194304,
+    "validCoverageMaskThreshold": "alpha > 128 on delivered 2048x2048 WebP",
+    "validCoveragePolygonNote": "34-vertex outer-hull approximation sampled across 20 vertical scan columns (alpha > 128); excludes internal gaps/holes",
+    "featherM": 550.0,
+    "validCoveragePolygonLatLon": [
+      [
+        18.61598,
+        77.27424
+      ],
+      [
+        18.61856,
+        77.29278
+      ],
+      [
+        18.62113,
+        77.31133
+      ],
+      [
+        18.55982,
+        77.32971
+      ],
+      [
+        18.56291,
+        77.34826
+      ],
+      [
+        18.57579,
+        77.36681
+      ],
+      [
+        18.57785,
+        77.38536
+      ],
+      [
+        18.58009,
+        77.40373
+      ],
+      [
+        18.62818,
+        77.42228
+      ],
+      [
+        18.62818,
+        77.44083
+      ],
+      [
+        18.62818,
+        77.45938
+      ],
+      [
+        18.62818,
+        77.47775
+      ],
+      [
+        18.58541,
+        77.4963
+      ],
+      [
+        18.58043,
+        77.51485
+      ],
+      [
+        18.58266,
+        77.5334
+      ],
+      [
+        18.55175,
+        77.55178
+      ],
+      [
+        18.41126,
+        77.57032
+      ],
+      [
+        18.35115,
+        77.57032
+      ],
+      [
+        18.34892,
+        77.55178
+      ],
+      [
+        18.34703,
+        77.5334
+      ],
+      [
+        18.34497,
+        77.51485
+      ],
+      [
+        18.32161,
+        77.4963
+      ],
+      [
+        18.31921,
+        77.47775
+      ],
+      [
+        18.31714,
+        77.45938
+      ],
+      [
+        18.31491,
+        77.44083
+      ],
+      [
+        18.31268,
+        77.42228
+      ],
+      [
+        18.36334,
+        77.40373
+      ],
+      [
+        18.36128,
+        77.38536
+      ],
+      [
+        18.35905,
+        77.36681
+      ],
+      [
+        18.35699,
+        77.34826
+      ],
+      [
+        18.38636,
+        77.32971
+      ],
+      [
+        18.38413,
+        77.31133
+      ],
+      [
+        18.38172,
+        77.29278
+      ],
+      [
+        18.37966,
+        77.27424
+      ]
+    ]
+  },
+  "pointsOfInterest": {
+    "jezeroCraterCenter": {
+      "lat": 18.38,
+      "lon": 77.58,
+      "insideHiRiseValidMask": false,
+      "note": "Eastern crater floor center lies outside the 56.92% irregular HiRISE delta mosaic mask (alpha > 128; alpha=0 at center); rendered from global mars_z7 (76.04 m/px)."
+    },
+    "perseveranceLanding": {
+      "name": "Octavia E. Butler Landing (Perseverance / Ingenuity)",
+      "lat": 18.4447,
+      "lon": 77.4508,
+      "dateUtc": "2021-02-18T20:55:00Z",
+      "insideHiRiseValidMask": true
+    },
+    "westernRiverDelta": {
+      "lat": 18.49,
+      "lon": 77.4,
+      "insideHiRiseValidMask": true
+    },
+    "suggestedPracticeZone": {
+      "name": "Jezero Floor Plain (Flat Reference Zone)",
+      "lat": 18.425,
+      "lon": 77.485,
+      "note": "Viewing & approach reference only \u2014 landing disabled until local 1 m HiRISE DTM is integrated.",
+      "insideHiRiseValidMask": true
+    }
+  },
+  "imagery": {
+    "status": "real_local_detail_patch",
+    "textureFile": "jezero_hirise_z12_ortho.webp",
+    "widthPx": 2048,
+    "heightPx": 2048,
+    "fileSizeBytes": 737972,
+    "sha256": "6e822192299675f65dcbddb2cbccb577afe157c936821ec97db464aab2324c5b",
+    "gsdNsM": 10.16,
+    "gsdEwM": 9.63,
+    "effectiveGsdM": 9.89,
+    "nativeSourceGsdM": 0.25,
+    "globalMarsBaseGsdM": 76.04,
+    "improvementFactorVsGlobal": 7.69,
+    "wmtsLayerId": "JEZ_hirise_soc_006_orthoMosaic_25cm_Eqc_latTs0_lon0_first_dd",
+    "wmtsTileMatrix": 12,
+    "wmtsRowRange": [
+      1624,
+      1631
+    ],
+    "wmtsColRange": [
+      5854,
+      5861
+    ],
+    "downloadedTiles": 64,
+    "downloadedSourceBytes": 2457597,
+    "colorMatchBase": "Tianwen-1 Mars Global Color Mosaic (local mars_color_clean.vrt)",
+    "sourceUrl": "https://trek.nasa.gov/tiles/Mars/EQ/JEZ_hirise_soc_006_orthoMosaic_25cm_Eqc_latTs0_lon0_first_dd/1.0.0/WMTSCapabilities.xml",
+    "referenceUrl": "https://www.usgs.gov/media/images/jezero-crater-mars-2"
+  },
+  "elevation": {
+    "status": "global_mars_z7_dem_only",
+    "localHighResDemAvailable": false,
+    "activeDemSource": "Global HRSC + MOLA Blended DEM v2 (baked into mars_z7)",
+    "activeDemGsdM": 149.7,
+    "sourceDemNativeGsdM": 200.0,
+    "missingLocalProduct": {
+      "name": "USGS Mars 2020 TRN HiRISE DTM Mosaic (1.0 m/px) & CTX DTM (20 m/px)",
+      "reference": "Fergason et al. (2020), USGS Astrogeology Science Center",
+      "reasonNotBundled": "Multi-GB PDS/Astropedia GeoTIFF excluded by DC12 no-mass-download policy; zero synthetic/fake heights substituted."
+    },
+    "honestyGuarantee": "Patch drapes strictly onto live mars_z7 HRSC+MOLA S2TerrainHeight with zero fabricated elevation.",
+    "audit": {
+      "localRawDemChecked": true,
+      "sourceProduct": "Mars_HRSC_MOLA_BlendDEM_Global_200mp_v2.tif",
+      "sourcePixelScaleM": 200.0,
+      "s2BakedDemGsdM": 149.7,
+      "patchPixels": [
+        106,
+        105
+      ],
+      "elevationMinM": -2716.0,
+      "elevationMaxM": -1678.0,
+      "elevationMeanM": -2413.23,
+      "spotElevationsM": {
+        "jezeroCraterCenter_18.38N_77.58E": -2648.0,
+        "perseveranceLanding_18.4447N_77.4508E": -2586.0,
+        "westernDeltaScarp_18.49N_77.40E": -2435.0,
+        "neretvaVallisInlet_18.54N_77.29E": -1923.0,
+        "belvaCrater_18.52N_77.40E": -2444.0
+      }
+    }
+  },
+  "landability": {
+    "landingEnabled": false,
+    "status": "viewing_and_approach_only",
+    "reason": "Real HiRISE detail imagery (9.9 m/px local pack) is available, but elevation remains global HRSC+MOLA Z7 (149.7 m/px). Local 1 m HiRISE DTM and Martian landing flight QA are required before enabling landing approach."
+  },
+  "licensingAndCredits": {
+    "license": "Public Domain (U.S. Government / NASA PDS / USGS) \u00b7 ESA/DLR/FU Berlin HRSC open scientific data",
+    "terms": "Free for educational, scientific, and non-commercial/commercial visualization with proper source attribution.",
+    "requiredCredits": [
+      "HiRISE Orthomosaic: NASA / JPL-Caltech / University of Arizona / USGS Astrogeology Science Center",
+      "Global Mars Elevation (HRSC+MOLA Blend DEM): ESA / DLR / FU Berlin (G. Neukum) \u00b7 NASA / GSFC (MOLA Science Team) \u00b7 USGS",
+      "Global Mars Color Base: CNSA / Tianwen-1 MoRIC"
+    ],
+    "productSpecificTerms": {
+      "hiriseOrthomosaic": {
+        "product": "Mars 2020 TRN HiRISE Orthomosaic (JEZ_hirise_soc_006_orthoMosaic_25cm_Eqc_latTs0_lon0_first_dd)",
+        "provider": "NASA / JPL-Caltech / University of Arizona / USGS Astrogeology Science Center (USGS media page also credits NASA/MSSS/USGS for composite display)",
+        "license": "Public Domain (U.S. Government / NASA PDS / USGS Astropedia)"
+      },
+      "globalMarsColorBase": {
+        "product": "CNSA Tianwen-1 MoRIC Mars Global Color Mosaic (76 m/px)",
+        "provider": "CNSA / NAOC (Tianwen-1 Science Team)",
+        "license": "Public scientific release for non-commercial/educational visualization with CNSA/NAOC attribution"
+      },
+      "globalMarsDem": {
+        "product": "Mars HRSC MOLA Blended DEM Global 200m v2",
+        "provider": "ESA / DLR / FU Berlin (HRSC, G. Neukum) \u00b7 NASA / GSFC (MOLA) \u00b7 USGS Astrogeology",
+        "license": "Public Domain (USGS/NASA MOLA) & Open Scientific Data (ESA/DLR/FU Berlin HRSC)"
+      }
+    }
+  }
+}
