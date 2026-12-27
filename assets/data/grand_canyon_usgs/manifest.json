@@ -1,0 +1,559 @@
+{
+  "schemaVersion": 1,
+  "packId": "dc10-p11-grand-canyon-usgs-real-v1",
+  "dataProvenance": "real-usgs-3dep",
+  "retrievedAtUtc": "2026-12-26T21:14:55.281Z",
+  "corridor": {
+    "name": "Grand Canyon South Rim · Bright Angel · Inner Gorge Corridor",
+    "centerLatDeg": 36.085,
+    "centerLonDeg": -112.115,
+    "halfSpanEastM": 5600,
+    "halfSpanNorthM": 5200,
+    "spanEastM": 11200,
+    "spanNorthM": 10400,
+    "bbox4326": [
+      -112.1772481,
+      36.0381363,
+      -112.0527519,
+      36.1318637
+    ],
+    "crs": "EPSG:4326"
+  },
+  "elevation": {
+    "sourceName": "USGS National Map 3D Elevation Program (3DEP)",
+    "serviceUrl": "https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer",
+    "exportEndpointTemplate": "https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/exportImage?bbox={lonMin},{latMin},{lonMax},{latMax}&bboxSR=4326&size={width},{height}&imageSR=4326&adjustAspectRatio=false&format=tiff&pixelType=F32&f=image",
+    "doi": "10.5066/P93Y4FMJ",
+    "license": "Public Domain / CC0 1.0 Universal (U.S. Geological Survey)",
+    "corsAllowOrigin": "*",
+    "costUsd": 0,
+    "apiKeyRequired": false,
+    "verticalDatum": "NAVD88 (converted to WGS84 ellipsoid via NGS GEOID18 at runtime)",
+    "mosaicWidth": 513,
+    "mosaicHeight": 513,
+    "gridTilesX": 4,
+    "gridTilesY": 4,
+    "tileSamples": 129,
+    "rowOrder": "south-to-north",
+    "encoding": "uint16-le",
+    "quantOffsetM": 500,
+    "quantScaleM": 0.05,
+    "resolutionEastMPerPx": 21.88,
+    "resolutionNorthMPerPx": 20.31,
+    "minNavd88M": 721.57,
+    "maxNavd88M": 2225.63,
+    "reliefM": 1504.06,
+    "totalBytes": 532512,
+    "rawSourceGeoTiffSha256": "9b6c7413a11bc2837c62fd13d7e3e28ed31263f5bb239cff6bc22e431473e579",
+    "tiles": [
+      {
+        "tx": 0,
+        "ty": 0,
+        "path": "dem/tile_0_0.bin",
+        "bytes": 33282,
+        "sha256": "f69da6993e0dea37f6d3a62b3f6b3900acebc524995caf6d294652e158206fc1",
+        "minNavd88M": 1448.74,
+        "maxNavd88M": 2133.1,
+        "bbox4326": [
+          -112.1772481,
+          36.0381363,
+          -112.146124,
+          36.0615681
+        ]
+      },
+      {
+        "tx": 1,
+        "ty": 0,
+        "path": "dem/tile_1_0.bin",
+        "bytes": 33282,
+        "sha256": "d51fc02e365a3d59eaf496fa7bd96b998c5c845b70459f914def72ec314e1d5c",
+        "minNavd88M": 1631.02,
+        "maxNavd88M": 2155.25,
+        "bbox4326": [
+          -112.146124,
+          36.0381363,
+          -112.115,
+          36.0615681
+        ]
+      },
+      {
+        "tx": 2,
+        "ty": 0,
+        "path": "dem/tile_2_0.bin",
+        "bytes": 33282,
+        "sha256": "cf7dcfff56615a6cc0950b65331d04546a870b3f4823b7d43cdf7e7835eb0136",
+        "minNavd88M": 1255.78,
+        "maxNavd88M": 2211.09,
+        "bbox4326": [
+          -112.115,
+          36.0381363,
+          -112.083876,
+          36.0615681
+        ]
+      },
+      {
+        "tx": 3,
+        "ty": 0,
+        "path": "dem/tile_3_0.bin",
+        "bytes": 33282,
+        "sha256": "7cb11b9e20fdc60c8580c77ca0bda39b1bac63b1c06e0069a408a03ec0b43705",
+        "minNavd88M": 1257.77,
+        "maxNavd88M": 2225.63,
+        "bbox4326": [
+          -112.083876,
+          36.0381363,
+          -112.0527519,
+          36.0615681
+        ]
+      },
+      {
+        "tx": 0,
+        "ty": 1,
+        "path": "dem/tile_0_1.bin",
+        "bytes": 33282,
+        "sha256": "36476f78320182517ca5034ca82ed7b35deafa8e96fa4db1a7d76f508748ce6a",
+        "minNavd88M": 1034.26,
+        "maxNavd88M": 2154.88,
+        "bbox4326": [
+          -112.1772481,
+          36.0615681,
+          -112.146124,
+          36.085
+        ]
+      },
+      {
+        "tx": 1,
+        "ty": 1,
+        "path": "dem/tile_1_1.bin",
+        "bytes": 33282,
+        "sha256": "627c972030fe1bbdf6b04830c761db6f041e4a0e8d2010f25514845fb9b82027",
+        "minNavd88M": 1043.75,
+        "maxNavd88M": 2163.6,
+        "bbox4326": [
+          -112.146124,
+          36.0615681,
+          -112.115,
+          36.085
+        ]
+      },
+      {
+        "tx": 2,
+        "ty": 1,
+        "path": "dem/tile_2_1.bin",
+        "bytes": 33282,
+        "sha256": "2f862feab92720522f8ba2cff8e4e6e717da3ec191aa5791b299a406dd7855fe",
+        "minNavd88M": 888.13,
+        "maxNavd88M": 2170.75,
+        "bbox4326": [
+          -112.115,
+          36.0615681,
+          -112.083876,
+          36.085
+        ]
+      },
+      {
+        "tx": 3,
+        "ty": 1,
+        "path": "dem/tile_3_1.bin",
+        "bytes": 33282,
+        "sha256": "45875675def2c82ba4f33681ffa373e020cef81b87c50bcc5b987af1dca7b8bf",
+        "minNavd88M": 1024.97,
+        "maxNavd88M": 1870.81,
+        "bbox4326": [
+          -112.083876,
+          36.0615681,
+          -112.0527519,
+          36.085
+        ]
+      },
+      {
+        "tx": 0,
+        "ty": 2,
+        "path": "dem/tile_0_2.bin",
+        "bytes": 33282,
+        "sha256": "ac7b4fa6c1b29ce9a7f461705833b5452a0412ca2b02331f2ffef722dbc291c5",
+        "minNavd88M": 721.57,
+        "maxNavd88M": 1575.81,
+        "bbox4326": [
+          -112.1772481,
+          36.085,
+          -112.146124,
+          36.1084319
+        ]
+      },
+      {
+        "tx": 1,
+        "ty": 2,
+        "path": "dem/tile_1_2.bin",
+        "bytes": 33282,
+        "sha256": "f048f5b6c3337f5c0437929843f98cd8e2cd0cfd1ea60e0e769c1653267c07bc",
+        "minNavd88M": 724.42,
+        "maxNavd88M": 1529.97,
+        "bbox4326": [
+          -112.146124,
+          36.085,
+          -112.115,
+          36.1084319
+        ]
+      },
+      {
+        "tx": 2,
+        "ty": 2,
+        "path": "dem/tile_2_2.bin",
+        "bytes": 33282,
+        "sha256": "8d6d1367e0dc0fd4f8aedc625dd676bb0d7ccad45eeaf6d8967114524f8c429f",
+        "minNavd88M": 730.09,
+        "maxNavd88M": 1489.49,
+        "bbox4326": [
+          -112.115,
+          36.085,
+          -112.083876,
+          36.1084319
+        ]
+      },
+      {
+        "tx": 3,
+        "ty": 2,
+        "path": "dem/tile_3_2.bin",
+        "bytes": 33282,
+        "sha256": "36f75a8188b9768d432830a01264445e41074d71bcbc8ed2ca35837b31622ef0",
+        "minNavd88M": 741.46,
+        "maxNavd88M": 1596.55,
+        "bbox4326": [
+          -112.083876,
+          36.085,
+          -112.0527519,
+          36.1084319
+        ]
+      },
+      {
+        "tx": 0,
+        "ty": 3,
+        "path": "dem/tile_0_3.bin",
+        "bytes": 33282,
+        "sha256": "194c8f507804d633b69c9f3b5c88a8b7661cc6ff5d2d0548cc7a2bc0818781a4",
+        "minNavd88M": 762.38,
+        "maxNavd88M": 1828.84,
+        "bbox4326": [
+          -112.1772481,
+          36.1084319,
+          -112.146124,
+          36.1318637
+        ]
+      },
+      {
+        "tx": 1,
+        "ty": 3,
+        "path": "dem/tile_1_3.bin",
+        "bytes": 33282,
+        "sha256": "9f0bf74b82e25a4f2e9d2b5b6dd5e394032efc78c437ae1dc7dc5bfe01fde664",
+        "minNavd88M": 779.98,
+        "maxNavd88M": 1704.13,
+        "bbox4326": [
+          -112.146124,
+          36.1084319,
+          -112.115,
+          36.1318637
+        ]
+      },
+      {
+        "tx": 2,
+        "ty": 3,
+        "path": "dem/tile_2_3.bin",
+        "bytes": 33282,
+        "sha256": "3df41f07f5b5dc96b2d3003ed4d1d13099880aa3755b2b3c14cce463ad653a89",
+        "minNavd88M": 783.89,
+        "maxNavd88M": 1618.06,
+        "bbox4326": [
+          -112.115,
+          36.1084319,
+          -112.083876,
+          36.1318637
+        ]
+      },
+      {
+        "tx": 3,
+        "ty": 3,
+        "path": "dem/tile_3_3.bin",
+        "bytes": 33282,
+        "sha256": "e6b415050eedb35c06b443ad831bb58f465dcfb5f6a55195ec8b356fd2977358",
+        "minNavd88M": 854.67,
+        "maxNavd88M": 1819.56,
+        "bbox4326": [
+          -112.083876,
+          36.1084319,
+          -112.0527519,
+          36.1318637
+        ]
+      }
+    ]
+  },
+  "imagery": {
+    "sourceName": "USGS The National Map — USGSImageryOnly (USDA NAIP / USGS High-Res Orthoimagery)",
+    "serviceUrl": "https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer",
+    "tileEndpointTemplate": "https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer/tile/{z}/{y}/{x}",
+    "exportEndpointTemplate": "https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer/export?bbox={lonMin},{latMin},{lonMax},{latMax}&bboxSR=4326&size={width},{height}&imageSR=4326&format=jpg&f=image",
+    "license": "Public Domain (U.S. Geological Survey / USDA-FPAC/GEO NAIP)",
+    "corsAllowOrigin": "*",
+    "costUsd": 0,
+    "apiKeyRequired": false,
+    "mosaicWidth": 2048,
+    "mosaicHeight": 1540,
+    "gridTilesX": 4,
+    "gridTilesY": 4,
+    "tileWidthPx": 512,
+    "tileHeightPx": 385,
+    "format": "image/jpeg",
+    "resolutionEastMPerPx": 5.47,
+    "resolutionNorthMPerPx": 6.75,
+    "totalBytes": 1186398,
+    "tiles": [
+      {
+        "tx": 0,
+        "ty": 0,
+        "path": "imagery/tile_0_0.jpg",
+        "bytes": 82371,
+        "sha256": "efd1138f8977d8b4e8032990a39fc8288e721c19519c5be0e0ceb6c4da563fb0",
+        "bbox4326": [
+          -112.1772481,
+          36.0381363,
+          -112.146124,
+          36.0615681
+        ]
+      },
+      {
+        "tx": 1,
+        "ty": 0,
+        "path": "imagery/tile_1_0.jpg",
+        "bytes": 91480,
+        "sha256": "8a69bd4b645830eb7d9de54575cb29cc5a4130f28ea735d52150f7e57a78fae7",
+        "bbox4326": [
+          -112.146124,
+          36.0381363,
+          -112.115,
+          36.0615681
+        ]
+      },
+      {
+        "tx": 2,
+        "ty": 0,
+        "path": "imagery/tile_2_0.jpg",
+        "bytes": 80709,
+        "sha256": "1163d9c83a320f9f0ca8e06537d25d6044cdde2f9b594dfb66605a1f13aa7b16",
+        "bbox4326": [
+          -112.115,
+          36.0381363,
+          -112.083876,
+          36.0615681
+        ]
+      },
+      {
+        "tx": 3,
+        "ty": 0,
+        "path": "imagery/tile_3_0.jpg",
+        "bytes": 63723,
+        "sha256": "079c94cfb8e6d8f38440a3297a7f88d35a11306e96369c760d43e7f7cbb31198",
+        "bbox4326": [
+          -112.083876,
+          36.0381363,
+          -112.0527519,
+          36.0615681
+        ]
+      },
+      {
+        "tx": 0,
+        "ty": 1,
+        "path": "imagery/tile_0_1.jpg",
+        "bytes": 79694,
+        "sha256": "9a662fb51c98ae04719e5fd9ea953a96f8ce4bf8066ed5e67906449efe7957c7",
+        "bbox4326": [
+          -112.1772481,
+          36.0615681,
+          -112.146124,
+          36.085
+        ]
+      },
+      {
+        "tx": 1,
+        "ty": 1,
+        "path": "imagery/tile_1_1.jpg",
+        "bytes": 82003,
+        "sha256": "6751817fba588933b04e8d9d2635a7f2dd04255516c4c2096e1a169c79429749",
+        "bbox4326": [
+          -112.146124,
+          36.0615681,
+          -112.115,
+          36.085
+        ]
+      },
+      {
+        "tx": 2,
+        "ty": 1,
+        "path": "imagery/tile_2_1.jpg",
+        "bytes": 68560,
+        "sha256": "23fb96024c4abfee4d2fcbd4b3f7c0224cdf41a0ac33a5bb19b17b3e98ee4166",
+        "bbox4326": [
+          -112.115,
+          36.0615681,
+          -112.083876,
+          36.085
+        ]
+      },
+      {
+        "tx": 3,
+        "ty": 1,
+        "path": "imagery/tile_3_1.jpg",
+        "bytes": 63882,
+        "sha256": "262dfc207473f339c998a8e7185c4a139b919e44be01b41bda9077afb39c0a27",
+        "bbox4326": [
+          -112.083876,
+          36.0615681,
+          -112.0527519,
+          36.085
+        ]
+      },
+      {
+        "tx": 0,
+        "ty": 2,
+        "path": "imagery/tile_0_2.jpg",
+        "bytes": 74969,
+        "sha256": "c7becd2d77cc4b661756d42571ff6fad13ac7d572d3ffca5bcb42231ee907a68",
+        "bbox4326": [
+          -112.1772481,
+          36.085,
+          -112.146124,
+          36.1084319
+        ]
+      },
+      {
+        "tx": 1,
+        "ty": 2,
+        "path": "imagery/tile_1_2.jpg",
+        "bytes": 68317,
+        "sha256": "a4906a14a3c3d76b0ba7b1f26ecddc57cb0812b664daaf5dd4687bc74e548222",
+        "bbox4326": [
+          -112.146124,
+          36.085,
+          -112.115,
+          36.1084319
+        ]
+      },
+      {
+        "tx": 2,
+        "ty": 2,
+        "path": "imagery/tile_2_2.jpg",
+        "bytes": 78468,
+        "sha256": "6740148e702d8e8d7ba104c0012f0a419af36c05c375a2359693011995d85464",
+        "bbox4326": [
+          -112.115,
+          36.085,
+          -112.083876,
+          36.1084319
+        ]
+      },
+      {
+        "tx": 3,
+        "ty": 2,
+        "path": "imagery/tile_3_2.jpg",
+        "bytes": 63683,
+        "sha256": "6cd20c265c7a4423538d68f1bb9196043cba77ab12d5eae8f84825a16743dc72",
+        "bbox4326": [
+          -112.083876,
+          36.085,
+          -112.0527519,
+          36.1084319
+        ]
+      },
+      {
+        "tx": 0,
+        "ty": 3,
+        "path": "imagery/tile_0_3.jpg",
+        "bytes": 68803,
+        "sha256": "ceb3679ae542357e1bd506b2d3d75c59f62a78777ccde35fe3f1451d436dd21f",
+        "bbox4326": [
+          -112.1772481,
+          36.1084319,
+          -112.146124,
+          36.1318637
+        ]
+      },
+      {
+        "tx": 1,
+        "ty": 3,
+        "path": "imagery/tile_1_3.jpg",
+        "bytes": 72567,
+        "sha256": "16e5f86197bbb2c7e882a1b10dd37aad09fc16f40a535f8cce028f87261d76ec",
+        "bbox4326": [
+          -112.146124,
+          36.1084319,
+          -112.115,
+          36.1318637
+        ]
+      },
+      {
+        "tx": 2,
+        "ty": 3,
+        "path": "imagery/tile_2_3.jpg",
+        "bytes": 73234,
+        "sha256": "2e39d43ec4477f47cdfc1ff8047ed94b80cb310933b7fa03b45b8e2868c345da",
+        "bbox4326": [
+          -112.115,
+          36.1084319,
+          -112.083876,
+          36.1318637
+        ]
+      },
+      {
+        "tx": 3,
+        "ty": 3,
+        "path": "imagery/tile_3_3.jpg",
+        "bytes": 73935,
+        "sha256": "84cf73c60e5ff4cfeed0f74cb7303ac1f3263bcb3c864db16f093950bd938b76",
+        "bbox4326": [
+          -112.083876,
+          36.1084319,
+          -112.0527519,
+          36.1318637
+        ]
+      }
+    ]
+  },
+  "verifiedSpotChecks": [
+    {
+      "name": "Mather Point (South Rim)",
+      "latDeg": 36.06165,
+      "lonDeg": -112.10795,
+      "publishedApproxM": 2170,
+      "usgs3depGridNavd88M": 2162
+    },
+    {
+      "name": "Grand Canyon Village / Bright Angel Trailhead",
+      "latDeg": 36.057,
+      "lonDeg": -112.1401,
+      "publishedApproxM": 2090,
+      "usgs3depGridNavd88M": 2091.14
+    },
+    {
+      "name": "Phantom Ranch (Bright Angel Creek)",
+      "latDeg": 36.1055,
+      "lonDeg": -112.095,
+      "publishedApproxM": 775,
+      "usgs3depGridNavd88M": 775.78
+    },
+    {
+      "name": "Colorado River (Bright Angel Confluence)",
+      "latDeg": 36.0982,
+      "lonDeg": -112.0942,
+      "publishedApproxM": 735,
+      "usgs3depGridNavd88M": 740.84
+    },
+    {
+      "name": "Plateau Point (Tonto Platform)",
+      "latDeg": 36.0885,
+      "lonDeg": -112.1157,
+      "publishedApproxM": 1158,
+      "usgs3depGridNavd88M": 1030.94
+    }
+  ],
+  "totalPackBytes": 1718910
+}
