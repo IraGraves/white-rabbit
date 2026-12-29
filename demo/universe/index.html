@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <title>WhiteRabbit · Demo: Nachthimmel, M42 &amp; Milchstraße</title>
+  <meta name="description" content="Von Jupiter und Saturn über den Sternenhimmel in Looking Glass bis in den Orionnebel M42 und durch die Milchstraße zurück zur Erde.">
+  <link rel="canonical" href="https://whiterabbit.vision/demo/universe">
+  <link rel="icon" type="image/png" href="/favicon.png">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="WhiteRabbit">
+  <meta property="og:url" content="https://whiterabbit.vision/demo/universe">
+  <meta property="og:title" content="WhiteRabbit · Demo: Universum &amp; Looking Glass">
+  <meta property="og:description" content="Jupiter, Saturn, Sternbilder, Orionnebel M42 und die 3D-Milchstraße — jederzeit selbst erkunden.">
+  <meta property="og:image" content="https://whiterabbit.vision/assets/images/WhiteRabbit.webp">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="WhiteRabbit · Demo: Universum &amp; Looking Glass">
+  <meta name="twitter:description" content="Vom Sternenhimmel über M42 durch die Milchstraße zurück zur Erde.">
+  <meta name="twitter:image" content="https://whiterabbit.vision/assets/images/WhiteRabbit.webp">
+  <style>
+    html, body { margin: 0; height: 100%; background: #03060c; color: #dbe7ff; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; display: flex; align-items: center; justify-content: center; }
+    .wr-boot { text-align: center; padding: 24px; max-width: 440px; }
+    a { color: #7cc6ff; }
+  </style>
+  <script>
+    (function () {
+      var targetPath = window.location.pathname || '/demo/universe';
+      var rawSearch = window.location.search || '';
+      var hash = window.location.hash || '';
+      var params = new URLSearchParams(rawSearch);
+      if (params.has('__wr_spa_path')) return;
+      try {
+        window.sessionStorage.setItem('wr_demo_spa_redirect_v1', JSON.stringify({ pathname: targetPath, search: rawSearch, hash: hash, ts: Date.now() }));
+      } catch (_err) {}
+      params.set('__wr_spa_path', targetPath);
+      window.location.replace('/?' + params.toString() + hash);
+    })();
+  </script>
+</head>
+<body>
+  <main class="wr-boot">
+    <h1>WhiteRabbit · Universum Demo</h1>
+    <noscript><p><a href="/?demo=universe">Universum-Demo direkt öffnen</a></p></noscript>
+  </main>
+</body>
+</html>

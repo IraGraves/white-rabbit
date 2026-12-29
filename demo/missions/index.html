@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <title>WhiteRabbit · Demo: Historische Raumfahrtmissionen</title>
+  <meta name="description" content="Apollo 8 Earthrise, Tranquility Base, Perseverance-Landung im Jezero-Krater und Cassini über den Saturnringen.">
+  <link rel="canonical" href="https://whiterabbit.vision/demo/missions">
+  <link rel="icon" type="image/png" href="/favicon.png">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="WhiteRabbit">
+  <meta property="og:url" content="https://whiterabbit.vision/demo/missions">
+  <meta property="og:title" content="WhiteRabbit · Demo: Historische Missionen">
+  <meta property="og:description" content="Apollo 8 Earthrise, Tranquility Base, Perseverance und Cassini in Echtzeit erleben und selbst erkunden.">
+  <meta property="og:image" content="https://whiterabbit.vision/assets/images/WhiteRabbit.webp">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="WhiteRabbit · Demo: Historische Missionen">
+  <meta name="twitter:description" content="Apollo 8, Tranquility Base, Perseverance und Cassini — jederzeit frei erkunden.">
+  <meta name="twitter:image" content="https://whiterabbit.vision/assets/images/WhiteRabbit.webp">
+  <style>
+    html, body { margin: 0; height: 100%; background: #03060c; color: #dbe7ff; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; display: flex; align-items: center; justify-content: center; }
+    .wr-boot { text-align: center; padding: 24px; max-width: 440px; }
+    a { color: #7cc6ff; }
+  </style>
+  <script>
+    (function () {
+      var targetPath = window.location.pathname || '/demo/missions';
+      var rawSearch = window.location.search || '';
+      var hash = window.location.hash || '';
+      var params = new URLSearchParams(rawSearch);
+      if (params.has('__wr_spa_path')) return;
+      try {
+        window.sessionStorage.setItem('wr_demo_spa_redirect_v1', JSON.stringify({ pathname: targetPath, search: rawSearch, hash: hash, ts: Date.now() }));
+      } catch (_err) {}
+      params.set('__wr_spa_path', targetPath);
+      window.location.replace('/?' + params.toString() + hash);
+    })();
+  </script>
+</head>
+<body>
+  <main class="wr-boot">
+    <h1>WhiteRabbit · Missionen Demo</h1>
+    <noscript><p><a href="/?demo=missions">Missionen-Demo direkt öffnen</a></p></noscript>
+  </main>
+</body>
+</html>

@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <title>WhiteRabbit · Interaktive Kosmos-Demo</title>
+  <meta name="description" content="Vom Erdorbit durch die Wolken in den Grand Canyon, weiter zum Mond, Mars, Jupiter, Saturn und in den Orionnebel M42 — direkt im Browser, jederzeit selbst übernehmbar.">
+  <link rel="canonical" href="https://whiterabbit.vision/demo">
+  <link rel="icon" type="image/png" href="/favicon.png">
+
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="WhiteRabbit">
+  <meta property="og:url" content="https://whiterabbit.vision/demo">
+  <meta property="og:title" content="WhiteRabbit · Interaktive Kosmos-Demo">
+  <meta property="og:description" content="Vom Erdorbit durch den Grand Canyon bis zu Apollo 8, Perseverance, Cassini und M42 — stummer Direktstart mit 1-Klick-Übernahme.">
+  <meta property="og:image" content="https://whiterabbit.vision/assets/images/WhiteRabbit.webp">
+  <meta property="og:locale" content="de_DE">
+  <meta property="og:locale:alternate" content="en_US">
+
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="WhiteRabbit · Interaktive Kosmos-Demo">
+  <meta name="twitter:description" content="Vom Erdorbit durch den Grand Canyon bis zu Apollo 8, Perseverance, Cassini und M42 — direkt im Browser selbst weiterfliegen.">
+  <meta name="twitter:image" content="https://whiterabbit.vision/assets/images/WhiteRabbit.webp">
+
+  <style>
+    html, body { margin: 0; height: 100%; background: #03060c; color: #dbe7ff; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; display: flex; align-items: center; justify-content: center; }
+    .wr-boot { text-align: center; padding: 24px; max-width: 440px; }
+    .wr-boot h1 { font-size: 18px; font-weight: 500; letter-spacing: 0.04em; margin: 0 0 8px; }
+    .wr-boot p { font-size: 13px; color: rgba(219, 231, 255, 0.72); margin: 0 0 14px; line-height: 1.5; }
+    .wr-boot a { color: #7cc6ff; text-decoration: none; border-bottom: 1px solid rgba(124, 198, 255, 0.45); }
+  </style>
+  <script>
+    (function () {
+      var targetPath = window.location.pathname || '/demo';
+      var rawSearch = window.location.search || '';
+      var hash = window.location.hash || '';
+      var params = new URLSearchParams(rawSearch);
+      if (params.has('__wr_spa_path')) return;
+      try {
+        window.sessionStorage.setItem('wr_demo_spa_redirect_v1', JSON.stringify({
+          pathname: targetPath,
+          search: rawSearch,
+          hash: hash,
+          ts: Date.now()
+        }));
+      } catch (_err) {
+        // Ignore storage restrictions; query param carries the full route safely
+      }
+      params.set('__wr_spa_path', targetPath);
+      window.location.replace('/?' + params.toString() + hash);
+    })();
+  </script>
+</head>
+<body>
+  <main class="wr-boot">
+    <h1>WhiteRabbit · Demo</h1>
+    <p>Die interaktive Kosmos-Simulation wird vorbereitet…</p>
+    <noscript>
+      <p>Bitte JavaScript aktivieren oder <a href="/?demo=full">WhiteRabbit direkt öffnen</a>.</p>
+    </noscript>
+  </main>
+</body>
+</html>

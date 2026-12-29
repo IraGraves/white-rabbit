@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <title>WhiteRabbit · 3D Solar System &amp; Interactive Space Simulation</title>
+  <meta name="description" content="Interaktive 3D-Simulation unseres Sonnensystems, historischer Raumfahrtmissionen, des Nachthimmels und atmosphärischer Flüge im Browser.">
+  <link rel="icon" type="image/png" href="/favicon.png">
+
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="WhiteRabbit">
+  <meta property="og:url" content="https://whiterabbit.vision/">
+  <meta property="og:title" content="WhiteRabbit · Interactive 3D Space &amp; Flight Simulation">
+  <meta property="og:description" content="Erlebe Erde, Grand Canyon, Apollo 8, Mars, Saturn und den Orionnebel M42 direkt im Browser.">
+  <meta property="og:image" content="https://whiterabbit.vision/assets/images/WhiteRabbit.webp">
+
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="WhiteRabbit · Interactive 3D Space &amp; Flight Simulation">
+  <meta name="twitter:description" content="Erlebe Erde, Grand Canyon, Apollo 8, Mars, Saturn und den Orionnebel M42 direkt im Browser.">
+  <meta name="twitter:image" content="https://whiterabbit.vision/assets/images/WhiteRabbit.webp">
+
+  <style>
+    html, body { margin: 0; height: 100%; background: #03060c; color: #dbe7ff; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; display: flex; align-items: center; justify-content: center; }
+    .wr-boot { text-align: center; padding: 24px; max-width: 440px; }
+    .wr-boot h1 { font-size: 18px; font-weight: 500; margin: 0 0 8px; }
+    .wr-boot p { font-size: 13px; color: rgba(219, 231, 255, 0.72); margin: 0 0 12px; }
+    .wr-boot a { color: #7cc6ff; text-decoration: none; border-bottom: 1px solid rgba(124, 198, 255, 0.45); }
+  </style>
+  <script>
+    (function () {
+      var pathname = window.location.pathname || '/';
+      var rawSearch = window.location.search || '';
+      var hash = window.location.hash || '';
+      var params = new URLSearchParams(rawSearch);
+      // Prevent redirect loops on root or already-redirected requests
+      if (pathname === '/' || pathname === '/index.html' || params.has('__wr_spa_path')) {
+        return;
+      }
+      // Do not intercept missing static assets (images, fonts, scripts, tiles, JSON)
+      if (/\.(?:js|mjs|css|png|jpe?g|webp|svg|ico|woff2?|ttf|glb|gltf|bin|json|ktx2|wasm|mp3|ogg|mp4|webm|subtree)$/i.test(pathname)) {
+        return;
+      }
+      try {
+        window.sessionStorage.setItem('wr_demo_spa_redirect_v1', JSON.stringify({
+          pathname: pathname,
+          search: rawSearch,
+          hash: hash,
+          ts: Date.now()
+        }));
+      } catch (_err) {
+        // Ignore storage restrictions
+      }
+      params.set('__wr_spa_path', pathname);
+      window.location.replace('/?' + params.toString() + hash);
+    })();
+  </script>
+</head>
+<body>
+  <main class="wr-boot">
+    <h1>WhiteRabbit</h1>
+    <p>Weiterleitung zur Anwendung…</p>
+    <p><a href="/">Zur Startseite</a> · <a href="/demo">Demo starten</a></p>
+  </main>
+</body>
+</html>
