@@ -1,0 +1,325 @@
+{
+  "schemaVersion": "dc23-lsmm-swisstopo-ogd-v1",
+  "fetchedAtUtc": "2026-12-31T03:44:10.482Z",
+  "attribution": "© swisstopo (Federal Office of Topography swisstopo, Swiss Open Government Data GeoIG/GeoIV)",
+  "license": "Swiss OGD Free Geodata (free commercial & non-commercial use and redistribution with source attribution © swisstopo; STAC metadata lists proprietary pointing to swisstopo OGD Terms of Use)",
+  "licenseUrl": "https://www.swisstopo.admin.ch/en/terms-of-use-free-geodata-and-geoservices",
+  "airfieldIcao": "LSMM",
+  "airfieldName": "Meiringen Air Base (Militärflugplatz Meiringen)",
+  "officialAirfieldElevationLn02M": 577.6,
+  "bboxWgs84": [
+    8.085,
+    46.735,
+    8.135,
+    46.752
+  ],
+  "endpoints": {
+    "swissalti3d": {
+      "collectionId": "ch.swisstopo.swissalti3d",
+      "title": "swissALTI3D",
+      "stacItemsSampleUrl": "https://data.geo.admin.ch/api/stac/v0.9/collections/ch.swisstopo.swissalti3d/items?bbox=8.085,46.735,8.135,46.752&limit=12",
+      "stacLicenseField": "proprietary",
+      "httpStatus": 200,
+      "corsAllowOrigin": "*",
+      "resolutionsM": [
+        0.5,
+        2
+      ],
+      "crs": "EPSG:2056 / EPSG:5728 (LN02)",
+      "matchingItemCount": 12,
+      "sampleTileIds": [
+        "swissalti3d_2019_2649-1176",
+        "swissalti3d_2019_2649-1177",
+        "swissalti3d_2019_2649-1178",
+        "swissalti3d_2019_2650-1176",
+        "swissalti3d_2019_2650-1177",
+        "swissalti3d_2019_2650-1178"
+      ]
+    },
+    "swissimageDop10": {
+      "collectionId": "ch.swisstopo.swissimage-dop10",
+      "title": "SWISSIMAGE 10 cm, digital orthophotomosaic of Switzerland",
+      "stacItemsSampleUrl": "https://data.geo.admin.ch/api/stac/v0.9/collections/ch.swisstopo.swissimage-dop10/items?bbox=8.085,46.735,8.135,46.752&limit=12",
+      "stacLicenseField": "proprietary",
+      "httpStatus": 200,
+      "corsAllowOrigin": "*",
+      "resolutionsM": [
+        0.1,
+        2
+      ],
+      "crs": "EPSG:2056",
+      "matchingItemCount": 12,
+      "sampleTileIds": [
+        "swissimage-dop10_2018_2649-1176",
+        "swissimage-dop10_2018_2649-1177",
+        "swissimage-dop10_2018_2649-1178",
+        "swissimage-dop10_2018_2650-1176",
+        "swissimage-dop10_2018_2650-1177",
+        "swissimage-dop10_2018_2650-1178"
+      ]
+    },
+    "swissbuildings3d": {
+      "collectionId": "ch.swisstopo.swissbuildings3d_3_0",
+      "title": "swissBUILDINGS3D 3.0 Beta",
+      "stacItemsSampleUrl": "https://data.geo.admin.ch/api/stac/v0.9/collections/ch.swisstopo.swissbuildings3d_3_0/items?bbox=8.085,46.735,8.135,46.752&limit=12",
+      "stacLicenseField": "proprietary",
+      "httpStatus": 200,
+      "corsAllowOrigin": "*",
+      "formats": [
+        "dwg.zip",
+        "gdb.zip"
+      ],
+      "crs": "EPSG:2056 / EPSG:5728 (LN02)",
+      "matchingItemCount": 9,
+      "sampleTileIds": [
+        "swissbuildings3d_3_0_2018_1209-23",
+        "swissbuildings3d_3_0_2018_1209-24",
+        "swissbuildings3d_3_0_2021_1209-23",
+        "swissbuildings3d_3_0_2021_1209-24",
+        "swissbuildings3d_3_0_2023",
+        "swissbuildings3d_3_0_2024"
+      ]
+    },
+    "wmsSwissimage": {
+      "endpoint": "https://wms.geo.admin.ch/",
+      "getMapSampleUrl": "https://wms.geo.admin.ch/?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=ch.swisstopo.swissimage&STYLES=&CRS=EPSG:4326&BBOX=46.739,8.095,46.746,8.123&WIDTH=256&HEIGHT=128&FORMAT=image/jpeg",
+      "layer": "ch.swisstopo.swissimage",
+      "httpStatus": 200,
+      "contentType": "image/jpeg",
+      "corsAllowOrigin": "*",
+      "probeImageBytes": 10241
+    },
+    "heightRest": {
+      "endpoint": "https://api3.geo.admin.ch/rest/services/height",
+      "sampleUrl": "https://api3.geo.admin.ch/rest/services/height?easting=2651219.49&northing=1177013.58&sr=2056",
+      "httpStatus": 200,
+      "corsAllowOrigin": "*",
+      "sampledPointCount": 18
+    },
+    "reframeRest": {
+      "endpoint": "https://geodesy.geo.admin.ch/reframe/lv95towgs84",
+      "sampleUrl": "https://geodesy.geo.admin.ch/reframe/lv95towgs84?easting=2651219.49&northing=1177013.58&altitude=574.7&format=json",
+      "httpStatus": 200,
+      "corsAllowOrigin": "*",
+      "sampledPointCount": 18
+    }
+  },
+  "elevationSamples": [
+    {
+      "id": "thr_10",
+      "alongM": -1002.5,
+      "crossM": 0,
+      "latDeg": 46.743384,
+      "lonDeg": 8.09581,
+      "lv95EastingM": 2650220.95,
+      "lv95NorthingM": 1177120.2,
+      "ln02M": 573.1,
+      "wgs84EllipsoidM": 622.651,
+      "geoidOffsetM": 49.551
+    },
+    {
+      "id": "rwy_w750",
+      "alongM": -750,
+      "crossM": 0,
+      "latDeg": 46.743123,
+      "lonDeg": 8.099098,
+      "lv95EastingM": 2650472.46,
+      "lv95NorthingM": 1177093.3,
+      "ln02M": 573.5,
+      "wgs84EllipsoidM": 623.049,
+      "geoidOffsetM": 49.549
+    },
+    {
+      "id": "rwy_w500",
+      "alongM": -500,
+      "crossM": 0,
+      "latDeg": 46.742865,
+      "lonDeg": 8.102353,
+      "lv95EastingM": 2650721.44,
+      "lv95NorthingM": 1177066.72,
+      "ln02M": 573.5,
+      "wgs84EllipsoidM": 623.046,
+      "geoidOffsetM": 49.546
+    },
+    {
+      "id": "rwy_w250",
+      "alongM": -250,
+      "crossM": 0,
+      "latDeg": 46.742607,
+      "lonDeg": 8.105609,
+      "lv95EastingM": 2650970.5,
+      "lv95NorthingM": 1177040.14,
+      "ln02M": 574.4,
+      "wgs84EllipsoidM": 623.944,
+      "geoidOffsetM": 49.544
+    },
+    {
+      "id": "rwy_center",
+      "alongM": 0,
+      "crossM": 0,
+      "latDeg": 46.742349,
+      "lonDeg": 8.108864,
+      "lv95EastingM": 2651219.49,
+      "lv95NorthingM": 1177013.58,
+      "ln02M": 574.7,
+      "wgs84EllipsoidM": 624.241,
+      "geoidOffsetM": 49.541
+    },
+    {
+      "id": "rwy_e250",
+      "alongM": 250,
+      "crossM": 0,
+      "latDeg": 46.742091,
+      "lonDeg": 8.112119,
+      "lv95EastingM": 2651468.48,
+      "lv95NorthingM": 1176987.03,
+      "ln02M": 575,
+      "wgs84EllipsoidM": 624.539,
+      "geoidOffsetM": 49.539
+    },
+    {
+      "id": "rwy_e500",
+      "alongM": 500,
+      "crossM": 0,
+      "latDeg": 46.741833,
+      "lonDeg": 8.115375,
+      "lv95EastingM": 2651717.55,
+      "lv95NorthingM": 1176960.49,
+      "ln02M": 575.5,
+      "wgs84EllipsoidM": 625.036,
+      "geoidOffsetM": 49.536
+    },
+    {
+      "id": "rwy_e750",
+      "alongM": 750,
+      "crossM": 0,
+      "latDeg": 46.741575,
+      "lonDeg": 8.11863,
+      "lv95EastingM": 2651966.54,
+      "lv95NorthingM": 1176933.96,
+      "ln02M": 576.4,
+      "wgs84EllipsoidM": 625.934,
+      "geoidOffsetM": 49.534
+    },
+    {
+      "id": "thr_28",
+      "alongM": 1002.5,
+      "crossM": 0,
+      "latDeg": 46.741314,
+      "lonDeg": 8.121918,
+      "lv95EastingM": 2652218.07,
+      "lv95NorthingM": 1176907.13,
+      "ln02M": 577.1,
+      "wgs84EllipsoidM": 626.631,
+      "geoidOffsetM": 49.531
+    },
+    {
+      "id": "lsmm_control_tower",
+      "alongM": -265,
+      "crossM": 122,
+      "latDeg": 46.741534,
+      "lonDeg": 8.105229,
+      "lv95EastingM": 2650942.47,
+      "lv95NorthingM": 1176920.62,
+      "ln02M": 574.2,
+      "wgs84EllipsoidM": 623.747,
+      "geoidOffsetM": 49.547
+    },
+    {
+      "id": "lsmm_hangar_1",
+      "alongM": -175,
+      "crossM": 162,
+      "latDeg": 46.741084,
+      "lonDeg": 8.106341,
+      "lv95EastingM": 2651027.88,
+      "lv95NorthingM": 1176871.32,
+      "ln02M": 574.8,
+      "wgs84EllipsoidM": 624.347,
+      "geoidOffsetM": 49.547
+    },
+    {
+      "id": "lsmm_hangar_2",
+      "alongM": -100,
+      "crossM": 162,
+      "latDeg": 46.741007,
+      "lonDeg": 8.107318,
+      "lv95EastingM": 2651102.62,
+      "lv95NorthingM": 1176863.39,
+      "ln02M": 575.5,
+      "wgs84EllipsoidM": 625.046,
+      "geoidOffsetM": 49.546
+    },
+    {
+      "id": "lsmm_hangar_3",
+      "alongM": -25,
+      "crossM": 162,
+      "latDeg": 46.740929,
+      "lonDeg": 8.108294,
+      "lv95EastingM": 2651177.28,
+      "lv95NorthingM": 1176855.36,
+      "ln02M": 575,
+      "wgs84EllipsoidM": 624.545,
+      "geoidOffsetM": 49.545
+    },
+    {
+      "id": "lsmm_ops_hall",
+      "alongM": 75,
+      "crossM": 152,
+      "latDeg": 46.740915,
+      "lonDeg": 8.109612,
+      "lv95EastingM": 2651278.01,
+      "lv95NorthingM": 1176854.66,
+      "ln02M": 574.6,
+      "wgs84EllipsoidM": 624.144,
+      "geoidOffsetM": 49.544
+    },
+    {
+      "id": "lsmm_alpine_shelter",
+      "alongM": 340,
+      "crossM": 150,
+      "latDeg": 46.740659,
+      "lonDeg": 8.113065,
+      "lv95EastingM": 2651542.14,
+      "lv95NorthingM": 1176828.47,
+      "ln02M": 575.7,
+      "wgs84EllipsoidM": 625.241,
+      "geoidOffsetM": 49.541
+    },
+    {
+      "id": "lsmm_windsock",
+      "alongM": -520,
+      "crossM": 84,
+      "latDeg": 46.742136,
+      "lonDeg": 8.101966,
+      "lv95EastingM": 2650692.55,
+      "lv95NorthingM": 1176985.43,
+      "ln02M": 573.6,
+      "wgs84EllipsoidM": 623.148,
+      "geoidOffsetM": 49.548
+    },
+    {
+      "id": "south_taxiway_mid",
+      "alongM": 0,
+      "crossM": 68,
+      "latDeg": 46.741742,
+      "lonDeg": 8.108762,
+      "lv95EastingM": 2651212.27,
+      "lv95NorthingM": 1176946.04,
+      "ln02M": 574.8,
+      "wgs84EllipsoidM": 624.343,
+      "geoidOffsetM": 49.543
+    },
+    {
+      "id": "main_apron_center",
+      "alongM": -110,
+      "crossM": 130,
+      "latDeg": 46.741303,
+      "lonDeg": 8.107236,
+      "lv95EastingM": 2651096.07,
+      "lv95NorthingM": 1176896.24,
+      "ln02M": 575,
+      "wgs84EllipsoidM": 624.545,
+      "geoidOffsetM": 49.545
+    }
+  ]
+}

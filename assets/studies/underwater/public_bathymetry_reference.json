@@ -1,0 +1,186 @@
+{
+  "schemaVersion": "wr-dc23-public-bathymetry-ref-v1",
+  "retrievedAtUtc": "2026-12-31T08:12:44.484Z",
+  "usedAsActive3dMesh": false,
+  "separationNote": "Strictly external open-licensed public bathymetry reference samples separated from active procedural modeledBed (containsRealBathymetricSurvey: false on modeledBed).",
+  "sources": {
+    "emodnetBathymetry": {
+      "provider": "EMODnet Bathymetry Consortium (European Marine Observation and Data Network)",
+      "endpointRest": "https://rest.emodnet-bathymetry.eu/depth_sample",
+      "endpointWcs": "https://ows.emodnet-bathymetry.eu/wcs?service=WCS&request=GetCapabilities&version=1.0.0",
+      "httpStatus": 200,
+      "resolutionApproxM": 115,
+      "gridSpacingArcMin": "1/16 arc-minute",
+      "verticalDatum": "LAT / MSL (0.0 m coastal reference)",
+      "license": "CC BY 4.0 (EMODnet Bathymetry DTM, free open access with attribution)",
+      "calanquesTransect": [
+        {
+          "label": "Calanques limestone headland (anchor 43.2085N)",
+          "latDeg": 43.2085,
+          "lonDeg": 5.4395,
+          "httpStatus": 200,
+          "elevationOrDepthM": 137.89,
+          "minM": null,
+          "maxM": null,
+          "smoothedM": 153.88,
+          "cdiReference": null,
+          "cdiMetadataUrl": null
+        },
+        {
+          "label": "Calanques cliff edge (43.2060N)",
+          "latDeg": 43.206,
+          "lonDeg": 5.4395,
+          "httpStatus": 200,
+          "elevationOrDepthM": -35.08,
+          "minM": -36.82,
+          "maxM": -33.42,
+          "smoothedM": 14.84,
+          "cdiReference": "S201300200-001",
+          "cdiMetadataUrl": "https://cdi-bathymetry.seadatanet.org/report/edmo/540/S201300200-001"
+        },
+        {
+          "label": "Calanques nearshore canyon (43.2040N)",
+          "latDeg": 43.204,
+          "lonDeg": 5.4395,
+          "httpStatus": 200,
+          "elevationOrDepthM": -51.9,
+          "minM": -55.5,
+          "maxM": -48.3,
+          "smoothedM": -51.36,
+          "cdiReference": "S197701000-001",
+          "cdiMetadataUrl": "https://cdi-bathymetry.seadatanet.org/report/edmo/540/S197701000-001"
+        },
+        {
+          "label": "Calanques outer shelf (43.2015N)",
+          "latDeg": 43.2015,
+          "lonDeg": 5.4395,
+          "httpStatus": 200,
+          "elevationOrDepthM": -66.8,
+          "minM": -66.8,
+          "maxM": -66.8,
+          "smoothedM": -64.19,
+          "cdiReference": "S197701000-001",
+          "cdiMetadataUrl": "https://cdi-bathymetry.seadatanet.org/report/edmo/540/S197701000-001"
+        },
+        {
+          "label": "Calanques deep shelf (43.1995N)",
+          "latDeg": 43.1995,
+          "lonDeg": 5.4395,
+          "httpStatus": 200,
+          "elevationOrDepthM": -74.1,
+          "minM": -74.1,
+          "maxM": -74.1,
+          "smoothedM": -74.29,
+          "cdiReference": "S197701000-001",
+          "cdiMetadataUrl": "https://cdi-bathymetry.seadatanet.org/report/edmo/540/S197701000-001"
+        }
+      ],
+      "cassisShallowBayReferenceGrid": {
+        "centerLatDeg": 43.206,
+        "centerLonDeg": 5.535,
+        "rows": 3,
+        "cols": 3,
+        "samples": [
+          {
+            "latDeg": 43.2075,
+            "lonDeg": 5.532,
+            "httpStatus": 200,
+            "avgElevationMslM": -20,
+            "minM": -20,
+            "maxM": -20,
+            "cdiReference": "S189800100-4"
+          },
+          {
+            "latDeg": 43.2075,
+            "lonDeg": 5.535,
+            "httpStatus": 200,
+            "avgElevationMslM": -15.87,
+            "minM": -16.4,
+            "maxM": -15.2,
+            "cdiReference": "S189800100-4"
+          },
+          {
+            "latDeg": 43.2075,
+            "lonDeg": 5.538,
+            "httpStatus": 200,
+            "avgElevationMslM": -14.64,
+            "minM": -15.1,
+            "maxM": -14.1,
+            "cdiReference": "S189800100-4"
+          },
+          {
+            "latDeg": 43.206,
+            "lonDeg": 5.532,
+            "httpStatus": 200,
+            "avgElevationMslM": -26.8,
+            "minM": -26.8,
+            "maxM": -26.8,
+            "cdiReference": "S189800100-4"
+          },
+          {
+            "latDeg": 43.206,
+            "lonDeg": 5.535,
+            "httpStatus": 200,
+            "avgElevationMslM": -21.4,
+            "minM": -22.3,
+            "maxM": -20.5,
+            "cdiReference": "S189800100-4"
+          },
+          {
+            "latDeg": 43.206,
+            "lonDeg": 5.538,
+            "httpStatus": 200,
+            "avgElevationMslM": -19.15,
+            "minM": -19.9,
+            "maxM": -18.3,
+            "cdiReference": "S189800100-4"
+          },
+          {
+            "latDeg": 43.2045,
+            "lonDeg": 5.532,
+            "httpStatus": 200,
+            "avgElevationMslM": -28.5,
+            "minM": -29.2,
+            "maxM": -27.8,
+            "cdiReference": "S189800100-4"
+          },
+          {
+            "latDeg": 43.2045,
+            "lonDeg": 5.535,
+            "httpStatus": 200,
+            "avgElevationMslM": -26.5,
+            "minM": -26.9,
+            "maxM": -26.1,
+            "cdiReference": "S189800100-4"
+          },
+          {
+            "latDeg": 43.2045,
+            "lonDeg": 5.538,
+            "httpStatus": 200,
+            "avgElevationMslM": -20.5,
+            "minM": -20.5,
+            "maxM": -20.5,
+            "cdiReference": "S189800100-4"
+          }
+        ]
+      }
+    },
+    "swisstopoSwissBathy3d": {
+      "provider": "Swiss Federal Office of Topography (swisstopo) / BAFU",
+      "stacItemUrl": "https://data.geo.admin.ch/api/stac/v0.9/collections/ch.swisstopo.swissbathy3d/items/swissbathy3d_brienzersee",
+      "httpStatus": 200,
+      "itemId": "swissbathy3d_brienzersee",
+      "crsEpsg": 2056,
+      "verticalDatumEpsg": 5728,
+      "waterSurfaceProbeMslM": 563.7,
+      "resolutionApproxM": 1,
+      "archiveAssetUrl": "https://data.geo.admin.ch/ch.swisstopo.swissbathy3d/swissbathy3d_brienzersee/swissbathy3d_brienzersee_2056_5728.esriasciigrid.zip",
+      "archiveSizeBytes": 129499470,
+      "archiveMultihash": "122050C4D6B0BC22E60BE1CC8F8684CC587D3B4FED3E6AC30D9E212633D259473E20",
+      "updatedUtc": "2025-01-17T21:29:26.241930Z",
+      "license": "swisstopo Open Government Data (GeoIV OGD — free commercial & non-commercial use with mandatory source attribution; STAC metadata lists proprietary due to custom Swiss OGD terms)",
+      "bundledInRepo": false,
+      "reasonNotBundled": "Raw multibeam ASCII grid archive is 129.5 MB; keep repository lean and evaluate opt-in streaming/tiling in a dedicated future wave."
+    }
+  }
+}

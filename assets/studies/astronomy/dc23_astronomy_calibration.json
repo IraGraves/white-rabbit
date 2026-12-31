@@ -1,0 +1,86 @@
+{
+  "schemaVersion": "dc23-astronomy-calibration-v2",
+  "cycle": "DC23-W5B",
+  "packages": ["#46", "#47", "#48", "#49"],
+  "orion1p4Deg": {
+    "centerRaHms": "05h 35m 17.3s",
+    "centerDecDms": "-05d 23m 28s",
+    "centerRaDegJ2000": 83.822083,
+    "centerDecDegJ2000": -5.391111,
+    "vFovDeg": 1.4,
+    "aspectRatio": 1.777778,
+    "orientation": "equatorial_north_up_east_left",
+    "referenceSoftware": "Stellarium 26.3 (ProjectionPerspective, Hipparcos/Gaia DR3)",
+    "localLimitingMag": 11.0,
+    "productionLimitingMag": 12.6,
+    "starVisualProfile": "planetarium_stellarium_calibrated_mode4_telephoto_brightness_0_94",
+    "anchorStarCount": 8,
+    "opticalPsfModel": "airy_bessel_j1_moffat_hybrid_planckian_bv"
+  },
+  "ngc1977Audit": {
+    "identifiedObject": "NGC 1977 / NGC 1973 / NGC 1975 (Running Man Reflection Nebula around 42 Ori & 45 Ori)",
+    "j2000CenterRaDeg": 83.8465,
+    "j2000CenterDecDeg": -4.8384,
+    "legacyRootCause": "Over-bright 3-Gaussian procedural blue glow (~0.75 tone-mapped peak) with 3 coarse sine ripples producing a washed-out cyan oval smudge above M42",
+    "referenceBasis": "HST / ESO VST / DSS2 optical imagery and local Stellarium 26.3 1.4 deg capture",
+    "shaderReflectionGain": 0.255,
+    "calibratedRelativeSurfaceBrightnessVsHuygens": 0.22,
+    "outerFilamentOctaves": 4
+  },
+  "m42Transition": {
+    "photographicToVolumetricBandLy": [84.0, 26.0],
+    "lateralParallaxBandDeg": [4.0, 26.0],
+    "volumetricRaymarchSteps": 64,
+    "referenceStarRejection": "isotropic_4_diagonal_star_spike_clamp_zero_extra_vram",
+    "bidirectionalSymmetry": "stateless_zero_hysteresis",
+    "energyConservation": "exact_effective_photo_plus_volumetric_equals_1"
+  },
+  "saturnRings": {
+    "referenceMission": "NASA/JPL Cassini Grand Finale Proximal Orbit 1 (Rev 271, 2017-04-26T09:00:00Z)",
+    "shaderScopeIsolation": "uSaturnRingTuning_strictly_1_for_saturn_0_for_uranus_neptune",
+    "particleEmergenceModel": "physical_angular_size_quintic_threshold_halton_global_plus_sliding_sector",
+    "particleEmergenceMinPx": 0.35,
+    "particleEmergenceFullPx": 1.85,
+    "particlePopulations": {
+      "mesoscaleSelfGravityWakes": {
+        "objectName": "SaturnRingPhysicalParticles",
+        "count": 16000,
+        "radiusRangeM": [180.0, 1400.0],
+        "visualSheetThicknessRatioVsRs": 0.00035,
+        "toroidalTileKm": 1085
+      },
+      "physicalIcyBoulders": {
+        "objectName": "SaturnRingPhysicalBoulders",
+        "count": 8000,
+        "radiusRangeM": [0.25, 12.0],
+        "physicalVerticalScaleHeightM": 25.0,
+        "toroidalTileM": 6000
+      }
+    },
+    "gpuGapExclusion": "exact_geometric_isSaturnMainRing_on_final_wrapped_km",
+    "grazingSuppressBandDeg": [10.0, 18.0],
+    "opticalDepthAndTransmissionModel": "beer_lambert_T_eq_exp_neg_tau_over_sinB",
+    "ringBands": {
+      "cRing": {
+        "normalOpacityAlpha": "0.14-0.30",
+        "normalOpticalDepthTau": "0.15-0.36"
+      },
+      "bRingCore": {
+        "normalOpacityAlpha": "0.90-0.996",
+        "normalOpticalDepthTau": "2.30-5.50"
+      },
+      "cassiniDivision": {
+        "normalOpacityAlpha": "0.032-0.065 (Huygens ringlet 117,810 km peak 0.60)",
+        "normalOpticalDepthTau": "0.033-0.067 (Huygens peak ~0.92)"
+      },
+      "aRing": {
+        "normalOpacityAlpha": "0.58-0.76 (Encke 325 km & Keeler 42 km zero-opacity gaps)",
+        "normalOpticalDepthTau": "0.87-1.43 (gaps tau = 0.0)"
+      },
+      "fRing": {
+        "normalOpacityAlpha": "0.33-0.385 braided outer strand at 140,220 km",
+        "normalOpticalDepthTau": "0.40-0.49"
+      }
+    }
+  }
+}

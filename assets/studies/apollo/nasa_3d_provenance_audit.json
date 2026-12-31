@@ -1,0 +1,162 @@
+{
+  "schemaVersion": "dc23-w5a-nasa-3d-provenance-audit-v1",
+  "auditId": "DC23-W5A-41-NASA-3D-PROVENANCE",
+  "auditedAtUtc": "2026-12-31T09:54:00Z",
+  "targetMission": "Apollo 8 (SA-503 · CSM-103 · KSC Launch Complex 39A · ML-1 · LUT-1 · 21 Dec 1968 12:51:00 UTC)",
+  "historicalPhotoReferences": [
+    {
+      "id": "KSC-68PC-410",
+      "subject": "Apollo 8 SA-503 rollout / on Pad 39A with red-orange LUT-1 and Crawlerway ramp",
+      "source": "NASA Kennedy Space Center Public Domain Archive"
+    },
+    {
+      "id": "KSC-68PC-442",
+      "subject": "Apollo 8 Saturn V on LC-39A Mobile Launcher 1 showing S-IC roll bands, USA markings, 9 swing arms & White Room",
+      "source": "NASA Kennedy Space Center Public Domain Archive"
+    },
+    {
+      "id": "S68-56050",
+      "subject": "Apollo 8 liftoff from LC-39A (21 Dec 1968 12:51:00 UTC), F-1 ignition plume, trench steam & coastal berm alignment",
+      "source": "NASA Johnson Space Center / KSC Public Domain Archive"
+    },
+    {
+      "id": "AS08-14-2383",
+      "subject": "Apollo 8 Earthrise (24 Dec 1968 16:39:39 UTC, Hasselblad 500EL 250 mm Sonnar f/5.6, Kodak Ektachrome SO-368)",
+      "source": "NASA Johnson Space Center Public Domain Archive"
+    }
+  ],
+  "licensePolicy": {
+    "status": "Public Domain (U.S. Government Works, 17 U.S.C. § 105)",
+    "guidelinesUrl": "https://www.nasa.gov/nasa-brand-center/images-and-media/",
+    "guidelinesHttpStatus": 200,
+    "commercialOrThirdPartyGameAssetsUsed": false,
+    "attributionNotice": "Historical specifications and upstream 3D asset audit reference: NASA 3D Resources & NASA Apollo 8 Press Kit (Public Domain). WhiteRabbit is an independent educational/visualization project with no NASA endorsement or affiliation.",
+    "trademarkCompliance": "Protected NASA insignia (meatball), worm logotype, and agency seals (14 CFR Part 1221) are intentionally omitted from WhiteRabbit geometry and textures."
+  },
+  "liveUpstreamProbe": {
+    "githubRepo": "https://github.com/nasa/NASA-3D-Resources",
+    "githubHeadCommitSha": "11ebb4ee043715aefbba6aeec8a61746fad67fa7",
+    "githubHeadCommitDate": "2025-06-03T16:00:30Z",
+    "checkedResources": [
+      {
+        "id": "nasa_saturn_v_glb",
+        "title": "NASA 3D Resources — Saturn V (GLB Model)",
+        "pageUrl": "https://science.nasa.gov/3d-resources/saturn-v/",
+        "pageHttpStatus": 200,
+        "assetUrl": "https://assets.science.nasa.gov/content/dam/science/cds/3d/resources/model/saturn-v/Saturn%20V.glb",
+        "assetHttpStatus": 200,
+        "contentType": "model/gltf-binary",
+        "fileBytes": 927212,
+        "meshSummary": {
+          "meshes": 22,
+          "vertices": 22416,
+          "triangles": 34814,
+          "drawCalls": 52,
+          "materials": 13,
+          "textures": 4,
+          "aspectRatioHeightToCoreDia": 9.98,
+          "expectedApollo8AspectRatio": 11.0
+        },
+        "suitabilityVerdict": "reference_only_unsuitable_for_1to1_apollo8",
+        "reasons": [
+          "Monolithic fused outer cylinder ('pCylinder1') blocks separable staging and exploded-view kinematics.",
+          "Missing all 6 upper-stage Rocketdyne J-2 engine bells (5x S-II + 1x S-IVB).",
+          "Unhistorical blue band on S-IC stage and ~9.3% too squat aspect ratio (9.98:1 vs SA-503 11.00:1).",
+          "905.5 KiB uncompressed GLB and 52 draw calls exceed WhiteRabbit real-time WebGPU/WebGL2 budget."
+        ]
+      },
+      {
+        "id": "nasa_saturn_v_printable_stl",
+        "title": "NASA 3D Resources — Saturn V Rocket (3D-Printable STL Kit)",
+        "pageUrl": "https://science.nasa.gov/3d-resources/saturn-v-rocket/",
+        "pageHttpStatus": 200,
+        "assetUrl": "https://assets.science.nasa.gov/content/dam/science/cds/3d/resources/printable/saturn-v-rocket/Saturn%20V%20Rocket.zip",
+        "assetHttpStatus": 200,
+        "contentType": "application/zip",
+        "archiveBytes": 3306320,
+        "uncompressedBytes": 8279008,
+        "meshSummary": {
+          "stlParts": 12,
+          "vertices": 82056,
+          "triangles": 165204,
+          "uvLayers": 0,
+          "materials": 0
+        },
+        "suitabilityVerdict": "reference_only_not_web_ready",
+        "reasons": [
+          "165k untextured binary STL triangles with zero UVs or PBR materials.",
+          "Desktop 3D-print millimeter scale (~1:111.7) with snap-fit alignment pegs and print-bed splits."
+        ]
+      },
+      {
+        "id": "nasa_mobile_launcher_sls",
+        "title": "NASA 3D Resources — Mobile Launcher (SLS / Artemis)",
+        "githubUrl": "https://github.com/nasa/NASA-3D-Resources/tree/master/3D%20Models/Mobile%20Launcher",
+        "assetUrl": "https://raw.githubusercontent.com/nasa/NASA-3D-Resources/master/3D%20Models/Mobile%20Launcher/Mobile%20Launcher%20(assembled).glb",
+        "fileBytes": 198480,
+        "suitabilityVerdict": "historically_mismatched_sls_era",
+        "reasons": [
+          "Depicts modern grey Artemis/SLS Mobile Launcher rather than the 1968 Apollo red-orange LUT-1 on ML-1.",
+          "Zero 1968 Apollo LUT-1 / Pad 39A GLB exists in NASA 3D Resources."
+        ]
+      },
+      {
+        "id": "nasa_apollo_lm_and_soyuz",
+        "title": "NASA 3D Resources — Apollo Lunar Module & Apollo Soyuz",
+        "githubUrls": [
+          "https://github.com/nasa/NASA-3D-Resources/tree/master/3D%20Models/Apollo%20Lunar%20Module",
+          "https://github.com/nasa/NASA-3D-Resources/tree/master/3D%20Models/Apollo%20Soyuz"
+        ],
+        "suitabilityVerdict": "reference_only_not_apollo8_pad_stack",
+        "reasons": [
+          "Apollo 8 carried LTA-B ballast inside the conical SLA rather than a deployed Lunar Module.",
+          "Apollo-Soyuz includes the 1975 Docking Module rather than Apollo 8 CSM-103 launch configuration beneath the LES Boost Protective Cover."
+        ]
+      }
+    ]
+  },
+  "localCheckedInApolloAssets": [
+    {
+      "path": "public/assets/models/saturn_v_study.glb",
+      "sha256": "F5B1700B5325F41E0A69CBEA9C0D91E6DE78DC10EDEE01AD8A0BDFF7CCD38C7C",
+      "authorship": "Clean-room parametric Blender 5.0 Draco GLB built via scripts/build_saturn_v.py from public-domain NASA SA-503 dimensional specifications (zero third-party game meshes).",
+      "usage": "Primary Apollo 8 SA-503 8-stage vehicle mesh mounted in Apollo8LaunchRig."
+    },
+    {
+      "path": "public/assets/models/pad39a_1968_study.glb",
+      "sha256": "5E0BCF5F1D62B65E9E7579416863EC60145E9E34F783989AEE0F842CC5133DCF",
+      "authorship": "Clean-room parametric Blender 5.0 Draco GLB built via scripts/build_pad39a_1968.py from public-domain NASA Apollo 8 Press Kit LC-39A specifications (zero third-party game meshes).",
+      "usage": "Primary 1968 LC-39A ML-1 & LUT-1 base structure mounted in Apollo8LaunchRig and augmented with DC23 procedural TSL refinements."
+    }
+  ],
+  "engineeringDecision": {
+    "selectedApproach": "precision_parametric_draco_glb_plus_procedural_tsl_refinement",
+    "summary": "WhiteRabbit's clean-room parametric Draco GLBs (saturn_v_study.glb 97.3 KiB + pad39a_1968_study.glb 50.1 KiB) enhanced with DC23 procedural PBR stage markings (USA + US Flag), F-1 turbopump exhaust ducts, interstage ribs, SLA seams, CSM-103 radiators/RCS quads, LES lattice tower, 9 articulated LUT-1 swing arms, White Room, flame trench deflector, 5% dual-track Crawlerway ramp, and perimeter LH2/LOX spheres deliver superior 1:1 Apollo 8 alignment, exact 110.64 m height, zero third-party game assets in the audited Apollo stack, and verified WebGPU & WebGL2 functional/visual parity (0 errors; PSNR > 35 dB across backend rasterizers)."
+  },
+  "lc39aHistoricalAlignment": {
+    "geodeticAnchor": {
+      "latDeg": 28.608389,
+      "lonDeg": -80.604333,
+      "coastalGradeElevationM": 3.0
+    },
+    "orientation": {
+      "padRotationYRad": 1.5707963267948966,
+      "lutDirectionFromSaturnV": "North (-Z ENU)",
+      "crawlerwayApproachDirection": "South (+Z ENU)",
+      "flameTrenchAxis": "North-South",
+      "atlanticCoastlineEastM": 700
+    },
+    "keyElevationsM": {
+      "trenchFloorM": 0.0,
+      "flameDeflectorApexM": 11.4,
+      "padHardstandDeckM": 12.8,
+      "mlBaseUndersideM": 19.5,
+      "mlDeckTopM": 27.1,
+      "cmHatchWorldM": 125.85,
+      "saturnVLesTipWorldM": 137.74,
+      "lutLevel380TopM": 142.92,
+      "hammerheadCraneTopM": 150.54,
+      "lightningMastTipM": 164.54
+    }
+  }
+}
