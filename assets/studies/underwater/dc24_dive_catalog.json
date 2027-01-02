@@ -1,0 +1,1602 @@
+[
+  {
+    "id": "brienzersee_shore_to_wall",
+    "name": "Brienzersee shore to wall",
+    "category": "lake",
+    "priority": "pilot_1",
+    "latDeg": 46.727,
+    "lonDeg": 7.968,
+    "bbox": [
+      7.8569,
+      46.6796,
+      8.0539,
+      46.7614
+    ],
+    "waterSurfaceMslM": 564,
+    "maxDepthM": 260,
+    "locationNote": "2018/2019 survey. Swisstopo surface probe 563.7 m. Deepest bed approximately 304 m MSL.",
+    "primarySource": "swisstopo / BAFU swissBATHY3D swissbathy3d_brienzersee",
+    "sourceUrl": "https://www.swisstopo.admin.ch/en/height-model-swissbathy3d",
+    "liveHttpProbes": [
+      {
+        "url": "https://data.geo.admin.ch/api/stac/v0.9/collections/ch.swisstopo.swissbathy3d/items/swissbathy3d_brienzersee",
+        "probeDateIso": "2026-12-31",
+        "httpStatus": 200,
+        "contentBytes": null,
+        "verifiedLicense": "SWISSTOPO_OGD",
+        "checksumOrEtag": null,
+        "note": "STAC datetime 2019-01-01, updated 2025-01-17T21:29:26Z"
+      },
+      {
+        "url": "https://data.geo.admin.ch/ch.swisstopo.swissbathy3d/swissbathy3d_brienzersee/swissbathy3d_brienzersee_2056_5728.esriasciigrid.zip",
+        "probeDateIso": "2026-12-31",
+        "httpStatus": 200,
+        "contentBytes": 129499470,
+        "verifiedLicense": "SWISSTOPO_OGD",
+        "checksumOrEtag": "122050C4D6B0BC22E60BE1CC8F8684CC587D3B4FED3E6AC30D9E212633D259473E20",
+        "note": "HEAD on full ESRI ASCII grid archive"
+      }
+    ],
+    "geometryRights": {
+      "licenseVersion": "SWISSTOPO_OGD",
+      "attributionText": "© swisstopo / BAFU",
+      "auditNotes": "GeoIV Open Government Data permits commercial and non-commercial reuse with attribution. STAC proprietary denotes custom terms. Use the full archive, excluding test samples.",
+      "assetIngestionStatus": "candidate_pending_review",
+      "attributionRequired": true,
+      "shareAlikeRequired": false,
+      "nonCommercialOnly": false,
+      "whiteRabbitNonCommercialEligible": true,
+      "redistributionAllowed": true
+    },
+    "photoTextureRights": {
+      "licenseVersion": "CC0",
+      "attributionText": "Separate CC0 references only",
+      "auditNotes": "Generate textures and flora procedurally. Verify each optional CC0 reference separately. No survey imagery included.",
+      "assetIngestionStatus": "procedural_only",
+      "attributionRequired": false,
+      "shareAlikeRequired": false,
+      "nonCommercialOnly": false,
+      "whiteRabbitNonCommercialEligible": false,
+      "redistributionAllowed": false
+    },
+    "spatialResolution": {
+      "pointOrGridSpacingM": 1,
+      "verticalAccuracyM": 0.5,
+      "verticalAccuracyNote": "Product accuracy ±0.5 m (1 sigma), depth-dependent up to 1 m. Typical ±0.10–0.30 m multibeam precision is indicative only. Steep walls and littoral edges add uncertainty. Unify survey water level with the site reference.",
+      "horizontalAccuracyNote": "1 m grid spacing alone gives no planimetric error bound.",
+      "verticalDatum": "LN02 (EPSG:5728)",
+      "horizontalCrs": "LV95 (EPSG:2056)",
+      "overhangSupported": false
+    },
+    "measurementVsProceduralSeparation": {
+      "measuredBaseLayer": true,
+      "reconstructionLayer": false,
+      "proceduralDetailLayer": true,
+      "separatelyToggleableForReview": true,
+      "protectExistingScanFeatures": true,
+      "protectScannedCoralsAgainstDoublePopulation": false
+    },
+    "habitat": {
+      "ventZoneRestriction": {
+        "required": false,
+        "maskAvailable": false,
+        "ventMaskAssetStatus": "not_applicable",
+        "placementAllowedOutsideVerifiedVentMask": false,
+        "runtimeVentPlacementBlockedUntilMaskVerified": false
+      },
+      "lightZone": "euphotic",
+      "photosyntheticFloraAllowed": true,
+      "chemosyntheticFaunaOnly": false,
+      "hydrothermalVentPlumesAllowed": false,
+      "salinityPsu": [
+        0,
+        0
+      ],
+      "photicLimitM": 25,
+      "temperatureRangeC": [
+        4,
+        18
+      ],
+      "currentRegime": "Weak inflow currents and seasonal thermocline",
+      "substrateKinds": [
+        "gravel and cobble",
+        "steep limestone",
+        "fine glacial silt"
+      ],
+      "obisNote": {
+        "obisApplicable": false,
+        "liveProbeStatus": "not_applicable",
+        "httpStatus": null,
+        "retrievedAtUtc": null,
+        "queryUrl": null,
+        "queryGeometryWkt": null,
+        "queryBbox": null,
+        "depthFilterApplied": false,
+        "generalizedRegionNotice": null,
+        "totalTaxaInBbox": null,
+        "sampleTaxa": {},
+        "filterNote": "Outside marine OBIS coverage. Check Swiss BAFU and Info Fauna freshwater checklists.",
+        "singleRecordDoesNotProveDensityDisclaimer": "OBIS occurrence counts reflect survey effort. A single record does not prove population density."
+      },
+      "placementRule": "Clear oligotrophic glacial water. Limit light-dependent flora to the photic 0–25 m.",
+      "depthRangeM": [
+        0,
+        260
+      ]
+    },
+    "dataGaps": [
+      "Boat multibeam may miss the upper 1–2 m, undercuts and boathouse pilings. Keep a separate interpolation mask.",
+      "Flag survey-day water level mismatch and unify to 564.0 m MSL in LN02 before deriving depths."
+    ],
+    "effortEstimate": {
+      "preprocessingSteps": [
+        "Unify datum and reproject LV95 to WGS84/ENU",
+        "Tile 1 m grid by LOD",
+        "Mask interpolated shoreline gaps"
+      ],
+      "rawDownloadBytes": 129499470,
+      "targetStreamedBudgetMb": [
+        4,
+        8
+      ],
+      "previewLodStrategy": "512×512 shore-to-wall cutouts with gzipped Float16 or PNG16 LODs.",
+      "estimatedVramMb": [
+        18,
+        28
+      ],
+      "estimatedDevDays": [
+        1,
+        2
+      ],
+      "desktopAndS23UltraFeasibility": "Expected to fit desktop and Galaxy S23 Ultra with tiled streaming.",
+      "risksAndBlockers": [
+        "Water-level reconciliation",
+        "Shallow gaps and vertical walls"
+      ]
+    },
+    "guidedDiveRoute": {
+      "waypoints": [
+        {
+          "phase": "surface",
+          "depthM": 0,
+          "cameraCue": "Hold the horizon above the site."
+        },
+        {
+          "phase": "descent",
+          "depthM": 20,
+          "cameraCue": "Pitch down gently and slow before the approach."
+        },
+        {
+          "phase": "exploration",
+          "depthM": 40,
+          "cameraCue": "Track from gravel across the limestone drop-off."
+        },
+        {
+          "phase": "ascent",
+          "depthM": 0,
+          "cameraCue": "Ease away and return to the surface without a cut."
+        }
+      ],
+      "lightsOnDepthM": 20,
+      "lightCue": "Fade in round beams near the photic limit.",
+      "demoIntegrationStatus": "live_study_url",
+      "liveRouteReady": true,
+      "liveStudyUrl": "?diveStudy=brienzersee",
+      "liveUserControlTakeoverReady": true,
+      "plannedDemoUrl": "?demo=underwater-brienzersee_shore_to_wall&takeover=1",
+      "plannedUserControlTakeover": true,
+      "skipIntroRequired": true,
+      "rawVsEnrichedComparisonReady": true
+    }
+  },
+  {
+    "id": "walensee_steep_basin",
+    "name": "Walensee steep basin",
+    "category": "lake",
+    "priority": "pilot_1_secondary",
+    "latDeg": 47.125,
+    "lonDeg": 9.205,
+    "bbox": [
+      9.0954,
+      47.0798,
+      9.3218,
+      47.1575
+    ],
+    "waterSurfaceMslM": 419,
+    "maxDepthM": 151,
+    "locationNote": "Churfirsten shore. Deepest bed ~268 m MSL. Product data status 2020 differs from STAC datetime.",
+    "primarySource": "swisstopo / BAFU swissBATHY3D swissbathy3d_walensee",
+    "sourceUrl": "https://www.swisstopo.admin.ch/en/height-model-swissbathy3d",
+    "liveHttpProbes": [
+      {
+        "url": "https://data.geo.admin.ch/api/stac/v0.9/collections/ch.swisstopo.swissbathy3d/items/swissbathy3d_walensee",
+        "probeDateIso": "2026-12-31",
+        "httpStatus": 200,
+        "contentBytes": null,
+        "verifiedLicense": "SWISSTOPO_OGD",
+        "checksumOrEtag": null,
+        "note": "STAC datetime 2022-01-01, updated 2025-01-18T20:02:14Z"
+      },
+      {
+        "url": "https://data.geo.admin.ch/ch.swisstopo.swissbathy3d/swissbathy3d_walensee/swissbathy3d_walensee_2056_5728.esriasciigrid.zip",
+        "probeDateIso": "2026-12-31",
+        "httpStatus": 200,
+        "contentBytes": 88102106,
+        "verifiedLicense": "SWISSTOPO_OGD",
+        "checksumOrEtag": null,
+        "note": "HEAD on full ESRI ASCII grid archive"
+      }
+    ],
+    "geometryRights": {
+      "licenseVersion": "SWISSTOPO_OGD",
+      "attributionText": "© swisstopo / BAFU",
+      "auditNotes": "GeoIV Open Government Data permits commercial and non-commercial reuse with attribution. STAC proprietary denotes custom terms. Use the full archive, excluding test samples.",
+      "assetIngestionStatus": "candidate_pending_review",
+      "attributionRequired": true,
+      "shareAlikeRequired": false,
+      "nonCommercialOnly": false,
+      "whiteRabbitNonCommercialEligible": true,
+      "redistributionAllowed": true
+    },
+    "photoTextureRights": {
+      "licenseVersion": "CC0",
+      "attributionText": "Separate CC0 references only",
+      "auditNotes": "Generate textures and flora procedurally. Verify each optional CC0 reference separately. No survey imagery included.",
+      "assetIngestionStatus": "procedural_only",
+      "attributionRequired": false,
+      "shareAlikeRequired": false,
+      "nonCommercialOnly": false,
+      "whiteRabbitNonCommercialEligible": false,
+      "redistributionAllowed": false
+    },
+    "spatialResolution": {
+      "pointOrGridSpacingM": 1,
+      "verticalAccuracyM": 0.5,
+      "verticalAccuracyNote": "Product accuracy ±0.5 m (1 sigma), depth-dependent up to 1 m. Typical ±0.10–0.30 m multibeam precision is indicative only. Steep walls and littoral edges add uncertainty. Unify survey water level with the site reference.",
+      "horizontalAccuracyNote": "1 m grid spacing alone gives no planimetric error bound.",
+      "verticalDatum": "LN02 (EPSG:5728)",
+      "horizontalCrs": "LV95 (EPSG:2056)",
+      "overhangSupported": false
+    },
+    "measurementVsProceduralSeparation": {
+      "measuredBaseLayer": true,
+      "reconstructionLayer": false,
+      "proceduralDetailLayer": true,
+      "separatelyToggleableForReview": true,
+      "protectExistingScanFeatures": true,
+      "protectScannedCoralsAgainstDoublePopulation": false
+    },
+    "habitat": {
+      "ventZoneRestriction": {
+        "required": false,
+        "maskAvailable": false,
+        "ventMaskAssetStatus": "not_applicable",
+        "placementAllowedOutsideVerifiedVentMask": false,
+        "runtimeVentPlacementBlockedUntilMaskVerified": false
+      },
+      "lightZone": "euphotic",
+      "photosyntheticFloraAllowed": true,
+      "chemosyntheticFaunaOnly": false,
+      "hydrothermalVentPlumesAllowed": false,
+      "salinityPsu": [
+        0,
+        0
+      ],
+      "photicLimitM": 25,
+      "temperatureRangeC": [
+        4,
+        18
+      ],
+      "currentRegime": "Weak inflow currents and seasonal thermocline",
+      "substrateKinds": [
+        "gravel and cobble",
+        "steep limestone",
+        "fine glacial silt"
+      ],
+      "obisNote": {
+        "obisApplicable": false,
+        "liveProbeStatus": "not_applicable",
+        "httpStatus": null,
+        "retrievedAtUtc": null,
+        "queryUrl": null,
+        "queryGeometryWkt": null,
+        "queryBbox": null,
+        "depthFilterApplied": false,
+        "generalizedRegionNotice": null,
+        "totalTaxaInBbox": null,
+        "sampleTaxa": {},
+        "filterNote": "Outside marine OBIS coverage. Check Swiss BAFU and Info Fauna freshwater checklists.",
+        "singleRecordDoesNotProveDensityDisclaimer": "OBIS occurrence counts reflect survey effort. A single record does not prove population density."
+      },
+      "placementRule": "Clear oligotrophic glacial water. Limit light-dependent flora to the photic 0–25 m.",
+      "depthRangeM": [
+        0,
+        151
+      ]
+    },
+    "dataGaps": [
+      "data_gap_shallow_shore",
+      "Flache Uferzone partially missing below about 2 m water depth due to multibeam vessel draft. Never label shore infill as measured."
+    ],
+    "guidedDiveRoute": {
+      "waypoints": [
+        {
+          "phase": "surface",
+          "depthM": 0,
+          "cameraCue": "Hold the horizon above the site."
+        },
+        {
+          "phase": "descent",
+          "depthM": 27.5,
+          "cameraCue": "Pitch down gently and slow before the approach."
+        },
+        {
+          "phase": "exploration",
+          "depthM": 55,
+          "cameraCue": "Follow the steep surveyed basin edge outside the gap mask."
+        },
+        {
+          "phase": "ascent",
+          "depthM": 0,
+          "cameraCue": "Ease away and return to the surface without a cut."
+        }
+      ],
+      "lightsOnDepthM": 20,
+      "lightCue": "Graze the wall with narrow beams.",
+      "demoIntegrationStatus": "planned_opt_in_route",
+      "liveRouteReady": false,
+      "liveStudyUrl": null,
+      "liveUserControlTakeoverReady": false,
+      "plannedDemoUrl": "?demo=underwater-walensee_steep_basin&takeover=1",
+      "plannedUserControlTakeover": true,
+      "skipIntroRequired": true,
+      "rawVsEnrichedComparisonReady": true
+    }
+  },
+  {
+    "id": "florida_keys_eastern_dry_rocks",
+    "name": "Eastern Dry Rocks, Florida Keys",
+    "category": "reef",
+    "priority": "pilot_2",
+    "latDeg": 24.4607,
+    "lonDeg": -81.8419,
+    "bbox": [
+      -81.84593563,
+      24.45766816,
+      -81.83777265,
+      24.4636915
+    ],
+    "waterSurfaceMslM": 0,
+    "maxDepthM": 12,
+    "locationNote": "Approximate 800×160 m survey footprint (0.12 km²). Reconcile NAVD88 to local sea level.",
+    "primarySource": "USGS CMGDS 43350 Bathymetric DEM of Eastern Dry Rocks coral reef, Florida, 2021. SQUID-5 five-camera SfM, May 7–13, 2021. Published June 11, 2022.",
+    "sourceUrl": "https://cmgds.marine.usgs.gov/data-releases/datarelease/10.5066-P93RIIG9/",
+    "liveHttpProbes": [
+      {
+        "url": "https://cmgds.er.usgs.gov/services/cmgds-dataset.php?id=43350",
+        "probeDateIso": "2026-12-31",
+        "httpStatus": 200,
+        "contentBytes": 5630000000,
+        "verifiedLicense": "US_PUBLIC_DOMAIN",
+        "checksumOrEtag": null,
+        "note": "Tiled GeoTIFF DEM"
+      },
+      {
+        "url": "https://cmgds.er.usgs.gov/services/cmgds-dataset.php?id=43354",
+        "probeDateIso": "2026-12-31",
+        "httpStatus": 200,
+        "contentBytes": 25700000000,
+        "verifiedLicense": "US_PUBLIC_DOMAIN",
+        "checksumOrEtag": null,
+        "note": "Orthoimagery of Eastern Dry Rocks coral reef, Florida, 2021 (5 mm tiled TIFF)"
+      },
+      {
+        "url": "https://cmgds.marine.usgs.gov/data-releases/datarelease/10.5066-P93RIIG9/",
+        "probeDateIso": "2026-12-31",
+        "httpStatus": 200,
+        "contentBytes": null,
+        "verifiedLicense": "US_PUBLIC_DOMAIN",
+        "checksumOrEtag": null,
+        "note": "Release carries an intermittent download corruption warning."
+      },
+      {
+        "url": "https://cmgds.marine.usgs.gov/catalog/pcmsc/DataReleases/CMGDS_DR_tool/DR_P93RIIG9/SQUID5_EDR_2021_DEM_1cm_metadata.xml",
+        "probeDateIso": "2026-12-31",
+        "httpStatus": 200,
+        "contentBytes": null,
+        "verifiedLicense": "US_PUBLIC_DOMAIN",
+        "checksumOrEtag": null,
+        "note": "FGDC metadata for accuracy, bounding box and datum"
+      }
+    ],
+    "geometryRights": {
+      "licenseVersion": "US_PUBLIC_DOMAIN",
+      "attributionText": "Gerald A. Hatcher et al., USGS 2022, DOI 10.5066/P93RIIG9",
+      "auditNotes": "Credit USGS as requested. Verify MD5 before ingestion. Unsuitable for navigation.",
+      "assetIngestionStatus": "candidate_pending_review",
+      "attributionRequired": false,
+      "shareAlikeRequired": false,
+      "nonCommercialOnly": false,
+      "whiteRabbitNonCommercialEligible": true,
+      "redistributionAllowed": true
+    },
+    "photoTextureRights": {
+      "licenseVersion": "US_PUBLIC_DOMAIN",
+      "attributionText": "Gerald A. Hatcher et al., USGS 2022, DOI 10.5066/P93RIIG9",
+      "auditNotes": "Credit USGS for the orthomosaic and SQUID-5 seabed photos used for coral color and fouling calibration. Unsuitable for navigation.",
+      "assetIngestionStatus": "candidate_pending_review",
+      "attributionRequired": false,
+      "shareAlikeRequired": false,
+      "nonCommercialOnly": false,
+      "whiteRabbitNonCommercialEligible": true,
+      "redistributionAllowed": true
+    },
+    "spatialResolution": {
+      "pointOrGridSpacingM": 0.01,
+      "verticalAccuracyM": null,
+      "verticalAccuracyNote": "Earlier Florida Keys SET station comparisons were within ±3 cm of total GPS uncertainty (average scaling 0.016%–0.024% of water depth). No independent assessment of horizontal or vertical accuracy was possible from the Eastern Dry Rocks field site.",
+      "horizontalAccuracyNote": "No independent EDR field assessment. The 1 cm raster describes pixel spacing only.",
+      "verticalDatum": "NAVD88 (0.001 m reporting resolution)",
+      "horizontalCrs": "NAD83(2011) / UTM Zone 17N",
+      "overhangSupported": false
+    },
+    "measurementVsProceduralSeparation": {
+      "measuredBaseLayer": true,
+      "reconstructionLayer": true,
+      "proceduralDetailLayer": true,
+      "separatelyToggleableForReview": true,
+      "protectExistingScanFeatures": true,
+      "protectScannedCoralsAgainstDoublePopulation": false
+    },
+    "habitat": {
+      "ventZoneRestriction": {
+        "required": false,
+        "maskAvailable": false,
+        "ventMaskAssetStatus": "not_applicable",
+        "placementAllowedOutsideVerifiedVentMask": false,
+        "runtimeVentPlacementBlockedUntilMaskVerified": false
+      },
+      "lightZone": "euphotic",
+      "photosyntheticFloraAllowed": true,
+      "chemosyntheticFaunaOnly": false,
+      "hydrothermalVentPlumesAllowed": false,
+      "salinityPsu": [
+        35.5,
+        36.5
+      ],
+      "depthRangeM": [
+        2,
+        12
+      ],
+      "photicLimitM": 12,
+      "temperatureRangeC": [
+        23,
+        30
+      ],
+      "currentRegime": "Florida Current drift and surge",
+      "substrateKinds": [
+        "spur-and-groove carbonate reef",
+        "carbonate sand channels"
+      ],
+      "placementRule": "Bright clear photic zone. Protect surveyed relief from duplicate colonies.",
+      "obisNote": {
+        "obisApplicable": true,
+        "liveProbeStatus": "http_200",
+        "httpStatus": 200,
+        "retrievedAtUtc": "2026-12-31T15:35:00Z",
+        "queryUrl": "https://api.obis.org/v3/checklist?geometry=POLYGON((-81.90%2024.42,-81.80%2024.42,-81.80%2024.50,-81.90%2024.50,-81.90%2024.42))&size=8",
+        "queryGeometryWkt": "POLYGON((-81.90 24.42,-81.80 24.42,-81.80 24.50,-81.90 24.50,-81.90 24.42))",
+        "queryBbox": [
+          -81.9,
+          24.42,
+          -81.8,
+          24.5
+        ],
+        "depthFilterApplied": false,
+        "generalizedRegionNotice": null,
+        "totalTaxaInBbox": 710,
+        "sampleTaxa": {
+          "Thalassoma bifasciatum": 4567,
+          "Stegastes partitus": 3911,
+          "Ocyurus chrysurus": 3537,
+          "Scarus iseri": 3138
+        },
+        "filterNote": "Gate by reef habitat, depth and taxonomy before any placement.",
+        "singleRecordDoesNotProveDensityDisclaimer": "OBIS occurrence counts reflect survey effort. A single record does not prove population density."
+      }
+    },
+    "dataGaps": [
+      "The 2.5D DEM cannot represent coral overhangs, swim-throughs or undercut ledges. Require separate local meshes or labeled reconstructions.",
+      "Intermittent download corruption warning. Require MD5 checksum verification."
+    ],
+    "effortEstimate": {
+      "preprocessingSteps": [
+        "Verify MD5 for DEM and orthomosaic tiles",
+        "Select 80×80 m reef cutout",
+        "Downsample heightfield and align KTX2 orthomosaic"
+      ],
+      "rawDemBytes": 5630000000,
+      "rawOrthomosaicBytes": 25700000000,
+      "rawDownloadBytes": 31330000000,
+      "targetStreamedBudgetMb": [
+        12,
+        20
+      ],
+      "previewLodStrategy": "Approach at 25 cm, refine to 8 cm then 2 cm with streamed KTX2 patches.",
+      "maxConcurrentResidentPatches": 4,
+      "estimatedVramMb": [
+        28,
+        42
+      ],
+      "estimatedDevDays": [
+        2,
+        3
+      ],
+      "vramBreakdownNote": "Never load a full 80x80 m @ 2 cm grid (16M samples = 32 MB height alone) concurrently. Cap residency at <= 4 active 1024x1024 LOD tiles (one 2 cm hero patch within 12 m radius + three 8/25 cm ring tiles): 16-bit height ~8 MB + KTX2 ETC1S/UASTC orthomosaic with mipmaps ~12-18 MB + indexed mesh/normal buffers ~8-16 MB = 28-42 MB total VRAM.",
+      "desktopAndS23UltraFeasibility": "Desktop and Galaxy S23 Ultra require bounded cutouts and progressive LOD.",
+      "risksAndBlockers": [
+        "MD5 mismatch",
+        "Overhangs absent",
+        "No independent field accuracy"
+      ]
+    },
+    "guidedDiveRoute": {
+      "waypoints": [
+        {
+          "phase": "surface",
+          "depthM": 0,
+          "cameraCue": "Hold the horizon above the site."
+        },
+        {
+          "phase": "descent",
+          "depthM": 4,
+          "cameraCue": "Pitch down gently and slow before the approach."
+        },
+        {
+          "phase": "exploration",
+          "depthM": 8,
+          "cameraCue": "Glide along sand channels clear of the crest."
+        },
+        {
+          "phase": "ascent",
+          "depthM": 0,
+          "cameraCue": "Ease away and return to the surface without a cut."
+        }
+      ],
+      "lightsOnDepthM": 6,
+      "lightCue": "Keep sunlight dominant with low fill.",
+      "demoIntegrationStatus": "planned_opt_in_route",
+      "liveRouteReady": false,
+      "liveStudyUrl": null,
+      "liveUserControlTakeoverReady": false,
+      "plannedDemoUrl": "?demo=underwater-florida_keys_eastern_dry_rocks&takeover=1",
+      "plannedUserControlTakeover": true,
+      "skipIntroRequired": true,
+      "rawVsEnrichedComparisonReady": true
+    }
+  },
+  {
+    "id": "honolii_hawaii_3d_reefs",
+    "name": "Honoliʻi, Hawaiʻi Island",
+    "category": "reef",
+    "priority": "pilot_2_3d_mesh_companion",
+    "latDeg": 19.7575,
+    "lonDeg": -155.091,
+    "waterSurfaceMslM": 0,
+    "maxDepthM": 15,
+    "locationNote": "Nearshore context for three distinct georeferenced SfM plots, 87.68 GB total.",
+    "primarySource": "USGS 3D reconstructions of three reef sites at Honoliʻi, Hawaiʻi, published 2026-11-21",
+    "sourceUrl": "https://doi.org/10.5066/P13GFBFS",
+    "liveHttpProbes": [
+      {
+        "url": "https://www.usgs.gov/data/3d-reconstructions-three-reef-sites-honolii-hawaii",
+        "probeDateIso": "2026-12-31",
+        "httpStatus": 200,
+        "contentBytes": null,
+        "verifiedLicense": "CC_BY_4_0",
+        "checksumOrEtag": null,
+        "note": "USGS release with explicit CC BY 4.0"
+      },
+      {
+        "url": "https://www.sciencebase.gov/catalog/item/6aea10a71ba49b388a9caa93?format=json",
+        "probeDateIso": "2026-12-31",
+        "httpStatus": 200,
+        "contentBytes": 33613383371,
+        "verifiedLicense": "CC_BY_4_0",
+        "checksumOrEtag": null,
+        "note": "ScienceBase item metadata for Honolii_plot_1_spur_groove.zip"
+      },
+      {
+        "url": "https://www.sciencebase.gov/catalog/item/6aea10a71ba49b388a9caa93?format=json",
+        "probeDateIso": "2026-12-31",
+        "httpStatus": 200,
+        "contentBytes": 33554779508,
+        "verifiedLicense": "CC_BY_4_0",
+        "checksumOrEtag": null,
+        "note": "ScienceBase item metadata for Honolii_plot_2_shelf.zip"
+      },
+      {
+        "url": "https://www.sciencebase.gov/catalog/item/6aea10a71ba49b388a9caa93?format=json",
+        "probeDateIso": "2026-12-31",
+        "httpStatus": 200,
+        "contentBytes": 20515919379,
+        "verifiedLicense": "CC_BY_4_0",
+        "checksumOrEtag": null,
+        "note": "ScienceBase item metadata for Honolii_plot_3_boulders.zip"
+      }
+    ],
+    "archives": [
+      {
+        "file": "Honolii_plot_1_spur_groove.zip",
+        "bytes": 33613383371
+      },
+      {
+        "file": "Honolii_plot_2_shelf.zip",
+        "bytes": 33554779508
+      },
+      {
+        "file": "Honolii_plot_3_boulders.zip",
+        "bytes": 20515919379
+      }
+    ],
+    "geometryRights": {
+      "licenseVersion": "CC_BY_4_0",
+      "attributionText": "Joseph W Nakoa III & John H Burns, USGS National Climate Adaptation Science Center, DOI 10.5066/P13GFBFS",
+      "auditNotes": "Credit the USGS authors and identify modifications to each 3D reconstruction.",
+      "assetIngestionStatus": "candidate_pending_review",
+      "attributionRequired": true,
+      "shareAlikeRequired": false,
+      "nonCommercialOnly": false,
+      "whiteRabbitNonCommercialEligible": true,
+      "redistributionAllowed": true
+    },
+    "photoTextureRights": {
+      "licenseVersion": "CC_BY_4_0",
+      "attributionText": "Joseph W Nakoa III & John H Burns, USGS National Climate Adaptation Science Center, DOI 10.5066/P13GFBFS",
+      "auditNotes": "Retain attribution for release textures and separately check any external photographs.",
+      "assetIngestionStatus": "candidate_pending_review",
+      "attributionRequired": true,
+      "shareAlikeRequired": false,
+      "nonCommercialOnly": false,
+      "whiteRabbitNonCommercialEligible": true,
+      "redistributionAllowed": true
+    },
+    "spatialResolution": {
+      "pointOrGridSpacingM": null,
+      "verticalAccuracyM": null,
+      "verticalDatum": "Unverified",
+      "horizontalCrs": "Unverified",
+      "verticalAccuracyNote": "No independent site accuracy established for this mesh.",
+      "horizontalAccuracyNote": "Check the source coordinate frame and scale before use.",
+      "overhangSupported": true
+    },
+    "measurementVsProceduralSeparation": {
+      "measuredBaseLayer": true,
+      "reconstructionLayer": true,
+      "proceduralDetailLayer": true,
+      "separatelyToggleableForReview": true,
+      "protectExistingScanFeatures": true,
+      "protectScannedCoralsAgainstDoublePopulation": true
+    },
+    "habitat": {
+      "ventZoneRestriction": {
+        "required": false,
+        "maskAvailable": false,
+        "ventMaskAssetStatus": "not_applicable",
+        "placementAllowedOutsideVerifiedVentMask": false,
+        "runtimeVentPlacementBlockedUntilMaskVerified": false
+      },
+      "lightZone": "euphotic",
+      "photosyntheticFloraAllowed": true,
+      "chemosyntheticFaunaOnly": false,
+      "hydrothermalVentPlumesAllowed": false,
+      "salinityPsu": [
+        32,
+        36
+      ],
+      "depthRangeM": [
+        2,
+        15
+      ],
+      "photicLimitM": 15,
+      "temperatureRangeC": [
+        23,
+        28
+      ],
+      "currentRegime": "Wave surge and variable freshwater runoff",
+      "substrateKinds": [
+        "volcanic shelf",
+        "boulders",
+        "spur and groove"
+      ],
+      "placementRule": "Apply an exclusion mask to scanned coral heads and overhangs before any procedural coral or sponge placement. Prevent duplication and clipping.",
+      "obisNote": {
+        "obisApplicable": true,
+        "liveProbeStatus": "not_probed",
+        "httpStatus": null,
+        "retrievedAtUtc": null,
+        "queryUrl": null,
+        "queryGeometryWkt": null,
+        "queryBbox": null,
+        "depthFilterApplied": false,
+        "generalizedRegionNotice": null,
+        "totalTaxaInBbox": null,
+        "sampleTaxa": {},
+        "filterNote": "Require depth and runoff tolerance checks for each plot.",
+        "singleRecordDoesNotProveDensityDisclaimer": "OBIS occurrence counts reflect survey effort. A single record does not prove population density."
+      }
+    },
+    "dataGaps": [
+      "Verify per-plot scale and coverage. Keep the three meshes separate and preserve scanned features during decimation."
+    ],
+    "guidedDiveRoute": {
+      "waypoints": [
+        {
+          "phase": "surface",
+          "depthM": 0,
+          "cameraCue": "Hold the horizon above the site."
+        },
+        {
+          "phase": "descent",
+          "depthM": 5,
+          "cameraCue": "Pitch down gently and slow before the approach."
+        },
+        {
+          "phase": "exploration",
+          "depthM": 10,
+          "cameraCue": "Orbit scanned boulders outside the coral exclusion mask."
+        },
+        {
+          "phase": "ascent",
+          "depthM": 0,
+          "cameraCue": "Ease away and return to the surface without a cut."
+        }
+      ],
+      "lightsOnDepthM": 7,
+      "lightCue": "Use soft lateral fill beneath ledges.",
+      "demoIntegrationStatus": "planned_opt_in_route",
+      "liveRouteReady": false,
+      "liveStudyUrl": null,
+      "liveUserControlTakeoverReady": false,
+      "plannedDemoUrl": "?demo=underwater-honolii_hawaii_3d_reefs&takeover=1",
+      "plannedUserControlTakeover": true,
+      "skipIntroRequired": true,
+      "rawVsEnrichedComparisonReady": true
+    }
+  },
+  {
+    "id": "thunderhawk_gulf_of_mexico",
+    "name": "Thunderhawk, Gulf of Mexico",
+    "category": "wreck",
+    "priority": "pilot_3",
+    "latDeg": 28.55,
+    "lonDeg": -88.68,
+    "waterSurfaceMslM": 0,
+    "maxDepthM": 1400,
+    "locationNote": "Generalized continental slope region at ~1377 m. Exact archaeological location intentionally withheld for site protection.",
+    "primarySource": "Thunderhawk Wreckage 15572 (Version 3.0), 2018-04-17. Deep Discoverer D2 photogrammetry, EX1803 Dive 02 via Sketchfab / Objaverse 1.0.",
+    "sourceUrl": "https://doi.org/10.5281/zenodo.10267257",
+    "liveHttpProbes": [
+      {
+        "url": "https://zenodo.org/api/records/10267257",
+        "probeDateIso": "2026-12-31",
+        "httpStatus": 200,
+        "contentBytes": 76203068,
+        "verifiedLicense": "CC_BY_NC_SA_2_0",
+        "checksumOrEtag": "md5:050f5cd3f53b93408136e7e0843faae0",
+        "note": "34d938b213f04a39a78f18cefc61b5cd.glb (76.20 MB / 72.67 MiB)"
+      }
+    ],
+    "archives": [
+      {
+        "file": "34d938b213f04a39a78f18cefc61b5cd.glb",
+        "bytes": 76203068
+      }
+    ],
+    "geometryRights": {
+      "licenseVersion": "CC_BY_NC_SA_2_0",
+      "attributionText": "BOEMArchaeology / Scott Sorset / NOAA Okeanos Explorer EX1803, DOI 10.5281/zenodo.10267257",
+      "auditNotes": "WhiteRabbit non-commercial use only. Credit and release any modified, decimated or retextured GLB under CC BY-NC-SA 2.0.",
+      "assetIngestionStatus": "candidate_pending_review",
+      "attributionRequired": true,
+      "shareAlikeRequired": true,
+      "nonCommercialOnly": true,
+      "whiteRabbitNonCommercialEligible": true,
+      "redistributionAllowed": true
+    },
+    "photoTextureRights": {
+      "licenseVersion": "CC_BY_NC_SA_2_0",
+      "attributionText": "BOEMArchaeology / Scott Sorset / NOAA Okeanos Explorer EX1803, DOI 10.5281/zenodo.10267257",
+      "auditNotes": "Verify embedded D2 texture provenance before use. Preserve attribution and ShareAlike notice on preview and close LODs.",
+      "assetIngestionStatus": "candidate_pending_review",
+      "attributionRequired": true,
+      "shareAlikeRequired": true,
+      "nonCommercialOnly": true,
+      "whiteRabbitNonCommercialEligible": true,
+      "redistributionAllowed": true
+    },
+    "spatialResolution": {
+      "pointOrGridSpacingM": null,
+      "verticalAccuracyM": null,
+      "verticalDatum": "Unverified",
+      "horizontalCrs": "Unverified",
+      "verticalAccuracyNote": "No independent site accuracy established for this mesh.",
+      "horizontalAccuracyNote": "Check the source coordinate frame and scale before use.",
+      "overhangSupported": true
+    },
+    "measurementVsProceduralSeparation": {
+      "measuredBaseLayer": true,
+      "reconstructionLayer": true,
+      "proceduralDetailLayer": true,
+      "separatelyToggleableForReview": true,
+      "protectExistingScanFeatures": true,
+      "protectScannedCoralsAgainstDoublePopulation": false
+    },
+    "habitat": {
+      "ventZoneRestriction": {
+        "required": false,
+        "maskAvailable": false,
+        "ventMaskAssetStatus": "not_applicable",
+        "placementAllowedOutsideVerifiedVentMask": false,
+        "runtimeVentPlacementBlockedUntilMaskVerified": false
+      },
+      "photicLimitM": 0,
+      "photosyntheticFloraAllowed": false,
+      "chemosyntheticFaunaOnly": false,
+      "hydrothermalVentPlumesAllowed": false,
+      "lightZone": "bathyal_aphotic",
+      "salinityPsu": [
+        34.9,
+        35.2
+      ],
+      "depthRangeM": [
+        1350,
+        1400
+      ],
+      "temperatureRangeC": [
+        4,
+        5
+      ],
+      "currentRegime": "Gentle deep slope current",
+      "substrateKinds": [
+        "fine hemipelagic silt",
+        "sparse deep-sea encrustation"
+      ],
+      "placementRule": "Pitch-black without ALICE spotlights. Exclude kelp and all photosynthetic plants.",
+      "obisNote": {
+        "obisApplicable": true,
+        "liveProbeStatus": "http_200",
+        "httpStatus": 200,
+        "retrievedAtUtc": "2026-12-31T15:35:00Z",
+        "queryUrl": "https://api.obis.org/v3/checklist?geometry=POLYGON((-88.8%2028.4,-88.5%2028.4,-88.5%2028.7,-88.8%2028.7,-88.8%2028.4))&size=8",
+        "queryGeometryWkt": "POLYGON((-88.8 28.4,-88.5 28.4,-88.5 28.7,-88.8 28.7,-88.8 28.4))",
+        "queryBbox": [
+          -88.8,
+          28.4,
+          -88.5,
+          28.7
+        ],
+        "depthFilterApplied": false,
+        "generalizedRegionNotice": "Generalized Gulf of Mexico region. The exact archaeological location is withheld for site protection.",
+        "totalTaxaInBbox": 239,
+        "sampleTaxa": {
+          "Thunnus albacares": 552,
+          "Xiphias gladius": 239
+        },
+        "filterNote": "Reject surface pelagic records from this 2D bbox. Require bathyal depth and benthic habitat evidence.",
+        "singleRecordDoesNotProveDensityDisclaimer": "OBIS occurrence counts reflect survey effort. A single record does not prove population density."
+      }
+    },
+    "dataGaps": [
+      "Generalized location",
+      "GLB scale, orientation and embedded texture provenance require offline review."
+    ],
+    "effortEstimate": {
+      "preprocessingSteps": [
+        "Verify GLB checksum, scale, orientation and textures",
+        "Encode Draco geometry and KTX2 textures",
+        "Attach CC BY-NC-SA 2.0 derivative notices"
+      ],
+      "rawDownloadBytes": 76203068,
+      "targetStreamedBudgetMb": [
+        9.5,
+        17
+      ],
+      "previewLodStrategy": "Approach at 15–25k triangles and 1.5–3 MB, then 8–14 MB for close inspection. Both use Draco and KTX2.",
+      "estimatedVramMb": [
+        30,
+        48
+      ],
+      "estimatedDevDays": [
+        2,
+        2
+      ],
+      "desktopAndS23UltraFeasibility": "Use LODs on desktop. Galaxy S23 Ultra requires Draco and KTX2 LODs. Raw 76 MB GLB exceeds mobile budget.",
+      "risksAndBlockers": [
+        "Non-commercial ShareAlike obligations",
+        "Texture provenance",
+        "Mobile memory"
+      ]
+    },
+    "guidedDiveRoute": {
+      "waypoints": [
+        {
+          "phase": "surface",
+          "depthM": 0,
+          "cameraCue": "Hold the horizon above the site."
+        },
+        {
+          "phase": "descent",
+          "depthM": 688.5,
+          "cameraCue": "Pitch down gently and slow before the approach."
+        },
+        {
+          "phase": "exploration",
+          "depthM": 1377,
+          "cameraCue": "Make a slow non-contact pass beside the wreck."
+        },
+        {
+          "phase": "ascent",
+          "depthM": 0,
+          "cameraCue": "Ease away and return to the surface without a cut."
+        }
+      ],
+      "lightsOnDepthM": 100,
+      "lightCue": "Mandatory round ALICE spotlight cones with zero sunlight at the wreck.",
+      "demoIntegrationStatus": "planned_opt_in_route",
+      "liveRouteReady": false,
+      "liveStudyUrl": null,
+      "liveUserControlTakeoverReady": false,
+      "plannedDemoUrl": "?demo=underwater-thunderhawk_gulf_of_mexico&takeover=1",
+      "plannedUserControlTakeover": true,
+      "skipIntroRequired": true,
+      "rawVsEnrichedComparisonReady": true
+    }
+  },
+  {
+    "id": "titanic_memorial_north_atlantic",
+    "name": "RMS Titanic memorial, North Atlantic",
+    "category": "wreck",
+    "priority": "future_memorial",
+    "latDeg": 41.7325,
+    "lonDeg": -49.9469,
+    "waterSurfaceMslM": 0,
+    "maxDepthM": 3800,
+    "locationNote": "Quiet memorial context on the abyssal plain. No model approved for ingestion.",
+    "primarySource": "Magellan 3D digital twin, reference only",
+    "sourceUrl": "https://www.magellan.gg/magellan-titanic-tt24/",
+    "geometryRights": {
+      "licenseVersion": "REFERENCE_ONLY",
+      "attributionText": "Magellan Titanic digital twin",
+      "auditNotes": "No import or redistribution grant. Never import or scrape.",
+      "assetIngestionStatus": "reference_only_no_redistribution_rights",
+      "attributionRequired": false,
+      "shareAlikeRequired": false,
+      "nonCommercialOnly": false,
+      "whiteRabbitNonCommercialEligible": false,
+      "redistributionAllowed": false
+    },
+    "photoTextureRights": {
+      "licenseVersion": "US_PUBLIC_DOMAIN",
+      "attributionText": "NOAA Ocean Explorer",
+      "auditNotes": "Educational visual reference only. Video provides no mesh or approved textures.",
+      "assetIngestionStatus": "reference_only",
+      "attributionRequired": false,
+      "shareAlikeRequired": false,
+      "nonCommercialOnly": false,
+      "whiteRabbitNonCommercialEligible": false,
+      "redistributionAllowed": false
+    },
+    "sourceReviews": [
+      {
+        "id": "magellan",
+        "url": "https://www.magellan.gg/magellan-titanic-tt24/",
+        "provenance": "visual_reference",
+        "rights": {
+          "licenseVersion": "REFERENCE_ONLY",
+          "attributionText": "Magellan Titanic digital twin",
+          "auditNotes": "No import or redistribution grant. Never import or scrape.",
+          "assetIngestionStatus": "reference_only_no_redistribution_rights",
+          "attributionRequired": false,
+          "shareAlikeRequired": false,
+          "nonCommercialOnly": false,
+          "whiteRabbitNonCommercialEligible": false,
+          "redistributionAllowed": false
+        }
+      },
+      {
+        "id": "noaa_video",
+        "url": "https://oceanexplorer.noaa.gov/multimedia/video-playlist-best-titanic/",
+        "provenance": "visual_reference",
+        "rights": {
+          "licenseVersion": "US_PUBLIC_DOMAIN",
+          "attributionText": "NOAA Ocean Explorer",
+          "auditNotes": "Educational visual reference only. Video provides no mesh or approved textures.",
+          "assetIngestionStatus": "reference_only",
+          "attributionRequired": false,
+          "shareAlikeRequired": false,
+          "nonCommercialOnly": false,
+          "whiteRabbitNonCommercialEligible": false,
+          "redistributionAllowed": false
+        }
+      },
+      {
+        "id": "sketchfab",
+        "url": "https://sketchfab.com/3d-models/titanic--wreck-1e1d0361713642d6b2eaea8a964c2146",
+        "provenance": "reconstruction",
+        "rights": {
+          "licenseVersion": "CC_BY_4_0",
+          "attributionText": "KING BLOOP BOI, Titanic_ Wreck, 2024-03-02",
+          "auditNotes": "Artist interpretation without survey provenance. Block ingestion until manual provenance, proportions and scale sign-off. Always label reconstruction.",
+          "assetIngestionStatus": "unverified_community_reconstruction",
+          "attributionRequired": true,
+          "shareAlikeRequired": false,
+          "nonCommercialOnly": false,
+          "whiteRabbitNonCommercialEligible": false,
+          "redistributionAllowed": false
+        }
+      }
+    ],
+    "liveHttpProbes": [
+      {
+        "url": "https://www.magellan.gg/magellan-titanic-tt24/",
+        "probeDateIso": "2026-12-31",
+        "httpStatus": 403,
+        "contentBytes": null,
+        "verifiedLicense": null,
+        "checksumOrEtag": null,
+        "note": "HEAD denied. No import permission."
+      },
+      {
+        "url": "https://oceanexplorer.noaa.gov/multimedia/video-playlist-best-titanic/",
+        "probeDateIso": "2026-12-31",
+        "httpStatus": 200,
+        "contentBytes": null,
+        "verifiedLicense": "US_PUBLIC_DOMAIN",
+        "checksumOrEtag": null,
+        "note": "HEAD on educational video playlist only"
+      },
+      {
+        "url": "https://api.sketchfab.com/v3/models/1e1d0361713642d6b2eaea8a964c2146",
+        "probeDateIso": "2026-12-31",
+        "httpStatus": 200,
+        "contentBytes": null,
+        "verifiedLicense": "CC_BY_4_0",
+        "checksumOrEtag": null,
+        "note": "Downloadable community model, 197,963 vertices and 494,492 faces. No ingestion approval."
+      }
+    ],
+    "spatialResolution": {
+      "pointOrGridSpacingM": null,
+      "verticalAccuracyM": null,
+      "verticalDatum": "Unverified",
+      "horizontalCrs": "Unverified",
+      "verticalAccuracyNote": "No licensed survey geometry available for assessment.",
+      "horizontalAccuracyNote": "Check the source coordinate frame and scale before use.",
+      "overhangSupported": false
+    },
+    "measurementVsProceduralSeparation": {
+      "measuredBaseLayer": false,
+      "reconstructionLayer": false,
+      "proceduralDetailLayer": false,
+      "separatelyToggleableForReview": true,
+      "protectExistingScanFeatures": true,
+      "protectScannedCoralsAgainstDoublePopulation": false
+    },
+    "habitat": {
+      "ventZoneRestriction": {
+        "required": false,
+        "maskAvailable": false,
+        "ventMaskAssetStatus": "not_applicable",
+        "placementAllowedOutsideVerifiedVentMask": false,
+        "runtimeVentPlacementBlockedUntilMaskVerified": false
+      },
+      "photicLimitM": 0,
+      "photosyntheticFloraAllowed": false,
+      "chemosyntheticFaunaOnly": false,
+      "hydrothermalVentPlumesAllowed": false,
+      "lightZone": "abyssal_aphotic",
+      "salinityPsu": [
+        34.9,
+        34.9
+      ],
+      "depthRangeM": [
+        3750,
+        3800
+      ],
+      "temperatureRangeC": [
+        2,
+        2
+      ],
+      "currentRegime": "Slow abyssal drift",
+      "substrateKinds": [
+        "abyssal sediment",
+        "rusticles"
+      ],
+      "placementRule": "Sediment and rusticles only. No photosynthetic algae or plants.",
+      "obisNote": {
+        "obisApplicable": true,
+        "liveProbeStatus": "not_probed",
+        "httpStatus": null,
+        "retrievedAtUtc": null,
+        "queryUrl": null,
+        "queryGeometryWkt": null,
+        "queryBbox": null,
+        "depthFilterApplied": false,
+        "generalizedRegionNotice": null,
+        "totalTaxaInBbox": null,
+        "sampleTaxa": {},
+        "filterNote": "Do not populate the memorial from occurrence records.",
+        "singleRecordDoesNotProveDensityDisclaimer": "OBIS occurrence counts reflect survey effort. A single record does not prove population density."
+      }
+    },
+    "dataGaps": [
+      "No approved mesh, imagery or texture ingestion. Keep the community interpretation separate from measured surveys."
+    ],
+    "guidedDiveRoute": {
+      "waypoints": [
+        {
+          "phase": "surface",
+          "depthM": 0,
+          "cameraCue": "Hold the horizon above the site."
+        },
+        {
+          "phase": "descent",
+          "depthM": 1890,
+          "cameraCue": "Pitch down gently and slow before the approach."
+        },
+        {
+          "phase": "exploration",
+          "depthM": 3780,
+          "cameraCue": "Pause in silence at a respectful distance. Avoid close fly-throughs."
+        },
+        {
+          "phase": "ascent",
+          "depthM": 0,
+          "cameraCue": "Ease away and return to the surface without a cut."
+        }
+      ],
+      "lightsOnDepthM": 100,
+      "lightCue": "Dim round beams with a slow fade.",
+      "demoIntegrationStatus": "planned_opt_in_route",
+      "liveRouteReady": false,
+      "liveStudyUrl": null,
+      "liveUserControlTakeoverReady": false,
+      "plannedDemoUrl": "?demo=underwater-titanic_memorial_north_atlantic&takeover=1",
+      "plannedUserControlTakeover": true,
+      "skipIntroRequired": true,
+      "rawVsEnrichedComparisonReady": true
+    }
+  },
+  {
+    "id": "cassis_calanques_mediterranean_coast",
+    "name": "Cassis and the Calanques",
+    "category": "coast",
+    "priority": "reference_coastal",
+    "latDeg": 43.204,
+    "lonDeg": 5.4395,
+    "waterSurfaceMslM": 0,
+    "maxDepthM": 74.1,
+    "locationNote": "Nearshore canyon -51.90 m. Cassis bay 43.2060°N, 5.5350°E at -21.40 m. Regional samples -14.64 to -74.10 m.",
+    "primarySource": "EMODnet Bathymetry DTM (1/16 arc-minute). SHOM CDI S201300200-001, S197701000-001 and S189800100-4.",
+    "sourceUrl": "https://rest.emodnet-bathymetry.eu/depth_sample",
+    "liveHttpProbes": [
+      {
+        "url": "https://rest.emodnet-bathymetry.eu/depth_sample",
+        "probeDateIso": "2026-12-31",
+        "httpStatus": 200,
+        "contentBytes": null,
+        "verifiedLicense": "CC_BY_4_0",
+        "checksumOrEtag": null,
+        "note": "REST depth samples archived in public_bathymetry_reference.json"
+      }
+    ],
+    "geometryRights": {
+      "licenseVersion": "CC_BY_4_0",
+      "attributionText": "EMODnet Bathymetry Consortium",
+      "auditNotes": "Attribute the DTM. Check SHOM survey rights independently before using original soundings.",
+      "assetIngestionStatus": "candidate_pending_review",
+      "attributionRequired": true,
+      "shareAlikeRequired": false,
+      "nonCommercialOnly": false,
+      "whiteRabbitNonCommercialEligible": true,
+      "redistributionAllowed": true
+    },
+    "photoTextureRights": {
+      "licenseVersion": "CC0",
+      "attributionText": "Separate CC0 references only",
+      "auditNotes": "Generate textures and flora procedurally. Verify each optional CC0 reference separately. No survey imagery included.",
+      "assetIngestionStatus": "procedural_only",
+      "attributionRequired": false,
+      "shareAlikeRequired": false,
+      "nonCommercialOnly": false,
+      "whiteRabbitNonCommercialEligible": false,
+      "redistributionAllowed": false
+    },
+    "spatialResolution": {
+      "pointOrGridSpacingM": 115,
+      "verticalAccuracyM": null,
+      "verticalAccuracyNote": "Varies by contributing survey.",
+      "horizontalAccuracyNote": "Approximate geographic grid spacing varies with latitude.",
+      "verticalDatum": "Default LAT, unreconciled datum. MSL transform unverified.",
+      "horizontalCrs": "WGS84 geographic",
+      "overhangSupported": false
+    },
+    "measurementVsProceduralSeparation": {
+      "measuredBaseLayer": true,
+      "reconstructionLayer": false,
+      "proceduralDetailLayer": true,
+      "separatelyToggleableForReview": true,
+      "protectExistingScanFeatures": true,
+      "protectScannedCoralsAgainstDoublePopulation": false
+    },
+    "habitat": {
+      "ventZoneRestriction": {
+        "required": false,
+        "maskAvailable": false,
+        "ventMaskAssetStatus": "not_applicable",
+        "placementAllowedOutsideVerifiedVentMask": false,
+        "runtimeVentPlacementBlockedUntilMaskVerified": false
+      },
+      "lightZone": "euphotic",
+      "photosyntheticFloraAllowed": true,
+      "chemosyntheticFaunaOnly": false,
+      "hydrothermalVentPlumesAllowed": false,
+      "salinityPsu": [
+        37,
+        39
+      ],
+      "depthRangeM": [
+        0,
+        74.1
+      ],
+      "photicLimitM": 35,
+      "temperatureRangeC": [
+        13,
+        26
+      ],
+      "currentRegime": "Coastal swell and alongshore drift",
+      "substrateKinds": [
+        "limestone",
+        "sand",
+        "seagrass beds"
+      ],
+      "placementRule": "Keep Posidonia in the shallow photic zone on suitable substrate.",
+      "obisNote": {
+        "obisApplicable": true,
+        "liveProbeStatus": "http_200",
+        "httpStatus": 200,
+        "retrievedAtUtc": "2026-12-31T15:35:00Z",
+        "queryUrl": "https://api.obis.org/v3/checklist?geometry=POLYGON((5.40%2043.18,5.58%2043.18,5.58%2043.23,5.40%2043.23,5.40%2043.18))&size=8",
+        "queryGeometryWkt": "POLYGON((5.40 43.18,5.58 43.18,5.58 43.23,5.40 43.23,5.40 43.18))",
+        "queryBbox": [
+          5.4,
+          43.18,
+          5.58,
+          43.23
+        ],
+        "depthFilterApplied": false,
+        "generalizedRegionNotice": null,
+        "totalTaxaInBbox": 708,
+        "sampleTaxa": {
+          "Posidonia oceanica": 216,
+          "Sarpa salpa": 37,
+          "Coris julis": 35,
+          "Larus michahellis": 94
+        },
+        "filterNote": "Filter by taxonomy and depth. Exclude coastal gull Larus michahellis from underwater fauna.",
+        "singleRecordDoesNotProveDensityDisclaimer": "OBIS occurrence counts reflect survey effort. A single record does not prove population density."
+      }
+    },
+    "dataGaps": [
+      "The ~115 m DTM cannot resolve sub-10 m ledges, caves or boulders. Label added micro-relief procedural_enrichment."
+    ],
+    "guidedDiveRoute": {
+      "waypoints": [
+        {
+          "phase": "surface",
+          "depthM": 0,
+          "cameraCue": "Hold the horizon above the site."
+        },
+        {
+          "phase": "descent",
+          "depthM": 22.5,
+          "cameraCue": "Pitch down gently and slow before the approach."
+        },
+        {
+          "phase": "exploration",
+          "depthM": 45,
+          "cameraCue": "Follow the limestone rim toward the canyon."
+        },
+        {
+          "phase": "ascent",
+          "depthM": 0,
+          "cameraCue": "Ease away and return to the surface without a cut."
+        }
+      ],
+      "lightsOnDepthM": 28,
+      "lightCue": "Bring in side lighting as daylight fades.",
+      "demoIntegrationStatus": "live_study_url",
+      "liveRouteReady": true,
+      "liveStudyUrl": "?diveStudy=coast",
+      "liveUserControlTakeoverReady": true,
+      "plannedDemoUrl": "?demo=underwater-cassis_calanques_mediterranean_coast&takeover=1",
+      "plannedUserControlTakeover": true,
+      "skipIntroRequired": true,
+      "rawVsEnrichedComparisonReady": true
+    }
+  },
+  {
+    "id": "mariana_challenger_deep",
+    "name": "Challenger Deep, Mariana Trench",
+    "category": "deep_sea",
+    "priority": "reference_deep_sea",
+    "latDeg": 11.3733,
+    "lonDeg": 142.5917,
+    "waterSurfaceMslM": 0,
+    "maxDepthM": 10920,
+    "locationNote": "Hadal sediment trench. Regional 60 arcsecond relief (~10460 m) smooths the deepest soundings.",
+    "primarySource": "NOAA ETOPO 2022 surface (60 arcseconds), GEBCO macro comparison only",
+    "sourceUrl": "https://www.ncei.noaa.gov/products/etopo-global-relief-model",
+    "liveHttpProbes": [],
+    "geometryRights": {
+      "licenseVersion": "US_PUBLIC_DOMAIN",
+      "attributionText": "NOAA NCEI ETOPO 2022",
+      "auditNotes": "Use ETOPO for macro relief only. Confirm GEBCO edition and terms separately before use.",
+      "assetIngestionStatus": "candidate_pending_review",
+      "attributionRequired": false,
+      "shareAlikeRequired": false,
+      "nonCommercialOnly": false,
+      "whiteRabbitNonCommercialEligible": true,
+      "redistributionAllowed": true
+    },
+    "photoTextureRights": {
+      "licenseVersion": "CC0",
+      "attributionText": "Separate CC0 references only",
+      "auditNotes": "Generate textures and flora procedurally. Verify each optional CC0 reference separately. No survey imagery included.",
+      "assetIngestionStatus": "procedural_only",
+      "attributionRequired": false,
+      "shareAlikeRequired": false,
+      "nonCommercialOnly": false,
+      "whiteRabbitNonCommercialEligible": false,
+      "redistributionAllowed": false
+    },
+    "spatialResolution": {
+      "pointOrGridSpacingM": 1850,
+      "verticalAccuracyM": null,
+      "verticalAccuracyNote": "Global compiled relief cannot establish the exact trench minimum.",
+      "horizontalAccuracyNote": "Approximate meridional spacing, no local multibeam precision implied.",
+      "verticalDatum": "EGM2008 height",
+      "horizontalCrs": "WGS84 (compound EPSG:9518)",
+      "overhangSupported": false
+    },
+    "measurementVsProceduralSeparation": {
+      "measuredBaseLayer": true,
+      "reconstructionLayer": false,
+      "proceduralDetailLayer": true,
+      "separatelyToggleableForReview": true,
+      "protectExistingScanFeatures": true,
+      "protectScannedCoralsAgainstDoublePopulation": false
+    },
+    "habitat": {
+      "ventZoneRestriction": {
+        "required": false,
+        "maskAvailable": false,
+        "ventMaskAssetStatus": "not_applicable",
+        "placementAllowedOutsideVerifiedVentMask": false,
+        "runtimeVentPlacementBlockedUntilMaskVerified": false
+      },
+      "photicLimitM": 0,
+      "photosyntheticFloraAllowed": false,
+      "chemosyntheticFaunaOnly": false,
+      "hydrothermalVentPlumesAllowed": false,
+      "lightZone": "hadal_aphotic",
+      "salinityPsu": [
+        34.5,
+        35
+      ],
+      "depthRangeM": [
+        6000,
+        10920
+      ],
+      "temperatureRangeC": [
+        1,
+        4
+      ],
+      "currentRegime": "Weak near-bed currents",
+      "substrateKinds": [
+        "hadal sediment"
+      ],
+      "placementRule": "Hadal amphipods only at the floor. Restrict snailfish to independently evidenced shallower slopes. No unmapped vents.",
+      "obisNote": {
+        "obisApplicable": true,
+        "liveProbeStatus": "not_probed",
+        "httpStatus": null,
+        "retrievedAtUtc": null,
+        "queryUrl": null,
+        "queryGeometryWkt": null,
+        "queryBbox": null,
+        "depthFilterApplied": false,
+        "generalizedRegionNotice": null,
+        "totalTaxaInBbox": null,
+        "sampleTaxa": {},
+        "filterNote": "Require hadal depth evidence for each taxon.",
+        "singleRecordDoesNotProveDensityDisclaimer": "OBIS occurrence counts reflect survey effort. A single record does not prove population density."
+      }
+    },
+    "dataGaps": [
+      "Local multibeam coverage and specimen depth evidence needed before fine-scale placement."
+    ],
+    "guidedDiveRoute": {
+      "waypoints": [
+        {
+          "phase": "surface",
+          "depthM": 0,
+          "cameraCue": "Hold the horizon above the site."
+        },
+        {
+          "phase": "descent",
+          "depthM": 5450,
+          "cameraCue": "Pitch down gently and slow before the approach."
+        },
+        {
+          "phase": "exploration",
+          "depthM": 10900,
+          "cameraCue": "Hold above the sediment without disturbing it."
+        },
+        {
+          "phase": "ascent",
+          "depthM": 0,
+          "cameraCue": "Ease away and return to the surface without a cut."
+        }
+      ],
+      "lightsOnDepthM": 100,
+      "lightCue": "Round downward beams only at depth.",
+      "demoIntegrationStatus": "planned_opt_in_route",
+      "liveRouteReady": false,
+      "liveStudyUrl": null,
+      "liveUserControlTakeoverReady": false,
+      "plannedDemoUrl": "?demo=underwater-mariana_challenger_deep&takeover=1",
+      "plannedUserControlTakeover": true,
+      "skipIntroRequired": true,
+      "rawVsEnrichedComparisonReady": true
+    }
+  },
+  {
+    "id": "lost_city_hydrothermal_vents",
+    "name": "Lost City hydrothermal field",
+    "category": "deep_sea",
+    "priority": "reference_deep_sea",
+    "latDeg": 30.125,
+    "lonDeg": -42.118,
+    "waterSurfaceMslM": 0,
+    "maxDepthM": 900,
+    "locationNote": "Atlantis Massif, Mid-Atlantic Ridge. Alkaline carbonate chimneys.",
+    "primarySource": "NOAA / OOI context only, pending local survey rights",
+    "sourceUrl": "https://oceanexplorer.noaa.gov/",
+    "liveHttpProbes": [],
+    "geometryRights": {
+      "licenseVersion": "REFERENCE_ONLY",
+      "attributionText": "NOAA / OOI",
+      "auditNotes": "Verify local multibeam rights before ingestion.",
+      "assetIngestionStatus": "reference_only",
+      "attributionRequired": false,
+      "shareAlikeRequired": false,
+      "nonCommercialOnly": false,
+      "whiteRabbitNonCommercialEligible": false,
+      "redistributionAllowed": false
+    },
+    "photoTextureRights": {
+      "licenseVersion": "REFERENCE_ONLY",
+      "attributionText": "NOAA / OOI",
+      "auditNotes": "Verify photogrammetry and imagery rights independently.",
+      "assetIngestionStatus": "reference_only",
+      "attributionRequired": false,
+      "shareAlikeRequired": false,
+      "nonCommercialOnly": false,
+      "whiteRabbitNonCommercialEligible": false,
+      "redistributionAllowed": false
+    },
+    "spatialResolution": {
+      "pointOrGridSpacingM": null,
+      "verticalAccuracyM": null,
+      "verticalDatum": "Unverified",
+      "horizontalCrs": "Unverified",
+      "verticalAccuracyNote": "No cleared local chimney survey.",
+      "horizontalAccuracyNote": "Check the source coordinate frame and scale before use.",
+      "overhangSupported": false
+    },
+    "measurementVsProceduralSeparation": {
+      "measuredBaseLayer": false,
+      "reconstructionLayer": true,
+      "proceduralDetailLayer": true,
+      "separatelyToggleableForReview": true,
+      "protectExistingScanFeatures": true,
+      "protectScannedCoralsAgainstDoublePopulation": false
+    },
+    "habitat": {
+      "ventZoneRestriction": {
+        "required": true,
+        "maskAvailable": false,
+        "ventMaskAssetStatus": "missing_pending_local_survey",
+        "placementAllowedOutsideVerifiedVentMask": false,
+        "runtimeVentPlacementBlockedUntilMaskVerified": true
+      },
+      "photicLimitM": 0,
+      "photosyntheticFloraAllowed": false,
+      "chemosyntheticFaunaOnly": true,
+      "hydrothermalVentPlumesAllowed": true,
+      "lightZone": "bathyal_aphotic",
+      "salinityPsu": [
+        34.5,
+        36
+      ],
+      "depthRangeM": [
+        750,
+        900
+      ],
+      "temperatureRangeC": [
+        4,
+        10
+      ],
+      "currentRegime": "Ridge currents and localized buoyant discharge",
+      "substrateKinds": [
+        "carbonate chimneys",
+        "serpentinite"
+      ],
+      "placementRule": "Restrict chemosynthetic communities and pale seep plumes to vent patches. Temperature range describes ambient water.",
+      "obisNote": {
+        "obisApplicable": true,
+        "liveProbeStatus": "not_probed",
+        "httpStatus": null,
+        "retrievedAtUtc": null,
+        "queryUrl": null,
+        "queryGeometryWkt": null,
+        "queryBbox": null,
+        "depthFilterApplied": false,
+        "generalizedRegionNotice": null,
+        "totalTaxaInBbox": null,
+        "sampleTaxa": {},
+        "filterNote": "Require vent association and local depth evidence.",
+        "singleRecordDoesNotProveDensityDisclaimer": "OBIS occurrence counts reflect survey effort. A single record does not prove population density."
+      }
+    },
+    "dataGaps": [
+      "Treat chimney geometry as reconstruction until a local survey is cleared. Label plumes procedural_enrichment."
+    ],
+    "guidedDiveRoute": {
+      "waypoints": [
+        {
+          "phase": "surface",
+          "depthM": 0,
+          "cameraCue": "Hold the horizon above the site."
+        },
+        {
+          "phase": "descent",
+          "depthM": 400,
+          "cameraCue": "Pitch down gently and slow before the approach."
+        },
+        {
+          "phase": "exploration",
+          "depthM": 800,
+          "cameraCue": "Pan slowly across carbonate towers outside the discharge."
+        },
+        {
+          "phase": "ascent",
+          "depthM": 0,
+          "cameraCue": "Ease away and return to the surface without a cut."
+        }
+      ],
+      "lightsOnDepthM": 100,
+      "lightCue": "Side-light pale plumes with round beams.",
+      "demoIntegrationStatus": "planned_opt_in_route",
+      "liveRouteReady": false,
+      "liveStudyUrl": null,
+      "liveUserControlTakeoverReady": false,
+      "plannedDemoUrl": "?demo=underwater-lost_city_hydrothermal_vents&takeover=1",
+      "plannedUserControlTakeover": true,
+      "skipIntroRequired": true,
+      "rawVsEnrichedComparisonReady": true
+    }
+  }
+]

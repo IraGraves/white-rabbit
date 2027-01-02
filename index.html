@@ -4,26 +4,108 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <style id="wr-demo-boot-guard-style">html.wr-demo-boot-pending,html.wr-demo-boot-pending body{background:#02050b!important}html.wr-demo-boot-pending body:before{content:"";z-index:29990;pointer-events:none;background:#02050b;position:fixed;inset:0}html.wr-demo-boot-pending body>:not(canvas):not(#wr-demo-overlay):not(#wr-graphics-fallback):not(#loading):not(script):not(style){opacity:0!important;visibility:hidden!important;pointer-events:none!important}html.wr-demo-boot-pending #loading{z-index:29995;color:#dbe7ffc7;letter-spacing:.04em;font-size:.95rem}html.wr-demo-boot-pending #wr-graphics-fallback{z-index:30020}</style>
+    <script>
+        (function () {
+            try {
+                var loc = window.location;
+                var pathname = (loc.pathname || '/').toLowerCase();
+                var search = loc.search || '';
+                var hash = (loc.hash || '').trim();
+                var params = new URLSearchParams(search);
+                var companionParam = params.get('companion');
+                if (companionParam === '1' || companionParam === 'true') {
+                    return;
+                }
+                var dc21Flights = {
+                    'monument-valley': 1, 'monument_valley': 1, 'monumentvalley': 1,
+                    'cloud-sunrise': 1, 'cloud_sunrise': 1, 'cloudsunrise': 1,
+                    'sun-breakthrough': 1, 'cloud-sea-sunrise': 1
+                };
+                var hasOwn = Object.prototype.hasOwnProperty;
+                var competingKeys = ['story', 'freeFlight', 'freeflight', 'bookmark', 'tour', 'site', 'target'];
+                var hasCompeting = false;
+                for (var i = 0; i < competingKeys.length; i++) {
+                    var v = params.get(competingKeys[i]);
+                    if (v !== null && v.trim().length > 0) { hasCompeting = true; break; }
+                }
+                if (!hasCompeting) {
+                    var fl = (params.get('flight') || '').trim().toLowerCase();
+                    if (fl && hasOwn.call(dc21Flights, fl)) hasCompeting = true;
+                }
+                if (!hasCompeting && hash.length > 1) {
+                    var hp = new URLSearchParams(hash.replace(/^#/, ''));
+                    hp.forEach(function (val, key) {
+                        var lk = key.toLowerCase();
+                        var tv = (val || '').trim();
+                        if ((lk === 'flight' && hasOwn.call(dc21Flights, tv.toLowerCase())) ||
+                            (tv.length > 0 && (lk === 'story' || lk === 'freeflight' || lk === 'bookmark' ||
+                                lk === 'tour' || lk === 'site' || lk === 'target' || lk === 'view' || lk === 's'))) {
+                            hasCompeting = true;
+                        }
+                    });
+                }
+                var spaPath = (params.get('__wr_spa_path') || '').trim().toLowerCase();
+                if (!spaPath && pathname === '/') {
+                    try {
+                        var rawStored = window.sessionStorage && window.sessionStorage.getItem('wr_demo_spa_redirect_v1');
+                        if (rawStored) {
+                            var parsed = JSON.parse(rawStored);
+                            if (parsed && typeof parsed.pathname === 'string' && typeof parsed.ts === 'number') {
+                                var ageMs = Date.now() - parsed.ts;
+                                if (ageMs >= 0 && ageMs < 60000) {
+                                    spaPath = parsed.pathname.trim().toLowerCase();
+                                }
+                            }
+                        }
+                    } catch (_err) {}
+                }
+                var effectivePath = (spaPath && spaPath.indexOf('/') === 0 && spaPath.indexOf('//') !== 0)
+                    ? spaPath.split(/[?#]/)[0]
+                    : pathname;
+                var isDemoPath = effectivePath === '/demo' || effectivePath.indexOf('/demo/') === 0;
+                if (pathname === '/demo' || pathname.indexOf('/demo/') === 0) {
+                    if (!document.head.querySelector('base')) {
+                        var baseEl = document.createElement('base');
+                        baseEl.setAttribute('href', '/');
+                        baseEl.setAttribute('data-wr-demo-base', '1');
+                        document.head.appendChild(baseEl);
+                    }
+                }
+                var isDemoQuery = false;
+                if (params.has('demo')) {
+                    var dv = (params.get('demo') || '').trim().toLowerCase();
+                    if (dv !== '0' && dv !== 'false' && dv !== 'off') isDemoQuery = true;
+                }
+                var lh = hash.toLowerCase();
+                var isDemoHash = lh === '#demo' || lh.indexOf('#demo=') === 0;
+                if (!hasCompeting && (isDemoPath || isDemoQuery || isDemoHash)) {
+                    document.documentElement.classList.add('wr-demo-boot-pending');
+                }
+            } catch (_e) {}
+        })();
+    </script>
     <meta name="ai-feedback" content="/.well-known/ai-feedback.json">
     <meta name="ai-tour" content="/.well-known/ai-tour.json">
     <title>White Rabbit</title>
 
     <link rel="icon" type="image/png" href="favicon.png">
-  <script type="module" crossorigin src="/assets/main-B_hQ7hBG.js"></script>
+  <script type="module" crossorigin src="/assets/main-Hk0XvLfA.js"></script>
   <link rel="modulepreload" crossorigin href="/assets/rolldown-runtime-BLXQ4ufn.js">
   <link rel="modulepreload" crossorigin href="/assets/modulepreload-polyfill-BonPLR5H.js">
-  <link rel="modulepreload" crossorigin href="/assets/vendor-three-webgpu--OB9Av5e.js">
-  <link rel="modulepreload" crossorigin href="/assets/vendor-three-core-JEnwBvj-.js">
-  <link rel="modulepreload" crossorigin href="/assets/vendor-three-addons-tBV_bY-n.js">
+  <link rel="modulepreload" crossorigin href="/assets/vendor-three-webgpu-CeSX-kAC.js">
+  <link rel="modulepreload" crossorigin href="/assets/vendor-three-core-DocOu1zA.js">
+  <link rel="modulepreload" crossorigin href="/assets/vendor-three-addons-BR0nI43z.js">
   <link rel="modulepreload" crossorigin href="/assets/vendor-astronomy-Bqa_E2cD.js">
-  <link rel="modulepreload" crossorigin href="/assets/engine-s2-DLqxmcqc.js">
+  <link rel="modulepreload" crossorigin href="/assets/engine-s2-C_NWVVOk.js">
   <link rel="modulepreload" crossorigin href="/assets/vendor-stats-MesKxLCt.js">
-  <link rel="modulepreload" crossorigin href="/assets/feature-earth-atlas-CIASOQb0.js">
-  <link rel="modulepreload" crossorigin href="/assets/feature-tours-D43ZPkeH.js">
-  <link rel="modulepreload" crossorigin href="/assets/music-DVZ5IQ-N.js">
+  <link rel="modulepreload" crossorigin href="/assets/feature-earth-atlas-BfvaQDY_.js">
+  <link rel="modulepreload" crossorigin href="/assets/feature-tours-BO72v650.js">
+  <link rel="modulepreload" crossorigin href="/assets/music-5b5gy1Tu.js">
+  <link rel="modulepreload" crossorigin href="/assets/constellationMythologyIndex-CXVJIMOQ.js">
   <link rel="stylesheet" crossorigin href="/assets/engine-s2-DneXLqwC.css">
   <link rel="stylesheet" crossorigin href="/assets/feature-tours-DsjxAf56.css">
-  <link rel="stylesheet" crossorigin href="/assets/main-CQmvsy5A.css">
+  <link rel="stylesheet" crossorigin href="/assets/main-zPR4uPJi.css">
 </head>
 
 <body>

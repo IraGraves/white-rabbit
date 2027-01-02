@@ -1,0 +1,1647 @@
+{
+  "schemaVersion": "dc24-s2-building-architecture-v1",
+  "geodataMatrix": [
+    {
+      "iso2": "CH",
+      "pilotReadinessTier": "production_ready_national",
+      "federalHeterogeneity": false,
+      "coverageNotes": "Free commercial and non-commercial use with mandatory © swisstopo. STAC proprietary links to swisstopo OGD Terms of Use. Review beta coverage per tile.",
+      "heightDemDsm": {
+        "source": "swissALTI3D / swissSURFACE3D Raster / swissBATHY3D",
+        "spatialResolution": "0.5 or 2 m DEM, 50 cm DSM, 1 m lakebed",
+        "knownGaps": "LSMM samples only. Shore coverage incomplete.",
+        "licenseId": "Swiss OGD GeoIG/GeoIV",
+        "attributionRequired": true,
+        "shareAlikeRequired": false,
+        "commercialUse": "allowed",
+        "redistribution": "conditional",
+        "horizontalCrs": "EPSG:2056",
+        "verticalCrs": "LN02 (EPSG:5728)",
+        "attribution": "© swisstopo",
+        "updateCycle": "Per STAC item epoch, cadence unverified"
+      },
+      "orthophoto": {
+        "source": "SWISSIMAGE",
+        "spatialResolution": "0.10 m nationwide delivered grid. Native aerial GSD 0.10 m in lowlands and valleys, 0.20–0.25 m in high-Alpine regions.",
+        "knownGaps": "Check native capture resolution and date for Meiringen and Haslital.",
+        "licenseId": "Swiss OGD GeoIG/GeoIV",
+        "attributionRequired": true,
+        "shareAlikeRequired": false,
+        "commercialUse": "allowed",
+        "redistribution": "conditional",
+        "horizontalCrs": "EPSG:2056",
+        "verticalCrs": "Not applicable to 2D imagery",
+        "attribution": "© swisstopo",
+        "updateCycle": "Per STAC item epoch, cadence unverified"
+      },
+      "buildings3d": {
+        "source": "swissBUILDINGS3D 3.0 Beta",
+        "spatialResolution": "Vector solids with eaves and overhangs",
+        "knownGaps": "Convert DWG/GDB and validate corridor coverage.",
+        "licenseId": "Swiss OGD GeoIG/GeoIV",
+        "attributionRequired": true,
+        "shareAlikeRequired": false,
+        "commercialUse": "allowed",
+        "redistribution": "conditional",
+        "horizontalCrs": "EPSG:2056",
+        "verticalCrs": "LN02 (EPSG:5728)",
+        "attribution": "© swisstopo",
+        "updateCycle": "Per STAC item epoch, cadence unverified",
+        "lod0": "Derived footprint",
+        "lod1": "Derived block",
+        "lod2": "Closed solids"
+      },
+      "liveHttpProbes": [
+        {
+          "id": "ch_swissbuildings3d_stac",
+          "probeDateIso": "2026-12-31",
+          "method": "GET",
+          "url": "https://data.geo.admin.ch/api/stac/v0.9/collections/ch.swisstopo.swissbuildings3d_3_0",
+          "httpStatus": 200,
+          "probeRole": "primary",
+          "contentType": "application/json",
+          "corsAllowOrigin": "*",
+          "notes": "swissBUILDINGS3D 3.0 Beta closed solids + roof overhangs, EPSG:2056 / EPSG:5728 LN02, dwg.zip/gdb.zip"
+        },
+        {
+          "id": "ch_swisssurface3d_stac",
+          "probeDateIso": "2026-12-31",
+          "method": "GET",
+          "url": "https://data.geo.admin.ch/api/stac/v0.9/collections/ch.swisstopo.swisssurface3d",
+          "httpStatus": 200,
+          "probeRole": "primary",
+          "contentType": "application/json",
+          "corsAllowOrigin": "*",
+          "notes": "swissSURFACE3D Raster 50 cm DSM"
+        },
+        {
+          "id": "ch_swissalti3d_stac",
+          "probeDateIso": "2026-12-31",
+          "method": "GET",
+          "url": "https://data.geo.admin.ch/api/stac/v0.9/collections/ch.swisstopo.swissalti3d",
+          "httpStatus": 200,
+          "probeRole": "primary",
+          "contentType": "application/json",
+          "corsAllowOrigin": "*",
+          "notes": "swissALTI3D 0.5 m / 2 m DEM"
+        },
+        {
+          "id": "ch_swissimage_dop10_stac",
+          "probeDateIso": "2026-12-31",
+          "method": "GET",
+          "url": "https://data.geo.admin.ch/api/stac/v0.9/collections/ch.swisstopo.swissimage-dop10",
+          "httpStatus": 200,
+          "probeRole": "primary",
+          "contentType": "application/json",
+          "corsAllowOrigin": "*",
+          "notes": "SWISSIMAGE 10 cm grid orthophoto"
+        },
+        {
+          "id": "ch_swissbathy3d_stac",
+          "probeDateIso": "2026-12-31",
+          "method": "GET",
+          "url": "https://data.geo.admin.ch/api/stac/v0.9/collections/ch.swisstopo.swissbathy3d",
+          "httpStatus": 200,
+          "probeRole": "primary",
+          "contentType": "application/json",
+          "corsAllowOrigin": "*",
+          "notes": "swissBATHY3D 1 m lakebed DEM, Brienzersee archive 129,499,470 B"
+        }
+      ]
+    },
+    {
+      "iso2": "DE",
+      "pilotReadinessTier": "production_ready_state_subset",
+      "federalHeterogeneity": true,
+      "coverageNotes": "16 Bundesländer with different licenses, coverage and vintages. No uniform nationwide free LoD2 download API without BKG licensing or state aggregation.",
+      "heightDemDsm": {
+        "source": "NRW / Bayern DGM1, BKG DGM",
+        "spatialResolution": "1 m regional DTM",
+        "knownGaps": "DSM and federal resolution vary.",
+        "licenseId": "dl-de/zero-2-0 | dl-de/by-2-0 | CC BY 4.0",
+        "attributionRequired": "per_source",
+        "shareAlikeRequired": false,
+        "commercialUse": "conditional",
+        "redistribution": "conditional",
+        "horizontalCrs": "EPSG:25832 in NRW, check state zone",
+        "verticalCrs": "DHHN2016 in NRW",
+        "attribution": "NRW optional, otherwise state provider, license and changes",
+        "updateCycle": "State and layer dependent, pin capture year"
+      },
+      "orthophoto": {
+        "source": "NRW / Bayern DOP20",
+        "spatialResolution": "20 cm",
+        "knownGaps": "Monschau 2025 imagery vs 2021 DGM1.",
+        "licenseId": "dl-de/zero-2-0 | dl-de/by-2-0 | CC BY 4.0",
+        "attributionRequired": "per_source",
+        "shareAlikeRequired": false,
+        "commercialUse": "conditional",
+        "redistribution": "conditional",
+        "horizontalCrs": "EPSG:25832 in NRW, check state zone",
+        "verticalCrs": "Not applicable to 2D imagery",
+        "attribution": "NRW optional, otherwise state provider, license and changes",
+        "updateCycle": "State and layer dependent, pin capture year"
+      },
+      "buildings3d": {
+        "source": "Geobasis NRW and state CityGML",
+        "spatialResolution": "Vector roof facets",
+        "knownGaps": "2026 NRW cutout only. Check each portal.",
+        "licenseId": "dl-de/zero-2-0 | dl-de/by-2-0 | CC BY 4.0",
+        "attributionRequired": "per_source",
+        "shareAlikeRequired": false,
+        "commercialUse": "conditional",
+        "redistribution": "conditional",
+        "horizontalCrs": "EPSG:25832 in NRW, check state zone",
+        "verticalCrs": "DHHN2016 in NRW",
+        "attribution": "NRW optional, otherwise state provider, license and changes",
+        "updateCycle": "State and layer dependent, pin capture year",
+        "lod0": "Derived ground rings",
+        "lod1": "Derived block",
+        "lod2": "State subsets including NRW and Bayern"
+      },
+      "liveHttpProbes": [
+        {
+          "id": "de_nrw_lod2_index",
+          "probeDateIso": "2026-12-31",
+          "method": "HEAD",
+          "url": "https://www.opengeodata.nrw.de/produkte/geobasis/3dg/lod2_gml/lod2_gml/index.json",
+          "httpStatus": 200,
+          "probeRole": "primary",
+          "contentType": "application/json",
+          "corsAllowOrigin": "*",
+          "contentLengthBytes": 3313126,
+          "notes": "LoD2 dl-de/zero-2-0"
+        },
+        {
+          "id": "de_nrw_dgm1_index",
+          "probeDateIso": "2026-12-31",
+          "method": "HEAD",
+          "url": "https://www.opengeodata.nrw.de/produkte/geobasis/hm/dgm1_tiff/dgm1_tiff/index.json",
+          "httpStatus": 200,
+          "probeRole": "primary",
+          "contentType": "application/json",
+          "corsAllowOrigin": "*",
+          "contentLengthBytes": 3586261,
+          "notes": "DGM1 dl-de/zero-2-0"
+        },
+        {
+          "id": "de_nrw_dop20_index",
+          "probeDateIso": "2026-12-31",
+          "method": "HEAD",
+          "url": "https://www.opengeodata.nrw.de/produkte/geobasis/lusat/akt/dop/dop_jp2_f10/index.json",
+          "httpStatus": 200,
+          "probeRole": "primary",
+          "contentType": "application/json",
+          "corsAllowOrigin": "*",
+          "contentLengthBytes": 3881647,
+          "notes": "DOP20 dl-de/zero-2-0"
+        },
+        {
+          "id": "de_bkg_opendata",
+          "probeDateIso": "2026-12-31",
+          "method": "HEAD",
+          "url": "https://gdz.bkg.bund.de/index.php/default/open-data.html",
+          "httpStatus": 200,
+          "probeRole": "primary",
+          "contentType": "text/html",
+          "notes": "dl-de/by-2-0 federal DGM/administration. LoD2-DE fee/state-coordinated outside free state portals."
+        },
+        {
+          "id": "de_bayern_opengeodata",
+          "probeDateIso": "2026-12-31",
+          "method": "HEAD",
+          "url": "https://geodaten.bayern.de/opengeodata/",
+          "httpStatus": 200,
+          "probeRole": "primary",
+          "contentType": "text/html",
+          "notes": "CC BY 4.0 LoD2/DGM1/DOP20"
+        },
+        {
+          "id": "de_berlin_geoportal",
+          "probeDateIso": "2026-12-31",
+          "method": "HEAD",
+          "url": "https://gdi.berlin.de/",
+          "httpStatus": 200,
+          "probeRole": "primary",
+          "contentType": "text/html",
+          "notes": "dl-de/zero-2-0 / dl-de/by-2-0"
+        },
+        {
+          "id": "de_berlin_daten_head",
+          "probeDateIso": "2026-12-31",
+          "method": "HEAD",
+          "url": "https://daten.berlin.de/",
+          "httpStatus": 403,
+          "probeRole": "secondary_diagnostic",
+          "notes": "Access denied"
+        },
+        {
+          "id": "de_hamburg_transparenz",
+          "probeDateIso": "2026-12-31",
+          "method": "HEAD",
+          "url": "https://transparenz.hamburg.de/",
+          "httpStatus": 200,
+          "probeRole": "primary",
+          "contentType": "text/html",
+          "notes": "dl-de/by-2-0"
+        },
+        {
+          "id": "de_dl_zero_2_0",
+          "probeDateIso": "2026-12-31",
+          "method": "HEAD",
+          "url": "https://www.govdata.de/dl-de/zero-2-0",
+          "httpStatus": 200,
+          "probeRole": "primary",
+          "notes": "License terms"
+        },
+        {
+          "id": "de_dl_by_2_0",
+          "probeDateIso": "2026-12-31",
+          "method": "HEAD",
+          "url": "https://www.govdata.de/dl-de/by-2-0",
+          "httpStatus": 200,
+          "probeRole": "primary",
+          "notes": "License terms"
+        }
+      ]
+    },
+    {
+      "iso2": "NL",
+      "pilotReadinessTier": "production_ready_national",
+      "federalHeterogeneity": false,
+      "coverageNotes": "Nationwide TU Delft / 3DGI and PDOK. Pin archive version and reconcile epochs.",
+      "heightDemDsm": {
+        "source": "PDOK AHN4",
+        "spatialResolution": "0.5 m DTM/DSM",
+        "knownGaps": "Check voids and AHN edition.",
+        "licenseId": "CC0 1.0",
+        "attributionRequired": false,
+        "shareAlikeRequired": false,
+        "commercialUse": "allowed",
+        "redistribution": "allowed",
+        "horizontalCrs": "RD New (EPSG:28992)",
+        "verticalCrs": "NAP",
+        "updateCycle": "Per PDOK edition, cadence unverified",
+        "attribution": "PDOK AHN optional"
+      },
+      "orthophoto": {
+        "source": "PDOK luchtfoto",
+        "spatialResolution": "8–25 cm",
+        "knownGaps": "Layer-dependent ground sampling.",
+        "licenseId": "CC BY 4.0",
+        "attributionRequired": true,
+        "shareAlikeRequired": false,
+        "commercialUse": "allowed",
+        "redistribution": "conditional",
+        "horizontalCrs": "RD New (EPSG:28992)",
+        "verticalCrs": "Not applicable to 2D imagery",
+        "updateCycle": "Per PDOK edition, cadence unverified",
+        "attribution": "PDOK and imagery provider"
+      },
+      "buildings3d": {
+        "source": "3DBAG",
+        "spatialResolution": "Vector reconstructed roofs",
+        "knownGaps": "QA missing heights and align BGT separately.",
+        "licenseId": "CC BY 4.0",
+        "attributionRequired": true,
+        "shareAlikeRequired": false,
+        "commercialUse": "allowed",
+        "redistribution": "conditional",
+        "horizontalCrs": "RD New + NAP (compound EPSG:7415)",
+        "verticalCrs": "NAP",
+        "updateCycle": "Versioned archive v20250903, verify next edition",
+        "attribution": "© 3DBAG by tudelft3d and 3DGI, https://docs.3dbag.nl/en/copyright/ with license link and changes",
+        "lod0": "BGT footprint context (CC0 1.0)",
+        "lod1": "LoD1.2 / LoD1.3",
+        "lod2": "LoD2.2 nationwide"
+      },
+      "liveHttpProbes": [
+        {
+          "id": "nl_3dbag_api_pand",
+          "probeDateIso": "2026-12-31",
+          "method": "GET",
+          "url": "https://api.3dbag.nl/collections/pand?f=json",
+          "httpStatus": 200,
+          "probeRole": "primary",
+          "contentType": "application/json",
+          "corsAllowOrigin": "*",
+          "redirectedTo": "https://archive.3dbag.nl/v20250903/api/features/collections/pand?f=json",
+          "notes": "EPSG:7415 CC BY 4.0 LoD1.2/1.3/2.2"
+        },
+        {
+          "id": "nl_pdok_ahn_wcs",
+          "probeDateIso": "2026-12-31",
+          "method": "HEAD",
+          "url": "https://service.pdok.nl/rws/ahn/wcs/v1_0?request=GetCapabilities&service=WCS",
+          "httpStatus": 200,
+          "probeRole": "primary",
+          "corsAllowOrigin": "*",
+          "notes": "CC0 1.0 AHN4 0.5 m DTM/DSM"
+        },
+        {
+          "id": "nl_pdok_luchtfoto_wmts",
+          "probeDateIso": "2026-12-31",
+          "method": "HEAD",
+          "url": "https://service.pdok.nl/hwh/luchtfotorgb/wmts/v1_0?request=GetCapabilities&service=WMTS",
+          "httpStatus": 200,
+          "probeRole": "primary",
+          "contentType": "application/xml",
+          "corsAllowOrigin": "*",
+          "contentLengthBytes": 91362,
+          "notes": "CC BY 4.0 aerial 8–25 cm"
+        },
+        {
+          "id": "nl_pdok_bgt_api",
+          "probeDateIso": "2026-12-31",
+          "method": "GET",
+          "url": "https://api.pdok.nl/lv/bgt/download/v1_0/dataset",
+          "httpStatus": 200,
+          "probeRole": "primary",
+          "contentType": "application/json",
+          "corsAllowOrigin": "*",
+          "notes": "CC0 1.0 BGT large-scale topography"
+        }
+      ]
+    },
+    {
+      "iso2": "AT",
+      "pilotReadinessTier": "patchwork_city_only",
+      "federalHeterogeneity": true,
+      "coverageNotes": "Federal patchwork across BEV, Länder and cities. No nationwide free LoD2. Verify each regional release.",
+      "heightDemDsm": {
+        "source": "BEV ALS/DGM and Tirol ALS/DGM/DOM",
+        "spatialResolution": "State-specific grid, spacing unverified",
+        "knownGaps": "No uniform DSM confirmed.",
+        "licenseId": "CC BY 4.0",
+        "attributionRequired": true,
+        "shareAlikeRequired": false,
+        "commercialUse": "allowed",
+        "redistribution": "conditional",
+        "horizontalCrs": "Provider-specific, verify MGI vs ETRS89",
+        "verticalCrs": "Verify Austrian Adriatic datum per release",
+        "updateCycle": "Federal or state release, cadence unverified",
+        "attribution": "BEV or publishing Land"
+      },
+      "orthophoto": {
+        "source": "basemap.at",
+        "spatialResolution": "Nationwide WMTS, layer-dependent scale",
+        "knownGaps": "Check native zoom and caching terms.",
+        "licenseId": "CC BY 4.0",
+        "attributionRequired": true,
+        "shareAlikeRequired": false,
+        "commercialUse": "allowed",
+        "redistribution": "conditional",
+        "horizontalCrs": "Verify WMTS matrix set",
+        "verticalCrs": "Not applicable to 2D imagery",
+        "updateCycle": "Federal or state release, cadence unverified",
+        "attribution": "basemap.at"
+      },
+      "buildings3d": {
+        "source": "Stadt Wien",
+        "spatialResolution": "Vector roof facets",
+        "knownGaps": "City coverage only.",
+        "licenseId": "CC BY 4.0",
+        "attributionRequired": true,
+        "shareAlikeRequired": false,
+        "commercialUse": "allowed",
+        "redistribution": "conditional",
+        "horizontalCrs": "Provider-specific, verify MGI vs ETRS89",
+        "verticalCrs": "Verify Austrian Adriatic datum per release",
+        "updateCycle": "Federal or state release, cadence unverified",
+        "attribution": "Stadt Wien",
+        "lod0": "Derived locally",
+        "lod1": "Derived locally",
+        "lod2": "Wien LoD2.1 / LoD2.2 only in this inventory"
+      },
+      "liveHttpProbes": [
+        {
+          "id": "at_datagvat_root",
+          "probeDateIso": "2026-12-31",
+          "method": "HEAD",
+          "url": "https://www.data.gv.at/",
+          "httpStatus": 200,
+          "probeRole": "primary",
+          "contentType": "text/html",
+          "notes": "Legacy /katalog/api/3/action/package_search serves Nuxt SPA HTML instead of JSON."
+        },
+        {
+          "id": "at_basemap_wmts",
+          "probeDateIso": "2026-12-31",
+          "method": "HEAD",
+          "url": "https://mapsneu.wien.gv.at/basemapneu/1.0.0/WMTSCapabilities.xml",
+          "httpStatus": 200,
+          "probeRole": "primary",
+          "contentType": "text/xml",
+          "corsAllowOrigin": "*",
+          "contentLengthBytes": 23554,
+          "notes": "CC BY 4.0 nationwide basemap/orthophoto"
+        },
+        {
+          "id": "at_bev_opendata",
+          "probeDateIso": "2026-12-31",
+          "method": "HEAD",
+          "url": "https://data.bev.gv.at/",
+          "httpStatus": 200,
+          "probeRole": "primary",
+          "contentType": "text/html",
+          "redirectedTo": "https://data.bev.gv.at/geonetwork/srv/eng/catalog.search",
+          "notes": "CC BY 4.0 federal ALS/DGM, no nationwide free LoD2"
+        },
+        {
+          "id": "at_wien_geodaten",
+          "probeDateIso": "2026-12-31",
+          "method": "HEAD",
+          "url": "https://www.wien.gv.at/stadtplanung/ma41-geodaten",
+          "httpStatus": 200,
+          "probeRole": "primary",
+          "contentType": "text/html",
+          "notes": "CC BY 4.0 Wien LoD2.1/2.2"
+        },
+        {
+          "id": "at_wien_wfs_get",
+          "probeDateIso": "2026-12-31",
+          "method": "GET",
+          "url": "https://data.wien.gv.at/daten/geo?service=WFS&request=GetCapabilities&version=1.1.0",
+          "httpStatus": 500,
+          "probeRole": "secondary_diagnostic",
+          "notes": "WFS server error"
+        },
+        {
+          "id": "at_tirol_ogd",
+          "probeDateIso": "2026-12-31",
+          "method": "HEAD",
+          "url": "https://www.tirol.gv.at/data/",
+          "httpStatus": 200,
+          "probeRole": "primary",
+          "contentType": "text/html",
+          "notes": "CC BY 4.0 ALS/DGM/DOM. Vorarlberg and Steiermark have separate CC BY 4.0 portals."
+        }
+      ]
+    },
+    {
+      "iso2": "FR",
+      "pilotReadinessTier": "fallback_extrusion_only",
+      "federalHeterogeneity": false,
+      "coverageNotes": "IGN Géoplateforme national height-based pilot. Commercial and non-commercial reuse with attribution. Surveyed LoD2 solids unconfirmed.",
+      "heightDemDsm": {
+        "source": "IGN LiDAR HD",
+        "spatialResolution": "10 pts/m² and 0.5 m MNT/MNS",
+        "knownGaps": "Check acquisition blocks and derived grid availability.",
+        "licenseId": "Licence Ouverte / Etalab 2.0",
+        "attributionRequired": true,
+        "shareAlikeRequired": false,
+        "commercialUse": "allowed",
+        "redistribution": "conditional",
+        "horizontalCrs": "Metropolitan Lambert-93 (EPSG:2154), verify service CRS",
+        "verticalCrs": "IGN69 mainland",
+        "attribution": "IGN, dataset and last update date",
+        "updateCycle": "Per product and acquisition block, check IGN edition"
+      },
+      "orthophoto": {
+        "source": "BD ORTHO",
+        "spatialResolution": "20 cm",
+        "knownGaps": "Check imagery year and service terms.",
+        "licenseId": "Licence Ouverte / Etalab 2.0",
+        "attributionRequired": true,
+        "shareAlikeRequired": false,
+        "commercialUse": "allowed",
+        "redistribution": "conditional",
+        "horizontalCrs": "Metropolitan Lambert-93 (EPSG:2154), verify service CRS",
+        "verticalCrs": "Not applicable to 2D imagery",
+        "attribution": "IGN, dataset and last update date",
+        "updateCycle": "Per product and acquisition block, check IGN edition"
+      },
+      "buildings3d": {
+        "source": "BD TOPO",
+        "spatialResolution": "Vector footprints with height/eave attributes",
+        "knownGaps": "Need LiDAR reconstruction and roof QA.",
+        "licenseId": "Licence Ouverte / Etalab 2.0",
+        "attributionRequired": true,
+        "shareAlikeRequired": false,
+        "commercialUse": "allowed",
+        "redistribution": "conditional",
+        "horizontalCrs": "Metropolitan Lambert-93 (EPSG:2154), verify service CRS",
+        "verticalCrs": "IGN69 mainland",
+        "attribution": "IGN, dataset and last update date",
+        "updateCycle": "Per product and acquisition block, check IGN edition",
+        "lod0": "Footprints",
+        "lod1": "Height extrusion",
+        "lod2": "No national ready-made facets verified"
+      },
+      "liveHttpProbes": [
+        {
+          "id": "fr_geopf_wmts",
+          "probeDateIso": "2026-12-31",
+          "method": "HEAD",
+          "url": "https://data.geopf.fr/wmts?SERVICE=WMTS&REQUEST=GetCapabilities",
+          "httpStatus": 200,
+          "probeRole": "primary",
+          "contentType": "text/xml",
+          "corsAllowOrigin": "*",
+          "contentLengthBytes": 3144355,
+          "notes": "BD ORTHO 20 cm"
+        },
+        {
+          "id": "fr_geopf_wfs_get",
+          "probeDateIso": "2026-12-31",
+          "method": "GET",
+          "url": "https://data.geopf.fr/wfs/ows?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetCapabilities",
+          "httpStatus": 200,
+          "probeRole": "primary",
+          "contentType": "application/xml",
+          "corsAllowOrigin": "*",
+          "notes": "BD TOPO heights/eaves"
+        },
+        {
+          "id": "fr_geopf_wfs_head",
+          "probeDateIso": "2026-12-31",
+          "method": "HEAD",
+          "url": "https://data.geopf.fr/wfs/ows?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetCapabilities",
+          "httpStatus": 400,
+          "probeRole": "secondary_diagnostic",
+          "notes": "HEAD rejected, GET succeeded"
+        },
+        {
+          "id": "fr_ign_lidarhd",
+          "probeDateIso": "2026-12-31",
+          "method": "HEAD",
+          "url": "https://geoservices.ign.fr/lidarhd",
+          "httpStatus": 200,
+          "probeRole": "primary",
+          "contentType": "text/html",
+          "redirectedTo": "https://cartes.gouv.fr/rechercher-une-donnee/dataset/IGNF_NUAGES-DE-POINTS-LIDAR-HD",
+          "notes": "LiDAR HD 10 pts/m² and 0.5 m MNT/MNS"
+        },
+        {
+          "id": "fr_ign_bdtopo",
+          "probeDateIso": "2026-12-31",
+          "method": "HEAD",
+          "url": "https://geoservices.ign.fr/bdtopo",
+          "httpStatus": 200,
+          "probeRole": "primary",
+          "contentType": "text/html",
+          "redirectedTo": "https://cartes.gouv.fr/rechercher-une-donnee/dataset/IGNF_BD-TOPO",
+          "notes": "BD TOPO"
+        },
+        {
+          "id": "fr_etalab_license",
+          "probeDateIso": "2026-12-31",
+          "method": "HEAD",
+          "url": "https://www.etalab.gouv.fr/wp-content/uploads/2017/04/ETALAB-Licence-Ouverte-v2.0.pdf",
+          "httpStatus": 200,
+          "probeRole": "primary",
+          "contentType": "application/pdf",
+          "redirectedTo": "https://static.data.gouv.fr/resources/licence-ouverte-2-0/20260909-072646/etalab-licence-ouverte-v2.0.pdf",
+          "notes": "Licence Ouverte / Etalab 2.0"
+        }
+      ]
+    },
+    {
+      "iso2": "TH",
+      "pilotReadinessTier": "fallback_extrusion_only",
+      "federalHeterogeneity": false,
+      "coverageNotes": "No reliable nationwide public open LoD2 portal identified. CKAN failure alone cannot establish absence. Inspect Overture source tags per feature before any merge.",
+      "heightDemDsm": {
+        "source": "Copernicus DEM GLO-30",
+        "spatialResolution": "~30 m DSM",
+        "knownGaps": "Insufficient for sub-meter roof or facade height extraction.",
+        "licenseId": "Copernicus DEM GLO-30 free license",
+        "attributionRequired": true,
+        "shareAlikeRequired": false,
+        "commercialUse": "allowed",
+        "redistribution": "conditional",
+        "horizontalCrs": "WGS84, verify per source",
+        "updateCycle": "Per source release, cadence unverified",
+        "verticalCrs": "EGM2008",
+        "attribution": "Copernicus DEM source notice per product terms"
+      },
+      "orthophoto": {
+        "source": "No verified national open orthophoto",
+        "spatialResolution": "Unknown",
+        "knownGaps": "No imagery redistribution clearance. Footprint rights do not cover imagery.",
+        "licenseId": "unverified",
+        "attributionRequired": "unknown",
+        "shareAlikeRequired": "unknown",
+        "commercialUse": "unverified",
+        "redistribution": "unverified",
+        "horizontalCrs": "WGS84, verify per source",
+        "updateCycle": "Per source release, cadence unverified",
+        "verticalCrs": "Not applicable to 2D imagery",
+        "attribution": "Unknown"
+      },
+      "buildings3d": {
+        "source": "OSM, Overture, Google, Microsoft and GlobalBuildingAtlas",
+        "spatialResolution": "2D vectors, temporal 2.5D or estimated LoD1 (~3 m height RMSE)",
+        "knownGaps": "Block commercial use of TUM LoD1 and heights without separate rights. ODbL share-alike review before mixing with non-ODbL sources. Distinguish a Produced Work (notice) from a Derivative Database (public use can require sharing and access). Keep lineage separate. https://opendatacommons.org/licenses/odbl/1-0/",
+        "licenseId": "CC BY-NC 4.0 (TUM LoD1 and heights) | ODbL 1.0 (including Overture Buildings) | CC BY 4.0 (Google option)",
+        "attributionRequired": "per_source",
+        "shareAlikeRequired": "per_source",
+        "commercialUse": "conditional",
+        "redistribution": "conditional",
+        "horizontalCrs": "WGS84, verify per source",
+        "updateCycle": "Per source release, cadence unverified",
+        "verticalCrs": "Relative estimated heights, no unified survey datum",
+        "attribution": "© OpenStreetMap contributors and applicable per-feature sources",
+        "providerLicenses": [
+          {
+            "provider": "TUM GlobalBuildingAtlas",
+            "product": "LoD1 and height models",
+            "licenseId": "CC BY-NC 4.0",
+            "commercialAllowed": false,
+            "shareAlikeRequired": false
+          },
+          {
+            "provider": "TUM GlobalBuildingAtlas",
+            "product": "OSM-derived polygons",
+            "licenseId": "ODbL 1.0",
+            "commercialAllowed": true,
+            "shareAlikeRequired": true
+          },
+          {
+            "provider": "Overture Maps",
+            "product": "Buildings theme",
+            "licenseId": "ODbL 1.0",
+            "commercialAllowed": true,
+            "shareAlikeRequired": true
+          },
+          {
+            "provider": "OpenStreetMap",
+            "product": "Buildings",
+            "licenseId": "ODbL 1.0",
+            "commercialAllowed": true,
+            "shareAlikeRequired": true
+          },
+          {
+            "provider": "Microsoft GlobalMLBuildingFootprints",
+            "product": "Footprints",
+            "licenseId": "ODbL 1.0",
+            "commercialAllowed": true,
+            "shareAlikeRequired": true
+          },
+          {
+            "provider": "Google Open Buildings",
+            "product": "2D footprints (dual license, option A)",
+            "licenseId": "CC BY 4.0",
+            "commercialAllowed": true,
+            "shareAlikeRequired": false
+          },
+          {
+            "provider": "Google Open Buildings",
+            "product": "2D footprints (dual license, option B)",
+            "licenseId": "ODbL 1.0",
+            "commercialAllowed": true,
+            "shareAlikeRequired": true
+          }
+        ],
+        "lod0": "Footprints",
+        "lod1": "Estimated height extrusion only",
+        "lod2": "No nationwide open surveyed roof facets or overhangs verified"
+      },
+      "liveHttpProbes": [
+        {
+          "id": "th_osm_copyright",
+          "probeDateIso": "2026-12-31",
+          "method": "HEAD",
+          "url": "https://www.openstreetmap.org/copyright",
+          "httpStatus": 200,
+          "probeRole": "primary",
+          "contentType": "text/html",
+          "notes": "ODbL 1.0"
+        },
+        {
+          "id": "th_overpass_status",
+          "probeDateIso": "2026-12-31",
+          "method": "GET",
+          "url": "https://overpass-api.de/api/status",
+          "httpStatus": 200,
+          "probeRole": "primary",
+          "contentType": "text/plain",
+          "notes": "OSM ODbL 1.0"
+        },
+        {
+          "id": "th_overture_stac",
+          "probeDateIso": "2026-12-31",
+          "method": "GET",
+          "url": "https://stac.overturemaps.org/catalog.json",
+          "httpStatus": 200,
+          "probeRole": "primary",
+          "contentType": "application/json",
+          "notes": "STAC 1.1.0. Buildings theme ODbL 1.0. Retain feature lineage."
+        },
+        {
+          "id": "th_copernicus_dem_glo30",
+          "probeDateIso": "2026-12-31",
+          "method": "HEAD",
+          "url": "https://copernicus-dem-30m.s3.amazonaws.com/tileList.txt",
+          "httpStatus": 200,
+          "probeRole": "primary",
+          "contentType": "text/plain",
+          "contentLengthBytes": 1110900,
+          "notes": "Copernicus DEM GLO-30 free license ~30 m DSM"
+        },
+        {
+          "id": "th_google_open_buildings",
+          "probeDateIso": "2026-12-31",
+          "method": "HEAD",
+          "url": "https://sites.research.google/open-buildings/",
+          "httpStatus": 200,
+          "probeRole": "primary",
+          "contentType": "text/html",
+          "redirectedTo": "https://sites.research.google/gr/open-buildings/",
+          "notes": "CC BY 4.0 / ODbL dual license. 2D footprints and temporal 2.5D presence only."
+        },
+        {
+          "id": "th_ms_global_buildings_gh",
+          "probeDateIso": "2026-12-31",
+          "method": "HEAD",
+          "url": "https://github.com/microsoft/GlobalMLBuildingFootprints",
+          "httpStatus": 200,
+          "probeRole": "primary",
+          "notes": "ODbL footprints."
+        },
+        {
+          "id": "th_ms_azure_blob",
+          "probeDateIso": "2026-12-31",
+          "method": "HEAD",
+          "url": "https://minedbuildings.z5.web.core.windows.net/global-buildings/dataset-links.csv",
+          "httpStatus": 0,
+          "probeRole": "secondary_diagnostic",
+          "notes": "Network fetch failed"
+        },
+        {
+          "id": "th_globalbuildingatlas_tum",
+          "probeDateIso": "2026-12-31",
+          "method": "HEAD",
+          "url": "https://github.com/zhu-xlab/GlobalBuildingAtlas",
+          "httpStatus": 200,
+          "probeRole": "primary",
+          "notes": "CC BY-NC 4.0 LoD1 and height estimates ~3 m height RMSE. No surveyed LoD2."
+        },
+        {
+          "id": "th_datagoth_ckan",
+          "probeDateIso": "2026-12-31",
+          "method": "GET",
+          "url": "https://data.go.th/api/3/action/package_search?q=building&rows=3",
+          "httpStatus": 0,
+          "probeRole": "secondary_diagnostic",
+          "notes": "fetch failed"
+        }
+      ]
+    }
+  ],
+  "layer": {
+    "independentOverlay": true,
+    "baseTerrain": "earth_z6",
+    "modifiesBaseTerrain": false,
+    "levels": [
+      {
+        "zoom": 12,
+        "approximateEdgeM": 2200
+      },
+      {
+        "zoom": 13,
+        "approximateEdgeM": 1100
+      },
+      {
+        "zoom": 14,
+        "approximateEdgeM": 550
+      },
+      {
+        "zoom": 15,
+        "approximateEdgeM": 275
+      }
+    ],
+    "faces": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5
+    ],
+    "projection": "src/utils/S2Geometry.ts quadratic st->uv: (4s²-1)/3 for s>=0.5, (1-4(1-s)²)/3 otherwise. src/core/tiles/S2Tileset.ts face/zoom/tx/ty addressing.",
+    "boundary": {
+      "ownership": "Exactly one latLonToS2Cell(centroidLatDeg, centroidLonDeg, targetZoom) owner per ID. Never split or copy across seams.",
+      "skirtAndOverlapMarginM": 2.5,
+      "bounds": "Union cell bounds with full owned OBBs including overhangs, plinths and maximum procedural envelope, then pad all axes by skirtAndOverlapMarginM. Propagate child bounds to ancestors for culling.",
+      "refinement": "Strictly decreasing parent to child geometricError. REPLACE by stable ID only after children are resident, retain parent on misses."
+    },
+    "stableId": {
+      "format": "<iso2>:<provider>:<nativeId>",
+      "pattern": "^[a-z]{2}(?:-[a-z0-9]{1,3})?:[a-z0-9]+(?:[._-][a-z0-9]+)*:[a-z0-9]+(?:[._-][a-z0-9]+)*$",
+      "rule": "Lowercase ASCII. Reserve subdivisions for state-local namespaces. Reject collisions and preserve native leading zeros across LODs.",
+      "examples": [
+        "ch:swisstopo:egid-1234567",
+        "de-nw:geobasis:mns-001",
+        "nl:3dbag:0599100000123456"
+      ]
+    },
+    "anchor": {
+      "equation": "ellipsoidalGroundBaseM = orthometricGroundBaseM + geoidUndulationM using the local datum transform. Eave and ridge relative to ground.",
+      "datumCodes": [
+        "LN02",
+        "DHHN2016",
+        "NAP",
+        "IGN69",
+        "EGM2008"
+      ],
+      "defaultFoundationSkirtDepthM": 2.5,
+      "illustrativeExample": {
+        "wgs84LatDeg": 46.742349,
+        "wgs84LonDeg": 8.108864,
+        "ellipsoidalGroundBaseM": 624.241,
+        "geoidUndulationM": 49.541,
+        "orthometricGroundBaseM": 574.7,
+        "verticalDatumCode": "LN02",
+        "eaveHeightM": 8,
+        "roofRidgeM": 11,
+        "foundationSkirtDepthM": 2.5
+      }
+    },
+    "material": {
+      "colorSpace": "CIE L*a*b* D65, L* 0–100",
+      "unitInterval": [
+        "roughness",
+        "metalness",
+        "glazingRatio"
+      ],
+      "provenance": [
+        "orthophoto-sampled",
+        "catalog-fallback",
+        "procedural-detail"
+      ],
+      "example": {
+        "roofClass": "slate",
+        "facadeClass": "timber",
+        "albedoLab": [
+          63,
+          1,
+          2
+        ],
+        "roughness": 0.75,
+        "metalness": 0,
+        "glazingRatio": 0.22,
+        "provenance": "catalog-fallback"
+      }
+    },
+    "solid": {
+      "tiers": [
+        "LoD0",
+        "LoD1",
+        "LoD2",
+        "LoD2+"
+      ],
+      "closedSolid": true,
+      "outwardNormals": true,
+      "manifoldEdges": true,
+      "rule": "Two opposite incidences per welded edge per solid. Cap underside and extend ground plinth to min(ground, terrain minimum) minus 2.5 m on Monschau Rur slopes. Reject self intersections."
+    },
+    "collision": {
+      "use": "ALICE avoidance and picking. ENU metres in one local frame. maxHeightM is relative to groundBaseM.",
+      "example": {
+        "obb": {
+          "centerEnuM": [
+            0,
+            0,
+            4
+          ],
+          "halfExtentsM": [
+            6,
+            5,
+            7
+          ],
+          "yawRad": 0
+        },
+        "footprintPolygon2D": [
+          [
+            -5,
+            -4
+          ],
+          [
+            5,
+            -4
+          ],
+          [
+            5,
+            4
+          ],
+          [
+            -5,
+            4
+          ]
+        ],
+        "maxHeightM": 11,
+        "groundBaseM": 0
+      }
+    }
+  },
+  "comparison": {
+    "tileProduction": false,
+    "existingAssets": [
+      "public/assets/studies/german-town-lod2/monschau_lod2_cutout.json",
+      "public/assets/studies/german-town-lod2/monschau_dop20.webp",
+      "public/assets/studies/meiringen/lsmm_swisstopo_ogd_profile.json",
+      "public/assets/models/pad39a_1968_study.glb",
+      "public/assets/models/saturn_v_study.glb",
+      "public/assets/models/alice_spaceship.glb",
+      "public/assets/models/alice_glovebox_study.glb"
+    ],
+    "screenReference": "Illustrative projected height for a 10 m building at 900 px focal length. Distance breaks ties. Error in metres.",
+    "tiers": [
+      {
+        "tier": "LoD0",
+        "distanceM": ">3000",
+        "screenHeightPx": "<3",
+        "geometricError": 16,
+        "targetTrianglesPerBuilding": [
+          12,
+          24
+        ],
+        "materialAndSkirt": "Opaque settlement proxy with capped plinth and mean albedo."
+      },
+      {
+        "tier": "LoD1",
+        "distanceM": "(1000,3000]",
+        "screenHeightPx": "[3,9)",
+        "geometricError": 6,
+        "targetTrianglesPerBuilding": [
+          24,
+          60
+        ],
+        "materialAndSkirt": "Eave block with class colors and terrain skirt."
+      },
+      {
+        "tier": "LoD2",
+        "distanceM": "(150,1000]",
+        "screenHeightPx": "[9,60)",
+        "geometricError": 1,
+        "targetTrianglesPerBuilding": [
+          40,
+          300
+        ],
+        "materialAndSkirt": "Surveyed roof facets, orthophoto Lab and stone plinth."
+      },
+      {
+        "tier": "LoD2+",
+        "distanceM": "[0,150]",
+        "screenHeightPx": ">=60",
+        "geometricError": 0.1,
+        "targetTrianglesPerBuilding": [
+          60,
+          1600
+        ],
+        "materialAndSkirt": "Keep shell and plinth, layer procedural glazing, dormers and shingles separately."
+      }
+    ],
+    "boundary": {
+      "ownership": "Exactly one latLonToS2Cell(centroidLatDeg, centroidLonDeg, targetZoom) owner per ID. Never split or copy across seams.",
+      "skirtAndOverlapMarginM": 2.5,
+      "bounds": "Union cell bounds with full owned OBBs including overhangs, plinths and maximum procedural envelope, then pad all axes by skirtAndOverlapMarginM. Propagate child bounds to ancestors for culling.",
+      "refinement": "Strictly decreasing parent to child geometricError. REPLACE by stable ID only after children are resident, retain parent on misses."
+    },
+    "containers": [
+      {
+        "format": "glTF 2.0 + Draco + KTX2",
+        "payload": "Static batched GLB per S2 cell, indexed primitives by material.",
+        "traversal": "External cell index and custom availability, error and cache policy required.",
+        "picking": "Map _FEATURE_ID_0 through EXT_mesh_features to EXT_structural_metadata property table.",
+        "costs": "Compact isolated study downloads and shared decoders. No intrinsic geographic hierarchy or cross-cell scheduling."
+      },
+      {
+        "format": "OGC 3D Tiles 1.1",
+        "payload": "tileset.json, six S2 face roots, implicit QUADTREE subtrees and GLB contents.",
+        "traversal": "Availability bitstreams prune sparse branches. Reuse S2Tileset.ts faceSubtreeLevels and validate expanded bounds in traversal.",
+        "picking": "Keep stable IDs in content metadata through refinement. Resolve local feature index to global ID for picking.",
+        "costs": "Regional streaming and independent revisions. Extra subtree requests, metadata binding and cache invalidation on updates."
+      }
+    ],
+    "recommendation": "Wrap batched glTF 2.0 in OGC 3D Tiles 1.1 implicit tiling. Reuse S2Tileset.ts shared DRACOLoader/KTX2Loader pool and faceSubtreeLevels. Add _FEATURE_ID_0 / EXT_structural_metadata picking integration before rollout."
+  },
+  "benchmark": {
+    "snapshotId": "dc24-w4b-monschau-n140-r2",
+    "metricClassification": {
+      "measuredInNode": [
+        "vertexCount",
+        "triangleCount",
+        "bufferBytes",
+        "gzipBytes",
+        "geometryBuildMs",
+        "parseBuildMs",
+        "uploadStagingMs",
+        "dracoRatio",
+        "shellAudit",
+        "microDetailOrientationAudit"
+      ],
+      "modeledEstimates": [
+        "gpuVramMb",
+        "cpuRamMb",
+        "atlasBytes",
+        "drawCalls",
+        "estimatedDracoGzip",
+        "estimatedDracoGzipKtx2",
+        "estimatedFrameBudgetMs60Fps"
+      ]
+    },
+    "buildingCount": 140,
+    "iterations": 5,
+    "warmups": 2,
+    "dop20Bytes": 278316,
+    "lsmm": {
+      "officialLn02M": 577.6,
+      "geoidOffsetM": 49.551,
+      "sampleEllipsoidM": [
+        622.651,
+        623.049,
+        623.046,
+        623.944,
+        624.241,
+        624.539,
+        625.036,
+        625.934,
+        626.631,
+        623.747,
+        624.347,
+        625.046,
+        624.545,
+        624.144,
+        625.241,
+        623.148,
+        624.343,
+        624.545
+      ]
+    },
+    "glbs": [
+      {
+        "file": "pad39a_1968_study.glb",
+        "bytes": 51340,
+        "jsonBytes": 10940,
+        "binBytes": 40372,
+        "containerOverheadBytes": 10968,
+        "primitiveCount": 15,
+        "vertexCount": 16128,
+        "triangleCount": 8156,
+        "verticesPerPrimitive": 1075.2,
+        "decodedBytes": 436008,
+        "dracoBytes": 40351
+      },
+      {
+        "file": "saturn_v_study.glb",
+        "bytes": 99620,
+        "jsonBytes": 14196,
+        "binBytes": 85396,
+        "containerOverheadBytes": 14224,
+        "primitiveCount": 22,
+        "vertexCount": 18206,
+        "triangleCount": 21116,
+        "verticesPerPrimitive": 827.5454545454545,
+        "decodedBytes": 563640,
+        "dracoBytes": 85355
+      },
+      {
+        "file": "alice_spaceship.glb",
+        "bytes": 168276,
+        "jsonBytes": 27388,
+        "binBytes": 140860,
+        "containerOverheadBytes": 27416,
+        "primitiveCount": 25,
+        "vertexCount": 25024,
+        "triangleCount": 41452,
+        "verticesPerPrimitive": 1000.96,
+        "decodedBytes": 962776,
+        "dracoBytes": 140825
+      },
+      {
+        "file": "alice_glovebox_study.glb",
+        "bytes": 32356,
+        "jsonBytes": 10172,
+        "binBytes": 22156,
+        "containerOverheadBytes": 10200,
+        "primitiveCount": 10,
+        "vertexCount": 3014,
+        "triangleCount": 5856,
+        "verticesPerPrimitive": 301.4,
+        "decodedBytes": 131584,
+        "dracoBytes": 22142
+      }
+    ],
+    "dracoRatio": 0.13785668440617227,
+    "nonSimpleRoofCount": 71,
+    "nonSimpleRoofPercent": 50.7,
+    "methodology": {
+      "units": "payloadKb in KiB, gpuVramMb and cpuRamMb in MiB. Gzip uses Node defaults. Draco estimate uses four summed GLB Draco views / decoded accessor bytes. KTX2 assumes 4:1 RGBA8, no mips. Excludes container overhead.",
+      "timing": "Median Node ms after two warmups. geometryBuild includes packing. parseBuild parses transport JSON and copies decoded buffers or extrudes at runtime. uploadStaging is a CPU copy. No actual Draco or KTX2 decode or GPU upload.",
+      "memory": "CPU budget = wire JSON + raw wire geometry + packed buffers, excluding JS heap and scratch. GPU = packed buffers + atlas + hybrid descriptor bytes. Assumed RGBA sides 1024/512/256.",
+      "frame": "Draws count material buckets plus two hybrid near passes. Estimated geometry ms of 16.67, desktop 250k triangles/ms + 0.015 ms/draw, Galaxy S23 Ultra 90k + 0.04. No device measurement, shading or overdraw.",
+      "fidelity": "Hybrid retains measured shells, two extra near passes for shader windows/shingles and instanced dormers within 150 m. Synthetic baked details are cost proxies. Procedural assumes 8 m walls and loses 45 Mischform (5000) and 26 Sonstiges (9999), 50.7%. Generic gables approximate 16 Pultdach (2100), 1 Zeltdach (3500) and 1 Tonnendach (4000), 12.9%. Total affected 63.6%.",
+      "closure": "Capped plinths to min(GML ground, DGM1 minimum) minus 2.5 m. Inspect welded edges and resolve multi-part contacts before production.",
+      "scaling": "All costs scale by N/140 including atlas and draws, fractional expectations without rebatching. Shell and micro-detail diagnostics apply only to the measured cutout."
+    },
+    "scales": [
+      {
+        "buildingCount": 140,
+        "measurementKind": "measured",
+        "strategies": [
+          {
+            "strategy": "precomputed_lod2_baked_micro",
+            "vertexCount": 351526,
+            "triangleCount": 176044,
+            "drawCalls": 14,
+            "bufferBytes": 13361360,
+            "gzipBytes": 3117539,
+            "atlasBytes": 4194304,
+            "payloadKb": {
+              "json": 0.001953125,
+              "binary": 13048.203125,
+              "raw": 13048.205078125,
+              "gzip": 3044.4716796875,
+              "estimatedDracoGzip": 1798.8035046457558,
+              "estimatedDracoGzipKtx2": 2822.8035046457558
+            },
+            "gpuVramMb": 16.742385864257812,
+            "cpuRamMb": 25.484773635864258,
+            "geometryBuildMs": 319.1129,
+            "parseBuildMs": 2.0973,
+            "uploadStagingMs": 1.8684,
+            "estimatedFrameBudgetMs60Fps": {
+              "desktop": 0.914176,
+              "galaxyS23Ultra": 2.5160444444444447
+            },
+            "lostNonSimpleRoofs": 0,
+            "microDetailOrientationAudit": {
+              "boxCount": 10185,
+              "inwardBoxFaces": 0,
+              "windowCount": 4571,
+              "misorientedWindows": 0,
+              "behindWallWindows": 0
+            }
+          },
+          {
+            "strategy": "hybrid_lod2_shells_procedural_micro",
+            "vertexCount": 15666,
+            "triangleCount": 8114,
+            "drawCalls": 11,
+            "bufferBytes": 598680,
+            "gzipBytes": 159011,
+            "atlasBytes": 1048576,
+            "payloadKb": {
+              "json": 42.0625,
+              "binary": 584.6484375,
+              "raw": 626.7109375,
+              "gzip": 155.2841796875,
+              "estimatedDracoGzip": 85.63285138699923,
+              "estimatedDracoGzipKtx2": 341.6328513869992
+            },
+            "gpuVramMb": 1.6120223999023438,
+            "cpuRamMb": 1.1829681396484375,
+            "geometryBuildMs": 22.636,
+            "parseBuildMs": 0.2534,
+            "uploadStagingMs": 0.1002,
+            "estimatedFrameBudgetMs60Fps": {
+              "desktop": 0.19745599999999996,
+              "galaxyS23Ultra": 0.5301555555555556
+            },
+            "lostNonSimpleRoofs": 0,
+            "shellAudit": {
+              "unpairedEdges": 0,
+              "windingImbalances": 0,
+              "multiIncidentEdges": 224
+            }
+          },
+          {
+            "strategy": "pure_procedural_footprint_extrusion",
+            "vertexCount": 19869,
+            "triangleCount": 9716,
+            "drawCalls": 3,
+            "bufferBytes": 752400,
+            "gzipBytes": 8905,
+            "atlasBytes": 262144,
+            "payloadKb": {
+              "json": 31.123046875,
+              "binary": 0,
+              "raw": 31.123046875,
+              "gzip": 8.6962890625,
+              "estimatedDracoGzip": 8.6962890625,
+              "estimatedDracoGzipKtx2": 72.6962890625
+            },
+            "gpuVramMb": 0.9675445556640625,
+            "cpuRamMb": 0.7479381561279297,
+            "geometryBuildMs": 26.3357,
+            "parseBuildMs": 24.0793,
+            "uploadStagingMs": 0.1157,
+            "estimatedFrameBudgetMs60Fps": {
+              "desktop": 0.083864,
+              "galaxyS23Ultra": 0.22795555555555555
+            },
+            "lostNonSimpleRoofs": 71,
+            "lostComplexRoofs5000_9999": 71,
+            "approximatedNonGableRoofs": 18,
+            "totalLostOrApproximatedRoofs": 89
+          }
+        ]
+      },
+      {
+        "buildingCount": 1000,
+        "measurementKind": "linear_extrapolation_from_n140",
+        "strategies": [
+          {
+            "strategy": "precomputed_lod2_baked_micro",
+            "vertexCount": 2510900,
+            "triangleCount": 1257457.142857143,
+            "drawCalls": 100,
+            "bufferBytes": 95438285.71428572,
+            "gzipBytes": 22268135.714285713,
+            "atlasBytes": 29959314.285714287,
+            "payloadKb": {
+              "json": 0.013950892857142858,
+              "binary": 93201.45089285714,
+              "raw": 93201.46484375,
+              "gzip": 21746.22628348214,
+              "estimatedDracoGzip": 12848.596461755398,
+              "estimatedDracoGzipKtx2": 20162.882176041116
+            },
+            "gpuVramMb": 119.58847045898438,
+            "cpuRamMb": 182.0340973990304,
+            "geometryBuildMs": 2279.3778571428575,
+            "parseBuildMs": 14.980714285714287,
+            "uploadStagingMs": 13.345714285714287,
+            "estimatedFrameBudgetMs60Fps": {
+              "desktop": 6.529828571428571,
+              "galaxyS23Ultra": 17.971746031746033
+            },
+            "lostNonSimpleRoofs": 0
+          },
+          {
+            "strategy": "hybrid_lod2_shells_procedural_micro",
+            "vertexCount": 111900,
+            "triangleCount": 57957.142857142855,
+            "drawCalls": 78.57142857142857,
+            "bufferBytes": 4276285.714285715,
+            "gzipBytes": 1135792.857142857,
+            "atlasBytes": 7489828.571428572,
+            "payloadKb": {
+              "json": 300.44642857142856,
+              "binary": 4176.060267857143,
+              "raw": 4476.506696428572,
+              "gzip": 1109.1727120535713,
+              "estimatedDracoGzip": 611.6632241928517,
+              "estimatedDracoGzipKtx2": 2440.2346527642803
+            },
+            "gpuVramMb": 11.51444571358817,
+            "cpuRamMb": 8.449772426060267,
+            "geometryBuildMs": 161.68571428571428,
+            "parseBuildMs": 1.81,
+            "uploadStagingMs": 0.7157142857142857,
+            "estimatedFrameBudgetMs60Fps": {
+              "desktop": 1.4103999999999997,
+              "galaxyS23Ultra": 3.786825396825397
+            },
+            "lostNonSimpleRoofs": 0
+          },
+          {
+            "strategy": "pure_procedural_footprint_extrusion",
+            "vertexCount": 141921.42857142858,
+            "triangleCount": 69400,
+            "drawCalls": 21.428571428571427,
+            "bufferBytes": 5374285.714285715,
+            "gzipBytes": 63607.142857142855,
+            "atlasBytes": 1872457.142857143,
+            "payloadKb": {
+              "json": 222.30747767857142,
+              "binary": 0,
+              "raw": 222.30747767857142,
+              "gzip": 62.11635044642857,
+              "estimatedDracoGzip": 62.11635044642857,
+              "estimatedDracoGzipKtx2": 519.2592075892857
+            },
+            "gpuVramMb": 6.911032540457589,
+            "cpuRamMb": 5.342415400913784,
+            "geometryBuildMs": 188.11214285714286,
+            "parseBuildMs": 171.995,
+            "uploadStagingMs": 0.8264285714285714,
+            "estimatedFrameBudgetMs60Fps": {
+              "desktop": 0.5990285714285714,
+              "galaxyS23Ultra": 1.6282539682539683
+            },
+            "lostNonSimpleRoofs": 507.14285714285717,
+            "lostComplexRoofs5000_9999": 507.14285714285717,
+            "approximatedNonGableRoofs": 128.57142857142858,
+            "totalLostOrApproximatedRoofs": 635.7142857142857
+          }
+        ]
+      },
+      {
+        "buildingCount": 5000,
+        "measurementKind": "linear_extrapolation_from_n140",
+        "strategies": [
+          {
+            "strategy": "precomputed_lod2_baked_micro",
+            "vertexCount": 12554500,
+            "triangleCount": 6287285.714285715,
+            "drawCalls": 500,
+            "bufferBytes": 477191428.5714286,
+            "gzipBytes": 111340678.57142857,
+            "atlasBytes": 149796571.42857143,
+            "payloadKb": {
+              "json": 0.06975446428571429,
+              "binary": 466007.25446428574,
+              "raw": 466007.32421875,
+              "gzip": 108731.13141741071,
+              "estimatedDracoGzip": 64242.982308777,
+              "estimatedDracoGzipKtx2": 100814.41088020557
+            },
+            "gpuVramMb": 597.9423522949219,
+            "cpuRamMb": 910.170486995152,
+            "geometryBuildMs": 11396.889285714287,
+            "parseBuildMs": 74.90357142857142,
+            "uploadStagingMs": 66.72857142857143,
+            "estimatedFrameBudgetMs60Fps": {
+              "desktop": 32.649142857142856,
+              "galaxyS23Ultra": 89.85873015873017
+            },
+            "lostNonSimpleRoofs": 0
+          },
+          {
+            "strategy": "hybrid_lod2_shells_procedural_micro",
+            "vertexCount": 559500,
+            "triangleCount": 289785.71428571426,
+            "drawCalls": 392.85714285714283,
+            "bufferBytes": 21381428.57142857,
+            "gzipBytes": 5678964.285714285,
+            "atlasBytes": 37449142.85714286,
+            "payloadKb": {
+              "json": 1502.232142857143,
+              "binary": 20880.301339285714,
+              "raw": 22382.53348214286,
+              "gzip": 5545.863560267857,
+              "estimatedDracoGzip": 3058.3161209642585,
+              "estimatedDracoGzipKtx2": 12201.1732638214
+            },
+            "gpuVramMb": 57.57222856794085,
+            "cpuRamMb": 42.24886213030134,
+            "geometryBuildMs": 808.4285714285714,
+            "parseBuildMs": 9.05,
+            "uploadStagingMs": 3.5785714285714287,
+            "estimatedFrameBudgetMs60Fps": {
+              "desktop": 7.051999999999999,
+              "galaxyS23Ultra": 18.934126984126983
+            },
+            "lostNonSimpleRoofs": 0
+          },
+          {
+            "strategy": "pure_procedural_footprint_extrusion",
+            "vertexCount": 709607.1428571428,
+            "triangleCount": 347000,
+            "drawCalls": 107.14285714285714,
+            "bufferBytes": 26871428.57142857,
+            "gzipBytes": 318035.71428571426,
+            "atlasBytes": 9362285.714285715,
+            "payloadKb": {
+              "json": 1111.537388392857,
+              "binary": 0,
+              "raw": 1111.537388392857,
+              "gzip": 310.58175223214283,
+              "estimatedDracoGzip": 310.58175223214283,
+              "estimatedDracoGzipKtx2": 2596.2960379464284
+            },
+            "gpuVramMb": 34.555162702287944,
+            "cpuRamMb": 26.71207700456892,
+            "geometryBuildMs": 940.5607142857143,
+            "parseBuildMs": 859.975,
+            "uploadStagingMs": 4.132142857142857,
+            "estimatedFrameBudgetMs60Fps": {
+              "desktop": 2.995142857142857,
+              "galaxyS23Ultra": 8.14126984126984
+            },
+            "lostNonSimpleRoofs": 2535.714285714286,
+            "lostComplexRoofs5000_9999": 2535.714285714286,
+            "approximatedNonGableRoofs": 642.8571428571429,
+            "totalLostOrApproximatedRoofs": 3178.5714285714284
+          }
+        ]
+      }
+    ],
+    "recommendedStrategy": "hybrid_lod2_shells_procedural_micro"
+  },
+  "route": {
+    "status": "planned_opt_in",
+    "continuity": "Single ECEF camera spline. Convert each endpoint to ellipsoidal metres before interpolation. Carry position, tangent, attitude and velocity through every handoff.",
+    "lsmm": {
+      "officialLn02M": 577.6,
+      "sampledLn02RangeM": [
+        573.1,
+        577.1
+      ],
+      "sampledEllipsoidRangeM": [
+        622.651,
+        626.631
+      ],
+      "geoidReference": "thr_10",
+      "geoidOffsetM": 49.551,
+      "source": "lsmm_swisstopo_ogd_profile.json",
+      "note": "Official field elevation and individual sampled ground elevations have distinct reference points."
+    },
+    "lake": {
+      "nominalLn02M": 564,
+      "surveyProbeLn02M": 563.7,
+      "deepestBedApproxLn02M": 304,
+      "archiveBytes": 129499470
+    },
+    "stages": [
+      {
+        "id": "stage_1_leo_orbit",
+        "fromM": 400000,
+        "toM": 15000,
+        "fromReference": "ellipsoid",
+        "toReference": "ellipsoid",
+        "transition": "Descend from LEO on earth_z6 S2 globe with atmosphere and clouds. Prefetch Alpine corridor before 15 km."
+      },
+      {
+        "id": "stage_2_alpine_descent",
+        "fromM": 15000,
+        "toM": 500,
+        "fromReference": "ellipsoid",
+        "toReference": "AGL",
+        "transition": "Blend S2 corridor terrain under Eiger and Haslital sightlines. Introduce LoD0/LoD1 settlement silhouettes and converge to local terrain clearance."
+      },
+      {
+        "id": "stage_3_meiringen_lsmm",
+        "fromM": 500,
+        "toM": 20,
+        "fromReference": "AGL",
+        "toReference": "AGL",
+        "transition": "Approach Meiringen Air Base LSMM with swissALTI3D 0.5 m, SWISSIMAGE 10 cm grid, LoD2 hangars and LoD2+ buildings. Follow surveyed runway grade."
+      },
+      {
+        "id": "stage_4_haslital_aare_shore",
+        "fromM": 20,
+        "toM": 0,
+        "fromReference": "AGL",
+        "toReference": "lake",
+        "transition": "Track Aare through Haslital toward Brienz and the eastern Brienzersee shore. Crossfade littoral water surface into aliceUnderwaterDiveStudy.ts at 564.0 m MSL LN02."
+      },
+      {
+        "id": "stage_5_brienzersee_submerged",
+        "fromM": 0,
+        "toM": -260,
+        "fromReference": "lake",
+        "toReference": "lake",
+        "transition": "Follow surveyed deep water toward ~304 m MSL bed with clearance checks. Reuse underwaterBathymetryModel.ts and aliceUnderwaterDiveStudy.ts with swissBATHY3D 1 m."
+      }
+    ],
+    "dataGaps": [
+      {
+        "category": "land",
+        "gap": "Runway samples do not cover the corridor.",
+        "action": "Ingest and align swissSURFACE3D 50 cm DSM, swissALTI3D 0.5 m and SWISSIMAGE beyond LSMM. Check cliffs and voids."
+      },
+      {
+        "category": "land",
+        "gap": "Missing regional roof solids and hangar checks.",
+        "action": "Inspect swissBUILDINGS3D 3.0 coverage, acquisition dates, overhangs and ground fit along the route."
+      },
+      {
+        "category": "shore",
+        "gap": "0–2 m shallow littoral blind zone from multibeam boat draft.",
+        "action": "Acquire shallow profiles or flag interpolation. Mask uncertain collision depths."
+      },
+      {
+        "category": "shore",
+        "gap": "Aare delta sediment changes and river bank seam.",
+        "action": "Match acquisition dates, shoreline breaklines and terrain to bed continuity."
+      },
+      {
+        "category": "shore",
+        "gap": "Boathouse pilings and overhangs missing from height grids.",
+        "action": "Use separate surveyed solids and collision proxies."
+      },
+      {
+        "category": "shore",
+        "gap": "Survey-day 563.7 m probe vs 564.0 m MSL nominal water.",
+        "action": "Verify gauge epoch and LN02 reference. Adjust relative soundings exactly once, preserve absolute bed elevations."
+      },
+      {
+        "category": "geodesy",
+        "gap": "LN02 (EPSG:5728) vs WGS84 ellipsoidal heights. Never mix orthometric and ellipsoidal metres.",
+        "action": "Use local transformation grid (49.551 m at LSMM thr_10, ~48.5–49.6 m across Haslital–Brienzersee). Validate against surveyed controls."
+      },
+      {
+        "category": "bathymetry",
+        "gap": "swissBATHY3D 1 m survey in 129.5 MB ESRI ASCII archive is unsuitable for direct streaming.",
+        "action": "Plan 512×512 Float16/PNG16 local height patches with scale, offset and interpolation-gap mask. Budget 4–8 MB streamed and 18–28 MiB VRAM."
+      },
+      {
+        "category": "runtime_integration",
+        "gap": "S2Tileset earth_z6, opt-in LSMM airfield study and aliceUnderwaterDiveStudy use distinct scene frames.",
+        "action": "Preload both sides, preserve camera through origin rebases and blend depth/fog at water. Adapt near plane, test grazing angles and slow fetches without clipping, teleport or cut."
+      }
+    ]
+  },
+  "decision": {
+    "status": "pre_production_estimates",
+    "assumptions": "Planning scenarios only. Assume 5–20 MB per equivalent cell pack including terrain, imagery, buildings and optional bathymetry. A 20 packs, B 2000, C 10 million. At 1–5 CPU seconds per pack plus fixed setup and QA. Calendar estimates assume parallel workers.",
+    "mobileS23IncrementalBudgetMiB": 96,
+    "mobileBasis": "Incremental overlay budget, unverified on hardware. B allows three resident N=1000 hybrid cells (~34.54 MiB), up to 28 MiB lakebed and 22 MiB terrain/transition reserve. Peak ~84.54 MiB leaves ~11.46 MiB (11.9%) headroom. Cull or reduce detail before exceeding either memory or frame budget.",
+    "options": [
+      {
+        "id": "option_a_targeted_opt_in_study",
+        "scope": "Monschau and LSMM/Brienzersee opt-in local/R2 study packs",
+        "r2StorageGbRange": [
+          0.1,
+          0.4
+        ],
+        "cdnEgressRisk": "low",
+        "offlineComputeHoursRange": [
+          1,
+          4
+        ],
+        "incrementalUpdateability": "Replace one study pack",
+        "regressionRiskToProd": "low",
+        "visualImpactScore10": 6,
+        "mobileS23VramMiBRange": [
+          24,
+          64
+        ],
+        "mobileS23WithinModeledBudget": true,
+        "licensingComplexity": "Low, NRW and swisstopo credits",
+        "estimatedCalendarDays": 5,
+        "pros": [
+          "Isolates alignment and topology QA",
+          "Small rollback unit"
+        ],
+        "cons": [
+          "Limited extent",
+          "Does not validate regional traversal"
+        ]
+      },
+      {
+        "id": "option_b_regional_s2_overlay",
+        "scope": "Independent Z12–Z15 S2 buildings, terrain and bathymetry in Alps/Brienzersee and Eifel, earth_z6 untouched",
+        "r2StorageGbRange": [
+          10,
+          40
+        ],
+        "cdnEgressRisk": "medium",
+        "offlineComputeHoursRange": [
+          8,
+          32
+        ],
+        "incrementalUpdateability": "Version changed cells and ancestor availability only",
+        "regressionRiskToProd": "medium",
+        "visualImpactScore10": 9,
+        "residentCellCap": 3,
+        "lakebedMiB": 28,
+        "transitionReserveMiB": 22,
+        "mobileS23ClearanceStatus": "provisional_model_estimate_pending_hardware_test",
+        "hardwareMeasured": false,
+        "mobileS23VramMiBRange": [
+          48,
+          84.5433371407645
+        ],
+        "mobileS23WithinModeledBudget": true,
+        "licensingComplexity": "Medium, per-cell source and redistribution review",
+        "estimatedCalendarDays": 21,
+        "pros": [
+          "Continuous route",
+          "Independent rollback and incremental refresh"
+        ],
+        "cons": [
+          "Subtree invalidation",
+          "Requires streaming and mobile profiling"
+        ]
+      },
+      {
+        "id": "option_c_global_earth_z6_rebuild",
+        "scope": "Global earth_z6 replacement including higher-zoom terrain and buildings",
+        "r2StorageGbRange": [
+          50000,
+          200000
+        ],
+        "cdnEgressRisk": "high",
+        "offlineComputeHoursRange": [
+          3000,
+          15000
+        ],
+        "incrementalUpdateability": "Recouple base and overlay releases",
+        "regressionRiskToProd": "high",
+        "visualImpactScore10": 10,
+        "mobileS23VramMiBRange": [
+          128,
+          384
+        ],
+        "mobileS23WithinModeledBudget": false,
+        "licensingComplexity": "High, worldwide provenance and incompatible database obligations",
+        "estimatedCalendarDays": 180,
+        "pros": [
+          "Uniform hierarchy",
+          "Potential worldwide reach"
+        ],
+        "cons": [
+          "Base regression exposure",
+          "Unresolved coverage, rights and mobile load"
+        ]
+      }
+    ],
+    "recommendedOptionId": "option_b_regional_s2_overlay",
+    "rationale": "Validate Option A cutouts, rights, seams and device budgets first. Hybrid retains 71 complex roofs with ~1.61 MiB vs ~16.74 MiB baked at N=140. Then pilot Option B independently. N=5000 exceeds the estimated mobile frame, so stream smaller visible sets. Reject Option C before regional validation."
+  }
+}
